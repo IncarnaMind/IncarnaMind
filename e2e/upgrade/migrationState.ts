@@ -14,6 +14,10 @@ import { migrations } from "../../src/core/storage/migrations";
 const DATABASE_FILE = "incarnamind.db";
 
 export async function withDbCopy<T>(dataDir: string, use: (db: DatabaseSync) => T): Promise<T> {
+  const dbPath = join(dataDir, DATABASE_FILE);
+  if (!existsSync(dbPath)) {
+    throw new Error(`Missing database in ${dataDir}: ${dbPath}`);
+  }
   const scratch = await mkdtemp(join(tmpdir(), "incarnamind-upgrade-pending-"));
   try {
     const copied = join(scratch, DATABASE_FILE);
@@ -32,15 +36,14 @@ export async function withDbCopy<T>(dataDir: string, use: (db: DatabaseSync) => 
   }
 }
 
-export function hasTable(db: DatabaseSync, name: string): boolean {
-  return (
-    db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
-    undefined
-  );
-}
-
 function readAppliedVersions(db: DatabaseSync): number[] {
-  if (hasTable(db, "schema_migrations")) {
+  const hasMigrationsTable =
+    db
+      .prepare(
+        "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+      )
+      .get() !== undefined;
+  if (hasMigrationsTable) {
     const rows = db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as {
       version: number;
     }[];

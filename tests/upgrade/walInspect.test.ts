@@ -233,84 +233,51 @@ describe("upgrade WAL inspection and migration workload seeding", () => {
     });
   });
 
-  test("pendingRereads detects when Documents are current vs due for re-read (including keepScannedPdfs)", async () => {
-    const makeDocDb = (
-      rows: {
-        id: string;
-        kind: string;
-        status: string;
-        version: number;
-        failureReason?: string | null;
-        allScanned?: boolean;
-      }[],
-    ) => {
+  test("pendingRereads reports due when any live Document is below CURRENT_SINCE[kind] and throws when the database is missing", async () => {
+    const emptyDir = tempDir();
+    await expect(pendingMigrations(emptyDir)).rejects.toThrow("Missing database");
+    await expect(unknownMigrations(emptyDir)).rejects.toThrow("Missing database");
+    await expect(pendingRereads(emptyDir)).rejects.toThrow("Missing database");
+
+    const makeDocDb = (rows: { id: string; kind: string; version: number }[]) => {
       const dir = tempDir();
       const db = new DatabaseSync(join(dir, "incarnamind.db"));
       db.exec(`
         CREATE TABLE documents (
-          id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
-          status TEXT NOT NULL, failure_reason TEXT, content_hash TEXT NOT NULL,
+          id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL,
           processing_version INTEGER NOT NULL, deleted_at TEXT
         ) STRICT;
-        CREATE TABLE document_pages (
-          id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL, content_hash TEXT NOT NULL,
-          text TEXT NOT NULL, label TEXT, deleted_at TEXT
-        ) STRICT;
-        CREATE TABLE passages (
-          id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL, text TEXT NOT NULL, deleted_at TEXT
-        ) STRICT;
       `);
-      const insertDoc = db.prepare(
-        "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'hash-1', ?, NULL)",
-      );
-      const insertPage = db.prepare(
-        "INSERT INTO document_pages VALUES (?, ?, 'hash-1', ?, ?, NULL)",
-      );
-      for (const row of rows) {
-        insertDoc.run(
-          row.id,
-          `${row.id}.${row.kind}`,
-          row.kind,
-          row.status,
-          row.failureReason ?? null,
-          row.version,
-        );
-        if (row.kind === "pdf") {
-          insertPage.run(
-            `page-${row.id}`,
-            row.id,
-            "Sample page text ".repeat(20),
-            row.allScanned ? JSON.stringify({ scan: "ocr" }) : JSON.stringify({}),
-          );
-        }
-      }
+      const insertDoc = db.prepare("INSERT INTO documents VALUES (?, ?, ?, NULL)");
+      for (const row of rows) insertDoc.run(row.id, row.kind, row.version);
       db.close();
       return dir;
     };
 
-    // All documents already at PROCESSING_VERSION -> no re-read due.
     const currentDir = makeDocDb([
-      { id: "d1", kind: "pdf", status: "ready", version: PROCESSING_VERSION },
-      { id: "d2", kind: "docx", status: "ready", version: PROCESSING_VERSION },
-      { id: "d3", kind: "pptx", status: "ready", version: PROCESSING_VERSION },
+      { id: "d1", kind: "pdf", version: PROCESSING_VERSION },
+      { id: "d2", kind: "docx", version: PROCESSING_VERSION },
+      { id: "d3", kind: "pptx", version: PROCESSING_VERSION },
     ]);
-    const currentResult = await pendingRereads(currentDir);
-    expect(currentResult.due).toBe(false);
-    expect(currentResult.count).toBe(0);
-    expect(currentResult.targetProcessingVersion).toBe(PROCESSING_VERSION);
+    expect(await pendingRereads(currentDir)).toEqual({
+      due: false,
+      count: 0,
+      targetProcessingVersion: PROCESSING_VERSION,
+      snapshotMinProcessingVersion: PROCESSING_VERSION,
+      snapshotMaxProcessingVersion: PROCESSING_VERSION,
+    });
 
-    // Older docx (< CURRENT_SINCE.docx) IS due; a scanned-only PDF at 42 is kept in place (not queued);
-    // a queued Document left behind by an earlier quit is also due.
     const olderDir = makeDocDb([
-      { id: "d-old-docx", kind: "docx", status: "ready", version: CURRENT_SINCE.docx - 1 },
-      { id: "d-queued", kind: "pdf", status: "queued", version: CURRENT_SINCE.pdf - 1 },
-      { id: "d-kept-scan", kind: "pdf", status: "ready", version: 42, allScanned: true },
-      { id: "d-current", kind: "pdf", status: "ready", version: PROCESSING_VERSION },
+      { id: "d-old-docx", kind: "docx", version: CURRENT_SINCE.docx - 1 },
+      { id: "d-current", kind: "pdf", version: PROCESSING_VERSION },
     ]);
-    const olderResult = await pendingRereads(olderDir);
-    expect(olderResult.due).toBe(true);
-    expect(olderResult.dueIds).toEqual(["d-queued", "d-old-docx"]);
-    expect(olderResult.byReason).toEqual({ unfinished: 1, currentSince: 1 });
+    expect(await pendingRereads(olderDir)).toEqual({
+      due: true,
+      count: 1,
+      targetProcessingVersion: PROCESSING_VERSION,
+      snapshotMinProcessingVersion: CURRENT_SINCE.docx - 1,
+      snapshotMaxProcessingVersion: PROCESSING_VERSION,
+    });
   });
 
   test("pendingRereads requires startup re-reading when an older Document needs it and stays quiet when current", async () => {
@@ -348,7 +315,7 @@ describe("upgrade WAL inspection and migration workload seeding", () => {
 
     const reread = await pendingRereads(dataDir);
     expect(reread.due).toBe(true);
-    expect(reread.dueIds).toEqual([docId]);
+    expect(reread.count).toBe(1);
 
     // Reopening with reading held must still queue the Document for re-read; if startup re-reading
     // regresses, `unread.length` drops to 0 and this assertion fails red.

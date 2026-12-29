@@ -109,11 +109,6 @@ for (const [profile, language] of REFUSED) {
     const base = join(WORK, profile);
     await restore(join(SNAPSHOTS, `migrated-${profile}`), base);
     const dirs = profileDirs(WORK, profile);
-    if (!existsSync(join(dirs.data, DATABASE_FILE))) {
-      throw new Error(
-        `Missing migrated database for ${profile}: ${join(dirs.data, DATABASE_FILE)}`,
-      );
-    }
     const refusal = await unknownMigrations(dirs.data);
     if (!refusal.shouldRefuse) {
       const kept = JSON.parse(await readFile(REPORT, "utf8").catch(() => "{}")) as Record<
