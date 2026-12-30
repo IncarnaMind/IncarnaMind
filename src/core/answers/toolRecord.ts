@@ -7,27 +7,11 @@
  * (./claimedChanges). In English, as the rest of the instructions are.
  */
 import { isUnrunAnalysisReason } from "../analysis/recorder";
-import type { AnswerToolCall, MindChange } from "../api";
+import type { AnswerToolCall } from "../api";
 import { asData } from "../promptData";
 
 /** A Mind's name now, by its id; null for one deleted or unknown. */
 export type MindNames = (mindId: string) => string | null;
-
-/**
- * What became of a change's Proposals since the Answer: how many still wait in
- * its Mind, and how many the User accepted and rejected. `gone`: its Mind is no longer there.
- */
-export interface ChangeState {
-  waiting: number;
-  accepted: number;
-  rejected: number;
-  gone?: boolean;
-  /** Read in its own turn: it applies in the Mind at once, as the window takes it in (#1559). */
-  applied?: boolean;
-}
-
-/** What became of a call's change, if known: read from its Mind as it is now. */
-export type ChangeStates = (change: MindChange) => ChangeState | null;
 
 const field = (call: AnswerToolCall, name: string): string => {
   const value = call.input[name];
@@ -40,7 +24,7 @@ const counted = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
 /** A call's line in the record; null for one with nothing to say (a note that a Connector needs signing in). */
-function lineOf(call: AnswerToolCall, _names: MindNames, _states?: ChangeStates): string | null {
+function lineOf(call: AnswerToolCall, _names: MindNames): string | null {
   const done = call.status === "done";
   switch (call.source) {
     case "documents":
@@ -95,13 +79,9 @@ function lineOf(call: AnswerToolCall, _names: MindNames, _states?: ChangeStates)
   }
 }
 
-export function toolRecordLines(
-  calls: readonly AnswerToolCall[],
-  names: MindNames,
-  states?: ChangeStates,
-): string[] {
+export function toolRecordLines(calls: readonly AnswerToolCall[], names: MindNames): string[] {
   return calls.flatMap((call) => {
-    const line = lineOf(call, names, states);
+    const line = lineOf(call, names);
     // A name or a command's input can hold "</tool-record>": the record stays one block (#2423).
     return line ? [`- ${asData(line, ["tool-record"])}`] : [];
   });
@@ -117,14 +97,9 @@ const WITHOUT_ITS_ANSWER =
  * The record of an earlier Answer's calls, as the message after it starts with; "" with none.
  * `cited`: how many Citations its reply holds, which the model reads as plain references.
  */
-export function toolRecord(
-  calls: readonly AnswerToolCall[],
-  names: MindNames,
-  cited = 0,
-  states?: ChangeStates,
-): string {
+export function toolRecord(calls: readonly AnswerToolCall[], names: MindNames, cited = 0): string {
   const lines = [
-    ...toolRecordLines(calls, names, states),
+    ...toolRecordLines(calls, names),
     ...(cited > 0
       ? [
           `- cite: ${counted(cited, "Citation")} in your reply; each reads as its source in brackets, like [Tides, p. 3]`,

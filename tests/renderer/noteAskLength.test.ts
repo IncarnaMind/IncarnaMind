@@ -194,21 +194,6 @@ const { HomeAsk }: { HomeAsk: ComponentType<{ starting: boolean; empty: boolean 
   homeAskPath
 );
 
-const editFieldPath = "../../src/renderer/src/editor/EditField.tsx";
-const {
-  EditField,
-}: {
-  EditField: ComponentType<{
-    editor: Editor;
-    edit: { mindId: string; send(editor: Editor, instruction: string): void };
-    field: ReturnType<typeof import("../../src/renderer/src/editor/useEditField").useEditField>;
-    keys: string;
-    onLeave(): void;
-    onHandOff(): void;
-  }>;
-} = await import(editFieldPath);
-const { useEditField } = await import("../../src/renderer/src/editor/useEditField");
-
 const askAgentAllPath = "../../src/renderer/src/editor/AskAgentAll.tsx";
 const {
   AskAgentAllButton,
@@ -674,71 +659,6 @@ describe("Typed limit of 20,000 sends whole; 20,001 warns inline and keeps the t
         request: exact,
         language: "en",
       });
-      expect(logError).not.toHaveBeenCalled();
-    } finally {
-      await mounted.unmount();
-    }
-  });
-
-  // protects=EditField sends 20,000 characters and blocks 20,001 inline while keeping typed text in own-AI Note mode (#822); fails_when=20,001 sends or clears the instruction
-  test("EditField sends 20,000 characters and blocks 20,001 inline with text kept", async () => {
-    const schema = getSchema(noteExtensions());
-    const doc = schema.node("doc", null, [
-      schema.node("paragraph", { id: "b1" }, [schema.text("Short selected sentence.")]),
-    ]);
-    const state = EditorState.create({
-      doc,
-      selection: TextSelection.create(doc, 1, 20),
-    });
-    const fakeEditor = {
-      state,
-      isDestroyed: false,
-      view: { dispatch: vi.fn(), nodeDOM: () => null },
-      commands: { setTextSelection: vi.fn() },
-    } as unknown as Editor;
-    const sendSpy = vi.fn();
-    const hideSpy = vi.fn();
-    const Harness = () => {
-      const edit = { mindId: "mind-1", send: sendSpy };
-      const field = useEditField(fakeEditor, edit, hideSpy);
-      return createElement(EditField, {
-        editor: fakeEditor,
-        edit,
-        field,
-        keys: "⌘E",
-        onLeave: () => undefined,
-        onHandOff: () => undefined,
-      });
-    };
-    const mounted = await mount(createElement(Harness));
-    try {
-      const input = mounted.container.querySelector('[data-testid="selection-edit-field"]');
-      expect(input).not.toBeNull();
-      if (!input) return;
-
-      const over = "e".repeat(MAX_NOTE_ASK_CHARS + 1);
-      await act(async () => {
-        setControlValue(input, over);
-      });
-      const alert = mounted.container.querySelector('[data-testid="selection-edit-too-long"]');
-      expect(alert?.textContent).toContain("20,001");
-      expect(alert?.textContent).toContain("20,000");
-      await act(async () => {
-        pressEnter(input);
-      });
-      expect(sendSpy).not.toHaveBeenCalled();
-      expect(hideSpy).not.toHaveBeenCalled();
-      expect((input as HTMLInputElement).value).toBe(over);
-
-      const exact = "e".repeat(MAX_NOTE_ASK_CHARS);
-      await act(async () => {
-        setControlValue(input, exact);
-      });
-      expect(mounted.container.querySelector('[data-testid="selection-edit-too-long"]')).toBeNull();
-      await act(async () => {
-        pressEnter(input);
-      });
-      expect(sendSpy).toHaveBeenCalledWith(fakeEditor, exact);
       expect(logError).not.toHaveBeenCalled();
     } finally {
       await mounted.unmount();

@@ -7984,8 +7984,7 @@
     color: var(--color-ink-secondary);
     white-space: nowrap;
   }
-  .mind-editor .applied-line,
-  .mind-editor .applied-kept-line {
+  .mind-editor .applied-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -8020,14 +8019,6 @@
     height: 6px;
     border-radius: 9999px;
     background: var(--color-attention);
-  }
-  .mind-editor .applied-kept-line {
-    margin-block: 4px;
-    color: var(--color-ink-meta);
-
-    & .proposal-action {
-      color: var(--color-ink-secondary);
-    }
   }
   .mind-editor .applied-keys {
     padding: 0 4px;
@@ -10662,53 +10653,6 @@
       font-size: 0.75em;
       line-height: 0;
     }
-  }
-  .selection-section {
-    padding: 4px 8px 2px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .selection-edit-foot {
-    position: sticky;
-    bottom: 0;
-    margin: 0 -4px -4px;
-    padding: 4px;
-    border-radius: 0 0 10px 10px;
-    background: var(--color-sheet);
-  }
-  .selection-edit {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: 32px;
-    padding: 0 3px 0 10px;
-    border-radius: 6px;
-    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
-
-    &:focus-within {
-      box-shadow: inset 0 0 0 1px var(--color-accent);
-    }
-  }
-  .selection-edit-input {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    background: transparent;
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
-
-    &::placeholder {
-      color: var(--color-ink-placeholder);
-    }
-  }
-  .selection-problem {
-    padding: 4px 4px 0;
-  }
-  .selection-working {
-    width: 280px;
-    padding: 8px 12px;
   }
   /* The selection menu's Aa: font and size, alignment, spacing and indents, colour, raise. */
   .format-menu {

@@ -20,12 +20,7 @@ import { createElement } from "../../src/core/answers/blocks";
 import { citingKey, splitCiting, unplacedSince } from "../../src/core/proposals/placed";
 import { layout, proposeRewrite, readSelection, setProposal } from "../../src/core/proposals/write";
 import { translate } from "../../src/shared/i18n";
-import {
-  decideProposals,
-  outOfDateProposals,
-  pendingProposals,
-  targetHash,
-} from "../../src/shared/proposals";
+import { decideProposals, pendingProposals, targetHash } from "../../src/shared/proposals";
 import { propose, userNote } from "../helpers/agentChanges";
 import { setUpWithDocuments } from "../helpers/citations";
 import { editingModel, plainOf, wholeMind, wholeParagraph } from "../helpers/editing";
@@ -335,37 +330,6 @@ describe("Edit with AI's last check on what it writes (#2424)", () => {
     drift.mode = "add";
     try {
       expect(await core.editWithAi(input)).toEqual({ kind: "not-placed" });
-    } finally {
-      drift.mode = null;
-    }
-    await client.settled();
-    expect(readMind(client).toJSON()).toEqual(before);
-  });
-
-  test("refuses Regenerate's change when the writing adds a Citation its reply didn't place", async () => {
-    const { core, client, mind, input } = await editing("en", "improve");
-    const made = await core.editWithAi(input);
-    expect(made.kind).toBe("proposed");
-    await client.settled();
-    // The User types in the words the change takes out: it is out of date, for Regenerate.
-    const [stale] = pendingProposals(client.blocks);
-    const paragraph = client.blocks.get(0);
-    const words = paragraph instanceof Y.XmlElement ? paragraph.get(0) : null;
-    if (!(words instanceof Y.XmlText) || !stale) throw new Error("No change to put out of date.");
-    words.insert("Spring tides ha".length, "p");
-    await client.settled();
-    expect(outOfDateProposals(client.blocks).has(stale.id)).toBe(true);
-    const before = readMind(client).toJSON();
-
-    drift.mode = "add";
-    try {
-      expect(
-        await core.regenerateProposal({
-          requestId: "again",
-          mindId: mind.id,
-          proposalId: stale.id,
-        }),
-      ).toEqual({ kind: "not-placed" });
     } finally {
       drift.mode = null;
     }

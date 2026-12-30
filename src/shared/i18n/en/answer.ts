@@ -79,7 +79,6 @@ export const messages = {
   "answer.figures.uncalculated.named.one": "1 figure couldn’t be calculated: {figures}",
   "answer.figures.uncalculated.one": "1 figure couldn’t be calculated",
   "answer.found": "Matches in your Documents:",
-
   "answer.label": "Answer",
   "answer.more": "More for this Answer",
   "answer.offline.line": "You’re offline, so the model can’t answer yet.",
@@ -92,7 +91,6 @@ export const messages = {
   "answer.phase.searching": "Searching your Documents…",
   "answer.phase.waiting-for-consent": "Waiting for your permission to send",
   "answer.phase.writing": "Writing…",
-  "answer.regenerate": "Regenerate",
   "answer.setAsideHidden": "(hidden in the file)",
   "answer.setAsideStruck": "(struck through in the file)",
   "answer.sourceNotKept": "(source couldn’t be kept)",

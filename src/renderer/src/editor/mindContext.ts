@@ -12,13 +12,6 @@ export const MindIdContext = createContext<string | null>(null);
 export const ConversationIdContext = createContext<string | null>(null);
 
 /**
- * Writes the Answer an editor shows again: an Answer in the assistant (#201),
- * whose Citations offer it when a quote isn't found. Null in a Mind, whose
- * Answers are Blocks the Citation finds around it.
- */
-export const RegenerateAnswerContext = createContext<(() => void) | null>(null);
-
-/**
  * The Answer in the assistant whose sentences its Citations are judged by (#2311), with the model
  * that judged them; null in a Mind.
  */

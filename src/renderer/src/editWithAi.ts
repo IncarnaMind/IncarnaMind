@@ -20,7 +20,7 @@ import type {
   RunEstimate,
   SelectionAction,
 } from "../../core/api";
-import { aiUseOfAccepted, proposalRequestOf } from "../../shared/proposals";
+import { aiUseOfAccepted } from "../../shared/proposals";
 import { type Applying, appliedMessage, finishApplying, startApplying } from "./appliedEdits";
 import { core } from "./core";
 import { filterNonBusyProposalIds } from "./editor/changeCardFollowUp";
@@ -58,7 +58,6 @@ export type EditProblem = (
         | "too-long"
         | "block-too-long"
         | "local-mode"
-        | "cant-regenerate"
         | ChangeRefusalKind
         | "cut-short"
         | "late"
@@ -116,8 +115,6 @@ interface EditsState {
    * Proposal it describes, if it does: that is said only while the cursor is in it.
    */
   spoken: Readonly<Record<string, { text: string; at: number; about?: string }>>;
-  /** By Mind: the selection menu is open on the edit asked in it, which then reports itself there and not in the page. */
-  menuShows: Readonly<Record<string, true>>;
 }
 
 export const useEdits = create<EditsState>()(() => ({
@@ -125,7 +122,6 @@ export const useEdits = create<EditsState>()(() => ({
   problems: {},
   editing: {},
   spoken: {},
-  menuShows: {},
 }));
 
 const set = <K extends keyof EditsState>(
@@ -184,9 +180,6 @@ export function answerEditAsk(mindId: string, accept: boolean): void {
     .respondToEditAsk({ requestId: ask.requestId, accept })
     .catch(useAppStore.getState().reportError);
 }
-
-export const setMenuShows = (mindId: string, shown: boolean) =>
-  set("menuShows", mindId, shown ? true : null);
 
 export const noteBusy = (mindId: string, menu?: MenuEdit) =>
   set("problems", mindId, menu ? { kind: "busy", menu } : { kind: "busy" });
@@ -460,54 +453,6 @@ async function arrived(
   }
   problem(result.kind === "failed" ? failedEdit(result.error, () => void retry()) : result);
   return false;
-}
-
-/**
- * Regenerate on a change out of date (#94): a change from Edit with AI is
- * asked for again, as it was, from its text as it is now, and the new
- * changes take its place (the text is marked, and the composer says so with
- * Stop, as for any request).
- */
-export async function regenerateChange(
-  editor: Editor,
-  mindId: string,
-  doc: Y.Doc,
-  proposal: PendingProposal,
-): Promise<void> {
-  if (editor.isDestroyed || useEdits.getState().pending[mindId]) return;
-  const made = proposalRequestOf(doc, proposal.request);
-  // A change that came of an Answer isn't asked for again here, nor are changes from before #94.
-  if (made?.source !== "edit-with-ai" || !made.action) {
-    set("problems", mindId, { kind: "cant-regenerate" });
-    return;
-  }
-  const { action } = made;
-  const requestId = crypto.randomUUID();
-  set("problems", mindId, null);
-  set("pending", mindId, {
-    requestId,
-    action,
-    language: action === "translate" ? (made.instruction ?? null) : null,
-    model: modelInUseOf(doc),
-  });
-  setEditTarget(editor, { from: proposal.from, to: proposal.to });
-  const watch = watchMovedOn(editor);
-  let result: EditWithAiResult;
-  try {
-    result = await core.regenerateProposal({
-      requestId,
-      mindId,
-      proposalId: proposal.id,
-      model: modelInUseOf(doc),
-    });
-  } catch (error) {
-    result = failure(error);
-  }
-  watch.stop();
-  await arrived(editor, mindId, requestId, watch.movedOn(), result, async () => {
-    const still = pendingIn(editor.state).find((each) => each.id === proposal.id);
-    if (still) await regenerateChange(editor, mindId, doc, still);
-  });
 }
 
 /** Stops the request the AI is working on in a Mind; the text stays as it was. */

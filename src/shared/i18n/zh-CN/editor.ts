@@ -120,7 +120,6 @@ export const messages = {
   "editor.replace.label": "在笔记中搜索和替换",
   "editor.replace.one": "替换",
   "editor.replace.placeholder": "替换为",
-  "editor.selection.ai": "AI",
   "editor.selection.label": "选区菜单",
   "editor.slash.bibliography": "参考文献",
   "editor.slash.bulletList": "无序列表",

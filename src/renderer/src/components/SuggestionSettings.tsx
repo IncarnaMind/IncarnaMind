@@ -61,19 +61,6 @@ export function SuggestionSettings() {
                     {paused.reason === "consent"
                       ? t("suggestions.settings.paused.consent", { service: paused.service.name })
                       : t(`suggestions.settings.paused.${paused.reason}`)}
-                    {paused.reason === "consent" && (
-                      <>
-                        <span aria-hidden="true"> · </span>
-                        <button
-                          type="button"
-                          data-testid="suggestion-allow"
-                          onClick={() => void turn(true)}
-                          className="rounded-sm text-accent underline-offset-2 hover:underline"
-                        >
-                          {t("suggestions.settings.allow")}
-                        </button>
-                      </>
-                    )}
                   </p>
                 )}
               </>

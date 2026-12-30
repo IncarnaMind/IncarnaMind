@@ -19,7 +19,6 @@ import {
   BLOCK_ID_ATTRIBUTE,
   type EditCause,
   type EditWithAiResult,
-  type LeftOutPart,
   MIND_CONTENT_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_REVISIONS_FIELD,
@@ -73,12 +72,10 @@ import {
   type AppliedLine,
   appliedChanges,
   appliedLineIn,
-  appliedLineKey,
   appliedText,
   type ChangedBlocks,
   type ChangePlace,
   changedBlocksOf,
-  type KeptLine,
   placeOfChange,
   setAppliedLine,
 } from "./editor/appliedEditLine";
@@ -91,7 +88,6 @@ import {
 } from "./editor/arrivedChanges";
 import { blockChangePlaces } from "./editor/blockProposalParts";
 import {
-  asOneStep,
   type EditorUndoOffer,
   type FollowedSteps,
   followSteps,
@@ -116,7 +112,6 @@ import {
   rewrittenParagraphOf,
 } from "./editor/proposalReview";
 import { onTakenOut, takeOutOfHistory } from "./editor/takenOut";
-import { blockAt } from "./editor/writingPlace";
 import { translateNow as t } from "./i18n";
 import { asOneMindUpdate, EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "./mindCopies";
 import { rememberNamed, rememberTurnBlocks } from "./namedChanges";
@@ -146,7 +141,6 @@ export interface Applying {
   /** Its steps as Undo and Redo move them, once it applied. */
   followed: FollowedSteps | null;
   appliedRecordId?: string;
-  leftOut: readonly LeftOutPart[];
   stopTaking(): void;
   forget(): void;
 }
@@ -249,7 +243,6 @@ function followHistory(history: object, editor: Editor | null): void {
           },
           facts: namedIn(next.state, changes, pending.facts, pending.turn),
           reason: null,
-          kept: null,
           ...(pending.turn && { turn: pending.turn }),
         };
         if (pending.edit.followed?.onTop()) setAppliedLine(next, appliedLine);
@@ -434,7 +427,6 @@ function beginEdit(editor: Editor, mindId: string, requestId: string): Applying 
     steps: [],
     more: [],
     followed: null,
-    leftOut: [],
     stopTaking: () => undefined,
     forget: () => {
       edit.stopTaking();
@@ -591,16 +583,6 @@ function reasonOf(doc: Y.Doc, request: string): string | null {
   return made?.source === "edit-with-ai" ? (made.reason ?? null) : null;
 }
 
-function keptLineOf(leftOut: readonly LeftOutPart[]): KeptLine | null {
-  const [first] = leftOut;
-  if (!first) return null;
-  return {
-    blockId: first.blockId,
-    count: leftOut.length,
-    mixed: !leftOut.every((part) => part.kind === "paragraph"),
-  };
-}
-
 export const appliedMessage = (blocks: ChangedBlocks) => appliedText(t, blocks);
 
 /**
@@ -628,7 +610,6 @@ export function applyInsertedBlocks(
     blockId: insertedIds[0] ?? null,
     blocks: inserted,
     reason: null,
-    kept: null,
   };
   setAppliedLine(editor, shownLine);
   followAppliedLine(edit, shownLine);
@@ -656,7 +637,6 @@ function apply(edit: KeptApplying, editor: Editor, request: string, parts?: numb
   const entries = aiUseOfAccepted(edit.doc, edit.mindId, resolved, new Date().toISOString());
   if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
   if (resolved.length === 0 || editor.isDestroyed) return { paragraphs: 0, tables: 0 };
-  const { doc } = editor.state;
   const changes = appliedChanges(editor.state, places);
   edit.followed = followSteps(editor, edit.steps);
   lastApplied.set(historyOwnerOf(editor), edit);
@@ -675,7 +655,6 @@ function apply(edit: KeptApplying, editor: Editor, request: string, parts?: numb
     blockId: firstBlockOf(editor.state, changes),
     blocks: changed,
     reason: reasonOf(edit.doc, request),
-    kept: keptLineOf(edit.leftOut.filter((part) => blockAt(doc, part.blockId) !== null)),
     ...(parts !== undefined && parts > 1 && { parts }),
   };
   setAppliedLine(editor, shownLine);
@@ -1260,7 +1239,6 @@ export function applyArrived(
         blocks: { paragraphs: facts.changed + facts.wrote, tables: facts.tables },
         facts: said,
         reason: null,
-        kept: null,
         ...(turn && { turn }),
       };
       setAppliedLine(editor, shownLine);
@@ -1389,7 +1367,6 @@ export function applyArrivedInHistory(
     steps: [],
     more: [],
     followed: null,
-    leftOut: [],
     stopTaking: () => undefined,
     forget: () => {
       edit.stopTaking();
@@ -1470,7 +1447,6 @@ export async function finishApplying(
     return null;
   }
   if (arrival !== "arrived") return null;
-  edit.leftOut = result.leftOut ?? [];
   if (result.held) {
     recordHeldReason(edit.doc, [result.request], "selection", edit.editor);
     return "held";
@@ -1506,41 +1482,8 @@ export const undoAppliedChange = (editor: Editor, mindId: string, doc: Y.Doc): P
 /** Dismisses the persisted applied-change marker while keeping the changed text. */
 export const dismissAppliedChange = (doc: Y.Doc): void => clearPersistedAppliedChange(doc);
 
-function removeKept(editor: Editor): void {
-  const edit = latest.get(historyOwnerOf(editor));
-  const line = appliedLineIn(editor.state);
-  if (!edit || line?.kind !== "applied" || editor.isDestroyed) return;
-  const { doc } = editor.state;
-  const tr = editor.state.tr;
-  const ranges = edit.leftOut
-    .flatMap((part) => {
-      const block = blockAt(doc, part.blockId);
-      if (!block) return [];
-      return part.whole
-        ? [{ from: block.pos, to: block.pos + block.node.nodeSize }]
-        : [{ from: block.pos + 1 + part.from, to: block.pos + 1 + part.to }];
-    })
-    .sort((a, b) => b.from - a.from);
-  for (const range of ranges) tr.deleteRange(range.from, range.to);
-  tr.setMeta(appliedLineKey, { ...line, kept: null });
-  asOneStep(editor, () => editor.view.dispatch(tr));
-  const top = undoStackOf(editor)?.undoStack.at(-1);
-  if (top && !edit.steps.includes(top)) {
-    edit.more.push(top);
-    edit.followed?.add(top);
-  }
-  offerEditorUndo(editor, (t) => t("edit.kept.removed"));
-}
-
 export function actOnAppliedEdit(editor: Editor, action: AppliedAction): void {
-  switch (action) {
-    case "undo":
-      undoEdit(editor);
-      return;
-    case "remove-kept":
-      removeKept(editor);
-      return;
-  }
+  if (action === "undo") undoEdit(editor);
 }
 
 function agentChangeFacts(change: AgentNoteChange): ChangeCounts {
@@ -1562,7 +1505,6 @@ function agentAppliedLine(change: AgentNoteChange): AppliedLine {
     blocks: { paragraphs: change.changed + change.added, tables: change.tables },
     facts,
     reason: null,
-    kept: null,
   };
 }
 
@@ -1606,7 +1548,6 @@ export function showCapturedAgentLine(
     more: [],
     followed: steps,
     appliedRecordId,
-    leftOut: [],
     stopTaking: () => undefined,
     forget: () => {
       stopTaken();

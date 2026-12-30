@@ -111,7 +111,6 @@ import {
   InFootnoteContext,
   JudgedAnswerContext,
   MindIdContext,
-  RegenerateAnswerContext,
   ReplyCitationOpensContext,
   SignOffsContext,
   useCitedOrigin,
@@ -204,7 +203,6 @@ export function CitationView({
   const language = useLanguage();
   // None in the assistant, whose Answers are read only and say how they are written again.
   const mindId = useContext(MindIdContext);
-  const regenerateHere = useContext(RegenerateAnswerContext);
   const judgedAnswer = useContext(JudgedAnswerContext);
   const replyOpens = useContext(ReplyCitationOpensContext);
   const attributes = node.attrs as CitationAttributes;
@@ -659,7 +657,6 @@ export function CitationView({
   const menuId = useId();
   const objectMenu = useObjectMenu({ kind: "citation", id: menuId });
   const canOpen = Boolean(state.documentId ?? attributes.documentId) && !onScreen;
-  const canRegenerate = state.check === "not-found" && regenerateHere !== null;
   const webDocument = documents?.find((each) => each.id === state.documentId && each.web);
   const here = {
     ...(canOpen && {
@@ -671,12 +668,6 @@ export function CitationView({
     ...(choices.update && { "citation.update": choices.update }),
     ...(choices.keepOld && { "citation.keepOld": choices.keepOld }),
     ...(choices.pageChecked && { "citation.pageChecked": choices.pageChecked }),
-    ...(canRegenerate && {
-      "answer.regenerate": () => {
-        dismiss();
-        regenerateHere();
-      },
-    }),
     ...(webDocument && {
       "document.openLivePage": () => {
         commands

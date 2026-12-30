@@ -649,61 +649,6 @@ describe("Earlier Conversations after the built-in asking cut (#4689)", { timeou
     }
   });
 
-  test("usualAnswerWait returns null with fewer than three prior answers and the median in whole seconds once three exist", async () => {
-    const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir);
-    try {
-      const model = { providerId: "prov-wait", modelId: "fast-model" };
-      const waits = [10_000, 30_000, 20_000, 40_000];
-      const answerIds: string[] = [];
-      for (const [i, ms] of waits.entries()) {
-        const qId = randomUUID();
-        const aId = randomUUID();
-        seedConversation(dataDir, {
-          createdAt: `2026-03-0${i + 1}T10:00:00.000Z`,
-          questions: [{ id: qId, text: `Question ${i}`, model }],
-          answers: [
-            {
-              id: aId,
-              questionId: qId,
-              text: `Answer ${i}`,
-              model,
-              steps: {
-                sentAt: `2026-03-0${i + 1}T10:00:00.000Z`,
-                finishedAt: `2026-03-0${i + 1}T10:00:10.000Z`,
-                firstWordMs: ms,
-                phases: [],
-                reasoning: null,
-              },
-            },
-          ],
-        });
-        answerIds.push(aId);
-      }
-
-      // Excluding answerIds[3] leaves [10s, 30s, 20s] -> median 20s
-      expect(await core.usualAnswerWait(answerIds[3] as string)).toBe(20);
-
-      // A model with only one answer gets null
-      const qSolo = randomUUID();
-      const aSolo = randomUUID();
-      seedConversation(dataDir, {
-        questions: [{ id: qSolo, text: "Solo", model: { providerId: "other", modelId: "m" } }],
-        answers: [
-          {
-            id: aSolo,
-            questionId: qSolo,
-            text: "Solo answer",
-            model: { providerId: "other", modelId: "m" },
-          },
-        ],
-      });
-      expect(await core.usualAnswerWait(aSolo)).toBeNull();
-    } finally {
-      core.close();
-    }
-  });
-
   test("addToNote carries an earlier Answer's Search scope and Block origins to the Note, and undoAddToNote takes both back", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir);

@@ -90,7 +90,6 @@ export const messages = {
   "answer.phase.searching": "正在搜索你的文档…",
   "answer.phase.waiting-for-consent": "等待你允许发送",
   "answer.phase.writing": "正在回答…",
-  "answer.regenerate": "重新生成",
   "answer.setAsideHidden": "（文件中已隐藏）",
   "answer.setAsideStruck": "（文件中已加删除线）",
   "answer.sourceNotKept": "（未能保留来源）",

@@ -20,9 +20,6 @@
  * 5. The model says why it changed the passage, in a few words, which the
  *    change's bar shows.
  *
- * A change out of date can be made again (`regenerateProposal`): the same
- * request, from the text it covers as it is now, the User's edits included.
- *
  * Nothing leaves the computer before the User allows the "edits" flow to the
  * model's service, and in local mode only a model on this computer is used.
  * Each request can be stopped (`cancel`).
@@ -32,12 +29,7 @@ import { streamText } from "ai";
 import type * as Y from "yjs";
 import { waitsForUser as waitsForUserIn } from "../../shared/askedChanges";
 import { translate } from "../../shared/i18n";
-import {
-  outOfDateProposals,
-  pendingProposals,
-  proposalRequestOf,
-  resolveProposals,
-} from "../../shared/proposals";
+import { outOfDateProposals, pendingProposals, resolveProposals } from "../../shared/proposals";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ChatModelChoice,
@@ -94,7 +86,6 @@ import {
   type Selection,
   selectionParts,
   someNotes,
-  takeBackForRegenerate,
   withBlocksAround,
 } from "../proposals/write";
 import type { PreparedChatModel } from "../providers/chat";
@@ -240,13 +231,6 @@ interface ParsedInput extends Ask {
   text: string;
 }
 
-interface ParsedRegenerate {
-  requestId: string;
-  mindId: string;
-  proposalId: string;
-  model: ChatModelChoice | null;
-}
-
 /**
  * A copy of a Mind as the model read it, with the selection in it: a
  * request's Proposals are written there, and merged into the Mind.
@@ -330,32 +314,6 @@ export function parseModel(model: unknown): ChatModelChoice | null {
     model.modelId !== ""
     ? { providerId: model.providerId, modelId: model.modelId }
     : null;
-}
-
-function parseRegenerate(input: unknown): ParsedRegenerate {
-  if (!isRecord(input)) throw new InvalidInputError("regenerateProposal expects an object.");
-  const { requestId, proposalId } = input;
-  if (typeof requestId !== "string" || requestId === "") {
-    throw new InvalidInputError("A Regenerate request needs an id.");
-  }
-  if (typeof proposalId !== "string" || proposalId === "") {
-    throw new InvalidInputError("proposalId must be the change's id.");
-  }
-  return {
-    requestId,
-    mindId: parseMindId(input.mindId),
-    proposalId,
-    model: parseModel(input.model),
-  };
-}
-
-/** Rejects a Proposal in `doc`, in a transaction of its own, and says where its text is now. */
-function takeBack(doc: Y.Doc, blocks: Y.XmlFragment, proposalId: string) {
-  const taken: { region: ReturnType<typeof takeBackForRegenerate> } = { region: null };
-  doc.transact(() => {
-    taken.region = takeBackForRegenerate(blocks, proposalId);
-  });
-  return taken.region;
 }
 
 /**
@@ -1098,63 +1056,6 @@ export function createEdits(options: EditsOptions) {
     }
   }
 
-  async function regenerate(
-    input: ParsedRegenerate,
-    signal: AbortSignal,
-  ): Promise<EditWithAiResult> {
-    const copy = copyOf(content.state(input.mindId));
-    try {
-      const { blocks } = copy;
-      const ref = pendingProposals(blocks).find((each) => each.id === input.proposalId);
-      if (!ref) return { kind: "changed" };
-      const made = proposalRequestOf(copy.doc, ref.request);
-      if (made?.source !== "edit-with-ai" || !made.action) {
-        throw new InvalidInputError("Only a change from Edit with AI can be regenerated.");
-      }
-      // Taken back in the copy: in the Mind, only once the new changes come, or none are needed.
-      const region = takeBack(copy.doc, blocks, input.proposalId);
-      if (!region) return { kind: "changed" };
-      const { from, to } = region;
-      const read = readSelection(
-        blocks,
-        from,
-        to,
-        options.missingNumber(),
-        false,
-        undefined,
-        editWallReader(options.wallGateFor(input.mindId), options.language()),
-      );
-      if (!read.ok) return { kind: read.reason === "has-proposals" ? "has-proposals" : "changed" };
-      /** The change goes: there is no change to make now. */
-      const withdraw = () => {
-        content.edit(input.mindId, (mind) => {
-          resolveProposals(mind, (each) => each.id === input.proposalId, "reject");
-        });
-      };
-      if (read.selection.text === "") {
-        withdraw();
-        return { kind: "unchanged" };
-      }
-      // Made again as it was asked: what the User's words asked for, and what its text may leave out.
-      return await run(
-        {
-          mindId: input.mindId,
-          action: made.action,
-          instruction: made.instruction ?? "",
-          model: input.model,
-          ...(made.requested && { requested: made.requested }),
-          ...(made.removesOnly && { removesOnly: true }),
-          ...(made.keepsLeftOut && { keepsLeftOut: true }),
-        },
-        { mindId: input.mindId, copy, selection: read.selection },
-        signal,
-        { settle: withdraw },
-      );
-    } finally {
-      copy.doc.destroy();
-    }
-  }
-
   /** Runs a request that `cancel` can stop by `requestId`. */
   async function stoppable(
     requestId: string,
@@ -1175,12 +1076,6 @@ export function createEdits(options: EditsOptions) {
       const input = parseInput(raw);
       options.requireMind(input.mindId);
       return stoppable(input.requestId, (signal) => edit(input, signal));
-    },
-
-    async regenerateProposal(raw: unknown): Promise<EditWithAiResult> {
-      const input = parseRegenerate(raw);
-      options.requireMind(input.mindId);
-      return stoppable(input.requestId, (signal) => regenerate(input, signal));
     },
 
     cancel(requestId: unknown): void {

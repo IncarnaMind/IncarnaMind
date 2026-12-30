@@ -63,8 +63,6 @@ export const messages = {
   "proposal.position": "Change {index} of {count}",
   // An outside agent's change waiting in a Note (#352), named after its pairing.
   "proposal.proposedBy": "Proposed by {agent}",
-  "proposal.regenerate": "Regenerate",
-  "proposal.regenerate.label": "Regenerate change {index} from the text as it is now",
   "proposal.region.review": "Changes to review",
   "proposal.reject": "Reject",
   "proposal.reject.label": "Reject change {index}",

@@ -11,7 +11,6 @@ export const messages = {
   "command.citation.open": "Open cited page",
   "command.citation.previousQuote": "Previous quote of this Citation",
   "command.composer.focus": "Ask your AI",
-  "command.edit.removeKept": "Remove what the edit left out",
   "command.edit.undoApplied": "Undo the AI edit",
   "command.group.close": "Close Group",
   "command.group.equalize": "Make Groups Equal Width",
@@ -27,7 +26,6 @@ export const messages = {
 
   "command.proposal.accept": "Accept change",
   "command.proposal.acceptAll": "Accept all changes",
-  "command.proposal.regenerate": "Regenerate change",
   "command.proposal.reject": "Reject change",
   "command.proposal.rejectAll": "Reject all changes",
   "command.rename.keywords": "name title change",
@@ -53,8 +51,6 @@ export const messages = {
   "command.sources.find": "Find Sources…",
   "command.sources.find.keywords":
     "papers articles literature research search OpenAlex arXiv PubMed DOI",
-  "command.suggestions.off": "Turn Off Suggestions as I Write",
-  "command.suggestions.on": "Turn On Suggestions as I Write",
   "command.tab.closeOthers": "Close Other Tabs",
   "command.tab.closeRight": "Close Tabs to the Right",
   "command.tab.keep": "Keep Tab Open",

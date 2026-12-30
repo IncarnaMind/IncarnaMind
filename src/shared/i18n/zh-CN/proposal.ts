@@ -61,8 +61,6 @@ export const messages = {
   "proposal.outOfDate.why.theirs": "已失效：你后来改过这段文字。请拒绝它。",
   "proposal.position": "第 {index} 处修订，共 {count} 处",
   "proposal.proposedBy": "{agent} 建议",
-  "proposal.regenerate": "重新生成",
-  "proposal.regenerate.label": "按现在的文字重新生成第 {index} 处修订",
   "proposal.region.review": "待审阅的修订",
   "proposal.reject": "拒绝",
   "proposal.reject.label": "拒绝第 {index} 处修订",

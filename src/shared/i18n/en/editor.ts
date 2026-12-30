@@ -121,7 +121,6 @@ export const messages = {
   "editor.replace.label": "Find and replace in note",
   "editor.replace.one": "Replace",
   "editor.replace.placeholder": "Replace with",
-  "editor.selection.ai": "AI",
   "editor.selection.label": "Selection menu",
   "editor.slash.bibliography": "Bibliography",
   "editor.slash.bulletList": "Bulleted list",

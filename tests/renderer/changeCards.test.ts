@@ -283,7 +283,6 @@ describe("Change Card grouping, description, metadata and margin stacking", () =
     expect(meta.author).toBe("Claude Code");
     expect(meta.pairingId).toBe("pair-1");
     expect(meta.when).toBeTruthy();
-    expect(meta.canRegenerate).toBe(false);
   });
 
   test("stacks margin cards level with their words without overlapping each other or comment cards", () => {

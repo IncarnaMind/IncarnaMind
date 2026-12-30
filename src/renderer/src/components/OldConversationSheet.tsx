@@ -180,7 +180,6 @@ function ReadOnlyAnswer({ answer, sought }: { answer: ConversationAnswer; sought
               figureRuns={figureRunsOfAnswer(answer, blocks)}
               label={t("answer.label")}
               streaming={false}
-              regenerate={null}
               judged={null}
               onOpenTable={null}
               uncited={answer.steps?.uncitedChecks}
