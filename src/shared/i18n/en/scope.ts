@@ -24,7 +24,6 @@ export const messages = {
   "scope.chip.restore": "Restore the deleted items or remove them from this question.",
   "scope.chip.tag": "Documents tagged “{name}”",
   "scope.chip.wall": "Folder “{name}” keeps its work inside it",
-  "scope.openNote": "Open a note there",
   "scope.picker.documents": "Documents",
   "scope.picker.empty": "No Folders or Documents match",
   "scope.picker.empty.hint": "(empty)",

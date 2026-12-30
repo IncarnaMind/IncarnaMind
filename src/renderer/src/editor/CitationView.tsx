@@ -79,7 +79,6 @@ import { recordUsage, useAppStore } from "../store";
 import { useKeptInside } from "../turnWall";
 import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
-import { CheckTheRest } from "./CheckTheRest";
 import { CitationGroupCard } from "./CitationGroupCard";
 import { ChangedWords, CitationQuotedWords, StandsAlone } from "./CitationQuotedWords";
 import { CitationRunPager, focusRunStep } from "./CitationRunPager";
@@ -1082,11 +1081,6 @@ export function CitationView({
                 onPageChecked={choices.pageChecked}
                 onUseDocumentWording={choices.useDocumentWording}
                 otherCall={otherCall}
-                checkAgainOf={
-                  state.check === "not-checked" && state.reason !== "small-model" && !otherCall
-                    ? judgedAnswer
-                    : null
-                }
                 onRemove={
                   editor.isEditable
                     ? () => {
@@ -1133,7 +1127,6 @@ function CitationCard({
   onPageChecked,
   onUseDocumentWording,
   otherCall,
-  checkAgainOf,
   onRemove,
   menu,
   signOff,
@@ -1174,8 +1167,6 @@ function CitationCard({
   onUseDocumentWording: (() => void) | null;
   /** Left unchecked as another call's, which a help reply's check never reads (#3005). */
   otherCall: boolean;
-  /** An Answer's Citation not checked: the Answer whose sentences Check again judges (#2311). */
-  checkAgainOf: { id: string; conversationId: string } | null;
   /** Null where the text can't be changed, such as an Answer in the assistant. */
   onRemove: (() => void) | null;
 }) {
@@ -1268,7 +1259,6 @@ function CitationCard({
   const actions = citationCardActions({
     wording: state.check === "not-found" && !!onUseDocumentWording,
     update: !!onUpdate,
-    checkAgain: !!checkAgainOf,
     keep: !!onKeep,
     pageChecked: !!onPageChecked,
     open: !!(state.documentId ?? attributes.documentId),
@@ -1454,23 +1444,6 @@ function CitationCard({
             {t("citation.update")}
           </button>
         )}
-        {actions.checkAgain && checkAgainOf && (
-          <CheckTheRest
-            answer={checkAgainOf}
-            label={t("claim.checkAgain")}
-            testId="citation-check-again"
-            action={(action) => (
-              <button
-                type="button"
-                data-testid={action.testId}
-                className="citation-card-action citation-card-action--primary"
-                onClick={action.onClick}
-              >
-                {action.label}
-              </button>
-            )}
-          />
-        )}
         {actions.keep && onKeep && (
           <button
             type="button"
@@ -1506,7 +1479,7 @@ function CitationCard({
             <button
               type="button"
               data-testid="citation-open"
-              className={`citation-card-action${checkAgainOf || onPageChecked ? "" : " citation-card-action--primary"}`}
+              className={`citation-card-action${onPageChecked ? "" : " citation-card-action--primary"}`}
               onClick={() => onOpen(removed || showsQuote)}
             >
               {t(removed ? "citation.open.removed" : `citation.open.${opens}`)}

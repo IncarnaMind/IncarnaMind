@@ -52,8 +52,6 @@ export function AddProvider({
         providers={providers}
         refused={refused}
         onSaved={onAdded}
-        keepDefault="always"
-        grouped
       />
     </section>
   );

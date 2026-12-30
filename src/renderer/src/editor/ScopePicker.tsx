@@ -190,7 +190,6 @@ function ScopePickerList({ editor, query, command, ref }: ScopePickerListProps) 
 export function ScopeChoiceList({
   scope,
   ownFolderId = null,
-  onOpenNote,
   query,
   onChoose,
   id,
@@ -201,8 +200,6 @@ export function ScopeChoiceList({
   scope: SearchScope;
   /** The current Note's Folder, used to tell an inside wall from an outside one. */
   ownFolderId?: string | null;
-  /** Opens a Note in a walled Folder without adding it to this scope. */
-  onOpenNote?(folderId: string): void;
   /** Only these kinds, e.g. Documents for a chip in a Note; all by default. */
   kinds?: readonly ChoiceKind[];
   query: string;
@@ -281,7 +278,6 @@ export function ScopeChoiceList({
       if (event.key === "Enter" || event.key === "Tab") {
         const item = listed[selected];
         if (item && !isBlocked(item)) onChoose(item);
-        else if (item?.kind === "folder" && onOpenNote) onOpenNote(item.id);
         return true;
       }
       return false;
@@ -328,8 +324,7 @@ export function ScopeChoiceList({
                   role="option"
                   tabIndex={-1}
                   aria-selected={index === selected}
-                  // A locked Folder can't join the scope, but it opens a Note there.
-                  aria-disabled={item.kind === "folder" && onOpenNote ? undefined : "true"}
+                  aria-disabled="true"
                   data-testid="scope-choice"
                   data-kind={item.kind}
                   data-id={item.id}
@@ -344,22 +339,10 @@ export function ScopeChoiceList({
                   <span className="truncate" aria-disabled="true">
                     {item.name}
                   </span>
-                  {item.kind === "folder" && index === selected && onOpenNote ? (
-                    <button
-                      type="button"
-                      data-testid="scope-open-note"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => onOpenNote(item.id)}
-                      className="scope-picker-path underline"
-                    >
-                      {t("scope.openNote")}
-                    </button>
-                  ) : (
-                    item.count !== undefined && (
-                      <span data-testid="scope-choice-count" className="scope-picker-path">
-                        {item.count === 0 ? t("scope.picker.empty.hint") : item.count}
-                      </span>
-                    )
+                  {item.count !== undefined && (
+                    <span data-testid="scope-choice-count" className="scope-picker-path">
+                      {item.count === 0 ? t("scope.picker.empty.hint") : item.count}
+                    </span>
                   )}
                 </div>
               );

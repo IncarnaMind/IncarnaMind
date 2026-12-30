@@ -2,8 +2,6 @@ import type { messages as english } from "../en/steps";
 
 export const messages = {
   "steps.check.checkTheRest": "核对其余",
-  "steps.check.checkTheRest.cancel": "取消",
-  "steps.check.checkTheRest.go": "核对",
   "steps.live.readDocument.around": "正在读取“{document}”中 {passage} 前后的内容…",
   "steps.live.readDocument.opening": "正在读取“{document}”的开头…",
   "steps.live.readDocument.pages": "正在读取“{document}”第 {pages} 页…",

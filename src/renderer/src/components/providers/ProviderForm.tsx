@@ -1,14 +1,4 @@
-import {
-  type ChangeEvent,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type {
   ChatProvider,
@@ -16,10 +6,7 @@ import type {
   SecretStorageStatus,
   TestChatConnectionInput,
 } from "../../../../core/api";
-import type { Language } from "../../../../core/language";
 import type { DataUse } from "../../../../core/providers/catalog";
-import { catalogMenu } from "../../../../core/providers/catalog";
-import { serviceOfKey } from "../../../../core/providers/catalog/keyForms";
 import {
   catalogProvider,
   dataUseOf,
@@ -27,12 +14,9 @@ import {
   fieldAccepts,
   fieldUrl,
   isPreset,
-  keyProviderGroups,
   kindOfCatalogId,
-  untestedForCitations,
 } from "../../../../core/providers/catalog/providers";
-import type { Endpoint, Role } from "../../../../core/providers/catalog/types";
-import { serviceForUrl } from "../../../../core/providers/service";
+import type { Endpoint } from "../../../../core/providers/catalog/types";
 import { checkApiKey } from "../../../../shared/apiKey";
 import type { MessageKey } from "../../../../shared/i18n";
 import { modelName } from "../../../../shared/modelName";
@@ -41,7 +25,6 @@ import { dayOf } from "../../dates";
 import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
 import type { KeyRefusal } from "../../keyRefusals";
-import { useAppStore } from "../../store";
 import { KeyCharacterLine } from "../KeyCharacterLine";
 import { MetaLine } from "../MetaLine";
 import { LineAction, type ProblemAction, ProblemMark } from "../ProblemLine";
@@ -53,12 +36,9 @@ import {
   SettingsSection,
 } from "../settings/SettingsGroup";
 import {
-  buttonClass,
   errorTextClass,
   fieldClass,
-  fieldLabelClass,
   hintClass,
-  inputClass,
   noticeClass,
   primaryButtonClass,
   segmentClass,
@@ -68,7 +48,6 @@ import {
 import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { KeyHelp } from "./KeyHelp";
 import { KeyCheckLine, useKeyCheck } from "./keyCheck";
-import { LocalServerLine, useLocalServer } from "./LocalServerLine";
 import { ProviderDataUseLine } from "./ProviderDataUseNotice";
 import { SendsLine } from "./SendsLine";
 import {
@@ -83,17 +62,7 @@ import {
 
 type CatalogId = string;
 
-/**
- * Prefilled when a provider is picked: its Answers model in the catalog, none
- * for a server. The User can type any model their account has.
- */
 const suggestedModel = (kind: CatalogId): string => catalogProvider(kind)?.roles.answers ?? "";
-
-/** The providers shown as one row of choices, in the order the interface's language puts first; the rest are under "More…". */
-const ROW: Readonly<Record<Language, readonly CatalogId[]>> = {
-  en: ["anthropic", "openai", "google", "deepseek", "kimi", "qwen"],
-  "zh-CN": ["deepseek", "qwen", "kimi", "glm", "anthropic", "openai", "google"],
-};
 
 /** What a provider's address field holds when it is chosen. */
 const fieldDefault = (kind: CatalogId): string => {
@@ -101,78 +70,14 @@ const fieldDefault = (kind: CatalogId): string => {
   return (provider && endpointOf(provider, "")?.field?.default) ?? "";
 };
 
-/** The "Another model…" choice of the model list. */
-const OTHER_MODEL = "\u0000other";
-
-const ROLE_HINTS = {
-  answers: "providers.form.hint.answers",
-  strongest: "providers.form.hint.strongest",
-  quickTasks: "providers.form.hint.quickTasks",
-  images: "providers.form.hint.images",
-} as const satisfies Record<Role, MessageKey>;
-
-function roleHint(kind: CatalogId, modelId: string): MessageKey | undefined {
-  const roles = catalogProvider(kind)?.roles;
-  const role = (["answers", "strongest", "quickTasks", "images"] as const).find(
-    (each) => roles?.[each] === modelId,
-  );
-  return role && ROLE_HINTS[role];
-}
-
-/** An OpenAI-compatible server's address as the User typed it, by its host. */
-const hostOf = (url: string): string | null => {
-  try {
-    return new URL(url.trim()).host || null;
-  } catch {
-    return null;
-  }
-};
-
 const sameServer = (
   provider: ChatProvider,
   kind: CatalogId,
   endpoint: string,
-  baseUrl: string,
   fieldAddress: string | null,
 ) =>
   (provider.catalogId ?? provider.kind) === kind &&
-  (fieldAddress !== null
-    ? provider.baseUrl === fieldAddress
-    : kind === "openai-compatible"
-      ? provider.baseUrl === baseUrl.trim().replace(/\/+$/, "")
-      : provider.endpoint === endpoint);
-
-function ChoiceChip({
-  name,
-  value,
-  checked,
-  onChange,
-  children,
-}: {
-  name: string;
-  value: string;
-  checked: boolean;
-  onChange(): void;
-  children: ReactNode;
-}) {
-  return (
-    <label
-      className={`inline-flex h-7 cursor-pointer items-center rounded-md border px-2.5 text-ui has-[:checked]:border-ink has-[:checked]:bg-wash has-[:focus-visible]:outline-2 ${
-        checked ? "border-ink text-ink" : "border-rule text-ink-secondary"
-      }`}
-    >
-      <input
-        type="radio"
-        name={name}
-        value={value}
-        checked={checked}
-        onChange={onChange}
-        className="sr-only"
-      />
-      {children}
-    </label>
-  );
-}
+  (fieldAddress !== null ? provider.baseUrl === fieldAddress : provider.endpoint === endpoint);
 
 /** A hosted provider's regions as a segmented choice at a Settings row's end: still radio buttons. */
 function RegionChoice({
@@ -218,234 +123,94 @@ function RegionChoice({
 }
 
 /**
- * Pick a provider, paste a key (and a URL for an OpenAI-compatible server),
- * keep the model its line names or Change it, test the connection,
- * and use it. No provider is preselected.
+ * Paste a key for a service in Settings › AI (saved for transcription and
+ * search jobs alone), test the connection, and use it.
  */
 export function ProviderForm({
   providers,
   onSaved,
-  initialKind,
-  only,
+  only: kind,
   refused = null,
-  standalone = false,
-  keepDefault = false,
   initialEndpoint = null,
-  initialKey = "",
-  grouped = false,
 }: {
   /** Saved providers, to tell the User when a key is already stored. */
   providers: readonly ChatProvider[];
   /** `keyNotChecked`: Local mode stopped the key's test, so it was saved unchecked. */
   onSaved(provider: ChatProvider, keyNotChecked?: boolean): void;
-  /** The provider chosen when the form opens: the one the User came from. DeepSeek in Chinese, else Anthropic. */
-  initialKind?: CatalogId;
-  /** The one provider this form sets up, with no chips to change it: a local server's row. */
-  only?: CatalogId;
-  /** A key its provider refused: the form opens on that provider, says so by the key, and focuses it. */
+  /** The provider this form sets up. */
+  only: CatalogId;
+  /** A key its provider refused: the form says so by the key and focuses it. */
   refused?: KeyRefusal | null;
-  /** The setup card's key step: the form is titled with the company picked, and opens on the key. */
-  standalone?: boolean;
-  /**
-   * The default model stays as it is, so while there is one the form asks for no model. "always":
-   * a key saved for other jobs alone (`ChatProvider.jobsOnly`), which asks for no model.
-   */
-  keepDefault?: boolean | "always";
   initialEndpoint?: string | null;
-  /** The key the User typed where the service wasn't named, kept as the service is picked. */
-  initialKey?: string;
-  /** Settings' page: groups of rows, as every Settings page is. First run's card is not. */
-  grouped?: boolean;
 }) {
   const t = useT();
   const id = useId();
   const language = useLanguage();
-  const first: CatalogId =
-    only ?? refused?.catalogId ?? initialKind ?? (language === "zh-CN" ? "deepseek" : "anthropic");
-  const [kind, setKind] = useState<CatalogId | null>(first);
-  const [otherModel, setOtherModel] = useState(
-    refused !== null && !catalogMenu(refused.catalogId, refused.endpoint).includes(refused.modelId),
-  );
-  const [moreOpen, setMoreOpen] = useState(false);
-  /** The region of a provider that has several; its first otherwise. */
   const [endpointId, setEndpointId] = useState(
-    refused?.endpoint ?? initialEndpoint ?? defaultRegion(first, language),
+    refused?.endpoint ?? initialEndpoint ?? defaultRegion(kind, language),
   );
-  const key = useProviderKey(initialKey);
-  // First run's field hands over a key typed for no service: it stays while the User picks one
-  // (#2865), until they change it.
-  const [keyForAny, setKeyForAny] = useState(initialKey !== "");
+  const key = useProviderKey();
   const { apiKey } = key;
-  const [fieldValue, setFieldValue] = useState(() => fieldDefault(first));
-  const [baseUrl, setBaseUrl] = useState("");
-  const [modelId, setModelId] = useState(refused?.modelId ?? suggestedModel(first));
+  const [fieldValue, setFieldValue] = useState(() => fieldDefault(kind));
+  const modelId = refused?.modelId ?? suggestedModel(kind);
   const [busy, setBusy] = useState<"saving" | null>(null);
   const [test, setTest] = useState<ConnectionTestResult | null>(null);
   const [notChecked, setNotChecked] = useState(false);
-  // The region a result is about: the form may be on another by the time a slow test answers.
   const [testedRegion, setTestedRegion] = useState<string | null>(null);
-  const hasDefault = useAppStore((state) => (state.settings?.user.chatModel ?? null) !== null);
   const [error, setError] = useState<string | null>(null);
   const secretState = useSecretStorage();
   const { storage: secretStorage, accept: acceptPlainText } = secretState;
-  const [switchedFrom, setSwitchedFrom] = useState<{ kind: CatalogId; region: string } | null>(
-    null,
-  );
 
-  const { main, more } = keyProviderGroups();
-  const offered = [...main, ...more];
   const refusedHere = refused !== null && refused.catalogId === kind;
   const keyField = useRef<HTMLInputElement>(null);
-  const modelPicker = useRef<HTMLSelectElement>(null);
-  const modelText = useRef<HTMLInputElement>(null);
-  const changeModel = useRef<HTMLButtonElement>(null);
-  /** Also opened, without Change, when a failure asks for another model. */
-  const [modelOpen, setModelOpen] = useState(false);
-  const showModelPicker = () => {
-    flushSync(() => setModelOpen(true));
-    modelPicker.current?.focus();
-  };
-  /** Opens the model list where it is, or puts the cursor in the field a model is typed in. */
-  const openModelPicker = () => {
-    showModelPicker();
-    if (modelPicker.current) modelPicker.current.showPicker?.();
-    else modelText.current?.focus();
-  };
-  // A refused key's field is where "Check the key" leads: in view, focused, and under "More
-  // providers" opened when its provider is listed there.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the form opens on it.
   useEffect(() => {
-    if (!refused) {
-      if (standalone) keyField.current?.focus();
-      return;
-    }
-    if (more.includes(refused.catalogId)) setMoreOpen(true);
+    if (!refused) return;
     keyField.current?.scrollIntoView({ block: "center" });
     keyField.current?.focus({ preventScroll: true });
   }, []);
   const outcome = useRef<HTMLDivElement>(null);
   const keyLine = useRef<HTMLDivElement>(null);
   const regionGroup = useRef<HTMLDivElement>(null);
-  // The setup card keeps the action row at its foot, which would leave a failure under it out of sight.
   useEffect(() => {
     if (test?.ok === false || error) outcome.current?.scrollIntoView({ block: "nearest" });
   }, [test, error]);
-  const catalog = kind ? catalogProvider(kind) : undefined;
-  const local = catalog?.group === "local";
-  const server = useLocalServer(local ? kind : null);
+  const catalog = catalogProvider(kind);
   const words = language === "zh-CN" ? "zh" : "en";
   const endpoint = catalog ? endpointOf(catalog, endpointId) : undefined;
   const field = endpoint?.field;
   const fieldUsed = (fieldValue || field?.choices?.[0]?.value || "").trim();
   const fieldAddress =
     endpoint && field && fieldAccepts(field, fieldUsed) ? fieldUrl(endpoint, fieldUsed) : null;
-  // An address elsewhere is a service like any other: it says what goes to it, and choosing it is the consent.
-  const away = local && fieldAddress !== null && serviceForUrl(fieldAddress) !== null;
-  const saved = kind
-    ? providers.find((each) => sameServer(each, kind, endpoint?.id ?? "", baseUrl, fieldAddress))
-    : undefined;
+  const saved = providers.find((each) => sameServer(each, kind, endpoint?.id ?? "", fieldAddress));
   const keyRequired = catalog?.apiKey === "required";
   const hasKey = key.text !== "" || Boolean(saved?.hasApiKey);
   const keyBlocked = key.text !== "" && secretStorage !== null && !secretStorage.canSave;
   const missing: MessageKey | null =
-    kind === null
-      ? null
-      : kind === "openai-compatible" && baseUrl.trim() === ""
-        ? "providers.form.needsAddress"
-        : field && fieldAddress === null
-          ? "providers.form.needsField"
-          : local && server.status?.running === false
-            ? "providers.form.needsServer"
-            : keyRequired && !hasKey
-              ? "providers.form.needsKey"
-              : modelId.trim() === ""
-                ? "providers.form.needsModel"
-                : null;
-  const complete =
-    kind !== null &&
-    missing === null &&
-    key.stray === null &&
-    (!local || server.status?.running === true);
-  const keyCheck = useKeyCheck(
-    kind !== null && kind !== "openai-compatible" && !local ? kind : null,
-    apiKey,
-  );
-  const keyLineShown = keyCheck.blocked || switchedFrom !== null;
-  // The card's foot would cover the line under it, and the button it explains is grey.
+    field && fieldAddress === null
+      ? "providers.form.needsField"
+      : keyRequired && !hasKey
+        ? "providers.form.needsKey"
+        : null;
+  const complete = missing === null && key.stray === null;
+  const keyCheck = useKeyCheck(kind, apiKey);
   useEffect(() => {
-    if (keyLineShown) keyLine.current?.scrollIntoView({ block: "nearest" });
-  }, [keyLineShown]);
+    if (keyCheck.blocked) keyLine.current?.scrollIntoView({ block: "nearest" });
+  }, [keyCheck.blocked]);
   const shortName = (option: CatalogId) => shortProviderName(option, t, language);
 
-  const chip = (option: CatalogId) => (
-    <ChoiceChip
-      key={option}
-      name={`${id}-kind`}
-      value={option}
-      checked={kind === option}
-      onChange={() => choose(option, { keepKey: keyCheck.blocked || keyForAny })}
-    >
-      {shortName(option)}
-    </ChoiceChip>
-  );
-
-  const choose = (
-    next: CatalogId,
-    {
-      keepKey = false,
-      from = null,
-      region,
-    }: {
-      keepKey?: boolean;
-      from?: { kind: CatalogId; region: string } | null;
-      region?: string;
-    } = {},
-  ) => {
-    // A key typed for one provider is never sent to another, unless it was pasted for this one.
-    if (next !== kind && !keepKey) key.clear();
-    setKind(next);
-    setSwitchedFrom(from);
-    if (more.includes(next) || !ROW[language].includes(next)) setMoreOpen(true);
-    setEndpointId(region ?? defaultRegion(next, language));
-    setFieldValue(fieldDefault(next));
-    setModelId(suggestedModel(next));
-    setOtherModel(false);
-    setModelOpen(false);
-    setTest(null);
-    setNotChecked(false);
-    setError(null);
-  };
-
   const typeKey = (value: string) => {
-    key.type(value, baseUrl);
+    key.type(value);
     setNotChecked(false);
-    const { key: given, stray } = checkApiKey(value);
-    // Spaces around the same key change nothing, and leave an agreement to use it where it was.
+    const { key: given } = checkApiKey(value);
     if (given === key.text) return;
-    setKeyForAny(false);
-    // A refusal is about the key that was sent: a changed key is not refused yet.
     setTest(null);
     setError(null);
-    setSwitchedFrom(null);
-    const named =
-      only || kind === null || kind === "openai-compatible" || local || stray !== null
-        ? null
-        : serviceOfKey(given);
-    if (named !== null && kind !== null && named !== kind && offered.includes(named)) {
-      choose(named, { keepKey: true, from: { kind, region: endpointId } });
-    }
   };
-
-  useEffect(() => {
-    const models = server.status?.running ? server.status.models : [];
-    const [first] = models;
-    if (first !== undefined) setModelId((current) => (models.includes(current) ? current : first));
-  }, [server.status]);
 
   // A key already typed stays: the User's pick decides its host, and nothing is sent until they send it.
   const chooseRegion = (region: string) => {
     setEndpointId(region);
-    setModelId(modelIn(region));
     setTest(null);
     setError(null);
   };
@@ -463,28 +228,18 @@ export function ProviderForm({
     setError(null);
   };
 
-  const modelIn = (region: string) =>
-    otherModel || !kind || catalogMenu(kind, region).includes(modelId)
-      ? modelId
-      : suggestedModel(kind);
-
-  const input = (on: Endpoint | undefined = endpoint): TestChatConnectionInput | null => {
-    if (!kind) return null;
-    return {
-      kind: kindOfCatalogId(kind),
-      ...(isPreset(catalogProvider(kind)) && { catalogId: kind }),
-      modelId: (on && on !== endpoint ? modelIn(on.id) : modelId).trim(),
-      ...(on ? { endpoint: on.id } : {}),
-      ...(field ? { endpointValue: fieldUsed } : {}),
-      ...(kind === "openai-compatible" ? { baseUrl: baseUrl.trim() } : {}),
-      ...(key.text ? { apiKey: key.text } : {}),
-    };
-  };
+  const input = (on: Endpoint | undefined = endpoint): TestChatConnectionInput => ({
+    kind: kindOfCatalogId(kind),
+    ...(isPreset(catalog) && { catalogId: kind }),
+    modelId: modelId.trim(),
+    ...(on ? { endpoint: on.id } : {}),
+    ...(field ? { endpointValue: fieldUsed } : {}),
+    ...(key.text ? { apiKey: key.text } : {}),
+  });
 
   /** One button: the key is tested as it saves, and a failure stays here, in plain words. */
   const run = async (on?: Endpoint) => {
     const request = input(on);
-    if (!request) return;
     setBusy("saving");
     setError(null);
     setTest(null);
@@ -497,13 +252,11 @@ export function ProviderForm({
         setTest(result);
         return;
       }
-      const provider = await core.saveChatProvider(
-        keepDefault === "always"
-          ? { ...request, keepDefault, jobsOnly: true }
-          : keepDefault
-            ? { ...request, keepDefault }
-            : request,
-      );
+      const provider = await core.saveChatProvider({
+        ...request,
+        keepDefault: "always",
+        jobsOnly: true,
+      });
       key.clear();
       setNotChecked(notChecked);
       onSaved(provider, notChecked);
@@ -527,7 +280,7 @@ export function ProviderForm({
     }
   };
   const site = siteOf(endpoint?.keyUrl ?? catalog?.keyUrl);
-  const providerName = kind ? keyProviderName(kind, t, language) : "";
+  const providerName = keyProviderName(kind, t, language);
   const refusedOn =
     catalog && catalog.endpoints.length > 1 ? endpointOf(catalog, testedRegion) : undefined;
   const badKeyLine = refusedOn
@@ -545,518 +298,88 @@ export function ProviderForm({
       region: regionName(otherRegion, t, language),
       host: siteOf(otherRegion.baseUrl),
     });
-  const listed = server.status?.running ? server.status.models : [];
-  const choices =
-    kind && kind !== "openai-compatible" ? (local ? listed : catalogMenu(kind, endpoint?.id)) : [];
-  const recommended = choices[0];
   const shownName = (id: string) =>
-    modelName(id, { kind: kind ? kindOfCatalogId(kind) : undefined, endpoint: endpoint?.id });
-  const optionName = (id: string) => {
-    const hint = kind ? roleHint(kind, id) : undefined;
-    return hint
-      ? t("providers.form.modelHint", { model: shownName(id), hint: t(hint) })
-      : shownName(id);
-  };
-  const example = catalog?.roles.answers;
-  const modelLine = !modelOpen && !otherModel && choices.includes(modelId);
-  const docsLink = !standalone && catalog?.docsUrl && (
-    <a
-      href={catalog.docsUrl}
-      target="_blank"
-      rel="noreferrer"
-      data-testid="provider-docs-link"
-      className="text-small leading-5 text-ink-meta underline"
-    >
-      {t("providers.form.modelsAndPrices")} ↗
-    </a>
-  );
-  const untestedReason = untestedForCitations(catalog) && modelId === recommended && (
-    <span data-testid="provider-model-reason" className={hintClass}>
-      {t("providers.untested")}
-    </span>
-  );
-  const modelIdInput = (className: string) => (
-    <input
-      id={`${id}-model-id`}
-      ref={modelText}
-      required
-      value={modelId}
-      onChange={(event) => setModelId(event.target.value)}
-      spellCheck={false}
-      placeholder={example && t("providers.form.modelExample", { model: example })}
-      data-testid="provider-model-text"
-      className={className}
-    />
-  );
-  const modelIdField = modelIdInput(inputClass);
-  const modelLineParts = [
-    t("providers.form.modelLine", { model: shownName(modelId) }),
-    <LineAction
-      key="change"
-      ref={changeModel}
-      action={{
-        label: t("providers.form.change"),
-        ariaLabel: t("providers.form.changeModel"),
-        testId: "provider-model-change",
-        onClick: showModelPicker,
-      }}
-    />,
-  ];
-  const onModelKeyDown = (event: KeyboardEvent<HTMLSelectElement>) => {
-    if (event.key !== "Escape" || otherModel || !choices.includes(modelId)) return;
-    // Esc closes the innermost thing open: the list, back to its line, not the card or Settings.
-    event.preventDefault();
-    event.stopPropagation();
-    flushSync(() => setModelOpen(false));
-    changeModel.current?.focus();
-  };
-  const onModelChange = (event: ChangeEvent<HTMLSelectElement>) => {
-    const chosen = event.target.value;
-    setOtherModel(chosen === OTHER_MODEL);
-    setModelId(chosen === OTHER_MODEL ? "" : chosen);
-    setTest(null);
-    setError(null);
-  };
-  const rowKinds = ROW[language].filter((each) => offered.includes(each));
-  // A key that fits no service's prefix may be one the services under More… issue.
-  const showMore =
-    moreOpen ||
-    (!keyCheck.check.ok && keyCheck.check.service === null && key.text.startsWith("sk-"));
-  const underMore = offered.filter((each) => !rowKinds.includes(each));
+    modelName(id, { kind: kindOfCatalogId(kind), endpoint: endpoint?.id });
 
-  const submitButton = (
-    <button
-      type="submit"
-      data-testid="provider-use-key"
-      disabled={!complete || keyBlocked || keyCheck.blocked || busy !== null}
-      className={primaryButtonClass}
-    >
-      {busy
-        ? t(keyRequired ? "providers.form.checking" : "providers.form.connecting")
-        : t(
-            keyRequired
-              ? "providers.form.useKey"
-              : local
-                ? "providers.form.save"
-                : "providers.form.connect",
-          )}
-    </button>
-  );
-  const outcomeLines = (test?.ok === false || error) && (
-    <div ref={outcome} className="flex flex-col gap-3">
-      {test && !test.ok && (
-        <TestResult
-          result={test}
-          model={shownName(modelId)}
-          {...(test.error.kind === "auth" && site ? { line: badKeyLine } : {})}
-          {...(test.error.kind === "auth" &&
-            otherRegion && {
-              action: {
-                label: t("providers.form.sendTo", {
-                  region: regionName(otherRegion, t, language),
-                }),
-                ariaLabel: sendToWhere,
-                title: sendToWhere,
-                testId: "provider-send-other-region",
-                onClick: () => sendTo(otherRegion),
-              },
-            })}
-          {...(test.error.kind === "data-retention" && {
-            action: {
-              label: t("answer.error.chooseModel"),
-              testId: "connection-test-choose-model",
-              onClick: openModelPicker,
-            },
-          })}
-        />
-      )}
-      {error && (
-        <p role="alert" className={errorTextClass}>
-          <ProblemMark />
-          {error}
-        </p>
-      )}
-    </div>
+  const regionChoices =
+    catalog && catalog.endpoints.length > 1 ? regionsListed(catalog.endpoints) : [];
+  const wide = `${fieldClass} block w-full`;
+  const fieldHintId = `${id}-field-hint`;
+  const sends = (
+    <ProviderSendsLine provider={providerName} dataUse={catalog && dataUseOf(catalog, false)} />
   );
 
-  if (grouped && kind) {
-    const regionChoices =
-      catalog && catalog.endpoints.length > 1 ? regionsListed(catalog.endpoints) : [];
-    const wide = `${fieldClass} block w-full`;
-    const fieldHintId = `${id}-field-hint`;
-    const reason = untestedForCitations(catalog) && modelId === recommended && (
-      <span data-testid="provider-model-reason">{t("providers.untested")}</span>
-    );
-    const modelRow =
-      (keepDefault === "always" || (keepDefault && hasDefault)) &&
-      choices.length > 0 ? null : choices.length === 0 ? (
-        <SettingsRow label={t("providers.form.model")} htmlFor={`${id}-model-id`}>
-          {modelIdInput(wide)}
-        </SettingsRow>
-      ) : modelLine ? (
-        <SettingsRow
-          label={<MetaLine as="div" data-testid="provider-model-line" parts={modelLineParts} />}
-          detail={reason}
-          control={docsLink || undefined}
-        />
-      ) : (
-        <SettingsRow
-          label={t("providers.form.model")}
-          htmlFor={`${id}-model`}
-          detail={otherModel ? undefined : reason}
-          control={
-            <>
-              {docsLink}
-              <PopUpSelect
-                id={`${id}-model`}
-                ref={modelPicker}
-                data-testid="provider-model"
-                value={!otherModel && choices.includes(modelId) ? modelId : OTHER_MODEL}
-                onKeyDown={onModelKeyDown}
-                onChange={onModelChange}
-                className="max-w-64"
-              >
-                {choices.map((choice) => (
-                  <option key={choice} value={choice} title={choice}>
-                    {optionName(choice)}
-                  </option>
-                ))}
-                <option value={OTHER_MODEL}>{t("providers.form.anotherModel")}</option>
-              </PopUpSelect>
-            </>
-          }
-        >
-          {otherModel && (
-            <>
-              <label htmlFor={`${id}-model-id`} className="sr-only">
-                {t("providers.form.modelId")}
-              </label>
-              {modelIdInput(wide)}
-              <span className={hintClass}>{t("providers.form.modelIdHint")}</span>
-            </>
+  return (
+    <form data-testid="provider-form" onSubmit={submit} className="flex flex-col gap-6">
+      <SettingsSection>
+        <SettingsGroup>
+          {regionChoices.length > 0 && (
+            <SettingsRow
+              label={t("providers.form.region")}
+              labelId={`${id}-region`}
+              control={
+                <RegionChoice
+                  name={`${id}-region`}
+                  labelId={`${id}-region`}
+                  groupRef={regionGroup}
+                  regions={regionChoices}
+                  value={endpoint?.id}
+                  label={(region) => regionName(region, t, language)}
+                  onChange={chooseRegion}
+                />
+              }
+            />
           )}
-        </SettingsRow>
-      );
-    const sends = (!local || away) && (
-      <ProviderSendsLine
-        provider={
-          kind === "openai-compatible"
-            ? (hostOf(baseUrl) ?? t("providers.kind.openai-compatible"))
-            : providerName
-        }
-        dataUse={catalog && dataUseOf(catalog, away)}
-      />
-    );
-    return (
-      <form data-testid="provider-form" onSubmit={submit} className="flex flex-col gap-6">
-        <SettingsSection>
-          <SettingsGroup>
-            {regionChoices.length > 0 && (
-              <SettingsRow
-                label={t("providers.form.region")}
-                labelId={`${id}-region`}
-                control={
-                  <RegionChoice
-                    name={`${id}-region`}
-                    labelId={`${id}-region`}
-                    groupRef={regionGroup}
-                    regions={regionChoices}
-                    value={endpoint?.id}
-                    label={(region) => regionName(region, t, language)}
-                    onChange={chooseRegion}
-                  />
-                }
-              />
-            )}
-            {field && (
-              <SettingsRow
-                label={field.label[words]}
-                htmlFor={`${id}-field`}
-                detailId={fieldHintId}
-                detail={
-                  field.hint && <span data-testid="provider-field-hint">{field.hint[words]}</span>
-                }
-                control={
-                  field.choices ? (
-                    <PopUpSelect
-                      id={`${id}-field`}
-                      data-testid="provider-field"
-                      aria-describedby={field.hint ? fieldHintId : undefined}
-                      value={fieldUsed}
-                      onChange={(event) => changeField(event.target.value)}
-                      className="max-w-64"
-                    >
-                      {field.choices.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {`${option.label[words]} · ${option.value}`}
-                        </option>
-                      ))}
-                    </PopUpSelect>
-                  ) : undefined
-                }
-              >
-                {!field.choices && (
-                  <input
+          {field && (
+            <SettingsRow
+              label={field.label[words]}
+              htmlFor={`${id}-field`}
+              detailId={fieldHintId}
+              detail={
+                field.hint && <span data-testid="provider-field-hint">{field.hint[words]}</span>
+              }
+              control={
+                field.choices ? (
+                  <PopUpSelect
                     id={`${id}-field`}
                     data-testid="provider-field"
                     aria-describedby={field.hint ? fieldHintId : undefined}
-                    value={fieldValue}
+                    value={fieldUsed}
                     onChange={(event) => changeField(event.target.value)}
-                    onBlur={() => local && void server.detect(apiKey, fieldUsed)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className={wide}
-                  />
-                )}
-              </SettingsRow>
-            )}
-            {local && (
-              <LocalServerLine
-                grouped
-                provider={keyProviderName(kind, t, language)}
-                status={server.status}
-                away={away}
-                onCheckAgain={() => void server.detect(apiKey, fieldUsed)}
-              />
-            )}
-            {kind === "openai-compatible" && (
-              <SettingsRow
-                label={t("providers.form.baseUrl")}
-                htmlFor={`${id}-base-url`}
-                detailId={`${id}-base-url-hint`}
-                detail={t("providers.form.baseUrlHint")}
-              >
+                    className="max-w-64"
+                  >
+                    {field.choices.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {`${option.label[words]} · ${option.value}`}
+                      </option>
+                    ))}
+                  </PopUpSelect>
+                ) : undefined
+              }
+            >
+              {!field.choices && (
                 <input
-                  id={`${id}-base-url`}
-                  type="url"
-                  required
-                  aria-describedby={`${id}-base-url-hint`}
-                  value={baseUrl}
-                  onChange={(event) => setBaseUrl(event.target.value)}
-                  onBlur={() => key.leftAddress(baseUrl)}
-                  placeholder="https://"
+                  id={`${id}-field`}
+                  data-testid="provider-field"
+                  aria-describedby={field.hint ? fieldHintId : undefined}
+                  value={fieldValue}
+                  onChange={(event) => changeField(event.target.value)}
+                  autoComplete="off"
                   spellCheck={false}
                   className={wide}
                 />
-              </SettingsRow>
-            )}
-            <SettingsRow
-              label={keyRequired ? t("providers.form.apiKey") : t("providers.form.apiKeyOptional")}
-              htmlFor={`${id}-key`}
-            >
-              <input
-                id={`${id}-key`}
-                type="password"
-                value={apiKey}
-                onChange={(event) => typeKey(event.target.value)}
-                onBlur={() => local && key.text !== "" && void server.detect(apiKey, fieldUsed)}
-                autoComplete="off"
-                spellCheck={false}
-                ref={keyField}
-                aria-invalid={key.stray ? true : undefined}
-                aria-describedby={
-                  key.stray ? `${id}-stray` : refusedHere ? `${id}-refused` : undefined
-                }
-                className={wide}
-              />
-              {key.stray && <KeyCharacterLine id={`${id}-stray`} stray={key.stray} />}
-              {refusedHere && <KeyRefusedLine id={`${id}-refused`} refused={refused} />}
-              {saved?.hasApiKey && (
-                <span className={hintClass}>{t("providers.form.apiKeySaved")}</span>
               )}
-              <div ref={keyLine} className="mt-1 empty:mt-0">
-                <KeyCheckLine
-                  check={keyCheck.check}
-                  provider={shortName(kind)}
-                  nameOf={shortName}
-                  {...(switchedFrom !== null && {
-                    from: {
-                      name: shortName(switchedFrom.kind),
-                      back: () => {
-                        choose(switchedFrom.kind, { keepKey: true, region: switchedFrom.region });
-                        keyCheck.agree(switchedFrom.kind);
-                      },
-                    },
-                  })}
-                  onAnyway={() => keyCheck.agree()}
-                />
-              </div>
             </SettingsRow>
-          </SettingsGroup>
-          <SettingsHelp className="empty:hidden">
-            {catalog && (
-              <KeyHelp
-                key={`${kind}:${endpoint?.id}`}
-                catalog={catalog}
-                keyUrl={endpoint?.keyUrl ?? catalog.keyUrl}
-                provider={shortName(kind)}
-                firstRun={false}
-              />
-            )}
-            {modelRow === null && sends}
-          </SettingsHelp>
-        </SettingsSection>
-
-        <SecretStorageProblem state={secretState} />
-        {secretStorage && !secretStorage.canSave && (
-          <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
-        )}
-
-        {modelRow && (
-          <SettingsSection help={sends}>
-            <SettingsGroup>{modelRow}</SettingsGroup>
-          </SettingsSection>
-        )}
-
-        <div className="flex flex-col gap-3">
-          <div data-setup-foot className="flex flex-wrap items-center gap-3">
-            {submitButton}
-            {missing && (
-              <span
-                data-testid="provider-use-key-why"
-                className="text-small leading-[18px] text-ink-meta"
-              >
-                {missing === "providers.form.needsField" && field
-                  ? t(missing, { field: field.label[words] })
-                  : t(missing, { provider: providerName })}
-              </span>
-            )}
-          </div>
-
-          {notChecked && <KeyNotCheckedLine provider={providerName} />}
-
-          {outcomeLines}
-        </div>
-      </form>
-    );
-  }
-
-  return (
-    <form data-testid="provider-form" onSubmit={submit} className="flex flex-col gap-3">
-      {standalone && kind && (
-        <h3 data-testid="provider-form-title" className="text-ui leading-6 text-ink">
-          {kind === "openai-compatible"
-            ? t("providers.form.title.server")
-            : t("providers.form.title", { provider: shortName(kind) })}
-        </h3>
-      )}
-      {!only && (
-        <fieldset>
-          <legend className="sr-only">{t("providers.form.label")}</legend>
-          <div className="flex flex-wrap gap-1">
-            {[...rowKinds, ...(showMore ? underMore : [])].map(chip)}
-            {underMore.length > 0 && !showMore && (
-              <button
-                type="button"
-                data-testid="provider-more-toggle"
-                aria-expanded={moreOpen}
-                onClick={() => setMoreOpen(true)}
-                className={`${buttonClass} h-7 px-2.5`}
-              >
-                {t("providers.form.moreShort")}
-              </button>
-            )}
-          </div>
-        </fieldset>
-      )}
-
-      {kind && (
-        <>
-          {catalog && catalog.endpoints.length > 1 && (
-            <div
-              ref={regionGroup}
-              role="radiogroup"
-              aria-labelledby={`${id}-region`}
-              data-testid="provider-region"
-              className="flex flex-wrap items-center gap-1"
-            >
-              <span id={`${id}-region`} className="mr-1 text-ui leading-5 text-ink-secondary">
-                {t("providers.form.region")}
-              </span>
-              {regionsListed(catalog.endpoints).map((option) => (
-                <ChoiceChip
-                  key={option.id}
-                  name={`${id}-region`}
-                  value={option.id}
-                  checked={option.id === endpoint?.id}
-                  onChange={() => chooseRegion(option.id)}
-                >
-                  {regionName(option, t, language)}
-                </ChoiceChip>
-              ))}
-            </div>
           )}
-
-          {field && (
-            <label htmlFor={`${id}-field`} className={fieldLabelClass}>
-              {field.label[words]}
-              {field.choices ? (
-                <select
-                  id={`${id}-field`}
-                  data-testid="provider-field"
-                  value={fieldUsed}
-                  onChange={(event) => changeField(event.target.value)}
-                  className={inputClass}
-                >
-                  {field.choices.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {`${option.label[words]} · ${option.value}`}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  id={`${id}-field`}
-                  data-testid="provider-field"
-                  value={fieldValue}
-                  onChange={(event) => changeField(event.target.value)}
-                  onBlur={() => local && void server.detect(apiKey, fieldUsed)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className={inputClass}
-                />
-              )}
-              {field.hint && (
-                <span data-testid="provider-field-hint" className={hintClass}>
-                  {field.hint[words]}
-                </span>
-              )}
-            </label>
-          )}
-
-          {local && (
-            <LocalServerLine
-              provider={keyProviderName(kind, t, language)}
-              status={server.status}
-              away={away}
-              onCheckAgain={() => void server.detect(apiKey, fieldUsed)}
-            />
-          )}
-
-          {kind === "openai-compatible" && (
-            <label className={fieldLabelClass}>
-              {t("providers.form.baseUrl")}
-              <input
-                type="url"
-                required
-                value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
-                onBlur={() => key.leftAddress(baseUrl)}
-                placeholder="https://"
-                spellCheck={false}
-                className={inputClass}
-              />
-              <span className={hintClass}>{t("providers.form.baseUrlHint")}</span>
-            </label>
-          )}
-
-          <label className={fieldLabelClass}>
-            {keyRequired ? t("providers.form.apiKey") : t("providers.form.apiKeyOptional")}
+          <SettingsRow
+            label={keyRequired ? t("providers.form.apiKey") : t("providers.form.apiKeyOptional")}
+            htmlFor={`${id}-key`}
+          >
             <input
+              id={`${id}-key`}
               type="password"
               value={apiKey}
               onChange={(event) => typeKey(event.target.value)}
-              onBlur={() => local && key.text !== "" && void server.detect(apiKey, fieldUsed)}
               autoComplete="off"
               spellCheck={false}
               ref={keyField}
@@ -1064,133 +387,96 @@ export function ProviderForm({
               aria-describedby={
                 key.stray ? `${id}-stray` : refusedHere ? `${id}-refused` : undefined
               }
-              className={inputClass}
+              className={wide}
             />
             {key.stray && <KeyCharacterLine id={`${id}-stray`} stray={key.stray} />}
             {refusedHere && <KeyRefusedLine id={`${id}-refused`} refused={refused} />}
             {saved?.hasApiKey && (
               <span className={hintClass}>{t("providers.form.apiKeySaved")}</span>
             )}
-          </label>
-          <div ref={keyLine}>
-            {kind && (
+            <div ref={keyLine} className="mt-1 empty:mt-0">
               <KeyCheckLine
                 check={keyCheck.check}
                 provider={shortName(kind)}
                 nameOf={shortName}
-                pickAbove={!only}
                 onAnyway={() => keyCheck.agree()}
-                {...(switchedFrom !== null && {
-                  from: {
-                    name: shortName(switchedFrom.kind),
-                    back: () => {
-                      choose(switchedFrom.kind, { keepKey: true, region: switchedFrom.region });
-                      keyCheck.agree(switchedFrom.kind);
-                    },
-                  },
-                })}
               />
-            )}
-          </div>
+            </div>
+          </SettingsRow>
+        </SettingsGroup>
+        <SettingsHelp className="empty:hidden">
           {catalog && (
             <KeyHelp
               key={`${kind}:${endpoint?.id}`}
               catalog={catalog}
               keyUrl={endpoint?.keyUrl ?? catalog.keyUrl}
               provider={shortName(kind)}
-              firstRun={standalone}
+              firstRun={false}
             />
           )}
+          {sends}
+        </SettingsHelp>
+      </SettingsSection>
 
-          <SecretStorageProblem state={secretState} />
-          {secretStorage && !secretStorage.canSave && (
-            <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
-          )}
+      <SecretStorageProblem state={secretState} />
+      {secretStorage && !secretStorage.canSave && (
+        <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
+      )}
 
-          {(keepDefault === "always" || (keepDefault && hasDefault)) &&
-          choices.length > 0 ? null : choices.length === 0 ? (
-            <div>
-              <label htmlFor={`${id}-model-id`} className={fieldLabelClass}>
-                {t("providers.form.model")}
-              </label>
-              {modelIdField}
-            </div>
-          ) : modelLine ? (
-            <div>
-              <div className="flex items-baseline justify-between gap-3">
-                <MetaLine
-                  data-testid="provider-model-line"
-                  className="text-ui leading-5 text-ink-secondary"
-                  parts={modelLineParts}
-                />
-                {docsLink}
-              </div>
-              {untestedReason}
-            </div>
-          ) : (
-            <div>
-              <div className="flex items-baseline justify-between gap-3">
-                <label htmlFor={`${id}-model`} className={fieldLabelClass}>
-                  {t("providers.form.model")}
-                </label>
-                {docsLink}
-              </div>
-              <select
-                id={`${id}-model`}
-                ref={modelPicker}
-                data-testid="provider-model"
-                value={!otherModel && choices.includes(modelId) ? modelId : OTHER_MODEL}
-                onKeyDown={onModelKeyDown}
-                onChange={onModelChange}
-                className={inputClass}
-              >
-                {choices.map((id) => (
-                  <option key={id} value={id} title={id}>
-                    {optionName(id)}
-                  </option>
-                ))}
-                <option value={OTHER_MODEL}>{t("providers.form.anotherModel")}</option>
-              </select>
-              {otherModel ? (
-                <div className="mt-2">
-                  <label htmlFor={`${id}-model-id`} className="sr-only">
-                    {t("providers.form.modelId")}
-                  </label>
-                  {modelIdField}
-                  <span className={hintClass}>{t("providers.form.modelIdHint")}</span>
-                </div>
-              ) : (
-                untestedReason
-              )}
-            </div>
+      <div className="flex flex-col gap-3">
+        <div data-setup-foot className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            data-testid="provider-use-key"
+            disabled={!complete || keyBlocked || keyCheck.blocked || busy !== null}
+            className={primaryButtonClass}
+          >
+            {busy ? t("providers.form.checking") : t("providers.form.useKey")}
+          </button>
+          {missing && (
+            <span
+              data-testid="provider-use-key-why"
+              className="text-small leading-[18px] text-ink-meta"
+            >
+              {missing === "providers.form.needsField" && field
+                ? t(missing, { field: field.label[words] })
+                : t(missing, { provider: providerName })}
+            </span>
           )}
+        </div>
 
-          {(!local || away) && (
-            <ProviderSendsLine
-              provider={
-                kind === "openai-compatible"
-                  ? (hostOf(baseUrl) ?? t("providers.kind.openai-compatible"))
-                  : providerName
-              }
-              dataUse={catalog && dataUseOf(catalog, away)}
-            />
-          )}
-          <div data-setup-foot className="flex flex-wrap items-center gap-2">
-            {submitButton}
-            {missing && (
-              <span data-testid="provider-use-key-why" className={hintClass}>
-                {missing === "providers.form.needsField" && field
-                  ? t(missing, { field: field.label[words] })
-                  : t(missing, { provider: providerName })}
-              </span>
+        {notChecked && <KeyNotCheckedLine provider={providerName} />}
+
+        {(test?.ok === false || error) && (
+          <div ref={outcome} className="flex flex-col gap-3">
+            {test && !test.ok && (
+              <TestResult
+                result={test}
+                model={shownName(modelId)}
+                {...(test.error.kind === "auth" && site ? { line: badKeyLine } : {})}
+                {...(test.error.kind === "auth" &&
+                  otherRegion && {
+                    action: {
+                      label: t("providers.form.sendTo", {
+                        region: regionName(otherRegion, t, language),
+                      }),
+                      ariaLabel: sendToWhere,
+                      title: sendToWhere,
+                      testId: "provider-send-other-region",
+                      onClick: () => sendTo(otherRegion),
+                    },
+                  })}
+              />
+            )}
+            {error && (
+              <p role="alert" className={errorTextClass}>
+                <ProblemMark />
+                {error}
+              </p>
             )}
           </div>
-
-          {notChecked && <KeyNotCheckedLine provider={providerName} />}
-
-          {outcomeLines}
-        </>
-      )}
+        )}
+      </div>
     </form>
   );
 }
