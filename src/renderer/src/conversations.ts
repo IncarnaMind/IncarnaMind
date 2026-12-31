@@ -1,12 +1,5 @@
 import { create } from "zustand";
-import type {
-  AskedQuote,
-  Conversation,
-  ConversationMessage,
-  Money,
-  RunEstimate,
-  SearchScope,
-} from "../../core/api";
+import type { AskedQuote, Conversation, ConversationMessage, SearchScope } from "../../core/api";
 import { conversationModelOf } from "../../shared/mindModel";
 import { conversationName } from "../../shared/naming";
 import { useAnswers } from "./answers";
@@ -158,33 +151,6 @@ export async function openConversation(
   answerId?: string,
 ): Promise<boolean> {
   return openOldConversation(conversationId, answerId, conversationById(conversationId));
-}
-
-/** What judging the rest of an Answer's sentences costs, past its checking limit (#2311). */
-export function estimateCheckTheRest(answer: {
-  id: string;
-  conversationId: string;
-}): Promise<RunEstimate | null> {
-  return core
-    .estimateAnswerCheck({ conversationId: answer.conversationId, answerId: answer.id })
-    .catch((error: unknown) => {
-      report(error);
-      return null;
-    });
-}
-
-/** Judges the rest of an Answer's sentences, spending at most `most` (#2311). */
-export function checkTheRest(
-  answer: { id: string; conversationId: string },
-  most: Money | null,
-): void {
-  core
-    .checkAnswerAgain({
-      conversationId: answer.conversationId,
-      answerId: answer.id,
-      ...(most && { limit: most }),
-    })
-    .catch(report);
 }
 
 /**

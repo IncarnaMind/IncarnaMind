@@ -17,7 +17,6 @@ import {
   MoreLineIcon,
   PlusLineIcon,
   RecordingLineIcon,
-  TableLineIcon,
 } from "./icons";
 import { MenuItemParts } from "./MenuItemParts";
 import { buttonClass, iconButtonClass, menuClass, menuItemClass } from "./ui";
@@ -62,7 +61,6 @@ const ALL_ITEMS: readonly NewItem[] = [
 
 const MORE_ITEMS: readonly NewItem[] = [
   { id: "word.import", testId: "plus-import-word", icon: WordIcon },
-  { id: "comparison.start", testId: "plus-compare-documents", icon: TableLineIcon },
   { id: "webPage.add", testId: "plus-add-web-page", icon: WebPageIcon },
   {
     id: "sources.find",

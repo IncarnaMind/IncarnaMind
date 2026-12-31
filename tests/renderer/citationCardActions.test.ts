@@ -4,7 +4,6 @@ import { citationCardActions } from "../../src/renderer/src/editor/citationCardA
 const base = {
   wording: false,
   update: false,
-  checkAgain: false,
   keep: false,
   pageChecked: false,
   open: true,
@@ -40,10 +39,8 @@ describe("Citation card actions", () => {
     expect(shown.without).toEqual(["citation.update", "citation.keepOld"]);
   });
 
-  test("a page check or Check again keeps its answer beside it", () => {
+  test("a page check keeps its answer beside it", () => {
     const page = citationCardActions({ ...base, pageChecked: true });
     expect([page.pageChecked, page.open, page.signOff]).toEqual([true, true, false]);
-    const again = citationCardActions({ ...base, checkAgain: true });
-    expect([again.checkAgain, again.open, again.signOff]).toEqual([true, true, false]);
   });
 });

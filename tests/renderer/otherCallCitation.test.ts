@@ -188,7 +188,6 @@ async function cardOf(citation: MarkedCitation) {
   return {
     badge: text("citation-badge"),
     reason: text("citation-reason"),
-    checkAgain: element("citation-check-again") !== null,
     open: text("citation-open"),
     primary: primary?.getAttribute("data-testid") ?? null,
   };
@@ -271,28 +270,26 @@ for (const language of ["en", "zh-CN"] as const) {
       "zh-CN": "引文出自另一场会议，不是这一场。",
     }[language];
 
-    // protects=#3005: a Citation stored not checked for another call says so by its stored reason; fails_when=its card gives the general line or offers Check again, which can never check it; no_claim=how the reason came to be stored.
-    test("stored not checked for another call: Not checked, as the quote is from another call, with no Check again", async () => {
+    // protects=#3005: a Citation stored not checked for another call says so by its stored reason; fails_when=its card gives the general line; no_claim=how the reason came to be stored.
+    test("stored not checked for another call: Not checked, as the quote is from another call", async () => {
       setLanguage(language);
       const card = await cardOf({ ...notChecked("this"), checkReason: "other-call" });
 
       expect(card.badge).toContain(t("citation.badge.notChecked"));
       expect(card.reason).toBe(OTHER_CALL);
-      expect(card.checkAgain).toBe(false);
       expect(card.open).toBe(t("citation.open.time"));
       expect(card.primary).toBe("citation-open");
     });
 
-    // protects=#3005: a Citation left unchecked with no reason stored keeps the general line; fails_when=it takes the other call's line or loses Check again; no_claim=why it was left unchecked.
-    test("stored not checked with no reason keeps the general line, with Check again", async () => {
+    // protects=#3005: a Citation left unchecked with no reason stored keeps the general line; fails_when=it takes the other call's line; no_claim=why it was left unchecked.
+    test("stored not checked with no reason keeps the general line", async () => {
       setLanguage(language);
       const card = await cardOf(notChecked("earlier"));
 
       expect(card.badge).toContain(t("citation.badge.notChecked"));
       expect(card.reason).toBe(t("citation.reason.notChecked"));
-      expect(card.checkAgain).toBe(true);
       expect(card.open).toBe(t("citation.open.time"));
-      expect(card.primary).toBe("citation-check-again");
+      expect(card.primary).toBe("citation-open");
     });
   });
 }
