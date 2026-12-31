@@ -566,10 +566,19 @@ export function refusedStepSpoke(input: {
 }): boolean {
   if (newVisibleProblems(input.before, input.after).length > 0) return true;
   if (input.after.some((p) => p.fresh === true)) return true;
-  // Read-retry lines (useAgentsRead, VersionListPopover) intentionally keep the problem line
-  // mounted while Try again runs so the section does not flash blank.
+  // Read-retry lines (ReadProblem, useAgentsRead, VersionListPopover) intentionally keep the
+  // problem line mounted while Try again runs so the section does not flash blank.
   const pressedTestId = input.stepKey?.split(" ")[0] ?? "";
-  if (pressedTestId !== "" && input.after.some((p) => p.where === pressedTestId)) {
+  if (
+    pressedTestId !== "" &&
+    input.after.some(
+      (p) =>
+        p.where === pressedTestId ||
+        `${p.where}-retry` === pressedTestId ||
+        (p.where.endsWith("-failed") &&
+          `${p.where.slice(0, -"-failed".length)}-retry` === pressedTestId),
+    )
+  ) {
     return true;
   }
   if (

@@ -331,5 +331,30 @@ describe("refusal walk problem watch", () => {
         userRefused: [{ method: "getSecretStorage" }],
       }),
     ).toBe(false);
+
+    const readProblem = [
+      {
+        where: "speech-model-read",
+        text: "未能查看语音模型。· 重试",
+        fullText: "未能查看语音模型。· 重试",
+        fresh: false,
+      },
+    ];
+    expect(
+      refusedStepSpoke({
+        before: readProblem,
+        after: readProblem,
+        stepKey: "speech-model-read-retry button",
+        userRefused: [{ method: "getTranscriptionModel" }],
+      }),
+    ).toBe(true);
+    expect(
+      refusedStepSpoke({
+        before: readProblem,
+        after: readProblem,
+        stepKey: "meeting-line-resume button",
+        userRefused: [{ method: "resumeMeeting" }],
+      }),
+    ).toBe(false);
   });
 });
