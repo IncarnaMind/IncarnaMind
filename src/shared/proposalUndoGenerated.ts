@@ -1,6 +1,5 @@
 import * as Y from "yjs";
-import { ANSWER_BLOCK, GENERATED_MARK, PROPOSAL_INSERT_MARK } from "../core/api";
-import { keyedMarkOf } from "./markKeys";
+import { ANSWER_BLOCK, GENERATED_MARK } from "../core/api";
 
 type StackItem = Y.UndoManager["undoStack"][number];
 
@@ -21,8 +20,9 @@ function inOlderAnswer(text: Y.XmlText): boolean {
 /**
  * Records surviving AI-written (`GENERATED_MARK`) clock ranges on any text whose `GENERATED_MARK`
  * format markers this Undo/Redo step is about to change, so a later agent insertion that
- * piggybacked on a User-origin `generated` marker keeps its mark after Undo/Redo. On Redo, only
- * pending `proposalInsert` runs are guarded so Redo of "Mark as mine" still clears `GENERATED_MARK`.
+ * piggybacked on a User-origin `generated` marker keeps its mark after Undo/Redo. On Redo, a
+ * format-only step (no countable items in `step.insertions`, such as Redo of "Mark as mine") is
+ * skipped so deliberate ownership changes still clear `GENERATED_MARK`.
  */
 export function snapshotGenerated(
   step: StackItem | undefined,
@@ -32,41 +32,50 @@ export function snapshotGenerated(
   const result = new Map<Y.XmlText, GeneratedRanges>();
   if (!step) return result;
   const texts = new Set<Y.XmlText>();
-  const scan = (set: StackItem["insertions"], wantValue: boolean) => {
-    if (set.clients.size === 0) return;
+  const withContent = new Set<Y.XmlText>();
+  if (step.insertions.clients.size > 0) {
     doc.transact((tr) => {
-      Y.iterateDeletedStructs(tr, set, (struct) => {
+      Y.iterateDeletedStructs(tr, step.insertions, (struct) => {
+        if (!(struct instanceof Y.Item) || !(struct.parent instanceof Y.XmlText)) return;
+        if (
+          struct.content instanceof Y.ContentFormat &&
+          struct.content.key === GENERATED_MARK &&
+          struct.content.value != null
+        ) {
+          texts.add(struct.parent);
+        } else if (struct.countable) {
+          withContent.add(struct.parent);
+        }
+      });
+    });
+  }
+  if (isUndo && step.deletions.clients.size > 0) {
+    doc.transact((tr) => {
+      Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
         if (
           struct instanceof Y.Item &&
           struct.parent instanceof Y.XmlText &&
           struct.content instanceof Y.ContentFormat &&
           struct.content.key === GENERATED_MARK &&
-          (struct.content.value != null) === wantValue
+          struct.content.value == null
         ) {
           texts.add(struct.parent);
         }
       });
     });
-  };
-  scan(step.insertions, true);
-  if (isUndo) scan(step.deletions, false);
+  }
   for (const text of texts) {
+    if (!isUndo && !withContent.has(text)) continue;
     if (text.doc !== doc || text._item?.deleted) continue;
     const ranges: GeneratedRanges = new Map();
     let generated = false;
-    const activeInsert = new Set<string>();
     for (let item = text._start; item !== null; item = item.right) {
       if (item.deleted) continue;
       if (item.content instanceof Y.ContentFormat) {
         if (item.content.key === GENERATED_MARK) generated = item.content.value != null;
-        else if (keyedMarkOf(item.content.key) === PROPOSAL_INSERT_MARK) {
-          if (item.content.value != null) activeInsert.add(item.content.key);
-          else activeInsert.delete(item.content.key);
-        }
         continue;
       }
       if (!item.countable || !generated) continue;
-      if (!isUndo && activeInsert.size === 0) continue;
       const list = ranges.get(item.id.client) ?? [];
       const from = item.id.clock;
       const to = from + item.length;

@@ -443,10 +443,9 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
         const nowParts = unzip(data);
         expect(nowParts.size, `${each.name} / ${scenario.label}: part count`).toBe(origParts.size);
         for (const [partName, bytes] of origParts) {
-          expect(
-            nowParts.get(partName)?.toString("utf8"),
-            `${each.name} / ${scenario.label}: ${partName}`,
-          ).toBe(bytes.toString("utf8"));
+          expect(nowParts.get(partName), `${each.name} / ${scenario.label}: ${partName}`).toEqual(
+            bytes,
+          );
         }
       }
     });
@@ -623,5 +622,66 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
 
     undo.redo();
     expect(hasGenerated()).toBe(false);
+  });
+
+  test("Undo and Redo of marking a pending suggestion as the User's own keeps those words on Reject", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "MinePending" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [{ type: "text", text: "Original clause." }],
+      },
+    ]);
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const req = suggestRewrite(client, 0, "Keep my clause.");
+    await client.settled();
+
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+
+    const runs = text.toDelta() as { insert: unknown; attributes?: Record<string, unknown> }[];
+    let offset = 0;
+    let insStart = -1;
+    let insLen = 0;
+    for (const run of runs) {
+      const len = typeof run.insert === "string" ? run.insert.length : 1;
+      if (
+        Object.keys(run.attributes ?? {}).some((k) => k.startsWith(`${PROPOSAL_INSERT_MARK}--`))
+      ) {
+        insStart = offset;
+        insLen = len;
+        break;
+      }
+      offset += len;
+    }
+    expect(insStart).toBeGreaterThanOrEqual(0);
+
+    client.doc.transact(() => {
+      text.format(insStart, insLen, { [GENERATED_MARK]: null });
+    }, "editor");
+
+    undo.undo();
+    undo.redo();
+
+    client.doc.transact(
+      () => resolveProposals(client.blocks, (ref) => ref.request === req, "reject"),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toContain("Keep my clause.");
   });
 });
