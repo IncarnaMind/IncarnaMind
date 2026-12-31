@@ -7,7 +7,7 @@ export const messages = {
   "proposal.announce": "Suggested change: {what}. Accept with {accept}, reject with {reject}.",
   "proposal.announce.add": "adds “{added}”",
   "proposal.announce.outOfDate":
-    "Out of date: {what}. You changed its text. Reject it with {reject}, or regenerate.",
+    "Out of date: {what}. You changed its text. Reject it with {reject}.",
   "proposal.announce.remove": "removes “{removed}”",
   "proposal.announce.replace": "replaces “{removed}” with “{added}”",
   "proposal.announce.theirs":
@@ -25,7 +25,7 @@ export const messages = {
   "proposal.arrived.outOfDate": "{count} are out of date: you edited their text meanwhile.",
   "proposal.arrived.outOfDate.one": "1 is out of date: you edited their text meanwhile.",
   "proposal.byAssistant": "Edit with AI",
-  "proposal.cantAccept": "This change is out of date: regenerate it or reject it.",
+  "proposal.cantAccept": "This change is out of date: reject it, or edit the text yourself.",
   "proposal.cantAccept.theirs": "Out of date: reject it, or finish the edit yourself.",
   "proposal.card.add": "Add “{added}”",
   "proposal.card.addBlock": "Add this block",
