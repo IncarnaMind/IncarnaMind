@@ -371,9 +371,11 @@ export interface VisibleProblem {
   readonly where: string;
   readonly text: string;
   readonly fullText: string;
+  /** True when this problem element was newly mounted or mutated since `startProblemWatch`. */
+  readonly fresh?: boolean;
 }
 
-const PROBLEM_SELECTORS = [
+export const PROBLEM_SELECTORS = [
   '[role="alert"]',
   '[data-testid="error-notice"]',
   '[data-testid="unsaved-notice"]',
@@ -389,49 +391,205 @@ const PROBLEM_SELECTORS = [
   ".problem-line",
 ].join(", ");
 
+const PROBLEM_WATCH_KEY = "__incarnamindRefusalProblemWatch";
+
+interface ProblemWatchState {
+  readonly beforeElements: Set<Element>;
+  readonly mutatedElements: Set<Element>;
+  readonly observer: MutationObserver;
+}
+
+/**
+ * Snapshots every visible problem element before a step and watches for DOM changes during it so
+ * `readVisibleProblems` can tell a refreshed/remounted problem from an untouched one left by an
+ * earlier step.
+ */
+export async function startProblemWatch(page: Page): Promise<VisibleProblem[]> {
+  return page.evaluate(
+    ({ selector, watchKey }) => {
+      const host = globalThis as unknown as Record<string, ProblemWatchState | undefined>;
+      host[watchKey]?.observer.disconnect();
+      delete host[watchKey];
+
+      const seen = (el: Element) =>
+        el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const out: VisibleProblem[] = [];
+      const visited = new Set<Element>();
+      for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+        if (!seen(el)) continue;
+        let parent = el.parentElement;
+        let inside = false;
+        while (parent) {
+          if (visited.has(parent)) {
+            inside = true;
+            break;
+          }
+          parent = parent.parentElement;
+        }
+        if (inside) continue;
+        visited.add(el);
+        const clone = el.cloneNode(true) as HTMLElement;
+        for (const details of clone.querySelectorAll("details:not([open])")) {
+          for (const child of [...details.children]) {
+            if (child.tagName.toLowerCase() !== "summary") child.remove();
+          }
+        }
+        const text = (clone.textContent ?? "").replace(/\s+/g, " ").trim();
+        const fullText = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (!text && !fullText) continue;
+        const where =
+          el.getAttribute("data-testid") ??
+          el.closest("[data-testid]")?.getAttribute("data-testid") ??
+          el.getAttribute("role") ??
+          el.tagName.toLowerCase();
+        out.push({ where, text, fullText, fresh: false });
+      }
+
+      const beforeElements = new Set<Element>(visited);
+      const mutatedElements = new Set<Element>();
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          let node: Node | null = record.target;
+          while (node) {
+            if (node instanceof Element && beforeElements.has(node)) {
+              mutatedElements.add(node);
+              break;
+            }
+            node = node.parentNode;
+          }
+        }
+      });
+      if (document.body) {
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      }
+      host[watchKey] = { beforeElements, mutatedElements, observer };
+      return out;
+    },
+    { selector: PROBLEM_SELECTORS, watchKey: PROBLEM_WATCH_KEY },
+  );
+}
+
+/** Disconnects the step problem watch installed by `startProblemWatch`. */
+export async function stopProblemWatch(page: Page): Promise<void> {
+  await page
+    .evaluate((watchKey) => {
+      const host = globalThis as unknown as Record<string, ProblemWatchState | undefined>;
+      host[watchKey]?.observer.disconnect();
+      delete host[watchKey];
+    }, PROBLEM_WATCH_KEY)
+    .catch(() => undefined);
+}
+
 /**
  * Reads every visible problem line, alert or error notice on screen.
  * `text` excludes collapsed `<details>` content; `fullText` includes `<details>` text so we also
  * catch any raw technical string hidden inside a notice's Details drawer.
  */
 export async function readVisibleProblems(page: Page): Promise<VisibleProblem[]> {
-  return page.evaluate((selector) => {
-    const seen = (el: Element) =>
-      el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    const out: VisibleProblem[] = [];
-    const visited = new Set<Element>();
-    for (const el of document.querySelectorAll<HTMLElement>(selector)) {
-      if (!seen(el)) continue;
-      // Skip child elements whose ancestor is already a matched problem container.
-      let parent = el.parentElement;
-      let inside = false;
-      while (parent) {
-        if (visited.has(parent)) {
-          inside = true;
-          break;
+  return page.evaluate(
+    ({ selector, watchKey }) => {
+      const watch = (globalThis as unknown as Record<string, ProblemWatchState | undefined>)[
+        watchKey
+      ];
+      const seen = (el: Element) =>
+        el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const out: VisibleProblem[] = [];
+      const visited = new Set<Element>();
+      for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+        if (!seen(el)) continue;
+        // Skip child elements whose ancestor is already a matched problem container.
+        let parent = el.parentElement;
+        let inside = false;
+        while (parent) {
+          if (visited.has(parent)) {
+            inside = true;
+            break;
+          }
+          parent = parent.parentElement;
         }
-        parent = parent.parentElement;
-      }
-      if (inside) continue;
-      visited.add(el);
-      const clone = el.cloneNode(true) as HTMLElement;
-      for (const details of clone.querySelectorAll("details:not([open])")) {
-        for (const child of [...details.children]) {
-          if (child.tagName.toLowerCase() !== "summary") child.remove();
+        if (inside) continue;
+        visited.add(el);
+        const clone = el.cloneNode(true) as HTMLElement;
+        for (const details of clone.querySelectorAll("details:not([open])")) {
+          for (const child of [...details.children]) {
+            if (child.tagName.toLowerCase() !== "summary") child.remove();
+          }
         }
+        const text = (clone.textContent ?? "").replace(/\s+/g, " ").trim();
+        const fullText = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (!text && !fullText) continue;
+        const where =
+          el.getAttribute("data-testid") ??
+          el.closest("[data-testid]")?.getAttribute("data-testid") ??
+          el.getAttribute("role") ??
+          el.tagName.toLowerCase();
+        const fresh = watch
+          ? !watch.beforeElements.has(el) || watch.mutatedElements.has(el)
+          : false;
+        out.push({ where, text, fullText, fresh });
       }
-      const text = (clone.textContent ?? "").replace(/\s+/g, " ").trim();
-      const fullText = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-      if (!text && !fullText) continue;
-      const where =
-        el.getAttribute("data-testid") ??
-        el.closest("[data-testid]")?.getAttribute("data-testid") ??
-        el.getAttribute("role") ??
-        el.tagName.toLowerCase();
-      out.push({ where, text, fullText });
-    }
-    return out;
-  }, PROBLEM_SELECTORS);
+      return out;
+    },
+    { selector: PROBLEM_SELECTORS, watchKey: PROBLEM_WATCH_KEY },
+  );
+}
+
+/** Multiset diff of visible problems so a second identical problem (e.g. split pane) still counts. */
+export function newVisibleProblems(
+  before: readonly VisibleProblem[],
+  after: readonly VisibleProblem[],
+): VisibleProblem[] {
+  const beforeCounts = new Map<string, number>();
+  for (const p of before) {
+    const k = `${p.where}|${p.text}`;
+    beforeCounts.set(k, (beforeCounts.get(k) ?? 0) + 1);
+  }
+  const added: VisibleProblem[] = [];
+  for (const p of after) {
+    const k = `${p.where}|${p.text}`;
+    const left = beforeCounts.get(k) ?? 0;
+    if (left > 0) beforeCounts.set(k, left - 1);
+    else added.push(p);
+  }
+  return added;
+}
+
+/**
+ * Whether a refused step actually surfaced a problem on screen rather than leaving an untouched
+ * problem from another action or an earlier step sitting on screen.
+ */
+export function refusedStepSpoke(input: {
+  before: readonly VisibleProblem[];
+  after: readonly VisibleProblem[];
+  stepKey?: string;
+  userRefused: readonly Pick<RefusedCall, "method">[];
+}): boolean {
+  if (newVisibleProblems(input.before, input.after).length > 0) return true;
+  if (input.after.some((p) => p.fresh === true)) return true;
+  // Read-retry lines (ReadProblem, useAgentsRead, VersionListPopover) intentionally keep the
+  // problem line mounted while Try again runs so the section does not flash blank.
+  const pressedTestId = input.stepKey?.split(" ")[0] ?? "";
+  if (
+    pressedTestId !== "" &&
+    input.after.some(
+      (p) =>
+        p.where === pressedTestId ||
+        `${p.where}-retry` === pressedTestId ||
+        (p.where.endsWith("-failed") &&
+          `${p.where.slice(0, -"-failed".length)}-retry` === pressedTestId),
+    )
+  ) {
+    return true;
+  }
+  if (
+    pressedTestId === "agents-programs-refresh" &&
+    input.userRefused.length > 0 &&
+    input.userRefused.every((r) => r.method === "listAgentClients") &&
+    input.after.some((p) => p.where === "agents-list-failed")
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Dismisses existing dismissible error notices so a stale notice never masks a later refusal. */
