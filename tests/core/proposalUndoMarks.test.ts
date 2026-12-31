@@ -11,6 +11,7 @@ import * as Y from "yjs";
 import type { Core } from "../../src/core";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
 import {
+  CITATION_NODE,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
@@ -26,8 +27,8 @@ import { createTempDataFolder, startCore } from "../helpers/core";
 import { acceptedParagraphs, unzip } from "../helpers/docx";
 import { stubEditorDom } from "../helpers/editorDom";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { readMind, writeMind } from "../helpers/minds";
-import { wordFile } from "../helpers/word";
+import { readMind, resolveChanges, writeMind } from "../helpers/minds";
+import { commented, field, note, noteMark, PNG, picture, run, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const NAMED = { citation: () => null, waiting: "", busy: "" };
@@ -308,5 +309,379 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
     resolveProposals(rejectSecondBlocks, (ref) => ref.request === req2, "reject");
     expect(hasConflictingProposalMarks(rejectSecondBlocks)).toBe(false);
     expect(() => readMind({ blocks: rejectSecondBlocks })).not.toThrow();
+  });
+
+  const commentCase = commented(1, "Dana", "Confirm the March figure.", run("in March."));
+  const NEIGHBOUR_CASES: readonly {
+    name: string;
+    build: () => Buffer;
+    partialRewrite1: string;
+    partialRewrite2: string;
+  }[] = [
+    {
+      name: "endnote reference",
+      build: () =>
+        wordFile({
+          body: `<w:p>${run("Harbour staff costs rose to 90,905 in March.")}${noteMark("endnote", 2)}</w:p>`,
+          endnotes: note("endnote", 2, ["Audit note for March."]),
+        }),
+      partialRewrite1: "Harbour staff costs rose to 53,545 after the audit.",
+      partialRewrite2: "Harbour staff costs came to 73,129 under clause four.",
+    },
+    {
+      name: "footnote reference",
+      build: () =>
+        wordFile({
+          body: `<w:p>${run("Harbour staff costs rose to 90,905 in March.")}${noteMark("footnote", 2)}</w:p>`,
+          footnotes: note("footnote", 2, ["Board minute from March."]),
+        }),
+      partialRewrite1: "Harbour staff costs rose to 53,545 after the audit.",
+      partialRewrite2: "Harbour staff costs came to 73,129 under clause four.",
+    },
+    {
+      name: "Citation field",
+      build: () =>
+        wordFile({
+          body: `<w:p>${run("Harbour staff costs rose to 90,905 in March.")}${field("CITATION Har26 \\l 1033", "(Harbour, 2026)")}</w:p>`,
+        }),
+      partialRewrite1: "Harbour staff costs rose to 53,545 after the audit.",
+      partialRewrite2: "Harbour staff costs came to 73,129 under clause four.",
+    },
+    {
+      name: "inline picture",
+      build: () =>
+        wordFile({
+          body: `<w:p>${run("Harbour staff costs rose to 90,905 in March.")}${picture("rIdPic1", "Chart")}</w:p>`,
+          media: { rIdPic1: { name: "media/chart.png", data: PNG } },
+        }),
+      partialRewrite1: "Harbour staff costs rose to 53,545 after the audit.",
+      partialRewrite2: "Harbour staff costs came to 73,129 under clause four.",
+    },
+    {
+      name: "comment anchor",
+      build: () =>
+        wordFile({
+          body: `<w:p>${run("Harbour staff costs rose to 90,905 ")}${commentCase.inline}</w:p>`,
+          comments: commentCase.comment,
+        }),
+      partialRewrite1: "Harbour staff costs rose to 53,545 after the audit.",
+      partialRewrite2: "Harbour staff costs came to 73,129 under clause four.",
+    },
+  ];
+
+  for (const each of NEIGHBOUR_CASES) {
+    test(`${each.name}: two suggestions, and accept between them then Undo and Reject all, restore the original Word file byte-for-byte`, async () => {
+      const original = each.build();
+      const origParts = unzip(original);
+      const scenarios: readonly {
+        label: string;
+        acceptFirst: boolean;
+        first: string;
+        second: string;
+      }[] = [
+        {
+          label: "two suggestions back-to-back (second refused while first waits)",
+          acceptFirst: false,
+          first: "Winter revenue stood at 53,545 after the audit.",
+          second: "The winter fund came to 73,129 under clause four.",
+        },
+        {
+          label: "full rewrite accepted then second suggestion then Undo",
+          acceptFirst: true,
+          first: "Winter revenue stood at 53,545 after the audit.",
+          second: "The winter fund came to 73,129 under clause four.",
+        },
+        {
+          label: "partial rewrite accepted then second suggestion then Undo",
+          acceptFirst: true,
+          first: each.partialRewrite1,
+          second: each.partialRewrite2,
+        },
+      ];
+
+      for (const scenario of scenarios) {
+        const core = startCore(await createTempDataFolder());
+        openCores.push(core);
+        const { mindId, client } = await importWordBytes(
+          core,
+          await createTempDataFolder(),
+          original,
+          { name: "Report.docx", origin: "own" },
+        );
+        const undo = withProposalUndo(
+          new Y.UndoManager(client.blocks, {
+            trackedOrigins: new Set([null, "editor"]),
+            captureTimeout: 0,
+          }),
+        );
+
+        const req1 = suggestRewrite(client, 0, scenario.first);
+        await client.settled();
+
+        let req2: string | null = null;
+        if (scenario.acceptFirst) {
+          const accepted = await resolveChanges(client, "accept");
+          expect(accepted.length, `${each.name} / ${scenario.label}: accepted`).toBeGreaterThan(0);
+          req2 = suggestRewrite(client, 0, scenario.second);
+        } else {
+          expect(() => suggestRewrite(client, 0, scenario.second)).toThrow();
+        }
+        await client.settled();
+
+        while (undo.undoStack.length > 0) undo.undo();
+        await client.settled();
+        expect(hasConflictingProposalMarks(client.blocks), scenario.label).toBe(false);
+
+        const requests = new Set([req1, ...(req2 ? [req2] : [])]);
+        client.doc.transact(
+          () => resolveProposals(client.blocks, (ref) => requests.has(ref.request), "reject"),
+          "agent",
+        );
+        await client.settled();
+
+        const { data } = await core.exportMind(mindId, { format: "docx" });
+        const nowParts = unzip(data);
+        expect(nowParts.size, `${each.name} / ${scenario.label}: part count`).toBe(origParts.size);
+        for (const [partName, bytes] of origParts) {
+          expect(nowParts.get(partName), `${each.name} / ${scenario.label}: ${partName}`).toEqual(
+            bytes,
+          );
+        }
+      }
+    });
+  }
+
+  test("IncarnaMind Citation node: accept between two suggestions then Undo and Reject all leaves no rejected AI words", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "Cited" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          { type: "text", text: "Harbour staff costs rose to 90,905 in March." },
+          {
+            type: CITATION_NODE,
+            attrs: {
+              passageId: "p-1",
+              documentId: "d-1",
+              documentName: "Ledger.pdf",
+              contentHash: "h-1",
+              pageFrom: 1,
+              pageTo: 1,
+              location: { kind: "page", from: 1, to: 1 },
+              quote: "90,905 in March",
+              check: "found",
+              checkReason: null,
+            },
+          },
+        ],
+      },
+    ]);
+    await client.settled();
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const req1 = suggestRewrite(client, 0, "Winter revenue stood at 53,545 after the audit.");
+    await client.settled();
+    const accepted = await resolveChanges(client, "accept");
+    expect(accepted.length).toBeGreaterThan(0);
+
+    const req2 = suggestRewrite(client, 0, "The winter fund came to 73,129 under clause four.");
+    await client.settled();
+
+    while (undo.undoStack.length > 0) undo.undo();
+    await client.settled();
+
+    client.doc.transact(
+      () =>
+        resolveProposals(
+          client.blocks,
+          (ref) => ref.request === req1 || ref.request === req2,
+          "reject",
+        ),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toBe("Harbour staff costs rose to 90,905 in March.");
+  });
+
+  test("User-typed words inside a pending suggestion still survive Reject after Undo on the same paragraph", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const original = wordFile({
+      body: `<w:p>${run("Harbour staff costs rose to 90,905 in March.")}${noteMark("endnote", 2)}</w:p>`,
+      endnotes: note("endnote", 2, ["Audit note."]),
+    });
+    const { client } = await importWordBytes(core, await createTempDataFolder(), original, {
+      name: "Report.docx",
+      origin: "own",
+    });
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const req1 = suggestRewrite(client, 0, "Harbour staff costs rose to 53,545 after the audit.");
+    await client.settled();
+    const accepted = await resolveChanges(client, "accept");
+    expect(accepted.length).toBeGreaterThan(0);
+
+    const req2 = suggestRewrite(client, 0, "Harbour staff costs came to 73,129 under clause four.");
+    await client.settled();
+
+    // User types their own note inside the pending suggestion (no GENERATED_MARK) under an untracked
+    // origin so it stays across the earlier Accept's Undo, simulating another edit inside the run.
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+    const insRun = (
+      text.toDelta() as { insert: unknown; attributes?: Record<string, unknown> }[]
+    ).find((r) =>
+      Object.keys(r.attributes ?? {}).some((k) => k.startsWith(`${PROPOSAL_INSERT_MARK}--`)),
+    );
+    const insKey = Object.keys(insRun?.attributes ?? {}).find((k) =>
+      k.startsWith(`${PROPOSAL_INSERT_MARK}--`),
+    );
+    if (!insKey) throw new Error("Missing proposalInsert key");
+    client.doc.transact(() => {
+      text.insert(text.length, " (confirmed by Robin)", {
+        [insKey]: insRun?.attributes?.[insKey],
+      });
+    }, "typing-other");
+    await client.settled();
+
+    undo.undo();
+    await client.settled();
+
+    client.doc.transact(
+      () =>
+        resolveProposals(
+          client.blocks,
+          (ref) => ref.request === req1 || ref.request === req2,
+          "reject",
+        ),
+      "agent",
+    );
+    await client.settled();
+
+    const finalText = readMind(client).textContent;
+    expect(finalText).toContain("Harbour staff costs rose to 90,905 in March.");
+    expect(finalText).toContain("(confirmed by Robin)");
+    expect(finalText).not.toContain("73,129");
+    expect(finalText).not.toContain("53,545");
+  });
+
+  test("Undo and Redo of marking AI text as the User's own still clears generated mark on Redo", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "Mine" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [{ type: "text", text: "AI drafted clause.", marks: [{ type: GENERATED_MARK }] }],
+      },
+    ]);
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+
+    const hasGenerated = () =>
+      (text.toDelta() as { attributes?: Record<string, unknown> }[]).some(
+        (run) => run.attributes?.[GENERATED_MARK] != null,
+      );
+
+    expect(hasGenerated()).toBe(true);
+    client.doc.transact(() => {
+      text.format(0, text.length, { [GENERATED_MARK]: null });
+    }, "editor");
+    expect(hasGenerated()).toBe(false);
+
+    undo.undo();
+    expect(hasGenerated()).toBe(true);
+
+    undo.redo();
+    expect(hasGenerated()).toBe(false);
+  });
+
+  test("Undo and Redo of marking a pending suggestion as the User's own keeps those words on Reject", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "MinePending" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [{ type: "text", text: "Original clause." }],
+      },
+    ]);
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const req = suggestRewrite(client, 0, "Keep my clause.");
+    await client.settled();
+
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+
+    const runs = text.toDelta() as { insert: unknown; attributes?: Record<string, unknown> }[];
+    let offset = 0;
+    let insStart = -1;
+    let insLen = 0;
+    for (const run of runs) {
+      const len = typeof run.insert === "string" ? run.insert.length : 1;
+      if (
+        Object.keys(run.attributes ?? {}).some((k) => k.startsWith(`${PROPOSAL_INSERT_MARK}--`))
+      ) {
+        insStart = offset;
+        insLen = len;
+        break;
+      }
+      offset += len;
+    }
+    expect(insStart).toBeGreaterThanOrEqual(0);
+
+    client.doc.transact(() => {
+      text.format(insStart, insLen, { [GENERATED_MARK]: null });
+    }, "editor");
+
+    undo.undo();
+    undo.redo();
+
+    client.doc.transact(
+      () => resolveProposals(client.blocks, (ref) => ref.request === req, "reject"),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toContain("Keep my clause.");
   });
 });

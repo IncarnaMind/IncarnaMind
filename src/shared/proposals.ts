@@ -682,8 +682,15 @@ function joinTexts(element: Y.XmlElement): void {
     const before = children[index - 1];
     const text = children[index];
     if (!(before instanceof Y.XmlText) || !(text instanceof Y.XmlText)) continue;
-    before.applyDelta([{ retain: before.length }, ...text.toDelta()]);
-    element.delete(index, 1);
+    if (text.length === 0) {
+      element.delete(index, 1);
+    } else if (before.length === 0) {
+      element.delete(index - 1, 1);
+      children[index - 1] = text;
+    } else {
+      before.applyDelta([{ retain: before.length }, ...text.toDelta()]);
+      element.delete(index, 1);
+    }
   }
 }
 
