@@ -33,18 +33,11 @@ import { type LineSight, lineSight } from "./lineSight";
 import { fromDocument } from "./proposalReview";
 import { blockAt } from "./writingPlace";
 
-export const APPLIED_ACTIONS = ["undo", "remove-kept"] as const;
+export const APPLIED_ACTIONS = ["undo"] as const;
 export type AppliedAction = (typeof APPLIED_ACTIONS)[number];
 
 export const isAppliedAction = (value: string): value is AppliedAction =>
   (APPLIED_ACTIONS as readonly string[]).includes(value);
-
-export interface KeptLine {
-  blockId: string;
-  count: number;
-  /** Of more than one kind: named Blocks, not paragraphs. */
-  mixed: boolean;
-}
 
 /** Where one change an applied edit made is: its new words, as Yjs positions that hold through edits, and the old ones it took out. */
 export interface ChangePlace {
@@ -92,7 +85,6 @@ export type AppliedLine = (
       /** What it came to, as its turn counts it (#880): "Added 3 paragraphs". */
       facts?: ChangeCounts;
       reason: string | null;
-      kept: KeptLine | null;
       /** The parts a selection too long for the model was edited in (#2348). Absent: one. */
       parts?: number;
       /** The turn whose changes these are, an Answer or a request at the Note's foot. */
@@ -636,18 +628,6 @@ function mainLine(line: AppliedLine, options: Options): HTMLElement {
   return line;
 }
 
-function keptLine(kept: KeptLine, t: Translate): HTMLElement {
-  const words =
-    kept.count === 1
-      ? t(kept.mixed ? "edit.kept.blocks.one" : "edit.kept.paragraphs.one")
-      : t(kept.mixed ? "edit.kept.blocks" : "edit.kept.paragraphs", { count: kept.count });
-  return lineElement("applied-kept", "applied-kept-line", [
-    text("min-w-0", words),
-    dot(),
-    button("remove-kept", kept.count === 1 ? t("edit.kept.remove.one") : t("edit.kept.remove")),
-  ]);
-}
-
 function placeOf(doc: ProseMirrorNode, blockId: string | null): number | null {
   if (blockId === null) return doc.content.size;
   return blockAt(doc, blockId)?.pos ?? null;
@@ -692,17 +672,6 @@ function decorations(
           key: `applied:${line.kind}:${count}:${line.blockId}:${words}:${options.translate("edit.applied.undo")}`,
         },
       ),
-    );
-  }
-  const kept = line.kind === "applied" ? line.kept : null;
-  const keptAt = kept ? placeOf(doc, kept.blockId) : null;
-  if (kept && keptAt !== null) {
-    marks.push(
-      Decoration.widget(keptAt, () => keptLine(kept, options.translate), {
-        ...shared,
-        side: -2,
-        key: `applied-kept:${kept.blockId}:${kept.count}:${options.translate("edit.kept.remove")}`,
-      }),
     );
   }
   return DecorationSet.create(doc, marks);

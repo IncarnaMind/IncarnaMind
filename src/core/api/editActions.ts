@@ -104,21 +104,6 @@ export interface EditWithAiInput {
 }
 
 /**
- * Regenerate of a change from Edit with AI (#94), usually one out of date:
- * the same request is made again from the text the change covers as it is
- * now, and its new changes replace it.
- */
-export interface RegenerateProposalInput {
-  /** Chosen by the caller, so it can stop the request (`cancelEdit`). */
-  requestId: string;
-  mindId: string;
-  /** The Proposal to make again (`ProposalRef.id`). */
-  proposalId: string;
-  /** The model to use: the Mind's own; none, or null, the default chat model. */
-  model?: ChatModelChoice | null;
-}
-
-/**
  * Why a model's change to a Note was refused, whichever feature wrote it (#2796), in the order
  * they are checked: nothing of the change stays in the Note.
  * - "not-placed": it would hold a Citation, footnote or figure its text didn't place, or change

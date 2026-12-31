@@ -403,13 +403,6 @@ export interface LibraryCoreApi {
    */
   estimateAnswerCheck(input: ConversationAnswerInput): Promise<RunEstimate | null>;
   /**
-   * How many seconds the model of an Answer of a conversation usually takes
-   * before its Answers have words, from its latest ones to a Question of the
-   * same kind (one that asks to check or calculate, or not); null with too
-   * few to say (#899).
-   */
-  usualAnswerWait(answerId: string): Promise<number | null>;
-  /**
    * The conversations that aren't deleted, newest first: all of them, or those of one
    * Folder (`folderId` null: Not in a Folder). Only the assistant's History lists them.
    */
@@ -663,7 +656,6 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   stopConversationAnswer: true,
   checkAnswerAgain: true,
   estimateAnswerCheck: true,
-  usualAnswerWait: true,
   listConversations: true,
   getConversation: true,
   searchConversations: true,

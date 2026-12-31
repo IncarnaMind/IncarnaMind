@@ -1,5 +1,4 @@
 export const messages = {
-  "suggestions.settings.allow": "Allow…",
   "suggestions.settings.paused.consent":
     "Paused until you allow sending your writing to {service}.",
   "suggestions.settings.paused.local-mode": "Paused: “Keep everything on this computer” is on.",

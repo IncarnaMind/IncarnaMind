@@ -120,7 +120,6 @@ export const messages = {
   "citation.reason.source-removed": "The source was removed.",
   "citation.reason.too-many-pages": "A Citation can cite one place, or two in a row.",
   "citation.recheck": "Check against the current version",
-  "citation.regenerate": "Regenerate the Answer",
   "citation.remove": "Remove the Citation",
   "citation.run.count": "{at} of {total}",
   "citation.run.next": "Next Citation",

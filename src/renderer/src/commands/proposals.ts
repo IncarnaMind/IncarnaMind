@@ -8,10 +8,9 @@ import { resolveCardsAndAdvance, shortcutProposalIdsAtSelection } from "../edito
 import { selectionForEdit } from "../editor/editSelection";
 import { explainSelection } from "../editor/explainSelection";
 import { noteHolding } from "../editor/noteKeymap";
-import { madeAgain, pendingAtSelection, pendingIn } from "../editor/proposalReview";
+import { pendingAtSelection, pendingIn } from "../editor/proposalReview";
 import { proposalOriginalAt, toggleProposalOriginal } from "../editor/proposalRewrites";
-import { requestEditField } from "../editor/selectionCommands";
-import { regenerateChange, requestEdit, resolveProposalsIn, useEdits } from "../editWithAi";
+import { requestEdit, resolveProposalsIn, useEdits } from "../editWithAi";
 import { markSelectionAsMine } from "../markAsMine";
 import { noteAskShownNow } from "../ownAiInNote";
 import { noteHandle } from "./handles";
@@ -45,17 +44,6 @@ function resolveAt(ctx: CommandContext, outcome: "accept" | "reject"): void {
   if (!editor || note?.editor !== editor) return;
   const ids = shortcutProposalIdsAtSelection(editor);
   resolveCardsAndAdvance(editor, note.mindId, ids, outcome);
-}
-
-/** The change out of date the cursor is on, in the Mind last written in, while no request runs there. */
-function outOfDateAt(ctx: CommandContext) {
-  const editor = noteOnProposal(ctx);
-  const note = noteHandle.current;
-  if (!editor || note?.editor !== editor || useEdits.getState().pending[note.mindId]) return null;
-  // Someone's change from a Word file, or an outside agent's, can't be made again.
-  const made = madeAgain(editor.state);
-  const proposal = pendingAtSelection(editor.state).find((each) => each.outOfDate && made(each));
-  return proposal ? { note, proposal } : null;
 }
 
 /** The Mind last written in, while it has Proposals waiting. */
@@ -137,13 +125,6 @@ const appliedCommand = (
 
 export const proposalCommands: readonly Command[] = [
   appliedCommand("edit.undoApplied", "command.edit.undoApplied", "undo", ["applied"]),
-  appliedCommand(
-    "edit.removeKept",
-    "command.edit.removeKept",
-    "remove-kept",
-    ["applied"],
-    (line) => line.kind === "applied" && line.kept !== null,
-  ),
   {
     id: "proposal.accept",
     label: "command.proposal.accept",
@@ -179,23 +160,6 @@ export const proposalCommands: readonly Command[] = [
     },
   },
   {
-    // "Regenerate" under a change out of date, from the keyboard and ⌘K.
-    id: "proposal.regenerate",
-    label: "command.proposal.regenerate",
-    group: "main",
-    appliesTo: ["block"],
-    // Its new changes wait as Proposals, and rejecting them leaves the text as it was.
-    reversible: true,
-    when: (ctx) => outOfDateAt(ctx) !== null,
-    run(ctx) {
-      const found = outOfDateAt(ctx);
-      if (found) {
-        const { editor, mindId, doc } = found.note;
-        void regenerateChange(editor, mindId, doc, found.proposal);
-      }
-    },
-  },
-  {
     id: "proposal.acceptAll",
     label: "command.proposal.acceptAll",
     group: "main",
@@ -222,7 +186,7 @@ export const proposalCommands: readonly Command[] = [
     when: () => withSelectionAi() !== null,
     run() {
       const note = withSelection();
-      if (!note || requestEditField(note.editor, true)) return;
+      if (!note) return;
       // The words go to their own AI, and they say there what to change (#3612).
       void requestEdit(note.editor, note.mindId, note.doc, "instruction");
     },

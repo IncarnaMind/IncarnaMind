@@ -56,7 +56,6 @@ import type {
   ChooseRecordCiteSourceInput,
   EditWithAiInput,
   EditWithAiResult,
-  RegenerateProposalInput,
   SuggestionRequest,
   SuggestionStatus,
 } from "./editActions";
@@ -179,16 +178,6 @@ export interface ChecksCoreApi {
    * used. Pushes the Proposals as a "mind.update", like any edit.
    */
   editWithAi(input: EditWithAiInput): Promise<EditWithAiResult>;
-  /**
-   * Makes a change from Edit with AI again (#94), usually one out of date:
-   * rejects it and asks the model again, as that request asked, for the text
-   * it covered as it is now, the User's edits included. What comes back are
-   * new Proposals, written as `editWithAi` writes them; when the model gives
-   * the text back as it is, the change just goes ("unchanged"). If the model
-   * fails or is stopped, the change stays. Not for changes from other
-   * requests.
-   */
-  regenerateProposal(input: RegenerateProposalInput): Promise<EditWithAiResult>;
   /** Stops an Edit with AI request: it gives "cancelled". Stopping one that ended does nothing. */
   cancelEdit(requestId: string): Promise<void>;
   /** Says whether an edit waiting on its estimate (`EditAsk`) goes on, or stops (#2348). */
@@ -526,7 +515,6 @@ export const checksCoreApiMethods: Record<keyof ChecksCoreApi, true> = {
   acceptSuggestion: true,
   getSuggestionStatus: true,
   editWithAi: true,
-  regenerateProposal: true,
   cancelEdit: true,
   respondToEditAsk: true,
   checkSentences: true,

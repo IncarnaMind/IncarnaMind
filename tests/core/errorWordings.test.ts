@@ -53,7 +53,7 @@ const SENTENCES_LEFT: Record<string, number> = {
   "documents/searchOptions.ts": 3,
   "documents/web/index.ts": 2,
   "documents/web/saveInput.ts": 3,
-  "edits/index.ts": 10,
+  "edits/index.ts": 6,
   "embedding/active.ts": 1,
   "exports/parseOptions.ts": 3,
   "folders.ts": 1,

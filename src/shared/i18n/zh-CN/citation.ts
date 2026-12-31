@@ -109,7 +109,6 @@ export const messages = {
   "citation.reason.source-removed": "来源已移除。",
   "citation.reason.too-many-pages": "一个引用只能引一处，或相邻的两处。",
   "citation.recheck": "按当前版本重新核对",
-  "citation.regenerate": "重新生成回答",
   "citation.remove": "删除这个引用",
   "citation.run.count": "{at} / {total}",
   "citation.run.next": "下一个引用",

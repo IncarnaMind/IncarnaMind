@@ -26,7 +26,6 @@ import { helpLayout, helpReplyRead } from "../../shared/helpReplyRead";
 import { translate } from "../../shared/i18n";
 import { type CallHelpKind, HELP_SHAPE, type MeetingHelpKind } from "../../shared/meetingHelp";
 import { withMissingNumbers } from "../../shared/missingNumbers";
-import { decisionsOn, waitingChanges } from "../../shared/proposals";
 import { moneyOf } from "../../shared/readBudget";
 import { folderScope, hasSearchScope, NO_SCOPE } from "../../shared/searchScope";
 import { comparableSentence } from "../../shared/sentences";
@@ -204,7 +203,6 @@ import {
 import { quotedWordsIn, withoutQuotationMarks } from "./quotedWords";
 import { withSharedScreenPicture } from "./sharedScreenPicture";
 import { setAsideMarksInWords } from "./sheetRows";
-import type { ChangeStates } from "./toolRecord";
 import type { TurnCheck } from "./turnChecks";
 
 export type { AnswerDocuments } from "./citations";
@@ -2278,16 +2276,6 @@ export function createAnswers(options: AnswersOptions) {
       ? { mindId: mind.mindId, version: mind.reading.version, partial: mind.section.partial }
       : null;
 
-  const changeStatesOf: ChangeStates = (change) => {
-    if (options.readableMindName(change.mindId) === null) {
-      return { waiting: 0, accepted: 0, rejected: 0, gone: true };
-    }
-    return options.content.read(change.mindId, (blocks) => ({
-      waiting: waitingChanges(blocks, (each) => each.request === change.request),
-      ...(blocks.doc ? decisionsOn(blocks.doc, change.request) : { accepted: 0, rejected: 0 }),
-    }));
-  };
-
   /**
    * A help button's Search scope (#3005): its Note's, without another call's Transcript, since a
    * press is about the call in progress; `mindId` null (its Note is gone), without any call's. A
@@ -2405,11 +2393,7 @@ export function createAnswers(options: AnswersOptions) {
       mind: section,
       documents: contextDocuments,
       mindNames: options.readableMindName,
-      changeStates: changeStatesOf,
-      onScreen: [],
-      scopeLine: "",
       ids,
-      pictures: [],
     });
     const requestOf = (reading: MindReading, kept: MindCut): RequestMind => ({
       text: kept.text,
@@ -2447,11 +2431,7 @@ export function createAnswers(options: AnswersOptions) {
                   mind: smaller,
                   documents: contextDocuments,
                   mindNames: options.readableMindName,
-                  changeStates: changeStatesOf,
-                  onScreen: [],
-                  scopeLine: "",
                   ids,
-                  pictures: [],
                 }).context,
                 request: requestOf(mind.reading, smaller),
                 share: smaller.share,

@@ -8,7 +8,6 @@
  */
 import { getSchema } from "@tiptap/core";
 import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
-import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
@@ -34,24 +33,9 @@ import {
 } from "../../src/core/proposals/write";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { translate } from "../../src/shared/i18n";
-import {
-  pendingProposals,
-  proposalRequestOf,
-  recordProposalRequest,
-} from "../../src/shared/proposals";
-import { setUpWithDocuments } from "../helpers/citations";
-import { wholeParagraph } from "../helpers/editing";
-import type { MindClient } from "../helpers/mindClient";
-import { heading, note, readMind, writeMind } from "../helpers/minds";
-import { type ModelCall, type ScriptedReply, scriptedModel } from "../helpers/models";
+import { pendingProposals, proposalRequestOf } from "../../src/shared/proposals";
 
-const CLOCK = "2026-11-08T09:00:00.000Z";
 const AGENT_CLOCK = "2026-11-08T10:30:00.000Z";
-
-const TIDES = {
-  name: "Tides.md",
-  contents: "# Tides\n\nSpring tides happen at new moon and at full moon.",
-};
 
 const WORDS = {
   en: {
@@ -83,47 +67,6 @@ const WORDS = {
 } as const;
 type Language = keyof typeof WORDS;
 const LANGUAGES: Language[] = ["en", "zh-CN"];
-
-/** The passage an Edit with AI request asks to rewrite; null for any other request. */
-const passageOf = (call: ModelCall) =>
-  /<passage>\n([\s\S]*?)\n<\/passage>/.exec(call.prompt)?.[1] ?? null;
-
-/**
- * A model that rewrites each passage with `rewrite`, answers a Question with `answer`, and in the
- * assistant makes `tool`'s call once before it replies.
- */
-function modelOf({
-  rewrite = () => "",
-  answer = () => "Done.",
-  tool = null,
-}: {
-  rewrite?: (passage: string) => string;
-  answer?: () => string;
-  tool?: { tool: string; input: Record<string, unknown> } | null;
-}): MockLanguageModelV4 {
-  return scriptedModel((call: ModelCall): ScriptedReply => {
-    const passage = passageOf(call);
-    if (passage !== null) return { text: rewrite(passage) };
-    if (tool && call.tools.includes(tool.tool) && call.results.length === 0) {
-      return { calls: [tool] };
-    }
-    return { text: answer() };
-  });
-}
-
-/** A Note "Tides" on the core's standing clock, with a heading and `paragraphs`. */
-async function noteOf(
-  model: MockLanguageModelV4,
-  paragraphs: readonly string[],
-  files: readonly (typeof TIDES)[] = [],
-) {
-  const set = await setUpWithDocuments(model, files, { now: () => new Date(CLOCK) });
-  writeMind(set.client, [heading(2, "Summary"), ...paragraphs.map((text) => note(text))]);
-  await set.client.settled();
-  return set;
-}
-
-const idOf = (client: MindClient, index: number) => String(readMind(client).child(index).attrs.id);
 
 /** What the agent writes with, as the MCP Tool gives it (../../src/core/agents/access.ts). */
 const agentOptions = (request: string): ProposeOptions => {
@@ -311,57 +254,6 @@ describe("Merged, a change may add Proposals and nothing else", () => {
     (language) => {
       expect(rewriteBeside(language, false)).not.toBeNull();
       expect(rewriteBeside(language, true)).toBeNull();
-    },
-  );
-});
-
-describe("Regenerate makes a change again as it was asked", { timeout: 60_000 }, () => {
-  test.each(LANGUAGES)(
-    "what was asked, and what its text may leave out, carry over (%s)",
-    async (language) => {
-      const { before, phrase, better } = WORDS[language];
-      const set = await noteOf(modelOf({ rewrite: (passage) => passage.replace(phrase, better) }), [
-        before,
-      ]);
-      const edited = await set.core.editWithAi(
-        wholeParagraph(
-          set.client,
-          set.mind.id,
-          idOf(set.client, 1),
-          "instruction",
-          "Say it better",
-        ),
-      );
-      if (edited.kind !== "proposed") throw new Error(`Not proposed: ${JSON.stringify(edited)}`);
-      await set.client.settled();
-      // As the assistant records a change the User asked for that only takes text out.
-      const made = proposalRequestOf(set.client.doc, edited.request);
-      if (made?.source !== "edit-with-ai") throw new Error("The edit has no record.");
-      recordProposalRequest(set.client.doc, edited.request, {
-        ...made,
-        requested: "edit",
-        removesOnly: true,
-      });
-      await set.client.settled();
-
-      const again = await set.core.regenerateProposal({
-        requestId: "regenerate-asked",
-        mindId: set.mind.id,
-        proposalId: pendingProposals(set.client.blocks)[0]?.id ?? "",
-      });
-
-      if (again.kind !== "proposed") throw new Error(`Not proposed: ${JSON.stringify(again)}`);
-      await set.client.settled();
-      expect(again.request).not.toBe(edited.request);
-      expect(proposalRequestOf(set.client.doc, again.request)).toMatchObject({
-        source: "edit-with-ai",
-        action: "instruction",
-        instruction: "Say it better",
-        requested: "edit",
-        removesOnly: true,
-        keepsLeftOut: true,
-        createdAt: CLOCK,
-      });
     },
   );
 });

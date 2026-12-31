@@ -18,7 +18,6 @@ export function apiConversations(
   | "stopConversationAnswer"
   | "checkAnswerAgain"
   | "estimateAnswerCheck"
-  | "usualAnswerWait"
   | "listConversations"
   | "getConversation"
   | "searchConversations"
@@ -77,7 +76,6 @@ export function apiConversations(
     stopConversationAnswer: async (input) => answers.stopInConversation(input),
     checkAnswerAgain: (input) => answers.checkAnswerAgain(input),
     estimateAnswerCheck: (input) => answers.estimateAnswerCheck(input),
-    usualAnswerWait: async (answerId) => conversations.usualWait(answerId),
     listConversations: async (options) => conversations.list(options),
     getConversation: async (conversationId) => conversations.content(conversationId),
     searchConversations: async (query) => conversations.search(query),

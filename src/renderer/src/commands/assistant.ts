@@ -1,7 +1,6 @@
 import { KEYS_FROM_CANVASES } from "../../../shared/commands";
 import { agentsToAsk, askOnPill } from "../askYourAi";
 import { selectionForEdit } from "../editor/editSelection";
-import { requestEditField } from "../editor/selectionCommands";
 import { requestEdit } from "../editWithAi";
 import {
   assistantTabOf,
@@ -119,9 +118,7 @@ function ownAiAsk(): (() => void) | null {
   if (connect) return () => connect.focus(RING);
   if (note && !note.editor.isDestroyed && selectionForEdit(note.editor.state)) {
     return () => {
-      if (!requestEditField(note.editor)) {
-        void requestEdit(note.editor, note.mindId, note.doc, "instruction");
-      }
+      void requestEdit(note.editor, note.mindId, note.doc, "instruction");
     };
   }
   const pill = ownAiPillNow();

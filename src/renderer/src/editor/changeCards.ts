@@ -42,7 +42,6 @@ export interface ChangeCardMeta {
   createdAt: string | null;
   pairingId: string | null;
   reason: string | null;
-  canRegenerate: boolean;
 }
 
 const EXCERPT_CHARS = 48;
@@ -238,7 +237,6 @@ export function changeCardMeta(
       createdAt: made.createdAt,
       pairingId: made.pairingId,
       reason: null,
-      canRegenerate: false,
     };
   }
   if (made?.source === "word-change") {
@@ -248,7 +246,6 @@ export function changeCardMeta(
       createdAt: made.date,
       pairingId: null,
       reason: null,
-      canRegenerate: false,
     };
   }
   const createdAt = made && "createdAt" in made ? made.createdAt : null;
@@ -259,7 +256,6 @@ export function changeCardMeta(
     createdAt,
     pairingId: null,
     reason,
-    canRegenerate: !group.theirs,
   };
 }
 

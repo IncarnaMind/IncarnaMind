@@ -12,8 +12,8 @@ import {
   useRef,
 } from "react";
 import type { HeldReason } from "../appliedEdits";
-import { CheckLineIcon, CloseLineIcon, RegenerateSmallIcon } from "../components/icons";
-import { regenerateChange, resolveProposalsIn } from "../editWithAi";
+import { CheckLineIcon, CloseLineIcon } from "../components/icons";
+import { resolveProposalsIn } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { repeatedClick } from "../repeatedClick";
 import { ChangeCardFollowUp } from "./CardFollowUpRow";
@@ -27,7 +27,6 @@ import {
 } from "./changeCards";
 import { liveCardOf } from "./changeCardsMargin";
 import { resolveCardsAndAdvance } from "./changeStepper";
-import { editorDoc, pendingIn } from "./proposalReview";
 import { madeByLine } from "./theirChanges";
 import { type SentenceRange, uncitedSentences } from "./uncitedSentences";
 import { withKeys } from "./withShortcut";
@@ -98,14 +97,6 @@ export function ChangeCardView({
       return;
     }
     resolveCardsAndAdvance(editor, mindId, card.ids, outcome);
-  };
-
-  const regenerate = (event: ReactMouseEvent) => {
-    event.stopPropagation();
-    if (repeatedClick(event.nativeEvent)) return;
-    const doc = editorDoc(editor);
-    const first = pendingIn(editor.state).find((each) => each.id === card.id) ?? card.proposals[0];
-    if (first && doc) void regenerateChange(editor, mindId, doc, first);
   };
 
   const selectNextUncited = (event: ReactMouseEvent) => {
@@ -290,18 +281,6 @@ export function ChangeCardView({
                 <CloseLineIcon className="change-bar-icon" />
                 <span>{t("proposal.reject")}</span>
               </button>
-              {meta.canRegenerate && (
-                <button
-                  type="button"
-                  data-testid="change-regenerate"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={regenerate}
-                  className={primaryButtonClass}
-                >
-                  <RegenerateSmallIcon className="change-bar-icon" />
-                  <span>{t("proposal.regenerate")}</span>
-                </button>
-              )}
             </span>
           </>
         ) : (

@@ -4,7 +4,6 @@ import { TextSelection } from "@tiptap/pm/state";
 import { type Editor, useEditorState } from "@tiptap/react";
 import { BubbleMenu, type BubbleMenuProps } from "@tiptap/react/menus";
 import {
-  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -25,8 +24,6 @@ import {
 import { useT } from "../i18n";
 import { commentCommandName, commentKeyshortcuts } from "./commentButton";
 import { isComposing } from "./composing";
-import { EditField, EditWorking } from "./EditField";
-import { selectionForEdit } from "./editSelection";
 import { CustomSpacing, FormatMenu } from "./FormatMenu";
 import { focusNow, footnotePlace, insertFootnote } from "./footnoteSchema";
 import { FORMAT_OPEN, setLineSpacing } from "./formatCommands";
@@ -40,7 +37,6 @@ import {
   canTurnInto,
   clearFormatting,
   currentTurnInto,
-  EDIT_FIELD,
   inOneTextblock,
   LINK_EDIT,
   selectionToMath,
@@ -52,36 +48,8 @@ import {
   menuClosedOver,
   SELECTION_MENU_KEY,
 } from "./selectionDismissal";
-import { type EditWithAiField, useEditField } from "./useEditField";
 import { useLostEscape } from "./useLostEscape";
 import { withKeys } from "./withShortcut";
-
-/**
- * One action of the menu's AI section: Edit with AI, Check against Documents
- * and the like. The section is hidden while there are none.
- */
-export interface SelectionAction {
-  /** A stable name; tests find the action by it (`selection-action-<id>`). */
-  id: string;
-  label: MessageKey;
-  icon: ReactNode;
-  /** The keys that do it too, as the menu shows them. */
-  keys?: string;
-  /** Whether it applies to the selection now; it isn't shown when it doesn't. */
-  available?(editor: Editor): boolean;
-  /** Choices it asks for first (Translate… into which language), in a menu beside it. */
-  choices?: readonly SelectionChoice[];
-  run(editor: Editor): void;
-}
-
-/** One choice of an AI action that asks for one. */
-export interface SelectionChoice {
-  /** A stable name; tests find the choice by it (`selection-choice-<id>`). */
-  id: string;
-  /** In words that need no translating (a language in its own name). */
-  label: string;
-  run(editor: Editor): void;
-}
 
 type Mark = "bold" | "italic" | "underline" | "strike" | "link" | "code" | "highlight";
 
@@ -217,21 +185,15 @@ function showsOver(editor: Editor, pressed: boolean): boolean {
 
 /**
  * The menu under selected text: "Text ›" to turn Blocks into headings, lists
- * and quotes, the format buttons, and `ai`, the actions of the AI section.
- * The mouse and the keyboard (⌘/ moves into it from the text, arrows go
- * through it, Esc closes the innermost thing open) reach every action, and
- * none runs while an input method is composing.
+ * and quotes, and the format buttons. The mouse and the keyboard (⌘/ moves
+ * into it from the text, arrows go through it, Esc closes the innermost thing
+ * open) reach every action, and none runs while an input method is composing.
  */
 export function SelectionMenu({
   editor,
-  ai = [],
-  edit,
   comment,
 }: {
   editor: Editor;
-  ai?: readonly SelectionAction[];
-  /** What the "Edit with AI…" field at the menu's foot asks with; with none the field isn't there. */
-  edit?: EditWithAiField;
   /** Comment on the selection (#328): the words get a quiet underline, and the card opens to type. */
   comment?: { run(editor: Editor): void };
 }) {
@@ -264,14 +226,6 @@ export function SelectionMenu({
     setTurning(null);
     if (anchor) setFormatting({ at: "menu", focus, anchor });
   };
-  /** The AI action whose choices are open, and how it was opened. */
-  const [choosing, setChoosing] = useState<{
-    action: SelectionAction;
-    anchor: HTMLElement;
-    focus: boolean;
-  } | null>(null);
-  const actions = useRef(ai);
-  actions.current = ai;
 
   const closeMenu = useCallback(() => {
     const active = document.activeElement;
@@ -281,11 +235,6 @@ export function SelectionMenu({
     hideMenu(editor);
   }, [editor]);
   useLostEscape(shown, closeMenu);
-  const field = useEditField(editor, edit, closeMenu);
-  const fieldNow = useRef(field);
-  fieldNow.current = field;
-  const withField = useRef(edit !== undefined);
-  withField.current = edit !== undefined;
 
   const state = useEditorState({
     editor,
@@ -304,22 +253,14 @@ export function SelectionMenu({
       // A footnote goes after the selection, in text: not in a Question or code.
       footnote: footnotePlace(current.state) !== null,
       pageBreak: canInsertPageBreak(current.state),
-      ai: actions.current
-        .filter((action) => action.available?.(current) ?? true)
-        .map((action) => action.id),
-      editable: selectionForEdit(current.state) !== null,
     }),
   });
-  const shownAi = ai.filter((action) => state.ai.includes(action.id));
 
-  const working = field.working;
   const shouldShow = useCallback<NonNullable<BubbleMenuProps["shouldShow"]>>(
     ({ editor: current, element, view }) =>
-      working.current
-        ? element.contains(document.activeElement)
-        : showsOver(current, pressed.current) &&
-          (view.hasFocus() || element.contains(document.activeElement)),
-    [working],
+      showsOver(current, pressed.current) &&
+      (view.hasFocus() || element.contains(document.activeElement)),
+    [],
   );
 
   // While a mouse button is down the menu waits: it opens under what the User
@@ -339,27 +280,6 @@ export function SelectionMenu({
       if (editor.isDestroyed || !showsOver(editor, false)) return;
       editor.view.dispatch(editor.state.tr.setMeta(PLUGIN_KEY, "show"));
       editor.view.dispatch(editor.state.tr.setMeta(PLUGIN_KEY, "updatePosition"));
-    };
-    // Over a selection of all of the Mind the menu can't open, and ⌘J is left to the composer.
-    const takeEditField = (event: Event) => {
-      const anywhere = event instanceof CustomEvent && event.detail?.anywhere === true;
-      const current = fieldNow.current;
-      const inField = current.input.current === document.activeElement;
-      if (!withField.current || !current.input.current || current.working.current) return;
-      const inMenu = frame.current?.contains(document.activeElement) === true;
-      if (!anywhere && !inMenu && !editor.view.hasFocus()) return;
-      if (!inField) {
-        if (selectionForEdit(editor.state) === null) return;
-        forgetMenuClosed(editor);
-        if (!showsOver(editor, false)) return;
-      }
-      event.preventDefault();
-      if (inField) return;
-      if (!shown.current) {
-        editor.view.dispatch(editor.state.tr.setMeta(PLUGIN_KEY, "show"));
-        editor.view.dispatch(editor.state.tr.setMeta(PLUGIN_KEY, "updatePosition"));
-      }
-      current.focus();
     };
     // ⌘/ moves into the menu; Esc, with the focus still in the text, closes it, ahead of the editor's own use of Esc.
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -395,7 +315,6 @@ export function SelectionMenu({
       setFormatting({ ...openedAt(editor, shown.current, anchor), focus: true });
     };
     dom.addEventListener(LINK_EDIT, editLink);
-    dom.addEventListener(EDIT_FIELD, takeEditField);
     dom.addEventListener(FORMAT_OPEN, openFormat);
     dom.addEventListener("compositionend", afterComposition);
     dom.addEventListener("mousedown", press);
@@ -404,7 +323,6 @@ export function SelectionMenu({
     dom.addEventListener("keydown", onKey, true);
     return () => {
       dom.removeEventListener(LINK_EDIT, editLink);
-      dom.removeEventListener(EDIT_FIELD, takeEditField);
       dom.removeEventListener(FORMAT_OPEN, openFormat);
       dom.removeEventListener("compositionend", afterComposition);
       dom.removeEventListener("mousedown", press);
@@ -417,8 +335,6 @@ export function SelectionMenu({
   const options = useRef({
     placement: "bottom-start" as const,
     offset: 8,
-    // With the AI section the menu is tall: where it fits neither above nor below the
-    // selection, it slides into the Mind's view rather than lose its top row (the offset comes after).
     shift: { crossAxis: true, padding: 8 },
     onShow: () => {
       shown.current = true;
@@ -432,10 +348,8 @@ export function SelectionMenu({
     },
     onHide: () => {
       shown.current = false;
-      fieldNow.current.reset();
       setTurning(null);
       setLinking((open) => (open?.at === "menu" ? null : open));
-      setChoosing(null);
       setFormatting((open) => (open?.at === "menu" ? null : open));
     },
   }).current;
@@ -475,19 +389,6 @@ export function SelectionMenu({
       formatBeside(true);
       return;
     }
-    const withChoices = shownAi.find(
-      (action) =>
-        action.choices && document.activeElement?.getAttribute("data-action") === action.id,
-    );
-    if (
-      event.key === "ArrowRight" &&
-      withChoices &&
-      document.activeElement instanceof HTMLElement
-    ) {
-      event.preventDefault();
-      setChoosing({ action: withChoices, anchor: document.activeElement, focus: true });
-      return;
-    }
     const step =
       event.key === "ArrowDown" || event.key === "ArrowRight"
         ? 1
@@ -521,20 +422,6 @@ export function SelectionMenu({
     setFormatting(null);
   };
 
-  const leaveField = (event: FocusEvent<HTMLElement>) => {
-    const next = event.relatedTarget;
-    if (
-      next instanceof Element &&
-      (frame.current?.contains(next) || next.closest(".editor-popover"))
-    ) {
-      return;
-    }
-    // A click in the text moves the selection, which closes the menu over the field; the working line has no selection to follow.
-    if (field.working.current || (next instanceof Element && !editor.view.dom.contains(next))) {
-      hideMenu(editor);
-    }
-  };
-
   const linkField = linking && (
     <LinkField
       anchor={linking.anchor}
@@ -558,17 +445,12 @@ export function SelectionMenu({
         pluginKey={PLUGIN_KEY}
         updateDelay={50}
         shouldShow={shouldShow}
-        getReferencedVirtualElement={field.anchor}
         options={options}
         className="selection-menu-frame"
       >
-        {field.phase === "working" && edit && (
-          <EditWorking mindId={edit.mindId} pill={field.pill} onLeave={leaveField} />
-        )}
         <div
           ref={menu}
           role="menu"
-          hidden={field.phase === "working"}
           aria-label={t("editor.selection.label")}
           data-testid="selection-menu"
           onKeyDown={onMenuKeyDown}
@@ -748,57 +630,6 @@ export function SelectionMenu({
               </button>
             )}
           </div>
-          {(shownAi.length > 0 || (edit && state.editable)) && (
-            <>
-              <hr className="selection-rule" />
-              {/* biome-ignore lint/a11y/useSemanticElements: a group of a menu's items, which a fieldset can't hold. */}
-              <div role="group" aria-label={t("editor.selection.ai")}>
-                <p aria-hidden="true" className="selection-section">
-                  {t("editor.selection.ai")}
-                </p>
-                {shownAi.map((action) => (
-                  <button
-                    key={action.id}
-                    type="button"
-                    role="menuitem"
-                    data-action={action.id}
-                    data-testid={`selection-action-${action.id}`}
-                    aria-haspopup={action.choices ? "menu" : undefined}
-                    aria-expanded={action.choices ? choosing?.action.id === action.id : undefined}
-                    aria-keyshortcuts={action.keys}
-                    onMouseDown={keepSelection}
-                    onClick={(event) => {
-                      if (!action.choices) {
-                        act(() => action.run(editor));
-                        return;
-                      }
-                      const anchor = event.currentTarget;
-                      setChoosing((open) =>
-                        open?.action.id === action.id
-                          ? null
-                          : { action, anchor, focus: event.detail === 0 },
-                      );
-                    }}
-                    className="editor-menu-item"
-                  >
-                    <span className="editor-menu-icon">{action.icon}</span>
-                    <span className="flex-1 truncate">{t(action.label)}</span>
-                    {action.keys && <span className="editor-menu-shortcut">{action.keys}</span>}
-                    {action.choices && <ChevronIcon className="text-ink-meta" />}
-                  </button>
-                ))}
-                {edit && state.editable && (
-                  <EditField
-                    editor={editor}
-                    edit={edit}
-                    field={field}
-                    keys={shortcutLabel("composer.focus")}
-                    onLeave={leaveField}
-                  />
-                )}
-              </div>
-            </>
-          )}
         </div>
         {turning && turnRow.current && (
           <TurnIntoMenu
@@ -807,24 +638,6 @@ export function SelectionMenu({
             focus={turning === "keyboard"}
             onChoose={turnInto}
             onClose={closeTurning}
-          />
-        )}
-        {choosing?.action.choices && (
-          <ChoiceMenu
-            label={t(choosing.action.label)}
-            choices={choosing.action.choices}
-            anchor={choosing.anchor}
-            focus={choosing.focus}
-            testId={`selection-choices-${choosing.action.id}`}
-            onChoose={(choice) => {
-              setChoosing(null);
-              act(() => choice.run(editor));
-            }}
-            onClose={(refocus) => {
-              const anchor = choosing.anchor;
-              setChoosing(null);
-              if (refocus) anchor.focus();
-            }}
           />
         )}
         {formatting?.at === "menu" && (
@@ -978,86 +791,6 @@ function TurnIntoMenu({
         >
           <span className="editor-menu-icon">{index === current ? "✓" : ""}</span>
           <span className="truncate">{t(kind.label)}</span>
-        </button>
-      ))}
-    </Popover>
-  );
-}
-
-/** The choices of an AI action that asks for one (Translate… into which language), beside it. */
-function ChoiceMenu({
-  label,
-  choices,
-  anchor,
-  focus,
-  testId,
-  onChoose,
-  onClose,
-}: {
-  label: string;
-  choices: readonly SelectionChoice[];
-  anchor: HTMLElement;
-  focus: boolean;
-  testId: string;
-  onChoose(choice: SelectionChoice): void;
-  onClose(refocus: boolean): void;
-}) {
-  const items = useRef<(HTMLButtonElement | null)[]>([]);
-  const first = useRef<HTMLButtonElement>(null);
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (isComposing(event)) return;
-    const all = items.current.filter((each): each is HTMLButtonElement => each !== null);
-    const index = all.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === "Escape" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose(true);
-      return;
-    }
-    const next =
-      event.key === "ArrowDown"
-        ? all[(index + 1) % all.length]
-        : event.key === "ArrowUp"
-          ? all[(index - 1 + all.length) % all.length]
-          : event.key === "Home"
-            ? all[0]
-            : event.key === "End"
-              ? all.at(-1)
-              : undefined;
-    if (!next) return;
-    event.preventDefault();
-    next.focus();
-  };
-
-  return (
-    <Popover
-      anchor={anchor}
-      placement="right-start"
-      initialFocus={focus ? first : undefined}
-      role="menu"
-      aria-label={label}
-      data-testid={testId}
-      onDismiss={() => onClose(false)}
-      onKeyDown={onKeyDown}
-      className="editor-menu w-[200px]"
-    >
-      {choices.map((choice, index) => (
-        <button
-          key={choice.id}
-          ref={(element) => {
-            items.current[index] = element;
-            if (index === 0) first.current = element;
-          }}
-          type="button"
-          role="menuitem"
-          data-testid={`selection-choice-${choice.id}`}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onChoose(choice)}
-          className="editor-menu-item"
-        >
-          <span className="editor-menu-icon" />
-          <span className="truncate">{choice.label}</span>
         </button>
       ))}
     </Popover>

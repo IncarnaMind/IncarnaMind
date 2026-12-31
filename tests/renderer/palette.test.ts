@@ -141,31 +141,26 @@ describe("an open card's own actions in ⌘K", () => {
     const { commands } = await import("../../src/renderer/src/commands/registry");
     vi.stubGlobal("Element", class {});
     vi.stubGlobal("HTMLElement", class {});
-    const regenerate = vi.fn();
     const live = vi.fn();
     citationHandle.current = {
       open: () => undefined,
       choices: () => ({ update: null, keepOld: null, pageChecked: null }),
-      here: () => ({ "answer.regenerate": regenerate, "document.openLivePage": live }),
+      here: () => ({ "document.openLivePage": live }),
     };
     try {
-      for (const [id, label] of [
-        ["answer.regenerate", "citation.regenerate"],
-        ["document.openLivePage", "webPages.openLive"],
-      ] as const) {
-        const ctx = palette.contextAt(null);
-        const keys = palette
-          .actionGroup(
-            palette.readQuery(translate(language, label)).words,
-            ctx,
-            language,
-            found.names,
-          )
-          .flatMap((group) => group.items.map((item) => item.key));
-        expect(keys).toContain(`command:${id}`);
-        await commands.run(id, ctx);
-      }
-      expect(regenerate).toHaveBeenCalledOnce();
+      const id = "document.openLivePage";
+      const label = "webPages.openLive";
+      const ctx = palette.contextAt(null);
+      const keys = palette
+        .actionGroup(
+          palette.readQuery(translate(language, label)).words,
+          ctx,
+          language,
+          found.names,
+        )
+        .flatMap((group) => group.items.map((item) => item.key));
+      expect(keys).toContain(`command:${id}`);
+      await commands.run(id, ctx);
       expect(live).toHaveBeenCalledOnce();
     } finally {
       citationHandle.current = null;

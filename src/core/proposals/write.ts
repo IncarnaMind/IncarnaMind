@@ -40,22 +40,14 @@ import {
   type TableAlign,
   tableStart,
 } from "../../shared/markdownTables";
-import {
-  hasMarkIn,
-  keyedFormats,
-  keyedMarkOf,
-  markKeyOf,
-  markValueOf,
-} from "../../shared/markKeys";
+import { hasMarkIn, keyedFormats, keyedMarkOf, markKeyOf } from "../../shared/markKeys";
 import { MISSING_NUMBER_WORDS } from "../../shared/missingNumbers";
 import { citesSource, linkSources, type NamedSource } from "../../shared/namedSources";
 import { plainSpaces } from "../../shared/plainSpaces";
 import {
   NODE_CHARACTER,
   readProposalAttribute,
-  readProposalRef,
   recordedTarget,
-  resolveProposals,
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
@@ -3871,68 +3863,4 @@ export function proposeAfter(
   );
   addAfter(top, added);
   return { proposals, droppedCitations: 0, notes: noNotes() };
-}
-
-// ---------------------------------------------------------------------------
-// Making a change again
-
-/** The Block-wide Proposal an element is in: its own `proposal` attribute, or one of a Block around it. */
-function wholeProposal(element: Y.XmlElement): ProposalAttribute | null {
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    const attribute = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (attribute) return attribute;
-  }
-  return null;
-}
-
-/**
- * Rejects the Proposal `id`, in the caller's Yjs transaction, and says where
- * the text it covered is now: from where it starts to the end of the last
- * word it removes, the User's words among them included, for the request to
- * be made again from that text. Null when no paragraph or heading holds
- * text of it (it only added a Block), and nothing is changed then.
- */
-export function takeBackForRegenerate(
-  blocks: Y.XmlFragment,
-  id: string,
-): { from: TextPlace; to: TextPlace } | null {
-  let from: TextPlace | null = null;
-  let to: TextPlace | null = null;
-  const isIt = (value: unknown) => readProposalRef(value)?.id === id;
-  for (const { element } of textBlocks(blocks)) {
-    const blockId = stringOf(element.getAttribute(BLOCK_ID_ATTRIBUTE));
-    const whole = wholeProposal(element);
-    if (whole?.id === id) {
-      if (whole.kind === "delete") {
-        from ??= { blockId, offset: 0 };
-        to = { blockId, offset: sizeOf(element) };
-      }
-      continue;
-    }
-    /** Where each part will be once the Proposal is rejected: what it adds won't be there. */
-    let offset = 0;
-    for (const child of layout(element)) {
-      if (child.node instanceof Y.XmlText) {
-        for (const run of child.node.toDelta() as Run[]) {
-          const length = typeof run.insert === "string" ? run.insert.length : 1;
-          const adds = isIt(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
-          const removes = isIt(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
-          if (adds || removes) from ??= { blockId, offset };
-          if (adds) continue;
-          offset += length;
-          if (removes) to = { blockId, offset };
-        }
-        continue;
-      }
-      const attribute = readProposalAttribute(child.node.getAttribute(PROPOSAL_ATTRIBUTE));
-      const mine = attribute?.id === id;
-      if (mine) from ??= { blockId, offset };
-      if (mine && attribute?.kind === "insert") continue;
-      offset += 1;
-      if (mine) to = { blockId, offset };
-    }
-  }
-  if (!from) return null;
-  resolveProposals(blocks, (ref) => ref.id === id, "reject");
-  return { from, to: to ?? from };
 }

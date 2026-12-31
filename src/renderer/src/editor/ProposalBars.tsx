@@ -21,7 +21,7 @@ import {
   noteFootTop,
   watchDrawnNoteAskBox,
 } from "../components/noteAsk/noteAskBox";
-import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
+import { resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { afterMotion } from "../motion";
 import { repeatedClick } from "../repeatedClick";
@@ -61,7 +61,6 @@ export { focusProposal };
 
 import {
   clearHovered,
-  editorDoc,
   outsideAgentOf,
   type PendingProposal,
   pendingAtSelection,
@@ -92,7 +91,7 @@ export function ProposalBars({
     const buttonOf = (event: Event) =>
       event.target instanceof Element
         ? event.target.closest<HTMLElement>(
-            "[data-proposal-regenerate], [data-proposal-reject], [data-applied-action], [data-change-original]",
+            "[data-proposal-reject], [data-applied-action], [data-change-original]",
           )
         : null;
     const press = (event: MouseEvent) => {
@@ -117,13 +116,7 @@ export function ProposalBars({
       if (rejected) {
         resolveProposalsIn(editor, mindId, [rejected], "reject");
         if (!editor.isDestroyed) editor.commands.focus();
-        return;
       }
-      const proposal = pendingIn(editor.state).find(
-        (each) => each.id === button.dataset.proposalRegenerate,
-      );
-      const yDoc = editorDoc(editor);
-      if (proposal && yDoc) void regenerateChange(editor, mindId, yDoc, proposal);
     };
     dom.addEventListener("mousedown", press);
     dom.addEventListener("click", click);

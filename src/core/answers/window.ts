@@ -117,8 +117,6 @@ export interface FitRequest {
   reserve?: number;
   /** It reads Passages: an Answer that couldn't read one doesn't start (#3045). */
   reads?: true;
-  /** The line naming the Documents on screen, which goes with the Question where it reads (#3045). */
-  onScreen?: string;
   /** The Mind read with the Question, cut by its own rules if it doesn't fit whole. */
   mind?: RequestMind;
 }
@@ -293,15 +291,12 @@ export function createWindowBudget(
       const given = request.reads
         ? withWholeSelection(request.messages, request.mind)
         : { messages: request.messages, mind: request.mind };
-      const onScreen = request.reads ? request.onScreen : undefined;
-      const held = keptWhole(given.messages, request.question, given.mind, onScreen);
-      // The Question goes with what follows it in its message (a press's help), and where it reads,
-      // with the line naming the Documents on screen and the Search scope after that line or the
-      // selection: no Tool gives them back (#3045).
+      const held = keptWhole(given.messages, request.question, given.mind);
+      // The Question goes with what follows it in its message (a press's help).
       const question =
         tokens(request.question) +
         MESSAGE_TOKENS +
-        Math.ceil((held.asked - estimateTokens(request.question) + held.onScreen) * current);
+        Math.ceil((held.asked - estimateTokens(request.question)) * current);
       // The first search's room: its Passages and the step that asks for it.
       const error = request.reads
         ? size(
@@ -350,16 +345,13 @@ export function createWindowBudget(
         // goes with it. The few tokens the two counts differ by come out of the search's reserve.
         Math.max(
           Math.floor((forContext - overhead) / current),
-          held.asked +
-            held.onScreen +
-            (selection > 0 ? held.selection : 0) +
-            (keepsTurn ? held.turn : 0),
+          held.asked + (selection > 0 ? held.selection : 0) + (keepsTurn ? held.turn : 0),
         ),
         given.mind,
         (kept) => {
           mindCut = kept.text ? kept.share : 0;
         },
-        { ...(onScreen && { onScreen }), selection: selection > 0, turn: keepsTurn },
+        { selection: selection > 0, turn: keepsTurn },
       );
       if (!messages) return { ok: false, error: tooLong(fixed + question + output) };
       return {

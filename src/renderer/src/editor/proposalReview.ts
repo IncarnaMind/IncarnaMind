@@ -669,18 +669,10 @@ export function watchMovedOn(editor: Editor): { movedOn(): boolean; stop(): void
 
 /**
  * The line under a change out of date (DESIGN.md, AI edits): "Out of date ·
- * Regenerate · Reject", its only bar, without Regenerate for a change that
- * can't be made again (`made`). Its buttons are handled where the Mind is
- * known (`ProposalBars`), by `data-proposal-regenerate` and
- * `data-proposal-reject`.
+ * Reject", its only bar. Its button is handled where the Mind is known
+ * (`ProposalBars`), by `data-proposal-reject`.
  */
-function outOfDateLine(
-  proposal: PendingProposal,
-  index: number,
-  count: number,
-  t: Translate,
-  made: boolean,
-) {
+function outOfDateLine(proposal: PendingProposal, index: number, count: number, t: Translate) {
   return () => {
     const line = document.createElement("div");
     line.className = "proposal-stale-line";
@@ -692,8 +684,8 @@ function outOfDateLine(
     const label = document.createElement("span");
     label.className = "change-bar-note";
     label.textContent = t("proposal.outOfDate");
-    label.title = t(made ? "proposal.outOfDate.why" : "proposal.outOfDate.why.theirs");
-    const icon = (name: "x" | "refresh") => {
+    label.title = t("proposal.outOfDate.why.theirs");
+    const icon = (name: "x") => {
       const holder = document.createElement("span");
       holder.innerHTML = iconMarkup(name, "change-bar-icon");
       return holder.firstElementChild ?? holder;
@@ -707,16 +699,7 @@ function outOfDateLine(
     reject.dataset.proposalReject = proposal.id;
     reject.setAttribute("aria-label", t("proposal.reject.label", { index }));
     reject.append(icon("x"), document.createTextNode(t("proposal.reject")));
-    const regenerate = document.createElement("button");
-    regenerate.type = "button";
-    regenerate.className = "change-bar-btn change-bar-btn--primary";
-    regenerate.dataset.testid = "change-regenerate";
-    regenerate.dataset.proposalRegenerate = proposal.id;
-    regenerate.setAttribute("aria-label", t("proposal.regenerate.label", { index }));
-    regenerate.append(icon("refresh"), document.createTextNode(t("proposal.regenerate")));
-    // Someone's change, or an outside agent's, can't be made again: only rejected, or edited by hand.
-    if (!made) actions.append(reject);
-    else actions.append(reject, regenerate);
+    actions.append(reject);
     line.append(label, actions);
     return line;
   };
@@ -724,17 +707,6 @@ function outOfDateLine(
 
 /** Interface strings, in the window's language (`ProposalReview`'s option). */
 type Translate = (key: MessageKey, params?: MessageParams) => string;
-
-/**
- * Whether a change can be made again (Regenerate): not someone's from a Word file, nor an
- * outside agent's (#352), which IncarnaMind can't ask again.
- */
-export function madeAgain(state: EditorState): (proposal: PendingProposal) => boolean {
-  const doc: Y.Doc | undefined = ySyncPluginKey.getState(state)?.binding?.doc;
-  return (proposal) =>
-    !proposal.theirs &&
-    (!doc || proposalRequestOf(doc, proposal.request)?.source !== "outside-agent");
-}
 
 const VISUAL_NODES: ReadonlySet<string> = new Set([PICTURE_NODE, CHART_NODE]);
 
@@ -747,7 +719,6 @@ function decorationsFor(
   t: Translate,
 ): DecorationSet {
   const { doc } = state;
-  const made = madeAgain(state);
   // ChangeCardMarks is the single owner of `.proposal-current` when mounted (#4243).
   const active = hasCardMarksPlugin(state.plugins) ? null : current;
   const decorations: Decoration[] = [];
@@ -790,7 +761,7 @@ function decorationsFor(
       decorations.push(
         Decoration.widget(
           proposal.blockEnd,
-          outOfDateLine(proposal, index + 1, proposals.length, t, made(proposal)),
+          outOfDateLine(proposal, index + 1, proposals.length, t),
           {
             key: `stale-${proposal.id}-${index}-${proposals.length}-${t("proposal.outOfDate")}`,
             side: -3,
