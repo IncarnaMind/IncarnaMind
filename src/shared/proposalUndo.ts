@@ -7,7 +7,6 @@ import {
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
-import { attachGeneratedGuard } from "./proposalUndoGenerated";
 import { layoutGrid } from "./tableRows";
 
 type StackItem = Y.UndoManager["undoStack"][number];
@@ -238,19 +237,11 @@ function separateConflictingProposalMarks(
 export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   const undo = manager.undo.bind(manager);
   const redo = manager.redo.bind(manager);
-  // Yjs registered this bound method on `doc`'s "destroy" event before we replace `manager.destroy`.
-  const registeredDestroy = manager.destroy;
-  const generatedGuard = attachGeneratedGuard(manager);
-  const run = (
-    stack: readonly StackItem[],
-    isUndo: boolean,
-    action: () => StackItem | null,
-  ): StackItem | null => {
+  const run = <T>(stack: readonly StackItem[], action: () => T): T => {
     const previous = manager.ignoreRemoteMapChanges;
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
-    const finishGenerated = generatedGuard.begin(isUndo);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
     const onAfter = (tr: Y.Transaction) => {
@@ -273,24 +264,16 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       }
     };
     manager.doc.on("afterTransaction", onAfter);
-    let applied: StackItem | null = null;
     try {
-      applied = action();
-      return applied;
+      return action();
     } finally {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
-      finishGenerated(applied);
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };
-  manager.undo = () => run(manager.undoStack, true, undo);
-  manager.redo = () => run(manager.redoStack, false, redo);
-  manager.destroy = () => {
-    generatedGuard.detach();
-    registeredDestroy();
-    manager.doc.off("destroy", registeredDestroy);
-  };
+  manager.undo = () => run(manager.undoStack, undo);
+  manager.redo = () => run(manager.redoStack, redo);
   return manager;
 }
