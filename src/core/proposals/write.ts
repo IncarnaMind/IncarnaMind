@@ -20,8 +20,6 @@
  *   Mind (the assistant's own text written anew): Blocks kept as they are,
  *   each paragraph paired with the one it is most like and compared word by
  *   word, lists item by item, and other Blocks added or removed whole.
- * - `takeBackForRegenerate` rejects a Proposal and says where the text it
- *   covered is now, to make it again from that text.
  *
  * Nothing in the Mind is changed but by marks, attributes and the new words,
  * which are AI text (`GENERATED_MARK`) and stay so once accepted: the User's

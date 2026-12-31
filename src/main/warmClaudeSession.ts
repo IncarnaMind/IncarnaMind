@@ -99,6 +99,7 @@ export function createWarmClaudePool(
   const stopGraceMs = options.stopGraceMs ?? WARM_CLAUDE_STOP_GRACE_MS;
   const sessions = new Map<string, WarmClaudeEntry>();
   const retiring = new Set<WarmClaudeEntry>();
+  const closing = new Map<WarmClaudeEntry, Promise<void>>();
   const pendingStarts = new Set<PendingClaudeStart>();
 
   const clearIdle = (entry: WarmClaudeEntry) => {
@@ -115,16 +116,19 @@ export function createWarmClaudePool(
       sessions.delete(entry.conversationKey);
     }
     retiring.delete(entry);
-    entry.closing = (async () => {
+    const task = (async () => {
       try {
         await entry.proc.close();
       } finally {
         await rm(entry.scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
           console.warn("Could not remove the temporary folder of a warm Claude Code session.");
         });
+        closing.delete(entry);
       }
     })();
-    return entry.closing;
+    entry.closing = task;
+    closing.set(entry, task);
+    return task;
   };
 
   const scheduleIdle = (entry: WarmClaudeEntry) => {
@@ -238,6 +242,8 @@ export function createWarmClaudePool(
       entryRef = entry;
       if (!sessions.has(request.conversationKey)) {
         sessions.set(request.conversationKey, entry);
+      } else {
+        retiring.add(entry);
       }
       return entry;
     } catch (error) {
@@ -879,35 +885,17 @@ export function createWarmClaudePool(
         await Promise.all(toClose.map((entry) => closeEntry(entry)));
         return;
       }
-      const matchingPending = [...pendingStarts].filter(
-        (each) => conversationKey === undefined || each.conversationKey === conversationKey,
-      );
+      const matches = (entry: { conversationKey: string }) =>
+        conversationKey === undefined || entry.conversationKey === conversationKey;
+      const closeMatching = () =>
+        Promise.all([
+          ...[...sessions.values(), ...retiring].filter(matches).map(closeEntry),
+          ...[...closing.entries()].filter(([entry]) => matches(entry)).map(([, task]) => task),
+        ]);
+      const matchingPending = [...pendingStarts].filter(matches);
       for (const each of matchingPending) each.cancelled = true;
-      const toClose: WarmClaudeEntry[] = [];
-      if (conversationKey !== undefined) {
-        const entry = sessions.get(conversationKey);
-        if (entry) toClose.push(entry);
-        for (const retired of retiring) {
-          if (retired.conversationKey === conversationKey) toClose.push(retired);
-        }
-      } else {
-        toClose.push(...sessions.values(), ...retiring);
-      }
-      await Promise.all([
-        ...toClose.map((entry) => closeEntry(entry)),
-        ...matchingPending.map((each) => each.done),
-      ]);
-      if (conversationKey !== undefined) {
-        const residual = sessions.get(conversationKey);
-        if (residual) await closeEntry(residual);
-        await Promise.all(
-          [...retiring]
-            .filter((entry) => entry.conversationKey === conversationKey)
-            .map((entry) => closeEntry(entry)),
-        );
-      } else {
-        await Promise.all([...sessions.values(), ...retiring].map((entry) => closeEntry(entry)));
-      }
+      await Promise.all([closeMatching(), ...matchingPending.map((each) => each.done)]);
+      await closeMatching();
     },
 
     size: () => sessions.size,
