@@ -7,7 +7,7 @@ import {
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
-import { guardGeneratedMarks } from "./proposalUndoGenerated";
+import { attachGeneratedGuard } from "./proposalUndoGenerated";
 import { layoutGrid } from "./tableRows";
 
 type StackItem = Y.UndoManager["undoStack"][number];
@@ -238,12 +238,14 @@ function separateConflictingProposalMarks(
 export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   const undo = manager.undo.bind(manager);
   const redo = manager.redo.bind(manager);
+  const destroy = manager.destroy.bind(manager);
+  const generatedGuard = attachGeneratedGuard(manager);
   const run = <T>(stack: readonly StackItem[], isUndo: boolean, action: () => T): T => {
     const previous = manager.ignoreRemoteMapChanges;
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
-    const finishGenerated = guardGeneratedMarks(manager, stack.at(-1), isUndo);
+    const finishGenerated = generatedGuard.begin(stack.at(-1), isUndo);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
     const onAfter = (tr: Y.Transaction) => {
@@ -278,5 +280,9 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   };
   manager.undo = () => run(manager.undoStack, true, undo);
   manager.redo = () => run(manager.redoStack, false, redo);
+  manager.destroy = () => {
+    generatedGuard.detach();
+    destroy();
+  };
   return manager;
 }

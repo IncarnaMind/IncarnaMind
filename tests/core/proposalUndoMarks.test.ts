@@ -28,6 +28,7 @@ import { acceptedParagraphs, unzip } from "../helpers/docx";
 import { stubEditorDom } from "../helpers/editorDom";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind, resolveChanges, writeMind } from "../helpers/minds";
+import { random } from "../helpers/random";
 import { commented, field, note, noteMark, PNG, picture, run, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
@@ -733,5 +734,159 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
       (run) => run.attributes?.[GENERATED_MARK] != null,
     );
     expect(hasGenerated).toBe(false);
+  });
+
+  test("Undo then Redo across an agent insertion inside User typing keeps User words unmarked and AI words marked", () => {
+    const doc = new Y.Doc();
+    const frag = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p = new Y.XmlElement("paragraph");
+    const text = new Y.XmlText();
+    doc.transact(() => {
+      frag.insert(0, [p]);
+      p.insert(0, [text]);
+      text.insert(0, "USERTEXT", {});
+      text.insert(4, "aiwords", { [GENERATED_MARK]: {} });
+    }, "agent");
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(frag, { trackedOrigins: new Set(["editor"]), captureTimeout: 0 }),
+    );
+    const shown = () =>
+      (text.toDelta() as { insert: string; attributes?: Record<string, unknown> }[])
+        .map((r) => (r.attributes?.[GENERATED_MARK] != null ? `[${r.insert}]` : r.insert))
+        .join("");
+
+    // 1. User types XY inside the AI words: USER[ai]XY[words]TEXT
+    doc.transact(() => text.insert(6, "XY", { [GENERATED_MARK]: null }), "editor");
+    expect(shown()).toBe("USER[ai]XY[words]TEXT");
+
+    // 2. Agent inserts AI words between X and Y: USER[ai]X[ab]Y[words]TEXT
+    doc.transact(() => text.insert(7, "ab", { [GENERATED_MARK]: {} }), "agent");
+    expect(shown()).toBe("USER[ai]X[ab]Y[words]TEXT");
+
+    // 3. Undo removes XY while keeping ai, ab, and words marked as AI.
+    undo.undo();
+    expect(shown()).toBe("USER[ai][abwords]TEXT");
+
+    // 4. Redo restores X and Y as User words, not marked as AI.
+    undo.redo();
+    expect(shown()).toBe("USER[ai]X[ab]Y[words]TEXT");
+
+    // A second Undo/Redo cycle keeps the exact same marks.
+    undo.undo();
+    expect(shown()).toBe("USER[ai][abwords]TEXT");
+    undo.redo();
+    expect(shown()).toBe("USER[ai]X[ab]Y[words]TEXT");
+  });
+
+  test("Undo of a User deletion restores User words unmarked and AI words marked across later agent edits", () => {
+    const doc = new Y.Doc();
+    const frag = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p = new Y.XmlElement("paragraph");
+    const text = new Y.XmlText();
+    doc.transact(() => {
+      frag.insert(0, [p]);
+      p.insert(0, [text]);
+      text.insert(0, "USERTEXT", {});
+      text.insert(4, "aiwords", { [GENERATED_MARK]: {} });
+    }, "agent");
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(frag, { trackedOrigins: new Set(["editor"]), captureTimeout: 0 }),
+    );
+    const shown = () =>
+      (text.toDelta() as { insert: string; attributes?: Record<string, unknown> }[])
+        .map((r) => (r.attributes?.[GENERATED_MARK] != null ? `[${r.insert}]` : r.insert))
+        .join("");
+
+    // User deletes "ER" next to AI words, agent inserts AI words at the boundary, then User undoes.
+    doc.transact(() => text.delete(2, 2), "editor");
+    doc.transact(() => text.insert(2, "ab", { [GENERATED_MARK]: {} }), "agent");
+    undo.undo();
+    for (const r of text.toDelta() as { insert: string; attributes?: Record<string, unknown> }[]) {
+      const gen = r.attributes?.[GENERATED_MARK] != null;
+      if (/[A-Z]/.test(r.insert)) expect(gen, shown()).toBe(false);
+      if (/[a-z]/.test(r.insert)) expect(gen, shown()).toBe(true);
+    }
+
+    // User deletes AI words "wo", marks surrounding text as mine, then undoes both.
+    const woAt = text.toString().indexOf("wo");
+    doc.transact(() => text.delete(woAt, 2), "editor");
+    doc.transact(() => text.format(0, text.length, { [GENERATED_MARK]: null }), "editor");
+    undo.undo();
+    undo.undo();
+    for (const r of text.toDelta() as { insert: string; attributes?: Record<string, unknown> }[]) {
+      const gen = r.attributes?.[GENERATED_MARK] != null;
+      if (/[A-Z]/.test(r.insert)) expect(gen, shown()).toBe(false);
+      if (/[a-z]/.test(r.insert)) expect(gen, shown()).toBe(true);
+    }
+  });
+
+  test("random Undo/Redo walks never mark User words as AI or strip AI words' generated mark", () => {
+    type Run = { insert: string; attributes?: Record<string, unknown> };
+    const runWalk = (seed: number, agentOnly: boolean) => {
+      const rng = random(seed);
+      const next = (k: number) => Math.floor(rng.next() * k);
+      const doc = new Y.Doc();
+      doc.clientID = 1;
+      const frag = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const p = new Y.XmlElement("paragraph");
+      const text = new Y.XmlText();
+      doc.transact(() => {
+        frag.insert(0, [p]);
+        p.insert(0, [text]);
+        text.insert(0, "USERTEXT", {});
+        text.insert(4, "aiwords", { [GENERATED_MARK]: {} });
+      }, "agent");
+      const undo = withProposalUndo(
+        new Y.UndoManager(frag, { trackedOrigins: new Set(["editor"]), captureTimeout: 0 }),
+      );
+      let mined = false;
+      for (let i = 0; i < 25; i++) {
+        const len = text.length;
+        const op = next(10);
+        const at = next(len + 1);
+        if (op < 2) {
+          doc.transact(() => text.insert(at, "XY", { [GENERATED_MARK]: null }), "editor");
+        } else if (op < 3) {
+          const origin = agentOnly ? "agent" : next(2) ? "agent" : "editor";
+          doc.transact(() => text.insert(at, "ab", { [GENERATED_MARK]: {} }), origin);
+        } else if (op < 4 && len > 3) {
+          const k = 1 + next(3);
+          doc.transact(() => text.delete(next(len - k), k), "editor");
+        } else if (op < 5 && len > 3) {
+          const k = 1 + next(4);
+          doc.transact(() => text.format(next(len - k), k, { [GENERATED_MARK]: null }), "editor");
+          mined = true;
+        } else if (op < 6 && len > 3) {
+          const k = 1 + next(4);
+          const origin = next(2) ? "agent" : "editor";
+          doc.transact(() => text.format(next(len - k), k, { bold: next(2) ? {} : null }), origin);
+        } else if (op < 8) {
+          undo.undo();
+        } else {
+          undo.redo();
+        }
+        for (const r of text.toDelta() as Run[]) {
+          const gen = r.attributes?.[GENERATED_MARK] != null;
+          if (gen && /[A-Z]/.test(r.insert))
+            return `seed ${seed} (agentOnly=${agentOnly}): user marked`;
+          if (!gen && !mined && /[a-z]/.test(r.insert)) {
+            return `seed ${seed} (agentOnly=${agentOnly}): ai bare`;
+          }
+        }
+      }
+      undo.destroy();
+      return null;
+    };
+
+    const failures: string[] = [];
+    for (const agentOnly of [false, true]) {
+      for (let seed = 1; seed <= 1500; seed++) {
+        const fault = runWalk(seed, agentOnly);
+        if (fault) failures.push(fault);
+      }
+    }
+    expect(failures).toEqual([]);
   });
 });
