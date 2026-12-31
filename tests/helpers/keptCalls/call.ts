@@ -311,7 +311,11 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     const typed: string[] = [];
     const cited: { startMs: number; citation: CitationToRecheck }[] = [];
     const documentsAdded: string[] = [];
-    const checking: Promise<CheckMindResult | null>[] = [];
+    const checking: {
+      done: Promise<CheckMindResult | null>;
+      settled: boolean;
+      deletedWhileRunning: boolean;
+    }[] = [];
     /** Stretches no audio could be saved in, in the call's samples. */
     const unsaved: Recorded[] = [];
     const client = await connectToMind(core, created.mindId);
@@ -445,17 +449,28 @@ export async function keptCall(plan: Plan): Promise<Kept> {
         if (away) return;
         await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
         await world.type(RENT);
+        const started: (typeof checking)[number] = {
+          done: Promise.resolve(null),
+          settled: false,
+          deletedWhileRunning: false,
+        };
         const check = core.checkMind({
           requestId: `check-${checking.length}`,
           mindId: created.mindId,
           mode: "all",
         });
-        checking.push(
-          check.catch((error: unknown) => {
+        started.done = check.then(
+          (result) => {
+            started.settled = true;
+            return result;
+          },
+          (error: unknown) => {
+            started.settled = true;
             if (away && error instanceof NotFoundError) return null;
             throw error;
-          }),
+          },
         );
+        checking.push(started);
       },
       async deleteNote(ms) {
         if (away || elsewhere) return;
@@ -463,6 +478,9 @@ export async function keptCall(plan: Plan): Promise<Kept> {
         await press(async () => {
           const open = muted.at(-1);
           if (open?.to === Number.POSITIVE_INFINITY) open.to = made.at;
+          for (const check of checking) {
+            if (!check.settled) check.deletedWhileRunning = true;
+          }
           await core.deleteMind(created.mindId);
           status = "stopped";
         });
@@ -528,9 +546,15 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     const { cues, gaps } = await savedOf(meetingId);
     const meeting = await now();
     await waitForProcessing(core, documentsAdded);
-    for (const check of await Promise.all(checking))
-      if (check && !["checked", "running", "no-documents"].includes(check.kind))
+    for (const started of checking) {
+      const check = await started.done;
+      if (
+        check &&
+        !["checked", "running", "no-documents"].includes(check.kind) &&
+        !(check.kind === "cancelled" && started.deletedWhileRunning)
+      )
         wrong(`the check of the Note ended ${check.kind}`);
+    }
     for (const { startMs, citation } of cited) {
       const again = await core.recheckCitation({ ...citation, mindId: created.mindId });
       const at = "location" in again && again.location?.kind === "time" && again.location.from;
