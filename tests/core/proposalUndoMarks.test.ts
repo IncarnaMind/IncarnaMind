@@ -684,4 +684,54 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
 
     expect(readMind(client).textContent).toContain("Keep my clause.");
   });
+
+  test("Mark as mine, Undo, later agent insertion inside it, then Redo keeps claimed words and still rejects later AI words", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "MineThenAgent" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [{ type: "text", text: "AI drafted clause.", marks: [{ type: GENERATED_MARK }] }],
+      },
+    ]);
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+
+    // 1. User marks the AI text as their own, then presses Undo.
+    client.doc.transact(() => {
+      text.format(0, text.length, { [GENERATED_MARK]: null });
+    }, "editor");
+    undo.undo();
+
+    // 2. An agent inserts a pending suggestion inside that text (piggybacking on the restored generated marker).
+    const req = suggestRewrite(client, 0, "AI drafted revised clause.");
+    await client.settled();
+
+    // 3. User presses Redo ("Mark as mine") and then rejects the agent's suggestion.
+    undo.redo();
+    client.doc.transact(
+      () => resolveProposals(client.blocks, (ref) => ref.request === req, "reject"),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toBe("AI drafted clause.");
+    const hasGenerated = (text.toDelta() as { attributes?: Record<string, unknown> }[]).some(
+      (run) => run.attributes?.[GENERATED_MARK] != null,
+    );
+    expect(hasGenerated).toBe(false);
+  });
 });
