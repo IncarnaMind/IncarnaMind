@@ -43,11 +43,15 @@ import {
   disarmRefusals,
   dismissErrorNotices,
   installRefusalInterceptor,
+  newVisibleProblems,
   RAW_TECHNICAL_TEXT,
   REFUSAL_ERROR_RE,
   type RefusedCall,
   readVisibleProblems,
   refusalStats,
+  refusedStepSpoke,
+  startProblemWatch,
+  stopProblemWatch,
   typedStillPresent,
   type VisibleProblem,
 } from "./refusalHarness";
@@ -1057,7 +1061,7 @@ class RefusalWalk {
     // Dismiss stale dismissible error notices before the step so each refusal is judged cleanly.
     await dismissErrorNotices(page);
     await page.waitForTimeout(50);
-    const beforeProblems = await readVisibleProblems(page);
+    const beforeProblems = await startProblemWatch(page);
     const beforeLayers = this.last?.layers ?? [];
     const logBefore = this.log().length;
 
@@ -1102,6 +1106,8 @@ class RefusalWalk {
     } catch (error) {
       await disarmRefusals(this.app).catch(() => undefined);
       await this.recover(error);
+    } finally {
+      await stopProblemWatch(page);
     }
   }
 
@@ -1143,22 +1149,14 @@ class RefusalWalk {
       ((r.method === "planMindCheck" || r.method === "planContradictionCheck") && !triggeredCheck);
     const userRefused = refused.filter((r) => !isBgCall(r));
     const bgRefused = refused.filter(isBgCall);
-    const newProblem = (list: VisibleProblem[]) => {
-      // Compare multiset counts so a second identical problem (e.g. split pane viewer-problem) counts.
-      const beforeCounts = new Map<string, number>();
-      for (const p of beforeProblems) {
-        const k = `${p.where}|${p.text}`;
-        beforeCounts.set(k, (beforeCounts.get(k) ?? 0) + 1);
-      }
-      const added: VisibleProblem[] = [];
-      for (const p of list) {
-        const k = `${p.where}|${p.text}`;
-        const left = beforeCounts.get(k) ?? 0;
-        if (left > 0) beforeCounts.set(k, left - 1);
-        else added.push(p);
-      }
-      return added;
-    };
+    const newProblem = (list: VisibleProblem[]) => newVisibleProblems(beforeProblems, list);
+    const spoke = (list: VisibleProblem[]) =>
+      refusedStepSpoke({
+        before: beforeProblems,
+        after: list,
+        stepKey: step.key,
+        userRefused,
+      });
     const questionCameBack = (look: Look) =>
       look.layers.some(
         (layer) =>
@@ -1166,8 +1164,8 @@ class RefusalWalk {
           (beforeLayers.includes(layer) || !beforeLayers.includes(layer)),
       );
 
-    if (userRefused.length > 0 && newProblem(afterProblems).length === 0) {
-      for (let wait = 0; wait < 6 && newProblem(afterProblems).length === 0; wait += 1) {
+    if (userRefused.length > 0 && !spoke(afterProblems)) {
+      for (let wait = 0; wait < 6 && !spoke(afterProblems); wait += 1) {
         await page.waitForTimeout(200);
         afterProblems = await readVisibleProblems(page);
       }
@@ -1203,20 +1201,10 @@ class RefusalWalk {
     if (userRefused.length > 0) {
       const added = newProblem(afterProblems);
       const hasUnsaved = afterProblems.some((p) => p.where === "unsaved-notice");
-      // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const inPlacePress =
         /(?:note-column-edit-save|note-column-edit|note-column-discard|note-column-send-now|claim-matches-page|claim-search-web|meeting-line-keep-recording|make-new-version|copilot-copy-code|connect-many-copy|model-default-chatModel|mind-style-font|mind-style-size|mind-style-line|own-ask-answers)\b/i.test(
           step.key ?? "",
         );
-      const retriedVisibleProblem =
-        afterProblems.length > 0 &&
-        (/(?:retry|problem|switch|refresh|change-location|output-location-change|export-save-to-change|version-bar-compare|version-row|checks-added-check|choice-menu|notes-export-start|meeting-sheet-screen|meeting-start-record|agent-disconnect)\b/i.test(
-          step.key ?? "",
-        ) ||
-          inPlacePress ||
-          /^(?:Try again|重试)$/i.test(step.name ?? "") ||
-          step.key?.includes("settings-nav-") ||
-          step.key?.includes("meetings-route-change"));
       const inPlaceMethods = new Set([
         "answerInNote",
         "editHeldInNote",
@@ -1278,8 +1266,7 @@ class RefusalWalk {
         ((step.key?.includes("calendar-connect") ?? false) ||
           (step.key?.includes("meeting-sheet-resume") ?? false));
       const hasAnyNewOrQuestion =
-        added.length > 0 ||
-        retriedVisibleProblem ||
+        spoke(afterProblems) ||
         mindAlreadySynced ||
         backgroundSaveRetry ||
         afterTransitioned ||
@@ -1290,7 +1277,7 @@ class RefusalWalk {
           {
             kind: "refused call said nothing on screen",
             where: userRefused.map((r) => `${r.method}(${r.timing})`).join(","),
-            text: `step: ${this.said.at(-1) ?? ""}; visible problems: ${JSON.stringify(afterProblems.map((p) => `${p.where}: ${p.text.slice(0, 80)}`))}`,
+            text: `step: ${this.said.at(-1) ?? ""}; visible problems: ${JSON.stringify(afterProblems.map((p) => `${p.where}${p.fresh ? " [fresh]" : ""}: ${p.text.slice(0, 80)}`))}`,
           },
           refused,
         );
