@@ -7,6 +7,7 @@ import {
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
+import { restoreGeneratedMarks, snapshotGenerated } from "./proposalUndoGenerated";
 import { layoutGrid } from "./tableRows";
 
 type StackItem = Y.UndoManager["undoStack"][number];
@@ -237,11 +238,12 @@ function separateConflictingProposalMarks(
 export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   const undo = manager.undo.bind(manager);
   const redo = manager.redo.bind(manager);
-  const run = <T>(stack: readonly StackItem[], action: () => T): T => {
+  const run = <T>(stack: readonly StackItem[], isUndo: boolean, action: () => T): T => {
     const previous = manager.ignoreRemoteMapChanges;
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
+    const generatedBefore = snapshotGenerated(stack.at(-1), manager.doc, isUndo);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
     const onAfter = (tr: Y.Transaction) => {
@@ -270,10 +272,11 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
+      if (generatedBefore.size > 0) restoreGeneratedMarks(manager.doc, generatedBefore);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };
-  manager.undo = () => run(manager.undoStack, undo);
-  manager.redo = () => run(manager.redoStack, redo);
+  manager.undo = () => run(manager.undoStack, true, undo);
+  manager.redo = () => run(manager.redoStack, false, redo);
   return manager;
 }
