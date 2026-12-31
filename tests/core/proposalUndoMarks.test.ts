@@ -935,4 +935,59 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
     expect(observers.get("destroy")?.size ?? 0).toBe(0);
     expect(observers.get("afterTransaction")?.size ?? 0).toBe(0);
   });
+
+  test("Undo restoring both text and a table row keeps restored AI characters marked", () => {
+    const doc = new Y.Doc();
+    const frag = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p = new Y.XmlElement("paragraph");
+    const text = new Y.XmlText();
+    const table = new Y.XmlElement("table");
+    const makeRow = (label: string) => {
+      const row = new Y.XmlElement("tableRow");
+      const cell = new Y.XmlElement("tableCell");
+      const cellP = new Y.XmlElement("paragraph");
+      const cellT = new Y.XmlText();
+      cellT.insert(0, label);
+      cellP.insert(0, [cellT]);
+      cell.insert(0, [cellP]);
+      row.insert(0, [cell]);
+      return row;
+    };
+    doc.transact(() => {
+      frag.insert(0, [p, table]);
+      p.insert(0, [text]);
+      text.insert(0, "USERTEXT", {});
+      text.insert(4, "aiwords", { [GENERATED_MARK]: {} });
+      table.insert(0, [makeRow("R1"), makeRow("R2")]);
+    }, "agent");
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(frag, { trackedOrigins: new Set(["editor"]), captureTimeout: 0 }),
+    );
+
+    // Delete "E" and insert unmarked "XY" in one tracked step, then agent inserts AI "ab" between X and Y.
+    doc.transact(() => {
+      text.delete(2, 1);
+      text.insert(4, "XY", { [GENERATED_MARK]: null });
+    }, "editor");
+    doc.transact(() => text.insert(5, "ab", { [GENERATED_MARK]: {} }), "agent");
+
+    // In one tracked step, delete generated "o" and delete a table row so Undo triggers alignRestoredRows.
+    const oAt = text.toString().indexOf("o");
+    doc.transact(() => {
+      text.delete(oAt, 1);
+      table.delete(1, 1);
+    }, "editor");
+
+    undo.undo();
+    for (const run of text.toDelta() as {
+      insert: string;
+      attributes?: Record<string, unknown>;
+    }[]) {
+      const gen = run.attributes?.[GENERATED_MARK] != null;
+      if (/[a-z]/.test(run.insert)) expect(gen, text.toString()).toBe(true);
+      if (/[A-Z]/.test(run.insert)) expect(gen, text.toString()).toBe(false);
+    }
+    undo.destroy();
+  });
 });

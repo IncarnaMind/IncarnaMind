@@ -136,6 +136,7 @@ export function attachGeneratedGuard(manager: Y.UndoManager): GeneratedGuard {
     const step = pendingStep;
     pendingStep = null;
     if (restoring) {
+      if (tr.origin !== manager) return;
       appliedTr = tr;
       if (step) appliedInverse = step;
       recordTrackedStep(step, tr, true, preSurvived);

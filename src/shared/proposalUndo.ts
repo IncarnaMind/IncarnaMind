@@ -280,8 +280,8 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
     } finally {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
-      if (touched.size > 0) alignRestoredRows(manager.doc, touched);
       finishGenerated(applied);
+      if (touched.size > 0) alignRestoredRows(manager.doc, touched);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };
