@@ -54,7 +54,14 @@ import {
 } from "../../shared/quoteMatch";
 import { readableQuote, readableQuoteText } from "../../shared/readableQuote";
 import { type RestatedQuote, restatedOf } from "../../shared/restated";
-import { type LinePart, markWords, partsOf, speakerMark, speakerOf } from "../../shared/speakers";
+import {
+  type LinePart,
+  markWords,
+  partsOf,
+  SPEAKER_UNKNOWN,
+  speakerMark,
+  speakerOf,
+} from "../../shared/speakers";
 import { foldRadicals, normaliseText } from "../../shared/text";
 import { TURN_PAUSE_MS } from "../../shared/transcriptTurns";
 import { parseCueTarget, repeatedLines, sameRun, transcriptCueLines } from "../../shared/units";
@@ -1131,19 +1138,17 @@ function recheckInCurrent(
     quote !== ""
   ) {
     const speaker = input.location?.kind === "time" ? input.location.speaker : undefined;
+    const newer = !!input.contentHash && input.contentHash !== contentHash;
     const renamed =
       speaker !== undefined &&
-      !!input.contentHash &&
-      input.contentHash !== contentHash &&
+      newer &&
       !units.some((unit) => unit.kind === "cues" && unit.label?.speakers?.includes(speaker));
-    const found = quoteForRecheck(
-      range,
-      quote,
-      matching,
-      input.location,
-      !renamed,
-      documents.speakersOf?.(input.documentId) ?? null,
-    );
+    const speakers = documents.speakersOf?.(input.documentId) ?? null;
+    const found =
+      quoteForRecheck(range, quote, matching, input.location, !renamed, speakers) ??
+      (newer && speaker === SPEAKER_UNKNOWN
+        ? quoteForRecheck(range, quote, matching, input.location, false, speakers)
+        : null);
     if (found) {
       const unsure = unsureWordsCovered(range, found);
       const checked = result(
