@@ -622,6 +622,98 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
     }
   });
 
+  test("3. No-op Redo after an agent resolves a proposal does not lose User typing on the next Undo, and Redo restores it", async () => {
+    const ctx = await openTableNote(
+      [
+        ["Quay", "Cost", "Depth"],
+        ["North", "1,200", "9m"],
+        ["South", "800", "7m"],
+        ["East", "500", "6m"],
+      ],
+      "wordShort",
+    );
+    try {
+      // 1. AI proposes deleting row 2.
+      suggestTable(ctx.client, [
+        ["Quay", "Cost", "Depth"],
+        ["North", "1,200", "9m"],
+        ["East", "500", ""],
+      ]);
+      await ctx.client.settled();
+      const pendingAfterAi = pendingProposals(ctx.client.blocks);
+      expect(pendingAfterAi).toHaveLength(1);
+      const [rowDel] = pendingAfterAi;
+      expect(firstTable(ctx.client).content?.[2]?.attrs?.[PROPOSAL_ATTRIBUTE]?.kind).toBe("delete");
+
+      // 2. User types "UserNote" into the trailing padded cell.
+      editMind(ctx.client, (blocks) =>
+        blocks.map((b) =>
+          b.type !== "table"
+            ? b
+            : {
+                ...b,
+                content: (b.content ?? []).map((row, r) =>
+                  r !== 3
+                    ? row
+                    : {
+                        ...row,
+                        content: (row.content ?? []).map((cell, c) =>
+                          c !== 2
+                            ? cell
+                            : {
+                                ...cell,
+                                content: [
+                                  ...(cell.content ?? []),
+                                  {
+                                    type: "paragraph",
+                                    content: [{ type: "text", text: "UserNote" }],
+                                  },
+                                ],
+                              },
+                        ),
+                      },
+                ),
+              },
+        ),
+      );
+      await ctx.client.settled();
+      expect(rowsText(firstTable(ctx.client))[3]?.[2]).toBe("UserNote");
+
+      // 3. User rejects the AI row deletion, then undoes that rejection so it is pending again.
+      await resolveChanges(ctx.client, "reject", (id) => id === rowDel?.id);
+      await ctx.client.settled();
+      expect(pendingProposals(ctx.client.blocks)).toEqual([]);
+
+      ctx.undo.undo();
+      await ctx.client.settled();
+      expect(pendingProposals(ctx.client.blocks).map((p) => p.id)).toEqual([rowDel?.id]);
+      expect(rowsText(firstTable(ctx.client))[3]?.[2]).toBe("UserNote");
+
+      // 4. The agent rejects the same row deletion; Redo is now a no-op and drops it cleanly.
+      ctx.client.doc.transact(() => {
+        resolveProposals(ctx.client.blocks, (ref) => ref.id === rowDel?.id, "reject");
+      }, "agent");
+      await ctx.client.settled();
+      expect(pendingProposals(ctx.client.blocks)).toEqual([]);
+
+      expect(ctx.undo.redo()).toBeNull();
+      await ctx.client.settled();
+      expect(ctx.undo.undoStack).toHaveLength(1);
+      expect(rowsText(firstTable(ctx.client))[3]?.[2]).toBe("UserNote");
+
+      // 5. The next Undo takes back the User's own "UserNote" typing, and Redo brings it right back.
+      expect(ctx.undo.undo()).not.toBeNull();
+      await ctx.client.settled();
+      expect(rowsText(firstTable(ctx.client))[3]?.[2]).toBe("");
+
+      expect(ctx.undo.redo()).not.toBeNull();
+      await ctx.client.settled();
+      expect(rowsText(firstTable(ctx.client))[3]?.[2]).toBe("UserNote");
+    } finally {
+      ctx.core.close();
+    }
+  });
+
   // protects=Reject, clean copies, Markdown, and Word exports never lose User-typed words in tables (including padded short-row Word cells); fails_when=a Reject or clean export drops a User token or a Word export reports typed cell text as not kept
   test("random table edits keep every User-typed word across Reject, clean export, and Word padding", async () => {
     const RUNS = Math.max(1, Number(process.env.TABLE_WORDS_RUNS) || 15);
@@ -645,10 +737,7 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
       const initRows = [initH, ...Array.from({ length: 3 }, () => initH.map((h) => newU(h)))];
       const ctx = await openTableNote(initRows, kind);
       const history: string[] = [];
-      const undoAdded: Set<string>[] = [];
-      const undoDeleted: Set<string>[] = [];
-      const redoAdded: Set<string>[] = [];
-      const redoDeleted: Set<string>[] = [];
+      type UndoTokenMeta = { added: Set<string>; deleted: Set<string> };
       // Tokens explicitly removed by the User (delete row/col or undo) may still linger in an
       // AI moved-column copy until Reject removes that copy.
       const userRemovedTokens = new Set<string>();
@@ -863,24 +952,30 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
             }
           } else if (act === "undo") {
             if (ctx.undo.undoStack.length === 0) continue;
-            const added = undoAdded.pop() ?? new Set<string>();
-            const deleted = undoDeleted.pop() ?? new Set<string>();
-            redoAdded.push(added);
-            redoDeleted.push(deleted);
-            allowedUserGone = new Set(added);
-            for (const t of added) userRemovedTokens.add(t);
-            for (const t of deleted) userRemovedTokens.delete(t);
-            ctx.undo.undo();
+            const redoBefore = ctx.undo.redoStack.length;
+            const popped = ctx.undo.undo();
+            const meta = popped?.meta.get("tokens") as UndoTokenMeta | undefined;
+            if (meta) {
+              if (ctx.undo.redoStack.length > redoBefore) {
+                ctx.undo.redoStack.at(-1)?.meta.set("tokens", meta);
+              }
+              allowedUserGone = new Set(meta.added);
+              for (const t of meta.added) userRemovedTokens.add(t);
+              for (const t of meta.deleted) userRemovedTokens.delete(t);
+            }
           } else if (act === "redo") {
             if (ctx.undo.redoStack.length === 0) continue;
-            const added = redoAdded.pop() ?? new Set<string>();
-            const deleted = redoDeleted.pop() ?? new Set<string>();
-            undoAdded.push(added);
-            undoDeleted.push(deleted);
-            allowedUserGone = new Set(deleted);
-            for (const t of deleted) userRemovedTokens.add(t);
-            for (const t of added) userRemovedTokens.delete(t);
-            ctx.undo.redo();
+            const undoBefore = ctx.undo.undoStack.length;
+            const popped = ctx.undo.redo();
+            const meta = popped?.meta.get("tokens") as UndoTokenMeta | undefined;
+            if (meta) {
+              if (ctx.undo.undoStack.length > undoBefore) {
+                ctx.undo.undoStack.at(-1)?.meta.set("tokens", meta);
+              }
+              allowedUserGone = new Set(meta.deleted);
+              for (const t of meta.deleted) userRemovedTokens.add(t);
+              for (const t of meta.added) userRemovedTokens.delete(t);
+            }
           } else if (act === "cleanExport") {
             executed++;
             const cleanDocx = await ctx.core.exportMind(ctx.id, {
@@ -935,10 +1030,11 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
           const afterRows = rowsText(firstTable(ctx.client));
           const afterTokens = tokensOf(afterRows);
           if (isUser && ctx.undo.undoStack.length > stackBefore) {
-            undoAdded.push(new Set([...afterTokens].filter((t) => !beforeTokens.has(t))));
-            undoDeleted.push(new Set([...beforeTokens].filter((t) => !afterTokens.has(t))));
-            redoAdded.length = 0;
-            redoDeleted.length = 0;
+            const meta: UndoTokenMeta = {
+              added: new Set([...afterTokens].filter((t) => !beforeTokens.has(t))),
+              deleted: new Set([...beforeTokens].filter((t) => !afterTokens.has(t))),
+            };
+            ctx.undo.undoStack.at(-1)?.meta.set("tokens", meta);
           }
 
           // 1. No User token disappears unless the step was explicitly asked to take it (or it was
