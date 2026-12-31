@@ -889,4 +889,50 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
     }
     expect(failures).toEqual([]);
   });
+
+  test("Undo skipping a no-op entry applies the deeper Mark as mine entry, and destroy detaches all doc listeners", () => {
+    const doc = new Y.Doc();
+    const frag = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p = new Y.XmlElement("paragraph");
+    const text = new Y.XmlText();
+    doc.transact(() => {
+      frag.insert(0, [p]);
+      p.insert(0, [text]);
+      text.insert(0, "AI clause.", { [GENERATED_MARK]: {} });
+    }, "agent");
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(frag, { trackedOrigins: new Set(["editor"]), captureTimeout: 0 }),
+    );
+    const hasGenerated = () =>
+      (text.toDelta() as { attributes?: Record<string, unknown> }[]).some(
+        (run) => run.attributes?.[GENERATED_MARK] != null,
+      );
+
+    // 1. Mark AI clause as mine.
+    doc.transact(() => text.format(0, text.length, { [GENERATED_MARK]: null }), "editor");
+    expect(hasGenerated()).toBe(false);
+
+    // 2. Insert unmarked Z in a separate history entry, then agent deletes Z (making it a no-op).
+    doc.transact(() => text.insert(text.length, "Z", { [GENERATED_MARK]: null }), "editor");
+    doc.transact(() => text.delete(text.length - 1, 1), "agent");
+
+    // 3. Undo skips the no-op Z entry and undoes "Mark as mine", restoring generated.
+    undo.undo();
+    expect(hasGenerated()).toBe(true);
+
+    // Repeated Redo/Undo cycles keep working cleanly without growing spans.
+    for (let i = 0; i < 12; i++) {
+      undo.redo();
+      expect(hasGenerated()).toBe(false);
+      undo.undo();
+      expect(hasGenerated()).toBe(true);
+    }
+
+    // Destroying the wrapped manager leaves no destroy or afterTransaction listeners on doc.
+    undo.destroy();
+    const observers = (doc as unknown as { _observers: Map<string, Set<unknown>> })._observers;
+    expect(observers.get("destroy")?.size ?? 0).toBe(0);
+    expect(observers.get("afterTransaction")?.size ?? 0).toBe(0);
+  });
 });

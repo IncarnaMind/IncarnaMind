@@ -1,17 +1,18 @@
 import * as Y from "yjs";
 import { ANSWER_BLOCK, GENERATED_MARK } from "../core/api";
+import {
+  addClockRange,
+  type ClockRangeMap,
+  expandRedoneRanges,
+  splitClockRange,
+} from "./clockRanges";
 
 type StackItem = Y.UndoManager["undoStack"][number];
-interface Span {
-  from: number;
-  to: number;
-}
-type RangeMap = Map<number, Span[]>;
-type TargetRanges = [bare: RangeMap, gen: RangeMap];
+type TargetRanges = [bare: ClockRangeMap, gen: ClockRangeMap];
 
 interface StepMarks {
   deleted: TargetRanges;
-  cleared: RangeMap;
+  cleared: ClockRangeMap;
 }
 
 const stepMarks = new WeakMap<StackItem, StepMarks>();
@@ -25,72 +26,20 @@ const marksOf = (step: StackItem): StepMarks => {
   return marks;
 };
 
-function inOlderAnswer(text: Y.XmlText): boolean {
+function inOlderAnswer(text: Y.XmlText, tr?: Y.Transaction): boolean {
   for (let at: unknown = text.parent; at instanceof Y.XmlElement; at = at.parent) {
-    if (at.nodeName === ANSWER_BLOCK) return at.getAttribute("generatedMarks") !== true;
+    if (at.nodeName !== ANSWER_BLOCK) continue;
+    if (at.getAttribute("generatedMarks") !== true) return true;
+    if (tr) {
+      for (const [changed, props] of tr.changed) {
+        if (changed instanceof Y.XmlElement && changed === at && props.has("generatedMarks")) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
   return false;
-}
-
-function addRange(ranges: RangeMap, client: number, from: number, to: number): void {
-  if (from >= to) return;
-  let list = ranges.get(client);
-  if (!list) {
-    list = [];
-    ranges.set(client, list);
-  }
-  const last = list.at(-1);
-  if (last && last.to === from) last.to = to;
-  else list.push({ from, to });
-}
-
-function splitRange(
-  ranges: RangeMap | undefined,
-  client: number,
-  from: number,
-  to: number,
-): { hits: Span[]; rest: Span[] } {
-  const list = ranges?.get(client);
-  if (!list || list.length === 0) return { hits: [], rest: [{ from, to }] };
-  const hits: Span[] = [];
-  let rest: Span[] = [{ from, to }];
-  for (const cut of list) {
-    const a = Math.max(from, cut.from);
-    const b = Math.min(to, cut.to);
-    if (a >= b) continue;
-    hits.push({ from: a, to: b });
-    rest = rest.flatMap((p) =>
-      b <= p.from || a >= p.to
-        ? [p]
-        : [
-            ...(a > p.from ? [{ from: p.from, to: a }] : []),
-            ...(b < p.to ? [{ from: b, to: p.to }] : []),
-          ],
-    );
-  }
-  return { hits, rest };
-}
-
-/** Follows Yjs `.redone` links so ownership-cleared ranges stay valid across later delete/undo pairs. */
-function expandRedone(doc: Y.Doc, ranges: RangeMap): RangeMap {
-  const expanded: RangeMap = new Map();
-  const follow = (client: number, from: number, to: number) => {
-    addRange(expanded, client, from, to);
-    for (let clock = from; clock < to; ) {
-      const struct = Y.getItem(doc.store, Y.createID(client, clock));
-      if (!(struct instanceof Y.Item)) break;
-      const len = Math.min(struct.id.clock + struct.length, to) - clock;
-      if (struct.redone !== null) {
-        const nextFrom = struct.redone.clock + (clock - struct.id.clock);
-        follow(struct.redone.client, nextFrom, nextFrom + len);
-      }
-      clock += Math.max(1, len);
-    }
-  };
-  for (const [client, list] of ranges) {
-    for (const span of list) follow(client, span.from, span.to);
-  }
-  return expanded;
 }
 
 function walkLive(
@@ -111,10 +60,15 @@ function walkLive(
   }
 }
 
-function recordTrackedStep(step: StackItem, tr: Y.Transaction, restoring: boolean): void {
-  const marks = marksOf(step);
+function recordTrackedStep(
+  step: StackItem | null,
+  tr: Y.Transaction,
+  restoring: boolean,
+  preSurvived: Map<Y.XmlText, TargetRanges> | null,
+): void {
+  const marks = step ? marksOf(step) : null;
   for (const target of tr.changed.keys()) {
-    if (!(target instanceof Y.XmlText) || inOlderAnswer(target)) continue;
+    if (!(target instanceof Y.XmlText) || inOlderAnswer(target, tr)) continue;
     let genBefore = false;
     let genAfter = false;
     for (let item = target._start; item !== null; item = item.right) {
@@ -133,22 +87,32 @@ function recordTrackedStep(step: StackItem, tr: Y.Transaction, restoring: boolea
       const from = item.id.clock;
       const to = from + item.length;
       if (justDeleted) {
+        if (!marks) continue;
         if (genBefore) {
-          addRange(marks.deleted[1], item.id.client, from, to);
+          addClockRange(marks.deleted[1], item.id.client, from, to);
         } else {
-          const { hits, rest } = splitRange(marks.cleared, item.id.client, from, to);
-          for (const h of hits) addRange(marks.deleted[1], item.id.client, h.from, h.to);
-          for (const r of rest) addRange(marks.deleted[0], item.id.client, r.from, r.to);
+          const { hits, rest } = splitClockRange(marks.cleared, item.id.client, from, to);
+          for (const h of hits) addClockRange(marks.deleted[1], item.id.client, h.from, h.to);
+          for (const r of rest) addClockRange(marks.deleted[0], item.id.client, r.from, r.to);
         }
-      } else if (!item.deleted && !restoring && genBefore && !genAfter) {
-        addRange(marks.cleared, item.id.client, from, to);
+      } else if (!item.deleted) {
+        if (preSurvived) {
+          let pair = preSurvived.get(target);
+          if (!pair) {
+            pair = [new Map(), new Map()];
+            preSurvived.set(target, pair);
+          }
+          addClockRange(pair[genBefore ? 1 : 0], item.id.client, from, to);
+        } else if (marks && !restoring && genBefore && !genAfter) {
+          addClockRange(marks.cleared, item.id.client, from, to);
+        }
       }
     }
   }
 }
 
 export interface GeneratedGuard {
-  begin(step: StackItem | undefined, isUndo: boolean): () => void;
+  begin(isUndo: boolean): (applied: StackItem | null) => void;
   detach(): void;
 }
 
@@ -161,15 +125,23 @@ export function attachGeneratedGuard(manager: Y.UndoManager): GeneratedGuard {
   const doc = manager.doc;
   let pendingStep: StackItem | null = null;
   let restoring = false;
+  let appliedTr: Y.Transaction | null = null;
+  let appliedInverse: StackItem | null = null;
+  let preSurvived: Map<Y.XmlText, TargetRanges> | null = null;
 
   const onStackItem = (event: { stackItem: StackItem }) => {
     pendingStep = event.stackItem;
   };
   const onAfterTransaction = (tr: Y.Transaction) => {
-    if (!pendingStep) return;
     const step = pendingStep;
     pendingStep = null;
-    recordTrackedStep(step, tr, restoring);
+    if (restoring) {
+      appliedTr = tr;
+      if (step) appliedInverse = step;
+      recordTrackedStep(step, tr, true, preSurvived);
+      return;
+    }
+    if (step) recordTrackedStep(step, tr, false, null);
   };
 
   manager.on("stack-item-added", onStackItem);
@@ -182,71 +154,69 @@ export function attachGeneratedGuard(manager: Y.UndoManager): GeneratedGuard {
     doc.off("afterTransaction", onAfterTransaction);
   };
 
-  const begin = (step: StackItem | undefined, isUndo: boolean): (() => void) => {
-    if (!step) return () => {};
+  const begin = (isUndo: boolean): ((applied: StackItem | null) => void) => {
     restoring = true;
-    const inverseStack = isUndo ? manager.redoStack : manager.undoStack;
-    const prevInverseTop = inverseStack.at(-1);
-    const popped = stepMarks.get(step);
-    const cleared = popped?.cleared.size ? expandRedone(doc, popped.cleared) : undefined;
+    appliedTr = null;
+    appliedInverse = null;
+    const survived = new Map<Y.XmlText, TargetRanges>();
+    preSurvived = survived;
 
-    const texts = new Set<Y.XmlText>();
-    for (const set of [step.insertions, step.deletions]) {
-      if (set.clients.size === 0) continue;
-      doc.transact((tr) => {
-        Y.iterateDeletedStructs(tr, set, (s) => {
-          if (s instanceof Y.Item && s.parent instanceof Y.XmlText) texts.add(s.parent);
-        });
-      });
-    }
-
-    const beforeState = new Map<number, number>();
-    for (const [client, structs] of doc.store.clients) {
-      const last = structs.at(-1);
-      if (last) beforeState.set(client, last.id.clock + last.length);
-    }
-
-    const desired = new Map<Y.XmlText, TargetRanges>();
-    const wasOlderAnswer = new Set<Y.XmlText>();
-    const addDesired = (text: Y.XmlText, gen: 0 | 1, client: number, from: number, to: number) => {
-      let pair = desired.get(text);
-      if (!pair) {
-        pair = [new Map(), new Map()];
-        desired.set(text, pair);
-      }
-      addRange(pair[gen], client, from, to);
-    };
-
-    for (const text of texts) {
-      if (text.doc !== doc || text._item?.deleted) continue;
-      if (inOlderAnswer(text)) {
-        wasOlderAnswer.add(text);
-        continue;
-      }
-      walkLive(text, (item, _pos, generated) => {
-        const from = item.id.clock;
-        const { hits, rest } = splitRange(cleared, item.id.client, from, from + item.length);
-        for (const h of hits) addDesired(text, isUndo ? 1 : 0, item.id.client, h.from, h.to);
-        for (const r of rest) addDesired(text, generated ? 1 : 0, item.id.client, r.from, r.to);
-      });
-    }
-
-    return () => {
+    return (applied: StackItem | null) => {
+      const tr = appliedTr;
+      const inverseStep = appliedInverse;
       restoring = false;
-      const inverseStep = inverseStack.at(-1);
-      if (cleared && inverseStep && inverseStep !== prevInverseTop) {
+      appliedTr = null;
+      appliedInverse = null;
+      preSurvived = null;
+      if (!applied || !tr) return;
+
+      const popped = stepMarks.get(applied);
+      const cleared = popped?.cleared.size ? expandRedoneRanges(doc, popped.cleared) : undefined;
+      if (cleared && inverseStep) {
         const into = marksOf(inverseStep).cleared;
         for (const [client, list] of cleared) {
-          for (const span of list) addRange(into, client, span.from, span.to);
+          for (const span of list) addClockRange(into, client, span.from, span.to);
         }
       }
 
-      if (popped && step.deletions.clients.size > 0) {
-        doc.transact((tr) => {
-          Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
+      const texts = new Set<Y.XmlText>(survived.keys());
+      const desired = new Map<Y.XmlText, TargetRanges>();
+      const addDesired = (
+        text: Y.XmlText,
+        gen: 0 | 1,
+        client: number,
+        from: number,
+        to: number,
+      ) => {
+        let pair = desired.get(text);
+        if (!pair) {
+          pair = [new Map(), new Map()];
+          desired.set(text, pair);
+        }
+        addClockRange(pair[gen], client, from, to);
+      };
+
+      for (const [text, [preBare, preGen]] of survived) {
+        for (const [gen, map] of [
+          [0, preBare],
+          [1, preGen],
+        ] as const) {
+          for (const [client, list] of map) {
+            for (const span of list) {
+              const { hits, rest } = splitClockRange(cleared, client, span.from, span.to);
+              for (const h of hits) addDesired(text, isUndo ? 1 : 0, client, h.from, h.to);
+              for (const r of rest) addDesired(text, gen, client, r.from, r.to);
+            }
+          }
+        }
+      }
+
+      if (popped && applied.deletions.clients.size > 0) {
+        doc.transact((scanTr) => {
+          Y.iterateDeletedStructs(scanTr, applied.deletions, (struct) => {
             if (!(struct instanceof Y.Item) || !struct.countable || struct.redone === null) return;
             const redoneId = struct.redone;
-            if (redoneId.clock < (beforeState.get(redoneId.client) ?? 0)) return;
+            if (redoneId.clock < (tr.beforeState.get(redoneId.client) ?? 0)) return;
             const redoneItem = Y.getItem(doc.store, redoneId);
             if (!(redoneItem instanceof Y.Item) || !(redoneItem.parent instanceof Y.XmlText))
               return;
@@ -256,9 +226,10 @@ export function attachGeneratedGuard(manager: Y.UndoManager): GeneratedGuard {
             const to = from + struct.length;
             const shift = redoneId.clock - from;
             for (const gen of [0, 1] as const) {
-              const { hits } = splitRange(popped.deleted[gen], struct.id.client, from, to);
-              for (const h of hits)
+              const { hits } = splitClockRange(popped.deleted[gen], struct.id.client, from, to);
+              for (const h of hits) {
                 addDesired(target, gen, redoneId.client, h.from + shift, h.to + shift);
+              }
             }
           });
         });
@@ -266,19 +237,12 @@ export function attachGeneratedGuard(manager: Y.UndoManager): GeneratedGuard {
 
       const pending: { text: Y.XmlText; at: number; length: number; gen: boolean }[] = [];
       for (const text of texts) {
-        if (
-          text.doc !== doc ||
-          text._item?.deleted ||
-          inOlderAnswer(text) ||
-          wasOlderAnswer.has(text)
-        ) {
-          continue;
-        }
+        if (text.doc !== doc || text._item?.deleted || inOlderAnswer(text, tr)) continue;
         const pair = desired.get(text);
         if (!pair) continue;
         walkLive(text, (item, pos, generated) => {
           const from = item.id.clock;
-          const { hits } = splitRange(
+          const { hits } = splitClockRange(
             pair[generated ? 0 : 1],
             item.id.client,
             from,

@@ -238,14 +238,19 @@ function separateConflictingProposalMarks(
 export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   const undo = manager.undo.bind(manager);
   const redo = manager.redo.bind(manager);
-  const destroy = manager.destroy.bind(manager);
+  // Yjs registered this bound method on `doc`'s "destroy" event before we replace `manager.destroy`.
+  const registeredDestroy = manager.destroy;
   const generatedGuard = attachGeneratedGuard(manager);
-  const run = <T>(stack: readonly StackItem[], isUndo: boolean, action: () => T): T => {
+  const run = (
+    stack: readonly StackItem[],
+    isUndo: boolean,
+    action: () => StackItem | null,
+  ): StackItem | null => {
     const previous = manager.ignoreRemoteMapChanges;
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
-    const finishGenerated = generatedGuard.begin(stack.at(-1), isUndo);
+    const finishGenerated = generatedGuard.begin(isUndo);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
     const onAfter = (tr: Y.Transaction) => {
@@ -268,13 +273,15 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       }
     };
     manager.doc.on("afterTransaction", onAfter);
+    let applied: StackItem | null = null;
     try {
-      return action();
+      applied = action();
+      return applied;
     } finally {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
-      finishGenerated();
+      finishGenerated(applied);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };
@@ -282,7 +289,8 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   manager.redo = () => run(manager.redoStack, false, redo);
   manager.destroy = () => {
     generatedGuard.detach();
-    destroy();
+    registeredDestroy();
+    manager.doc.off("destroy", registeredDestroy);
   };
   return manager;
 }
