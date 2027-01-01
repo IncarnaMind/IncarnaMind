@@ -164,7 +164,8 @@ test("a long day of work and hidden idle", async () => {
     await writeFile(probe, "probe");
     const held = await open(probe, "r");
     try {
-      expect((await openFiles(process.pid)).names).toContain("open-file-probe.tmp");
+      const measured = await openFiles(process.pid);
+      expect(measured.names, JSON.stringify(measured)).toContain("open-file-probe.tmp");
     } finally {
       await held.close();
     }

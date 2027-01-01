@@ -16,6 +16,7 @@ public static class LongDayOpenFiles
     {
         public string[] Names;
         public string[] Unresolved;
+        public int Visited, Duplicated, Disk;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -82,12 +83,14 @@ public static class LongDayOpenFiles
             Check(PssWalkMarkerCreate(IntPtr.Zero, out marker), "PssWalkMarkerCreate");
             var names = new List<string>();
             var unresolved = new List<string>();
+            int visited = 0, duplicated = 0, disk = 0;
             while (true)
             {
                 Entry entry;
                 uint code = PssWalkSnapshot(snapshot, 2, marker, out entry, (uint)Marshal.SizeOf(typeof(Entry)));
                 if (code == 259) break;
                 Check(code, "PssWalkSnapshot");
+                visited++;
                 string type = entry.TypeName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
                 if (type.Length != 0 && !String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
                 IntPtr copy;
@@ -100,6 +103,7 @@ public static class LongDayOpenFiles
                 }
                 try
                 {
+                    duplicated++;
                     uint fileType = GetFileType(copy);
                     if (fileType == 0)
                     {
@@ -107,6 +111,7 @@ public static class LongDayOpenFiles
                         if (error != 0 && error != 6) unresolved.Add("GetFileType " + error);
                     }
                     if (fileType != 1) continue;
+                    disk++;
                     FileInfo info;
                     if (!GetFileInformationByHandle(copy, out info))
                     {
@@ -123,7 +128,7 @@ public static class LongDayOpenFiles
                 finally { CloseHandle(copy); }
             }
             names.Sort(StringComparer.Ordinal);
-            return new Result { Names = names.ToArray(), Unresolved = unresolved.ToArray() };
+            return new Result { Names = names.ToArray(), Unresolved = unresolved.ToArray(), Visited = visited, Duplicated = duplicated, Disk = disk };
         }
         finally
         {
@@ -143,4 +148,4 @@ $names = @($measurement.Names)
 $unresolved = @($measurement.Unresolved)
 $target = Get-Process -Id $TargetPid -ErrorAction Stop
 $count = if ($unresolved.Count -eq 0) { $names.Count } else { $null }
-@{ count = $count; names = $names; handles = $target.HandleCount; unresolved = $unresolved } | ConvertTo-Json -Compress
+@{ count = $count; names = $names; handles = $target.HandleCount; unresolved = $unresolved; visited = $measurement.Visited; duplicated = $measurement.Duplicated; disk = $measurement.Disk } | ConvertTo-Json -Compress

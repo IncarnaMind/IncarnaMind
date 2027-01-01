@@ -125,9 +125,13 @@ export function macOpenFiles(stdout: string): string[] {
   return names.sort();
 }
 
-export async function openFiles(
-  pid: number,
-): Promise<{ count: number | null; names: string[]; handles?: number; unresolved?: string[] }> {
+export async function openFiles(pid: number): Promise<{
+  count: number | null;
+  names: string[];
+  handles?: number;
+  unresolved?: string[];
+  diagnostics?: { visited: number; duplicated: number; disk: number };
+}> {
   if (process.platform === "linux") {
     const folder = `/proc/${pid}/fd`;
     const names: string[] = [];
@@ -162,6 +166,9 @@ export async function openFiles(
     names?: unknown;
     handles?: unknown;
     unresolved?: unknown;
+    visited?: unknown;
+    duplicated?: unknown;
+    disk?: unknown;
   };
   if (
     !Array.isArray(result.names) ||
@@ -172,7 +179,10 @@ export async function openFiles(
       ? result.count !== result.names.length
       : result.count !== null) ||
     typeof result.handles !== "number" ||
-    !Number.isSafeInteger(result.handles)
+    !Number.isSafeInteger(result.handles) ||
+    typeof result.visited !== "number" ||
+    typeof result.duplicated !== "number" ||
+    typeof result.disk !== "number"
   )
     throw new Error(`Open files could not be measured for ${pid}.`);
   return {
@@ -180,6 +190,7 @@ export async function openFiles(
     names: result.names,
     handles: result.handles,
     unresolved: result.unresolved,
+    diagnostics: { visited: result.visited, duplicated: result.duplicated, disk: result.disk },
   };
 }
 
