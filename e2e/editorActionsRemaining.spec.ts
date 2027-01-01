@@ -114,7 +114,7 @@ async function textRangeOf(window: Page, snippet: string): Promise<{ from: numbe
 test("remaining editor actions: Find & Replace, Turn into Table & Formula guards, comments/links, tables, fold drag, Note tabs, and duplicate", async () => {
   test.setTimeout(300_000);
   const { app, window } = await launchApp(dataDir, { home });
-  const replaceShortcut = process.platform === "darwin" ? "Meta+Alt+f" : "Control+h";
+  const replaceShortcut = "ControlOrMeta+Alt+f";
 
   try {
     await setWindowSize(app, window, 1500, 900);
@@ -166,7 +166,7 @@ test("remaining editor actions: Find & Replace, Turn into Table & Formula guards
         await showOrig.click();
 
         const before = await takeSnapshot(window, mindId);
-        await editor.focus();
+        await editor.locator("p", { hasText: "Plain ferry note." }).first().click();
         await window.keyboard.press(replaceShortcut);
         await expect(window.getByTestId("find-bar")).toBeVisible();
         await window.getByTestId("find-field").fill("ferry");
@@ -211,7 +211,7 @@ test("remaining editor actions: Find & Replace, Turn into Table & Formula guards
       try {
         await openSeededNote(window, mindId);
         const editor = frontMind(window).getByTestId("mind-editor");
-        await editor.focus();
+        await editor.locator("p", { hasText: "上午渡轮发船" }).first().click();
         await window.keyboard.press(replaceShortcut);
         await expect(window.getByTestId("find-bar")).toBeVisible();
         await window.getByTestId("find-field").fill("渡轮");
@@ -462,7 +462,27 @@ test("remaining editor actions: Find & Replace, Turn into Table & Formula guards
         const afterHeader = await takeSnapshot(window, mindId);
         expect(afterHeader.visibleDomText).not.toContain(OLD_CELL);
         await checkUndoRedoAndStored(window, mindId, before, afterHeader, violations);
-        await checkAcceptAndRefuse(window, mindId, NEW_CELL, OLD_CELL, violations, "table-header");
+        // Accept and Refuse the proposed column first (the first visible proposal in DOM order).
+        await checkAcceptAndRefuse(window, mindId, "Added Col", "", violations, "table-header-col");
+        // Accept and Refuse the rewritten-hidden cell as well.
+        await editor.locator("td ins.proposal-insert").first().click();
+        await frontMind(window)
+          .getByTestId("change-card")
+          .first()
+          .getByTestId("change-accept")
+          .click();
+        expect((await takeSnapshot(window, mindId)).visibleDomText).toContain(NEW_CELL);
+        await editor.focus();
+        await window.keyboard.press("ControlOrMeta+z");
+        await editor.locator("td ins.proposal-insert").first().click();
+        await frontMind(window)
+          .getByTestId("change-card")
+          .first()
+          .getByTestId("change-reject")
+          .click();
+        const refusedCell = await takeSnapshot(window, mindId);
+        expect(refusedCell.visibleDomText).toContain(OLD_CELL);
+        expect(refusedCell.visibleDomText).not.toContain(NEW_CELL);
         expect(violations).toEqual([]);
       } finally {
         await closeActiveTabAndDelete(window, mindId);
