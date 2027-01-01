@@ -155,3 +155,73 @@ test("opening a Note behind the current tab does not steal focus into it", async
     stop();
   }
 });
+
+test("openMind does not steal focus from a button like Check when that Note is already shown", async () => {
+  const checkButton = { closest: () => null, contains: () => false };
+  (globalThis.document as unknown as { activeElement: unknown }).activeElement = checkButton;
+  changeLayout.mockResolvedValueOnce(layoutWithMind("tab-1", "m-1"));
+  const focused = vi.fn();
+  const stop = stores.takeContentFocus("tab-1", focused);
+  try {
+    stores.useAppStore.getState().openMind("m-1");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(focused).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
+
+test("prepareVanishedTabFocus recovers focus to the remaining tab when activeElement already dropped to body", () => {
+  const base = layoutWithMind("tab-1", "m-1");
+  const allTabItem = {
+    id: "tab-all",
+    item: { kind: "library" as const },
+    pinned: false,
+    preview: false,
+    place: null,
+    opened: 0,
+  };
+  const mindTabItem = {
+    id: "tab-1",
+    item: { kind: "mind" as const, mindId: "m-1" },
+    pinned: false,
+    preview: false,
+    place: null,
+    opened: 1,
+  };
+  const before: WindowLayout = {
+    ...base,
+    groups: [{ id: "g1", tabs: [allTabItem, mindTabItem], activeTabId: "tab-1", width: 1 }],
+  };
+  const after: WindowLayout = {
+    ...base,
+    groups: [{ id: "g1", tabs: [allTabItem], activeTabId: "tab-all", width: 1 }],
+  };
+  const tabFocus = vi.fn();
+  const allTab = { focus: tabFocus };
+  const doc = globalThis.document as unknown as {
+    activeElement: unknown;
+    querySelector: (selector: string) => unknown;
+  };
+  const prevQuery = doc.querySelector;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCss = globalThis.CSS;
+  doc.activeElement = fakeBody;
+  doc.querySelector = (selector) => (selector.includes("tab-all") ? allTab : null);
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    cb(0);
+    return 1;
+  });
+  try {
+    const recover = stores.prepareVanishedTabFocus(before, after);
+    expect(recover).not.toBeNull();
+    recover?.(after);
+    expect(tabFocus).toHaveBeenCalledTimes(1);
+  } finally {
+    doc.querySelector = prevQuery;
+    vi.stubGlobal("requestAnimationFrame", prevRaf);
+    vi.stubGlobal("CSS", prevCss);
+  }
+});

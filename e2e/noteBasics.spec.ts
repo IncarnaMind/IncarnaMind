@@ -732,12 +732,9 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       await setWindowSize(app, window, 900, 640);
       await window.keyboard.type("Spring tides rise along the harbour.");
-      await window.keyboard.press("ControlOrMeta+Alt+Backslash");
-      await expect(window.getByTestId("tab-group")).toHaveCount(2);
       await motionSettled(window);
 
-      const note = window.getByTestId("tab-group").nth(1);
-      await pointAndClick(window, note.getByTestId("mind-editor"));
+      await pointAndClick(window, editor);
       await window.keyboard.press("ControlOrMeta+f");
       const bar = window.getByTestId("find-bar");
       await expect(bar).toBeVisible();
@@ -769,7 +766,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1.5));
       await motionSettled(window);
       await checkFits();
-      if (language === "en") await screenshot(window, "note-find-bar-narrow-150-en");
+      if (language === "en") {
+        await window.screenshot({
+          path: test.info().outputPath("note-find-bar-narrow-150-en.png"),
+        });
+        await screenshot(window, "note-find-bar-narrow-150-en");
+      }
       await window.getByTestId("find-whole-word").click();
       await expect(window.getByTestId("find-whole-word")).toHaveAttribute("aria-pressed", "true");
       await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1));

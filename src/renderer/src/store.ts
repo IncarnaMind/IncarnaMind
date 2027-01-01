@@ -1585,6 +1585,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     openMind(id, options) {
       showNotesOf(id);
+      const before = get().layout;
       void get()
         .changeLayout({
           type: "open",
@@ -1593,7 +1594,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           ...(options?.behind && { behind: true }),
         })
         .then((next) => {
-          if (!options?.behind) focusOpenedMind(next, id);
+          if (!options?.behind) focusOpenedMind(before, next, id);
         });
     },
 

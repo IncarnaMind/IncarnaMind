@@ -2120,7 +2120,7 @@ export class Walk {
           this.words.set(id, said);
       }
     }
-    if (step.ai) {
+    if (step.ai && (step.kind !== "field" || step.enter === true)) {
       const lang = await page.evaluate(() =>
         document.documentElement.lang === "zh-CN" ? "zh" : "en",
       );
@@ -2240,7 +2240,12 @@ export class Walk {
         if (step.enter) step.key = target.key;
         await this.pressAt(page, target.x, target.y);
         await page.keyboard.type(step.words ?? "");
-        if (step.enter) await page.keyboard.press("Enter");
+        if (step.enter) {
+          await page.keyboard.press("Enter");
+          if (step.ai === "fail-halfway" && /(?:^|-)(?:ask|column)-input\b/.test(target.key)) {
+            this.expectedFailHalfway.start();
+          }
+        }
         return;
       }
       case "keys":
@@ -2326,6 +2331,15 @@ export class Walk {
           focused.tag === "input" || focused.tag === "textarea" || focused.role === "textbox";
         const pressedKey = isTextField && key === "Space" ? "Tab" : key;
         await page.keyboard.press(pressedKey);
+        if (
+          step.ai === "fail-halfway" &&
+          pressedKey !== "Tab" &&
+          /(?:^|-)(?:ask|column)-(?:input|send)\b|(?:^|-)ask-(?:again|try-again|starter|resend|edit-send|rerun)\b|send-again|claim-fix|claim-ask-agent|badge-ask-agent-all/.test(
+            focused.testId,
+          )
+        ) {
+          this.expectedFailHalfway.start();
+        }
         if (pressedKey === "Tab") {
           const after = await inspectFocus(page);
           if (after.onBody) await page.keyboard.press("Tab");
