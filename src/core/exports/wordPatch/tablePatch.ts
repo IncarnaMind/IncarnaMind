@@ -15,6 +15,7 @@ import type { WordIds } from "../wordml";
 import type { Review } from "../wordReview";
 import { cellOnlyPending } from "../wordTableChanges";
 import { type Counterpart, nodePendings } from "./mind";
+import { sameTableOrigins } from "./tableOrigins";
 import { rebuiltTable } from "./tableRebuild";
 import {
   patchResolvedTableMarks,
@@ -50,6 +51,7 @@ export interface TablePatchHost {
     element: XmlElement,
     sources: readonly string[],
     extra?: readonly Splice[],
+    moved?: boolean,
   ) => string;
   sourcesIn: (counterpart: Counterpart) => string[];
   keptBetween: (table: XmlElement) => string;
@@ -141,7 +143,11 @@ function sameShapeTableSplices(
   rows: readonly NodeJSON[],
   tableResolved: TableResolvedFlags,
 ): { splices: Splice[]; resolvedMarks: ReturnType<typeof sameShapeResolvedMarks> } | null {
-  if (!sameTableShape(baseRows, rows)) return null;
+  if (
+    !sameTableShape(baseRows, rows) ||
+    !sameTableOrigins(baseRows, rows, host.origins, host.baseKey, host.currentOf)
+  )
+    return null;
   const sizes = patchSameShapeTableSizes(
     host.text,
     element,
@@ -212,11 +218,11 @@ function tableResolvedFlags(
   return {
     ...(isWordChange(baseTable.deleted) &&
       curTable.deleted?.id !== baseTable.deleted.id && {
-        del: { author: wordAuthor(baseTable.deleted.by) },
+        del: { id: baseTable.deleted.id, author: wordAuthor(baseTable.deleted.by) },
       }),
     ...(isWordChange(baseTable.inserted) &&
       curTable.inserted?.id !== baseTable.inserted.id && {
-        ins: { author: wordAuthor(baseTable.inserted.by) },
+        ins: { id: baseTable.inserted.id, author: wordAuthor(baseTable.inserted.by) },
       }),
     ...(isWordChange(curTable.deleted) && { waitingDel: true }),
     ...(isWordChange(curTable.inserted) && { waitingIns: true }),

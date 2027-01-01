@@ -4,14 +4,18 @@
 
 IncarnaMind connects to the AI program you already have on your computer, so you can ask about your files in a Note or use IncarnaMind from your AI's own window. No IncarnaMind account or API key is required.
 
-## Programs connected in one press
+## Ask in a Note
 
-Open `Settings` › `AI` (or `Your AI` on first run):
+Open `Settings` › `AI` (or `Your AI` on first run). Under `On this computer`, turn on the switch for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, Kimi Code or Goose. No settings file is written. Press `Refresh` after installing one, or use `Another program…`.
 
-- **Ask directly in a Note** (one switch under `On this computer`, with no settings file written): Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, Kimi Code and Goose. IncarnaMind lists whichever are installed; press `Refresh` after installing one, or choose `Another program…` for another compatible command-line program.
-- **Use IncarnaMind from your AI's own app** (`Connect` → `Allow and connect`): Claude Code (~/.claude.json, with a backup kept until you disconnect), ChatGPT and Codex (~/.codex/config.toml), VS Code (~/.copilot/mcp-config.json), Antigravity (~/.gemini/config/mcp_config.json), Cline (~/.cline/data/settings/cline_mcp_settings.json), Kimi Code (~/.kimi-code/mcp.json) and WorkBuddy (~/.workbuddy/mcp.json) have IncarnaMind added to their settings file after a preview, keeping everything else in the file. Where the agent reads Skills, connecting also adds a short incarnamind Skill file. Claude (desktop app) and Cursor open their own install dialog where you click **Install**.
+## Also use IncarnaMind from your AI's own app
 
-Other programs — including OpenClaw, Devin Desktop, Kilo Code, Zed, Trae, Qoder, CodeBuddy, MiniMax Code, or connecting OpenCode, Gemini CLI, Qwen Code and Goose from their own terminal — use a copied command or pasted settings. For [which programs check files](agents.md#checking-files), file paths, setup commands and Tools, see [docs/agents.md](agents.md).
+- Command-line programs under `On this computer`: turn on the switch, open `Also use IncarnaMind from Claude Code itself` (with that program's name), and click `Set up in Claude Code…` → `Allow and connect`.
+- Desktop and IDE apps (ChatGPT desktop, Claude, Cursor, VS Code, Cline, WorkBuddy, or a program not found here): click `Connect` → `Allow and connect` (or `Connect anyway` if not found).
+
+Claude Code (~/.claude.json, backed up until disconnect), ChatGPT and Codex (~/.codex/config.toml), VS Code (~/.copilot/mcp-config.json), Antigravity (~/.gemini/config/mcp_config.json), Cline (~/.cline/data/settings/cline_mcp_settings.json), Kimi Code (~/.kimi-code/mcp.json) and WorkBuddy (~/.workbuddy/mcp.json) add IncarnaMind after a preview and install a Skill where supported. Claude and Cursor open their own **Install** dialog.
+
+Other programs (OpenClaw, Devin Desktop, Kilo Code, Zed, Trae, Qoder, CodeBuddy, MiniMax Code, or OpenCode, Gemini CLI, Qwen Code and Goose from their own terminal) use a copied command or pasted settings. See [docs/agents.md](agents.md) for [which programs check files](agents.md#checking-files), paths and Tools.
 
 Behind a company proxy, a program IncarnaMind starts uses the proxy your computer is set to use, unless you set one for it yourself. A proxy that asks a program for a name and password, or a SOCKS proxy alone, isn't supported yet. If your company runs its own address for the AI and only the program's settings file names it, add that address to NO_PROXY in your terminal's settings to keep it out of the proxy.
 

@@ -21,12 +21,7 @@ import type {
 } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
-import {
-  ChevronDownLineIcon,
-  ChevronRightLineIcon,
-  OpenExternallyIcon,
-  RegenerateSmallIcon,
-} from "../icons";
+import { ChevronDownLineIcon, ChevronRightLineIcon, RegenerateSmallIcon } from "../icons";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
 import {
   SettingsGroup,
@@ -38,6 +33,7 @@ import { buttonStyle } from "../ui";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
 import { clientName, setupProblem } from "./agentWords";
+import { MissingProgramsSection } from "./MissingProgramsSection";
 import { ProgramFoldersControl } from "./PairingFolders";
 
 function programDisplayName(client: AgentClient, t: ReturnType<typeof useT>): string {
@@ -45,31 +41,25 @@ function programDisplayName(client: AgentClient, t: ReturnType<typeof useT>): st
   return clientName(client, t);
 }
 
+const CONSENT_KEYS = {
+  "claude-code": "agents.programs.consent.claude",
+  codex: "agents.programs.consent.codex",
+  opencode: "agents.programs.consent.opencode",
+  "qwen-code": "agents.programs.consent.qwen",
+  "kimi-code": "agents.programs.consent.kimi",
+  antigravity: "agents.programs.consent.antigravity",
+  "gemini-cli": "agents.programs.consent.gemini",
+  goose: "agents.programs.consent.goose",
+  "custom-acp": "agents.programs.consent.customAcp",
+} as const;
+
 function consentLineFor(client: AgentClient, label: string, t: ReturnType<typeof useT>): string {
-  switch (client.id) {
-    case "claude-code":
-      return t("agents.programs.consent.claude");
-    case "codex":
-      return t("agents.programs.consent.codex");
-    case "opencode":
-      return t("agents.programs.consent.opencode");
-    case "qwen-code":
-      return client.sealedCheckBlocked === "managed-settings"
-        ? `${t("agents.programs.consent.qwen")} ${t("agents.connect.background.managedSettings", { agent: label })}`
-        : t("agents.programs.consent.qwen");
-    case "kimi-code":
-      return t("agents.programs.consent.kimi");
-    case "antigravity":
-      return t("agents.programs.consent.antigravity");
-    case "gemini-cli":
-      return t("agents.programs.consent.gemini");
-    case "goose":
-      return t("agents.programs.consent.goose");
-    case "custom-acp":
-      return t("agents.programs.consent.customAcp");
-    default:
-      return t("agents.connect.reads.all", { agent: label });
-  }
+  const key = CONSENT_KEYS[client.id as keyof typeof CONSENT_KEYS];
+  if (!key) return t("agents.connect.reads.all", { agent: label });
+  const base = t(key);
+  return client.id === "qwen-code" && client.sealedCheckBlocked === "managed-settings"
+    ? `${base} ${t("agents.connect.background.managedSettings", { agent: label })}`
+    : base;
 }
 
 export interface OwnAiProgramsSectionProps {
@@ -85,6 +75,7 @@ export interface OwnAiProgramsSectionProps {
   onRefresh(): void;
   onSettingsChange(next: AgentSettings): void;
   onSetUpExternal(client: AgentClient): void;
+  onConnectMissing?(client: AgentClient): void;
   onRepaired(): void;
   onUndone(): void;
   onInstallReopened(pairingId: string, rotated?: boolean): void;
@@ -297,6 +288,7 @@ export function OwnAiProgramsSection({
   onRefresh,
   onSettingsChange,
   onSetUpExternal,
+  onConnectMissing,
   onRepaired,
   onUndone,
   onInstallReopened,
@@ -369,54 +361,7 @@ export function OwnAiProgramsSection({
         </SettingsSection>
       )}
 
-      {missing.length > 0 && (
-        <SettingsSection
-          testId="agents-programs-missing"
-          title={
-            <span className="flex flex-wrap items-center gap-2">
-              <span>{t("agents.programs.notFoundTitle")}</span>
-              <AgentChip>
-                {t(
-                  missing.length === 1
-                    ? "agents.programs.notFoundCount.one"
-                    : "agents.programs.notFoundCount.other",
-                  { count: missing.length },
-                )}
-              </AgentChip>
-            </span>
-          }
-        >
-          <SettingsGroup>
-            {missing.map((client) => {
-              const label = programDisplayName(client, t);
-              return (
-                <SettingsRow
-                  key={client.id}
-                  data-testid="agent-program-missing"
-                  data-client={client.id}
-                  leading={<AgentMark id={client.id} name={label} />}
-                  label={label}
-                  detail={t("agents.programs.notFoundDetail")}
-                  control={
-                    client.installUrl ? (
-                      <a
-                        href={client.installUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        data-testid="agent-program-install"
-                        className={`${buttonStyle("secondary", "sm")} inline-flex items-center gap-1.5`}
-                      >
-                        <span>{t("agents.programs.installLink")}</span>
-                        <OpenExternallyIcon className="size-3.5" />
-                      </a>
-                    ) : undefined
-                  }
-                />
-              );
-            })}
-          </SettingsGroup>
-        </SettingsSection>
-      )}
+      <MissingProgramsSection missing={missing} onConnectMissing={onConnectMissing} />
     </div>
   );
 }

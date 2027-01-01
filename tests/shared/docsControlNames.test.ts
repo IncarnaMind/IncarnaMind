@@ -25,6 +25,7 @@ const PUBLIC_PAGES = [
 
 const NOT_OURS = new Set([
   ...["+ Add", "Add Local Server", "Add MCP", "Add Manually", "Add Server", "Allow（允许）"],
+  ...["Allow for this session（允许本次会话）"],
   ...["CodeBuddy Settings", "Customize", "Local (stdio)", "MCP", "MCP Servers", "MCPs"],
   ...["My Servers", "Qoder IDE Settings", "This computer", "手动添加", "Cursor"],
   // What a page's reader sees or types outside the interface.
@@ -36,45 +37,68 @@ const NOT_OURS = new Set([
 ]);
 
 const plain = (text: string): string => text.replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
+const makeMatcher = (dict: Record<string, unknown>) => {
+  const values = Object.values(dict).filter((value): value is string => typeof value === "string");
+  const known = new Set(
+    values.flatMap((value) => {
+      const text = plain(value);
+      return [text, text.replace(/[…。.]$/, ""), text.split(/[.:。：]/)[0] as string];
+    }),
+  );
+  const patterns = values
+    .filter(
+      (value) =>
+        value.includes("{") && (value.replace(/\{[^}]*\}/g, "").match(/\p{L}/gu)?.length ?? 0) > 1,
+    )
+    .map(
+      (value) =>
+        new RegExp(
+          `^${plain(value)
+            .split(/\{[^}]*\}/)
+            .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".+")}$`,
+        ),
+    );
+  return (name: string): boolean =>
+    known.has(name) || patterns.some((pattern) => pattern.test(name));
+};
 const strings = [...Object.values(en), ...Object.values(zhCN)].filter(
   (value): value is string => typeof value === "string",
 );
-const known = new Set(
-  strings.flatMap((value) => {
-    const text = plain(value);
-    return [text, text.replace(/[…。.]$/, ""), text.split(/[.:。：]/)[0] as string];
-  }),
-);
-const patterns = strings
-  .filter(
-    (value) =>
-      value.includes("{") && (value.replace(/\{[^}]*\}/g, "").match(/\p{L}/gu)?.length ?? 0) > 1,
-  )
-  .map(
-    (value) =>
-      new RegExp(
-        `^${plain(value)
-          .split(/\{[^}]*\}/)
-          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-          .join(".+")}$`,
-      ),
-  );
-const inInterface = (name: string): boolean =>
-  known.has(name) || patterns.some((pattern) => pattern.test(name));
+const inEn = makeMatcher(en);
+const inZh = makeMatcher(zhCN);
 
 const withoutCode = (text: string): string => text.replace(/```[\s\S]*?```|`[^`\n]+`/g, "");
+const extractQuoted = (text: string): string[] =>
+  [...withoutCode(text).matchAll(/\*\*([^*\n]+)\*\*|“([^”\n]+)”/g)]
+    .map((match) => (match[1] ?? match[2] ?? "").replace(/^["“]|["”]$/g, ""))
+    // Bold sentences open a paragraph; quoted ones are examples of what to type.
+    .filter((phrase) => !/[.。？?]$/.test(phrase))
+    .flatMap((phrase) => phrase.split(/\s*[→›]\s*/))
+    .map(plain);
 
 describe("the public pages use the interface's own names", () => {
-  test.each(GUIDES)("%s names controls that exist", (path) => {
-    const text = withoutCode(read(path));
-    const quoted = [...text.matchAll(/\*\*([^*\n]+)\*\*|“([^”\n]+)”/g)]
-      .map((match) => (match[1] ?? match[2] ?? "").replace(/^["“]|["”]$/g, ""))
-      // Bold sentences open a paragraph; quoted ones are examples of what to type.
-      .filter((phrase) => !/[.。？?]$/.test(phrase))
-      .flatMap((phrase) => phrase.split(/\s*[→›]\s*/))
-      .map(plain);
-    expect(quoted.length).toBeGreaterThan(0);
-    expect(quoted.filter((name) => !NOT_OURS.has(name) && !inInterface(name))).toEqual([]);
+  test.each(GUIDES)("%s names controls that exist in that language", (path) => {
+    const raw = read(path);
+    const missing: string[] = [];
+    if (path.endsWith(".zh-CN.md")) {
+      const quoted = extractQuoted(raw);
+      expect(quoted.length).toBeGreaterThan(0);
+      missing.push(...quoted.filter((name) => !NOT_OURS.has(name) && !inZh(name)));
+    } else if (raw.includes("## 简体中文")) {
+      const [enPart = "", zhPart = ""] = raw.split("## 简体中文");
+      const enQuoted = extractQuoted(enPart);
+      const zhQuoted = extractQuoted(zhPart);
+      expect(enQuoted.length).toBeGreaterThan(0);
+      expect(zhQuoted.length).toBeGreaterThan(0);
+      missing.push(...enQuoted.filter((name) => !NOT_OURS.has(name) && !inEn(name)));
+      missing.push(...zhQuoted.filter((name) => !NOT_OURS.has(name) && !inZh(name)));
+    } else {
+      const quoted = extractQuoted(raw);
+      expect(quoted.length).toBeGreaterThan(0);
+      missing.push(...quoted.filter((name) => !NOT_OURS.has(name) && !inEn(name)));
+    }
+    expect(missing).toEqual([]);
   });
 
   test("“Keep everything on this computer” is found in Settings → AI, wherever it is named", () => {

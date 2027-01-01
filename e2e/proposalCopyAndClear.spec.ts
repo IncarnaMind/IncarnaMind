@@ -578,6 +578,7 @@ for (const cfg of CASES) {
 
           // 4a. Copy key pressed BEFORE dragstart on Block handle -> drops NEW (AI-marked, no OLD, no proposal marks), source stays waiting.
           await expect(editor.locator(":scope > p")).toHaveCount(4);
+          await editor.focus();
           await dragBlockHandle(
             editor.locator(":scope > p").nth(1),
             editor.locator(":scope > p").first(),

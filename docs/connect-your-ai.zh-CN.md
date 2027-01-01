@@ -4,14 +4,18 @@
 
 IncarnaMind 可以直接连接你电脑上已有的 AI 程序，让你在笔记里针对文档提问，或在你自己的 AI 窗口中调用 IncarnaMind。无需注册 IncarnaMind 账号，也不必配置 API 密钥。
 
-## 一键连接的程序
+## 直接在笔记中提问
 
-打开 `设置` › `AI`（首次使用时为 `你的 AI`）：
+打开 `设置` › `AI`（首次使用时为 `你的 AI`）。在 `本机已安装` 下打开已安装命令行程序的开关即可（支持 Claude Code、Codex、OpenCode、Antigravity、Gemini CLI、Qwen Code、Kimi Code 和 Goose），不写入配置文件。新安装后点击 `刷新`，或通过 `其他程序…` 添加其他兼容命令行程序。
 
-- **直接在笔记中提问**（在 `本机已安装` 中打开开关即可，不写入配置文件）：Claude Code、Codex、OpenCode、Antigravity、Gemini CLI、Qwen Code、Kimi Code 和 Goose。应用会自动列出已安装的程序；新安装后点击 `刷新` 即可，也可以通过 `其他程序…` 添加其他兼容的命令行程序。
-- **在 AI 自己的窗口中使用 IncarnaMind**（点击 `连接` → `允许并连接`）：Claude Code（~/.claude.json，并在断开前保留备份）、ChatGPT 和 Codex（~/.codex/config.toml）、VS Code（~/.copilot/mcp-config.json）、Antigravity（~/.gemini/config/mcp_config.json）、Cline（~/.cline/data/settings/cline_mcp_settings.json）、Kimi Code（~/.kimi-code/mcp.json）和 WorkBuddy（~/.workbuddy/mcp.json）会在展示改动后把条目写入对应配置文件，其余内容保持原样；支持技能的智能体还会添加一个简短的 incarnamind 技能文件。Claude（桌面版）和 Cursor 会打开各自的安装提示，点击其中的**安装**即可。
+## 也在 AI 自己的窗口中使用 IncarnaMind
 
-其他程序（包括 OpenClaw、Devin Desktop、Kilo Code、Zed、Trae、Qoder、CodeBuddy、MiniMax Code，以及从终端自行接入的 OpenCode、Gemini CLI、Qwen Code、Goose）通过复制一条命令或粘贴配置完成连接。[哪些程序能核对文件](agents.zh-CN.md#checking-files)，以及具体配置文件路径、命令与完整工具说明见 [连接智能体技术说明](agents.zh-CN.md)。
+- **`本机已安装` 中的命令行程序：** 打开开关后，展开 `也在 Claude Code 中直接使用 IncarnaMind`（显示对应程序名），点击 `在 Claude Code 中配置…` → `允许并连接`。
+- **桌面和 IDE 应用**（桌面应用显示为 ChatGPT，以及 Claude、Cursor、VS Code、Cline、WorkBuddy，或未检测到的程序）：点击 `连接` → `允许并连接`（未检测到该应用时显示 `仍然连接`）。
+
+Claude Code（~/.claude.json，断开前保留备份）、ChatGPT 和 Codex（~/.codex/config.toml）、VS Code（~/.copilot/mcp-config.json）、Antigravity（~/.gemini/config/mcp_config.json）、Cline（~/.cline/data/settings/cline_mcp_settings.json）、Kimi Code（~/.kimi-code/mcp.json）和 WorkBuddy（~/.workbuddy/mcp.json）会在预览后写入配置并保留其余内容，支持技能的还会安装简短的 incarnamind 技能文件。Claude（桌面版）和 Cursor 会打开各自的安装提示，点击**安装**即可。
+
+其他程序（包括 OpenClaw、Devin Desktop、Kilo Code、Zed、Trae、Qoder、CodeBuddy、MiniMax Code，以及从终端自行接入的 OpenCode、Gemini CLI、Qwen Code、Goose）通过复制命令或粘贴配置完成连接。[哪些程序能核对文件](agents.zh-CN.md#checking-files)、路径、命令和工具见 [连接智能体技术说明](agents.zh-CN.md)。
 
 在公司代理后面时，IncarnaMind 启动的程序会使用你电脑上设置的代理；如果你自己给它设过代理，就用你设的。暂不支持要求程序输入用户名和密码的代理，也不支持只有 SOCKS 的代理。如果公司有自己的 AI 地址，而且只写在程序的配置文件里，请在终端的环境变量 NO_PROXY 中加上这个地址，它就不会经过代理。
 

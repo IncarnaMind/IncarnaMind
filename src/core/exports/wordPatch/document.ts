@@ -82,6 +82,7 @@ import {
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import { applyCarriedPending, carriedRanges, reconcileSplitHead } from "./splitCarry";
+import { longestIncreasing } from "./tableOrigins";
 import { patchTableXml } from "./tablePatch";
 import {
   applyPushDownInPlace,
@@ -380,6 +381,10 @@ export class DocumentPatch {
 
   /** The sources of what is kept as is in a counterpart as imported, in its cells too. */
   private sourcesIn(counterpart: Counterpart): string[] {
+    if (counterpart.kind === "kept") {
+      const source = readWordAtom(counterpart.node.attrs ?? {}).source;
+      return source ? [source] : [];
+    }
     if (counterpart.kind === "paragraph") {
       return (counterpart.node.content ?? []).flatMap((node) => {
         const source = sourceOf(node);
@@ -1409,7 +1414,8 @@ export class DocumentPatch {
           this.cell(tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped),
         counterpartXml: (each) =>
           this.counterpartXml(each, scopeOf(this.input.base.root, this.parents), () => []),
-        removedCopy: (el, sources, extra) => this.removedCopy(el, sources, false, extra),
+        removedCopy: (el, sources, extra, moved) =>
+          this.removedCopy(el, sources, Boolean(moved), extra),
         sourcesIn: (each) => this.sourcesIn(each),
         keptBetween: (tbl) => this.keptBetween(tbl),
       },
@@ -1432,10 +1438,15 @@ export class DocumentPatch {
     const basePending = { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
     const curPending = { ...curRowPending, ...nodePendings(cell, this.input.reading) };
     const pushDown =
-      (stripped?.del && curPending.deleted) || (stripped?.ins && curPending.inserted)
+      (stripped?.del && (curPending.deleted || isWordChange(basePending.deleted))) ||
+      (stripped?.ins && (curPending.inserted || isWordChange(basePending.inserted)))
         ? {
-            del: Boolean(stripped?.del && curPending.deleted),
-            ins: Boolean(stripped?.ins && curPending.inserted),
+            del: Boolean(
+              stripped?.del && (curPending.deleted || isWordChange(basePending.deleted)),
+            ),
+            ins: Boolean(
+              stripped?.ins && (curPending.inserted || isWordChange(basePending.inserted)),
+            ),
           }
         : null;
     const inCells = (counterpart: Counterpart) => {
@@ -1676,31 +1687,6 @@ function textBlocks(node: NodeJSON): Block[] {
       kind: "paragraph",
       content: [{ kind: "text", text: line, marks: { ...PLAIN } }],
     }));
-}
-
-/** The indices in the longest increasing run of `values` (ignoring -1s): what stays in its place. */
-function longestIncreasing(values: readonly number[]): Set<number> {
-  const tails: number[] = [];
-  const tailIndex: number[] = [];
-  const previous = new Array<number>(values.length).fill(-1);
-  values.forEach((value, index) => {
-    if (value < 0) return;
-    let low = 0;
-    let high = tails.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if ((tails[middle] as number) < value) low = middle + 1;
-      else high = middle;
-    }
-    tails[low] = value;
-    tailIndex[low] = index;
-    previous[index] = low > 0 ? (tailIndex[low - 1] as number) : -1;
-  });
-  const kept = new Set<number>();
-  for (let at = tailIndex[tails.length - 1] ?? -1; at >= 0; at = previous[at] as number) {
-    kept.add(values[at] as number);
-  }
-  return kept;
 }
 
 /** Shifts `w:ind/@w:left` by `delta` twips while preserving other attributes and paired tags. */

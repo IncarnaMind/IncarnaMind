@@ -278,7 +278,7 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  // protects=once an add is read its line counts the files that couldn't be, which it shows in All with what to do (#5038); fails_when=the line says only how many were added, or the press shows the others or no reason; no_claim=a line that has gone before a long scan is read.
+  // protects=once an add is read its line counts the files that couldn't be, even if the line expired during a slow scan, and shows them in All with what to do (#5038); fails_when=the line says only how many were added, stays gone after a slow scan, or the press shows the others or no reason.
   test(`the line counts the added files that couldn't be read, and shows them (${language})`, async () => {
     const { app, window } = await launchApp(dataDir);
     try {

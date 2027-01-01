@@ -8,7 +8,9 @@ import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Document, Meeting } from "../../src/core/api";
+import * as handlesModule from "../../src/renderer/src/commands/handles";
 import type { ViewerTarget } from "../../src/renderer/src/store";
+import * as citedAreaModule from "../../src/renderer/src/viewer/citedArea";
 import {
   type LineAnchors,
   useLineAnchor,
@@ -192,6 +194,51 @@ const flush = async () => {
 };
 
 describe("Transcript 60-minute live rendering cost and Find", () => {
+  test("refreshing live lines keeps the split command without retaining each old line list", async () => {
+    const { TranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const handle = vi.spyOn(handlesModule, "useHandle");
+    const document = transcriptDoc("v2");
+    servedVtt = makeVtt(2);
+    await act(async () => {
+      useMeetings.setState({ meetings: [liveMeeting(2)] });
+      root?.render(createElement(TranscriptView, { document, target: TARGET }));
+    });
+    await flush();
+    const command = handle.mock.calls.at(-1)?.[1] as { split?: () => unknown } | undefined;
+    servedVtt = makeVtt(3);
+    document.contentHash = "v3";
+    await act(async () => {
+      root?.render(createElement(TranscriptView, { document, target: TARGET }));
+    });
+    await flush();
+    expect(container.textContent).toContain("Turn number 3");
+    expect((handle.mock.calls.at(-1)?.[1] as { split?: () => unknown } | undefined)?.split).toBe(
+      command?.split,
+    );
+  });
+  test("a live refresh keeps the citation reader while it sees the newest transcript", async () => {
+    const { TranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const cited = vi.spyOn(citedAreaModule, "useCitedArea");
+    const target = { ...TARGET, pageFrom: 1 };
+    servedVtt = makeVtt(2);
+    await act(async () => {
+      useMeetings.setState({ meetings: [liveMeeting(2)] });
+      root?.render(createElement(TranscriptView, { document: transcriptDoc("v2"), target }));
+    });
+    await flush();
+    const reader = cited.mock.calls.at(-1)?.[1];
+    servedVtt = makeVtt(3);
+    await act(async () => {
+      useMeetings.setState({ meetings: [liveMeeting(3)] });
+      root?.render(createElement(TranscriptView, { document: transcriptDoc("v3"), target }));
+    });
+    await flush();
+    expect(container.textContent).toContain("Turn number 3");
+    expect(cited.mock.calls.at(-1)?.[1]).toBe(reader);
+    expect(reader?.({ kind: "lines" })).toHaveLength(3);
+  });
   // protects=appending 1 live line to a 600-turn TranscriptView re-renders a bounded number of TranscriptTurn rows and segments only the new line instead of all 600; fails_when=memo(TranscriptTurn), reuseUnchangedTurns, stable callbacks, or wordPieces caching is removed at its call site
   test("appending 1 line to a 600-turn TranscriptView re-renders <= 2 turns and segments <= 2 lines", async () => {
     const { TranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");

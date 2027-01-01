@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { fittedSlope, meetingGrowth } from "../../e2e/stress/meetings/meetingGrowth";
+import {
+  fittedSlope,
+  meetingGrowth,
+  meetingHeapLimit,
+} from "../../e2e/stress/meetings/meetingGrowth";
 
 test("fits a growth rate over all samples rather than taking endpoints", () => {
   expect(
@@ -20,6 +24,12 @@ test("rejects measurements without distinct sample positions", () => {
       [1, 3],
     ]),
   ).toThrow();
+});
+
+test("uses a tighter heap limit for a 30-minute Linux recording", () => {
+  expect(meetingHeapLimit(30, "linux")).toBe(45_000);
+  expect(meetingHeapLimit(180, "darwin")).toBe(200_000);
+  expect(meetingHeapLimit(5, "linux")).toBeNull();
 });
 
 test("fits each process per hour and collected heap and nodes per line", () => {

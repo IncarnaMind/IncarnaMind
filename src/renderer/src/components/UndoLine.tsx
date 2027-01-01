@@ -5,7 +5,14 @@ import { useT } from "../i18n";
 import { type Said, saidInLine } from "../lineNames";
 import { useBreathing, useFade } from "../motion";
 import { useAppStore } from "../store";
-import { type LineAction, lineShownAt, UNDO_SHOWN_MS, type UndoLineState, useUndo } from "../undo";
+import {
+  type LineAction,
+  lineShownAt,
+  nextToUndo,
+  UNDO_SHOWN_MS,
+  type UndoLineState,
+  useUndo,
+} from "../undo";
 import { showsUndoPill } from "../undoPill";
 import { useHeld } from "../useHeld";
 import {
@@ -103,6 +110,7 @@ export function UndoLineBody({
   const linked = useLinkedDraft(line.change?.linkedFolderId);
   const newVersion = useNewVersionOffered(line.change?.addedDocuments);
   const unread = useAddedUnread(line.change?.addedDocuments);
+  const canUndo = useUndo((state) => !line.change || nextToUndo(state) === line.change);
   useFade(shown, fade);
   useBreathing(working, Boolean(line.note && line.busy));
 
@@ -192,7 +200,7 @@ export function UndoLineBody({
       data-testid="undo-action"
       aria-label={t("move.undoLabel", { message: fullMessage ?? message })}
       title={t("undo.title", { shortcut: shortcutLabel("edit.undo") })}
-      onClick={() => void useUndo.getState().undo()}
+      onClick={() => void useUndo.getState().undo(line.change)}
       className={actionClass}
     >
       {t("move.undo")}
@@ -220,13 +228,13 @@ export function UndoLineBody({
               {also.label(t)}
             </button>
           )}
-          {!linked && <span aria-hidden="true">·</span>}
-          {undo}
+          {canUndo && !linked && <span aria-hidden="true">·</span>}
+          {canUndo && undo}
         </span>
       </div>
     );
   }
-  return <ChangeLine said={said} undo={undo} line={shown} inPill={inPill} />;
+  return <ChangeLine said={said} undo={canUndo ? undo : null} line={shown} inPill={inPill} />;
 }
 
 /**
@@ -255,10 +263,12 @@ function ChangeLine({
       <span data-testid="undo-message" title={said.message === whole ? undefined : whole}>
         {said.message}
       </span>
-      <span className="whitespace-nowrap">
-        <span aria-hidden="true">{"\u00A0·\u00A0"}</span>
-        <span className="-my-1 inline-block align-baseline">{undo}</span>
-      </span>
+      {undo && (
+        <span className="whitespace-nowrap">
+          <span aria-hidden="true">{"\u00A0·\u00A0"}</span>
+          <span className="-my-1 inline-block align-baseline">{undo}</span>
+        </span>
+      )}
     </div>
   );
 }

@@ -26,6 +26,7 @@ import {
   type ProposalAttribute,
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
+import { demoteWordTableProposals, isMarkupOnlyStep } from "./demoteWordTableProposal";
 
 /** Marks a follow-up transaction that carried `PROPOSAL_INSERT_MARK` onto moved AI text. */
 export const PROPOSAL_CARRIED_META = "proposalCarried";
@@ -46,6 +47,7 @@ export const isLocalEdit = (tr: Transaction): boolean =>
 function txInsertedRanges(tr: Transaction): TextRange[] {
   const local: TextRange[] = [];
   tr.mapping.maps.forEach((map, stepIndex) => {
+    if (isMarkupOnlyStep(tr.steps[stepIndex])) return;
     const afterStep = tr.mapping.slice(stepIndex + 1);
     map.forEach((oldStart, oldEnd, newStart, newEnd) => {
       if (newEnd <= newStart) return;
@@ -171,34 +173,38 @@ export function ownProposalMarksPlugin(): Plugin {
       const marked = ranges.filter(({ from, to }) =>
         types.some((type) => state.doc.rangeHasMark(from, to, type)),
       );
-      if (marked.length === 0 || !hasProposalMark(before.doc, types)) return null;
-      const removed = removedMarkedCounts(transactions, types);
-      const tr = state.tr;
-      let changed = false;
-      for (const { from, to, pureInsert } of marked) {
-        state.doc.nodesBetween(from, to, (node, pos) => {
-          if (!node.isInline) return true;
-          const a = Math.max(pos, from);
-          const b = Math.min(pos + node.nodeSize, to);
-          if (b <= a) return false;
-          const slice = node.isText ? (node.text ?? "").slice(a - pos, b - pos) : null;
-          for (const mark of node.marks) {
-            if (!types.includes(mark.type)) continue;
-            if (pureInsert && slice !== null) {
-              const key = `${mark.type.name}\0${readProposalRef(mark.attrs)?.id ?? ""}\0${slice}`;
-              const left = removed.get(key) ?? 0;
-              if (left > 0) {
-                removed.set(key, left - 1);
-                continue;
+      let tr: Transaction | null = null;
+      if (marked.length > 0 && hasProposalMark(before.doc, types)) {
+        const removed = removedMarkedCounts(transactions, types);
+        const strip = state.tr;
+        let changed = false;
+        for (const { from, to, pureInsert } of marked) {
+          state.doc.nodesBetween(from, to, (node, pos) => {
+            if (!node.isInline) return true;
+            const a = Math.max(pos, from);
+            const b = Math.min(pos + node.nodeSize, to);
+            if (b <= a) return false;
+            const slice = node.isText ? (node.text ?? "").slice(a - pos, b - pos) : null;
+            for (const mark of node.marks) {
+              if (!types.includes(mark.type)) continue;
+              if (pureInsert && slice !== null) {
+                const key = `${mark.type.name}\0${readProposalRef(mark.attrs)?.id ?? ""}\0${slice}`;
+                const left = removed.get(key) ?? 0;
+                if (left > 0) {
+                  removed.set(key, left - 1);
+                  continue;
+                }
               }
+              strip.removeMark(a, b, mark.type);
+              changed = true;
             }
-            tr.removeMark(a, b, mark.type);
-            changed = true;
-          }
-          return false;
-        });
+            return false;
+          });
+        }
+        if (changed) tr = strip;
       }
-      return changed && tr.docChanged ? tr : null;
+      tr = demoteWordTableProposals(state, ranges, tr);
+      return tr?.docChanged ? tr : null;
     },
     props: {
       handleDOMEvents: {

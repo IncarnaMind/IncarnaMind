@@ -7,6 +7,11 @@ export function fittedSlope(points: readonly (readonly [number, number])[]): num
   return points.reduce((sum, [x, y]) => sum + (x - xMean) * (y - yMean), 0) / variance;
 }
 
+export function meetingHeapLimit(minutes: number, platform: string): number | null {
+  if (minutes === 30 && platform === "linux") return 45_000;
+  return minutes >= 180 ? 200_000 : null;
+}
+
 export function meetingGrowth(
   samples: readonly {
     wallMs: number;

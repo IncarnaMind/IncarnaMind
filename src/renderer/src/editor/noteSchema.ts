@@ -48,6 +48,7 @@ import {
   TextSize,
 } from "./formatSchema";
 import { LazyCodeBlock } from "./lazyCodeBlock";
+import { LosslessJoin } from "./losslessJoin";
 import { MailQuoteAttribute } from "./mailQuoteSchema";
 import { BlockMath, InlineMath } from "./mathNodes";
 import { MissingNumber } from "./missingNumberSchema";
@@ -58,6 +59,7 @@ import { PageBreak } from "./pageBreakSchema";
 import { Picture } from "./pictureSchema";
 import { ProposalAttributes, ProposalDelete, ProposalInsert } from "./proposalSchema";
 import { Answer, MindDocument, Question, QuestionContextFlag } from "./questionSchema";
+import { SelectContentBlock } from "./selectContentBlock";
 import { TableOfContents } from "./tableOfContents";
 import {
   ResizableTable,
@@ -288,6 +290,8 @@ export function noteExtensions({
     AnalysisTableBinding,
     AnalysisTableMarker.configure({ view: analysisTableView ?? null }),
     AnalysisTableGuard,
+    SelectContentBlock,
+    LosslessJoin,
     Footnote.configure({ view: footnoteView ?? null }),
     DocumentChip.configure({ view: documentChipView ?? null }),
     Chart.configure({ view: chartView ?? null }),

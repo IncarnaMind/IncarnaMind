@@ -196,6 +196,67 @@ export function byColumns(table: Y.XmlElement, cells: readonly Y.XmlElement[]): 
 }
 
 /**
+ * Whether a row inside a Word-tracked `<table>` (`tableId`) is one of the table's own rows rather
+ * than a distinct row added after the table (#5192): a row with no Proposal, the same Proposal,
+ * or a `delete` Proposal belongs to the table and goes with it; only a row carrying its own
+ * distinct `insert` Proposal may outlive it.
+ */
+export const isWordTableOwnRow = (
+  rowProposal: ProposalAttribute | null,
+  tableId: string,
+): boolean => rowProposal === null || rowProposal.id === tableId || rowProposal.kind !== "insert";
+
+/**
+ * Takes out the rows belonging to a Word table-level Proposal (`id`) when other rows carry
+ * distinct `insert` Proposals that outlive it, removing `PROPOSAL_ATTRIBUTE` from `table` and
+ * returning `true`. Returns `false` when every row belongs to `id` (the caller deletes the whole
+ * `table`).
+ */
+export function dropWordTableOwnRows(
+  table: Y.XmlElement,
+  id: string,
+  readAttribute: (value: unknown) => ProposalAttribute | null,
+): boolean {
+  if (table.nodeName !== "table" || !id.startsWith(WORD_CHANGE_ID)) return false;
+  const rows = table.toArray().filter((row): row is Y.XmlElement => row instanceof Y.XmlElement);
+  const dropped = new Set<number>();
+  rows.forEach((row, at) => {
+    const own = readAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (isWordTableOwnRow(own, id)) dropped.add(at);
+  });
+  if (dropped.size >= rows.length) return false;
+  dropRows(table, dropped);
+  table.removeAttribute(PROPOSAL_ATTRIBUTE);
+  return true;
+}
+
+/** Drops child `index` from `parent` (using `dropRows` for tables and removing an empty table). */
+export function dropTableRow(
+  parent: Y.XmlFragment | Y.XmlElement,
+  index: number,
+): Y.XmlElement | null {
+  if (!(parent instanceof Y.XmlElement) || parent.nodeName !== "table") {
+    parent.delete(index, 1);
+    if (
+      parent instanceof Y.XmlElement &&
+      (parent.nodeName === "tableCell" || parent.nodeName === "tableHeader") &&
+      parent.length === 0
+    ) {
+      parent.insert(0, [new Y.XmlElement("paragraph")]);
+    }
+    return parent instanceof Y.XmlElement ? parent : null;
+  }
+  dropRows(parent, new Set([index]));
+  if (parent.length > 0) return null;
+  const outer = parent.parent;
+  if (outer instanceof Y.XmlElement || outer instanceof Y.XmlFragment) {
+    const at = outer.toArray().indexOf(parent);
+    if (at >= 0) outer.delete(at, 1);
+  }
+  return outer instanceof Y.XmlElement ? outer : null;
+}
+
+/**
  * Takes the rows at `dropped` out of `table`, the rest keeping their columns: a merged cell covers
  * only the rows that stay, and one that starts in a row that goes is left, empty, at the start of
  * the first row it covered that stays.
