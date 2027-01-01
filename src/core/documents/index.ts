@@ -3871,7 +3871,9 @@ export function createDocuments(options: DocumentsOptions) {
         .map((doc) => doc.id);
       return withChangedUnread(
         findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)).map((file) =>
-          refused.has(file.id) ? { ...file, reason: "not-saved" as const } : file,
+          refused.has(file.id) && file.reason === "damaged"
+            ? { ...file, reason: "not-saved" as const }
+            : file,
         ),
         savedAgain.unread(documentIds),
         find,
