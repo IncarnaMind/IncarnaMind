@@ -764,6 +764,48 @@ describe("Real imported .docx transforms with Word pieces", () => {
       expect(JSON.stringify(topNodes[0])).toContain(WORD_ATOM_NODE);
       expect(JSON.stringify(topNodes[0])).toContain("Clause 4.2");
 
+      // 6. Rewrite puts a table first and repeats the field in the paragraph after it:
+      //    exactly one field after Accept, no `stayed`, and Reject gives the first text back.
+      editor.commands.undo();
+      await tblClient.settled();
+      resolveInEditor(editor, "all", "reject");
+      await tblClient.settled();
+      const origJson = JSON.stringify(editor.getJSON());
+      const readAfterReject = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: tblMindId, named: true },
+      })) as ToolAnswer;
+      const propTableThenPara = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: tblMindId,
+          version: String(readAfterReject.structuredContent?.version ?? ""),
+          changes: [
+            {
+              paragraph: "¶1",
+              text: "| Col |\n| --- |\n| Summary |\n\nUnder Clause 4.2 applies.",
+            },
+          ],
+        },
+      })) as ToolAnswer;
+      await tblClient.settled();
+      expect(propTableThenPara.isError ?? false).toBe(false);
+      expect(propTableThenPara.structuredContent?.stayed).toBeUndefined();
+
+      resolveInEditor(editor, "all", "reject");
+      await tblClient.settled();
+      expect(JSON.stringify(editor.getJSON())).toBe(origJson);
+
+      editor.commands.undo();
+      await tblClient.settled();
+      resolveInEditor(editor, "all", "accept");
+      await tblClient.settled();
+      const afterNodes = editor.getJSON().content ?? [];
+      expect(afterNodes.map((n) => n.type)).toEqual(["table", "paragraph"]);
+      const atomMatches = JSON.stringify(afterNodes).match(new RegExp(WORD_ATOM_NODE, "g")) ?? [];
+      expect(atomMatches).toHaveLength(1);
+      expect(JSON.stringify(afterNodes[1])).toContain("Clause 4.2");
+
       editor.destroy();
       tblClient.doc.destroy();
       await core.closeMind(tblMindId);

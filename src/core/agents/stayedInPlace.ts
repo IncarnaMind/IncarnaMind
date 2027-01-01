@@ -43,6 +43,24 @@ export function collectOmittedKept(
   }
 }
 
+/** Returns kept inline nodes from `oldTokens` not in `matchedKeys`, recording their `stayed` labels. */
+export function unplacedKeptTokens<
+  TNode extends { name: string; attributes?: Record<string, unknown> },
+>(
+  oldTokens: readonly { key: string; keep?: true; inlineShown?: string; node?: TNode }[],
+  matchedKeys: ReadonlySet<string>,
+  stayed: string[],
+): { key: string; node: TNode }[] {
+  const kept: { key: string; node: TNode }[] = [];
+  for (const token of oldTokens) {
+    if (!token.keep || !token.node || matchedKeys.has(token.key)) continue;
+    kept.push({ key: token.key, node: token.node });
+    const label = stayedLabelOf(token);
+    if (label !== null) stayed.push(label);
+  }
+  return kept;
+}
+
 /** Formats the short `stayed` field for `propose_changes` when omitted kept pieces stayed. */
 export function formatStayedInPlace(
   rawStayed: readonly string[] | undefined,

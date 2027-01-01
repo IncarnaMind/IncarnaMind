@@ -298,6 +298,27 @@ export function splitHunksAroundKept(
 }
 
 /**
+ * Aligns echoed inline nodes from a replaced paragraph into one replacement block's tokens,
+ * recording placed keys so omitted kept nodes are not duplicated after a table.
+ */
+export function alignBlockInline<T extends InlineNewToken>(
+  oldTokens: readonly InlineOldToken[],
+  tokens: readonly T[],
+  tokenize: (text: string) => string[],
+  placed: Set<string>,
+): T[] {
+  if (!oldTokens.some((token) => token.inlineShown !== undefined)) return [...tokens];
+  const available = oldTokens.filter((token) => !placed.has(token.key));
+  const aligned = alignInlineNodes(available, tokens, tokenize);
+  for (const token of aligned) {
+    if (token.node && oldTokens.some((each) => each.key === token.key)) {
+      placed.add(token.key);
+    }
+  }
+  return aligned;
+}
+
+/**
  * Aligns echoed inline nodes from a replaced paragraph into each cell of a replacement table,
  * recording placed keys so omitted kept nodes are only appended once after the table.
  */
@@ -311,16 +332,7 @@ export function alignTableInline<T extends InlineNewToken, Table extends { rows:
   return {
     ...table,
     rows: table.rows.map((row) =>
-      row.map((cell) => {
-        const available = oldTokens.filter((token) => !placed.has(token.key));
-        const aligned = alignInlineNodes(available, cell, tokenize);
-        for (const token of aligned) {
-          if (token.node && oldTokens.some((each) => each.key === token.key)) {
-            placed.add(token.key);
-          }
-        }
-        return aligned;
-      }),
+      row.map((cell) => alignBlockInline(oldTokens, cell, tokenize, placed)),
     ),
   };
 }

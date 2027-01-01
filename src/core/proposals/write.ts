@@ -50,12 +50,13 @@ import {
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
 import {
+  alignBlockInline,
   alignTableInline,
   inlineNodeKey,
   prepareRewriteTokens,
   splitHunksAroundKept,
 } from "../agents/inlineKeep";
-import { collectOmittedKept } from "../agents/stayedInPlace";
+import { collectOmittedKept, unplacedKeptTokens } from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   emphasisOf,
@@ -3104,7 +3105,11 @@ export function createRewriteStream(
       return;
     }
     const kind = paragraph.kind ?? kindByLikeness(segments, paragraph);
-    const added = addBlock(place, kind, paragraph.tokens, next(""), newId);
+    const tokens =
+      oneForOne && at === 0 && segments[0]
+        ? alignBlockInline(segments[0].tokens, paragraph.tokens, wordsIn, placedInTable)
+        : paragraph.tokens;
+    const added = addBlock(place, kind, tokens, next(""), newId);
     place = { element: added, kind, side: "after" };
   };
 
@@ -3741,10 +3746,7 @@ export function createRewriteStream(
           const replacedByBlock = oneForOne && placedAny && at === 0 ? segments[0] : undefined;
           removeUpTo(segments.length);
           if (replacedByBlock && place) {
-            const keptNodes: NewToken[] = replacedByBlock.tokens.flatMap((t) =>
-              t.keep && t.node && !placedInTable.has(t.key) ? [{ key: t.key, node: t.node }] : [],
-            );
-            collectOmittedKept(replacedByBlock.tokens, placedInTable, stayed);
+            const keptNodes = unplacedKeptTokens(replacedByBlock.tokens, placedInTable, stayed);
             if (keptNodes.length > 0) {
               place = {
                 element: addBlock(place, "paragraph", keptNodes, next(""), newId),
