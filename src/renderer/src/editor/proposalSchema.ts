@@ -171,23 +171,74 @@ export const ProposalAttributes = Extension.create({
             return holdsInsertBlock(state.doc.content);
           },
         },
-        // Enter at the end of a Block the assistant proposes makes an empty one that would carry
+        // Enter at an edge of a Block the assistant proposes makes an empty one that would carry
         // its Proposal: it is the User's, as words typed beside a Proposal are (#202). AI text
         // moved out of a pending Block carries its Proposal mark so rollback drops it cleanly (#4392).
         appendTransaction(transactions, before, state) {
-          if (!proposalBlocksTypedKey.getState(before) || !transactions.some(isLocalEdit)) {
-            return null;
+          const local = transactions.filter(isLocalEdit);
+          if (local.length === 0) return null;
+          const inserts = proposalBlocksTypedKey.getState(before) === true;
+          const splits = local.some((each) =>
+            each.steps.some(
+              (step) =>
+                step instanceof ReplaceStep &&
+                step.from === step.to &&
+                step.slice.openStart > 0 &&
+                step.slice.openEnd > 0,
+            ),
+          );
+          const at = before.selection.$from;
+          let removal: ReturnType<typeof readProposalAttribute> = null;
+          if (
+            splits &&
+            before.selection.empty &&
+            at.parent.isTextblock &&
+            (at.parentOffset === 0 || at.parentOffset === at.parent.content.size)
+          ) {
+            for (let depth = at.depth; depth > 0; depth--) {
+              const proposal = readProposalAttribute(at.node(depth).attrs[PROPOSAL_ATTRIBUTE]);
+              if (proposal?.kind === "delete") {
+                removal = proposal;
+                break;
+              }
+            }
           }
+          if (!inserts && !removal) return null;
+          const oldEmpty = new Set<string>();
+          const emptyKey = (node: ProseMirrorNode, pos: number, id: string, request: string) =>
+            JSON.stringify([pos, node.type.name, id, request]);
+          if (removal)
+            before.doc.descendants((node, pos) => {
+              const proposal = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
+              if (node.isBlock && proposal?.kind === "delete" && blank(node)) {
+                const mapped = transactions.reduce(
+                  (value, each) => each.mapping.map(value, 1),
+                  pos,
+                );
+                oldEmpty.add(emptyKey(node, mapped, proposal.id, proposal.request));
+                return false;
+              }
+              return true;
+            });
           let tr: Transaction | null = null;
           state.doc.descendants((node, pos) => {
             if (!node.isBlock) return false;
-            if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind !== "insert")
-              return true;
+            const proposal = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
+            if (!proposal) return true;
             if (!blank(node)) return true;
+            if (proposal.kind === "insert" && !inserts) return false;
+            if (
+              proposal.kind === "delete" &&
+              (!removal ||
+                proposal.id !== removal.id ||
+                proposal.request !== removal.request ||
+                oldEmpty.has(emptyKey(node, pos, proposal.id, proposal.request)))
+            )
+              return false;
             tr = (tr ?? state.tr).setNodeAttribute(pos, PROPOSAL_ATTRIBUTE, null);
             return false;
           });
-          return carryEscapedProposalText(transactions, before, state, tr);
+          return inserts ? carryEscapedProposalText(transactions, before, state, tr) : tr;
         },
       }),
     ];

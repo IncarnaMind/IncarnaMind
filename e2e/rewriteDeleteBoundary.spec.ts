@@ -13,6 +13,7 @@ import {
 } from "../src/core/api";
 import { blockProposal, setProposal } from "../src/core/proposals/write";
 import { markKeyOf } from "../src/shared/markKeys";
+import { NODE_CHARACTER, recordedTarget } from "../src/shared/proposals";
 import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
@@ -42,7 +43,7 @@ test.afterEach(async () => {
 
 function rewrittenText(oldText: string, newText: string, id = "chg-1"): Y.XmlText {
   const text = new Y.XmlText();
-  const ref = { id, request: "req-1" };
+  const ref = { id, request: "req-1", target: recordedTarget(oldText) };
   text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
   text.insert(oldText.length, newText, {
     [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
@@ -155,6 +156,56 @@ async function rejectChange(window: Page): Promise<void> {
   await expect(reject).toBeVisible();
   await pointAndClick(window, reject);
 }
+
+for (const direction of ["ArrowLeft", "ArrowRight"] as const)
+  test(`${direction} before composition keeps words around a hidden original`, async () => {
+    test.setTimeout(90_000);
+    const { app, window } = await launchApp(dataDir, { home });
+    try {
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      const mindId = await seedNote(window, "Composition and original", (content) => {
+        content.insert(0, [
+          plainParagraph("p1", "alpha"),
+          rewrittenParagraph("p2", "OLD ", "omega"),
+        ]);
+      });
+      await openFromAllByKey(window, `mind:${mindId}`);
+      const editor = frontMind(window).getByTestId("mind-editor");
+      await expect(editor.locator("del.proposal-delete")).toBeHidden();
+      await pointAndClick(window, editor.locator("p").first());
+      const cdp = await window.context().newCDPSession(window);
+      try {
+        await window.keyboard.press("ControlOrMeta+a");
+        await expect
+          .poll(() =>
+            editor.evaluate((dom) => {
+              const ed = (
+                dom as unknown as { editor: { state: { selection: { empty: boolean } } } }
+              ).editor;
+              return ed.state.selection.empty;
+            }),
+          )
+          .toBe(false);
+        await window.keyboard.press(direction);
+        await cdp.send("Input.imeSetComposition", {
+          text: "chao",
+          selectionStart: 4,
+          selectionEnd: 4,
+        });
+        await cdp.send("Input.insertText", { text: "潮汐" });
+      } finally {
+        await cdp.detach();
+      }
+      await expect
+        .poll(async () => (await readDoc(window)).text)
+        .toBe(direction === "ArrowLeft" ? "潮汐alpha\nOLD omega" : "alpha\nOLD omega潮汐");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(async () => (await readDoc(window)).text).toBe("alpha\nOLD omega");
+    } finally {
+      await app.close();
+    }
+  });
 
 test("Chinese collapsed rewritten paragraph: Backspace, Delete, Enter, Refuse, and 1 Undo", async () => {
   test.setTimeout(90_000);
@@ -546,7 +597,8 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
     const cutId = await seedNote(window, "Cut paste citation", (c) => {
       const p1 = new Y.XmlElement("paragraph");
       p1.setAttribute(BLOCK_ID_ATTRIBUTE, "p1");
-      const ref = { id: "chg-c", request: "req-1" };
+      const removed = `OLD cited ${NODE_CHARACTER}`;
+      const ref = { id: "chg-c", request: "req-1", target: recordedTarget(removed) };
       const tBefore = new Y.XmlText();
       tBefore.insert(0, "OLD cited ", { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
       const cite = new Y.XmlElement(CITATION_NODE);
@@ -557,7 +609,7 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
       cite.setAttribute("location", { kind: "text", offset: 0, length: 38 } as unknown as string);
       cite.setAttribute("quote", "Harbour quote from the north quay log.");
       cite.setAttribute("check", "found");
-      setProposal(cite, blockProposal(ref, "delete", ""));
+      setProposal(cite, blockProposal(ref, "delete", removed));
       const tAfter = new Y.XmlText();
       tAfter.insert(0, "NEW visible words.", {
         [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
