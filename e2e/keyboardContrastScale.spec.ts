@@ -711,16 +711,8 @@ for (const language of ["en", "zh-CN"] as const) {
           navSelected.differs,
           `${scheme} contrast: chosen Settings nav item must differ from Canvas`,
         ).toBe(true);
-        const switchCheck = await window.evaluate(() => {
-          const sw = document.querySelector<HTMLInputElement>('input.switch[type="checkbox"]');
-          if (!sw) return null;
-          const before = getComputedStyle(sw).backgroundColor;
-          return { found: true, checked: sw.checked, before };
-        });
-        expect(switchCheck?.found, `${scheme} contrast: switch exists in Privacy settings`).toBe(
-          true,
-        );
-        const sw = settings.locator('input.switch[type="checkbox"]').first();
+        const sw = settings.locator('input.switch[type="checkbox"]:visible').first();
+        await expect(sw).toBeVisible();
         const bgOff = await sw.evaluate((el) => getComputedStyle(el).backgroundColor);
         await sw.click();
         const bgOn = await sw.evaluate((el) => getComputedStyle(el).backgroundColor);
