@@ -85,8 +85,9 @@ for (const kind of ["insert", "delete"] as const)
                     if (empty < 0) throw new Error("The new empty Block is missing.");
                     const inside = doc.resolve(empty);
                     return {
-                      changes: Array.from({ length: inside.depth }, (_, i) =>
-                        inside.node(i + 1).attrs.proposal ?? null,
+                      changes: Array.from(
+                        { length: inside.depth },
+                        (_, i) => inside.node(i + 1).attrs.proposal ?? null,
                       ),
                       caretText: selection.$from.parent.textContent,
                       caretOffset: selection.$from.parentOffset,
