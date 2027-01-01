@@ -121,8 +121,20 @@ export function alignInlineNodes<T extends InlineNewToken>(
 ): T[] {
   if (!oldTokens.some((token) => token.inlineShown !== undefined)) return [...written];
 
-  const wordsOf = (raw: string) =>
-    tokenize(emphasisOf(raw)?.plain ?? withoutEmphasisEscapes(raw)).map(plainSpaces);
+  const wordsOf = (raw: string): string[] => {
+    const lines = raw.split(/\r?\n/);
+    const out: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (i > 0) out.push("\u0000b");
+      const line = lines[i] ?? "";
+      if (line !== "") {
+        out.push(
+          ...tokenize(emphasisOf(line)?.plain ?? withoutEmphasisEscapes(line)).map(plainSpaces),
+        );
+      }
+    }
+    return out;
+  };
   const patterns: { words: string[]; canon: string }[] = [];
   const seenPattern = new Set<string>();
   const addPattern = (raw: string, canon: string) => {
@@ -143,6 +155,9 @@ export function alignInlineNodes<T extends InlineNewToken>(
     const words = wordsOf(token.inlineShown);
     const canon = `\u0000inline:${words.join("\u0001")}`;
     addPattern(token.inlineShown, canon);
+    if (/[\r\n]/.test(token.inlineShown)) {
+      addPattern(token.inlineShown.replace(/\r?\n+/g, " "), canon);
+    }
     const legacy = legacyPictureOf(token.inlineShown);
     if (legacy !== null) addPattern(legacy, canon);
     oldKeys.push(words.length > 0 ? canon : token.key);

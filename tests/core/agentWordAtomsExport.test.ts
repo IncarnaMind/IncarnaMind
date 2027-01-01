@@ -124,6 +124,7 @@ interface RangeSummary {
     bm10NestedOrder: boolean;
     sdt200: number;
     fn1: number;
+    fnTotal: number;
     oMath: number;
     fld: number;
     drawings: number;
@@ -251,6 +252,7 @@ function inspectXmlPieces(xml: string): RangeSummary {
       bm10NestedOrder,
       sdt200: sdtIds.get("200") ?? 0,
       fn1: fnRefs.get("1") ?? 0,
+      fnTotal: [...fnRefs.values()].reduce((sum, n) => sum + n, 0),
       oMath,
       fld,
       drawings,
@@ -261,13 +263,19 @@ function inspectXmlPieces(xml: string): RangeSummary {
 async function verifyExport(
   bytes: Uint8Array,
   label: string,
-): Promise<{ problems: string[]; counts: RangeSummary["counts"]; docXml: string }> {
+): Promise<{
+  problems: string[];
+  counts: RangeSummary["counts"];
+  docXml: string;
+  footnotesXml: string;
+}> {
   const problems: string[] = [];
   const report = await inspectPackage(bytes);
   for (const p of report.problems) problems.push(`[inspectPackage ${label}] ${p}`);
   const parts = unzip(Buffer.from(bytes));
   for (const f of packageFaults(parts)) problems.push(`[packageFaults ${label}] ${f}`);
   const docXml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+  const footnotesXml = parts.get("word/footnotes.xml")?.toString("utf8") ?? "";
   const inspected = inspectXmlPieces(docXml);
   for (const r of inspected.problems) problems.push(`[ranges ${label}] ${r}`);
   if (!docXml.includes(UNTOUCHED_BEFORE)) {
@@ -278,7 +286,7 @@ async function verifyExport(
   }
   const pkg = await openWordPackage(bytes);
   await readWordDocument(pkg, await reviewOf(pkg), new Set(), false);
-  return { problems, counts: inspected.counts, docXml };
+  return { problems, counts: inspected.counts, docXml, footnotesXml };
 }
 
 describe("Real imported .docx transforms with Word pieces", () => {
@@ -289,42 +297,37 @@ describe("Real imported .docx transforms with Word pieces", () => {
   const CASES: readonly {
     name: string;
     replacement: string;
-    keepsWordAtomsOnAccept: boolean;
-    keepsFootnoteOnAccept?: boolean;
+    wrapsWordsInBookmark: boolean;
   }[] = [
     {
       name: "(a) heading",
       replacement: "## Revised harbour clause heading [note:1]",
-      keepsWordAtomsOnAccept: true,
-      keepsFootnoteOnAccept: true,
+      wrapsWordsInBookmark: true,
     },
     {
       name: "(b) list of two items",
       replacement: "- First revised harbour item [note:1]\n- Second revised harbour item",
-      keepsWordAtomsOnAccept: true,
-      keepsFootnoteOnAccept: true,
+      wrapsWordsInBookmark: true,
     },
     {
       name: "(b2) list echoing pieces across two items",
       replacement: "- First revised Clause 4.2 item [note:1]\n- Second Approved harbour item",
-      keepsWordAtomsOnAccept: true,
-      keepsFootnoteOnAccept: true,
+      wrapsWordsInBookmark: true,
     },
     {
       name: "(c) quotation",
       replacement: "> Revised harbour quotation [note:1]",
-      keepsWordAtomsOnAccept: false,
+      wrapsWordsInBookmark: true,
     },
     {
       name: "(d) two paragraphs",
       replacement: "First revised paragraph [note:1].\n\nSecond revised paragraph.",
-      keepsWordAtomsOnAccept: true,
-      keepsFootnoteOnAccept: true,
+      wrapsWordsInBookmark: true,
     },
     {
       name: "(e) table",
-      replacement: "| Clause | Status |\n| --- | --- |\n| Harbour | Open |",
-      keepsWordAtomsOnAccept: false,
+      replacement: "| Clause | Status |\n| --- | --- |\n| Harbour [note:1] | Open |",
+      wrapsWordsInBookmark: false,
     },
   ];
 
@@ -383,7 +386,11 @@ describe("Real imported .docx transforms with Word pieces", () => {
         }
 
         const runExports = async (stage: string) => {
-          let defaultCounts: RangeSummary["counts"] | null = null;
+          let defaultRes: {
+            counts: RangeSummary["counts"];
+            docXml: string;
+            footnotesXml: string;
+          } | null = null;
           for (const opts of [
             { tag: "default", exportOpts: { format: "docx" as const } },
             {
@@ -398,9 +405,15 @@ describe("Real imported .docx transforms with Word pieces", () => {
             const exported = await core.exportMind(mindId, opts.exportOpts);
             const res = await verifyExport(exported.data, `${tc.name}/${stage}/${opts.tag}`);
             allProblems.push(...res.problems);
-            if (opts.tag === "default") defaultCounts = res.counts;
+            if (opts.tag === "default") {
+              defaultRes = {
+                counts: res.counts,
+                docXml: res.docXml,
+                footnotesXml: res.footnotesXml,
+              };
+            }
           }
-          return defaultCounts;
+          return defaultRes;
         };
 
         // 1. While waiting: package valid, zero duplicate IDs, zero reversed/unpaired ranges.
@@ -410,11 +423,11 @@ describe("Real imported .docx transforms with Word pieces", () => {
         resolveInEditor(editor, "all", "reject");
         await client.settled();
         expect(JSON.stringify(editor.getJSON())).toBe(beforeJson);
-        const refuseCounts = await runExports("after-refuse");
-        expect(refuseCounts?.bm10).toBe(1);
-        expect(refuseCounts?.bm11).toBe(1);
-        expect(refuseCounts?.bm99).toBe(1);
-        expect(refuseCounts?.bm10NestedOrder).toBe(true);
+        const refuseRes = await runExports("after-refuse");
+        expect(refuseRes?.counts.bm10).toBe(1);
+        expect(refuseRes?.counts.bm11).toBe(1);
+        expect(refuseRes?.counts.bm99).toBe(1);
+        expect(refuseRes?.counts.bm10NestedOrder).toBe(true);
 
         // Re-propose for Accept & Undo
         const read2 = (await agent.callTool({
@@ -431,24 +444,48 @@ describe("Real imported .docx transforms with Word pieces", () => {
         });
         await client.settled();
 
-        // 3. Accept: verify kept Word atoms, nested bookmark order, and valid .docx.
+        // 3. Accept: EVERY case (a)-(e) keeps every piece in the Note AND exports all words,
+        // formula, bookmarks (in exact nested order), field, control, drawings, and footnote.
         resolveInEditor(editor, "all", "accept");
         await client.settled();
-        const acceptCounts = await runExports("after-accept");
-        if (tc.keepsWordAtomsOnAccept && acceptCounts) {
+        const acceptedJson = JSON.stringify(editor.getJSON());
+        expect(acceptedJson, `${tc.name}: Note keeps field`).toContain("Clause 4.2");
+        expect(acceptedJson, `${tc.name}: Note keeps control`).toContain("Approved");
+        expect(acceptedJson, `${tc.name}: Note keeps textBox`).toContain("Side callout box");
+        expect(acceptedJson, `${tc.name}: Note keeps inline picture`).toContain("Harbour map");
+        expect(acceptedJson, `${tc.name}: Note keeps floating picture`).toContain(
+          "Floating diagram",
+        );
+        expect(acceptedJson, `${tc.name}: Note keeps bm_outer`).toContain("bm_outer");
+        expect(acceptedJson, `${tc.name}: Note keeps bm_inner`).toContain("bm_inner");
+        expect(acceptedJson, `${tc.name}: Note keeps equation`).toContain("E=mc2");
+
+        const acceptRes = await runExports("after-accept");
+        expect(acceptRes).not.toBeNull();
+        if (acceptRes) {
+          const { counts: acceptCounts, docXml, footnotesXml } = acceptRes;
           expect(acceptCounts.bm10, `${tc.name}: bm10 kept`).toBe(1);
           expect(acceptCounts.bm11, `${tc.name}: bm11 kept`).toBe(1);
           expect(acceptCounts.bm99, `${tc.name}: cross-para bm99 kept`).toBe(1);
-          expect(acceptCounts.bm10WrapsWords, `${tc.name}: bm10 wraps words`).toBe(true);
-          expect(acceptCounts.bm11WrapsWords, `${tc.name}: bm11 wraps words`).toBe(true);
+          if (tc.wrapsWordsInBookmark) {
+            expect(acceptCounts.bm10WrapsWords, `${tc.name}: bm10 wraps words`).toBe(true);
+            expect(acceptCounts.bm11WrapsWords, `${tc.name}: bm11 wraps words`).toBe(true);
+          }
           expect(acceptCounts.bm10NestedOrder, `${tc.name}: nested bookmark order`).toBe(true);
           expect(acceptCounts.sdt200, `${tc.name}: sdt control kept`).toBe(1);
           expect(acceptCounts.fld, `${tc.name}: field kept`).toBe(1);
           expect(acceptCounts.oMath, `${tc.name}: equation atom kept`).toBe(1);
           expect(acceptCounts.drawings, `${tc.name}: drawings kept`).toBe(3);
-          if (tc.keepsFootnoteOnAccept) {
-            expect(acceptCounts.fn1, `${tc.name}: footnote kept`).toBe(1);
-          }
+          expect(acceptCounts.fnTotal, `${tc.name}: footnote kept`).toBe(1);
+          expect(docXml, `${tc.name}: exported file keeps field words`).toContain("Clause 4.2");
+          expect(docXml, `${tc.name}: exported file keeps control words`).toContain("Approved");
+          expect(docXml, `${tc.name}: exported file keeps equation`).toContain("E=mc2");
+          expect(docXml, `${tc.name}: exported file keeps textBox words`).toContain(
+            "Side callout box",
+          );
+          expect(footnotesXml, `${tc.name}: exported file keeps footnote text`).toContain(
+            "Source appendix note.",
+          );
         }
 
         // 4. Undo Accept (1 step)
@@ -637,4 +674,130 @@ describe("Real imported .docx transforms with Word pieces", () => {
       core.close();
     }
   }, 120_000);
+
+  it("keeps every Word piece and cross-paragraph bookmark when a User turns a paragraph into a quotation by hand", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const sources = await createSourceFolder();
+    try {
+      const bytes = buildRichWordDocx();
+      const { mindId, client } = await importWordBytes(core, sources, bytes, {
+        name: "HandQuote.docx",
+        origin: "own",
+        addOriginal: false,
+      });
+      const editor = boundEditor(client, [ProposalReview]);
+      await client.settled();
+
+      // Place cursor in paragraph 2 (the rich target paragraph) and wrap it in a blockquote by hand.
+      let targetPos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (
+          targetPos < 0 &&
+          node.type.name === "paragraph" &&
+          node.textContent.includes("harbour berth")
+        ) {
+          targetPos = pos + 1;
+        }
+      });
+      expect(targetPos).toBeGreaterThan(0);
+      editor.chain().setTextSelection(targetPos).toggleBlockquote().run();
+      await client.settled();
+
+      const exported = await core.exportMind(mindId, { format: "docx" });
+      const res = await verifyExport(exported.data, "hand-quotation");
+      expect(res.problems).toEqual([]);
+      expect(res.counts.bm10).toBe(1);
+      expect(res.counts.bm11).toBe(1);
+      expect(res.counts.bm99).toBe(1);
+      expect(res.counts.bm10WrapsWords).toBe(true);
+      expect(res.counts.bm11WrapsWords).toBe(true);
+      expect(res.counts.bm10NestedOrder).toBe(true);
+      expect(res.counts.sdt200).toBe(1);
+      expect(res.counts.fld).toBe(1);
+      expect(res.counts.oMath).toBe(1);
+      expect(res.counts.drawings).toBe(3);
+      expect(res.counts.fn1).toBe(1);
+      expect(res.docXml).toContain("Clause 4.2");
+      expect(res.docXml).toContain("Approved");
+      expect(res.docXml).toContain("E=mc2");
+      expect(res.footnotesXml).toContain("Source appendix note.");
+
+      editor.destroy();
+    } finally {
+      core.close();
+    }
+  }, 60_000);
+
+  it("aligns multiline Word text boxes, cross-formatting field echoes, and bookmarks enclosing an echoed field", async () => {
+    const { alignInlineNodes } = await import("../../src/core/agents/inlineKeep");
+    const { restoreReplacedInline } = await import("../../src/core/agents/replaceInlineKeep");
+    const { WORD_ATOM_NODE } = await import("../../src/core/api");
+
+    // 1. Multiline Word atom ("Box one\nBox two") echoed across a hardBreak matches as one node.
+    const boxNode = {
+      name: WORD_ATOM_NODE,
+      attributes: { kind: "textBox", label: "Text box", text: "Box one\nBox two" },
+    };
+    const aligned = alignInlineNodes(
+      [
+        { key: "Monday", node: undefined },
+        { key: " " },
+        { key: "\u0000n:wordAtom:1", inlineShown: "Box one\nBox two", keep: true, node: boxNode },
+      ],
+      [
+        { key: "Tuesday", text: "Tuesday" },
+        { key: " ", text: " " },
+        { key: "Box", text: "Box" },
+        { key: " ", text: " " },
+        { key: "one", text: "one" },
+        { key: "\u0000b", node: { name: "hardBreak", attributes: {} } },
+        { key: "Box", text: "Box" },
+        { key: " ", text: " " },
+        { key: "two", text: "two" },
+      ],
+      (s) => s.match(/\S+|\s+/g) ?? [],
+    );
+    expect(aligned.map((t) => t.node?.name ?? t.text)).toEqual(["Tuesday", " ", WORD_ATOM_NODE]);
+
+    // 2. Field echoed across bold/plain boundary ("Under **Clause** 4.2") and enclosed by
+    //    non-prefix bookmark-start / bookmark-end keeps the field once inside the bookmark pair.
+    const bmStart = { name: WORD_ATOM_NODE, attributes: { kind: "bookmark", label: "bm_s" } };
+    const fieldNode = {
+      name: WORD_ATOM_NODE,
+      attributes: { kind: "field", label: "REF", text: "Clause 4.2" },
+    };
+    const bmEnd = { name: WORD_ATOM_NODE, attributes: { kind: "bookmark", label: "bm_e" } };
+    const restored = restoreReplacedInline(
+      [
+        {
+          type: "heading",
+          attrs: { level: 2 },
+          content: [
+            { type: "text", text: "Under " },
+            { type: "text", text: "Clause", marks: [{ type: "bold" }] },
+            { type: "text", text: " 4.2" },
+          ],
+        },
+      ],
+      [
+        {
+          tokens: [
+            { key: "Under", text: "Under" },
+            { key: " ", text: " " },
+            { key: "bm_s", keep: true, node: bmStart },
+            { key: "fld", keep: true, inlineShown: "Clause 4.2", node: fieldNode },
+            { key: "bm_e", keep: true, node: bmEnd },
+          ],
+        },
+      ],
+      new Set(),
+    );
+    const items = restored[0]?.content ?? [];
+    expect(items.map((n) => (n.type === "text" ? n.text : n.attrs?.label))).toEqual([
+      "Under ",
+      "bm_s",
+      "REF",
+      "bm_e",
+    ]);
+  });
 });

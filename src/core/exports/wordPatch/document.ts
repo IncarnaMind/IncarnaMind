@@ -955,6 +955,7 @@ export class DocumentPatch {
       this.forced.has(based.element) ||
       !sameList(counterpart.list, based.counterpart.list) ||
       counterpart.inListText !== based.counterpart.inListText ||
+      (counterpart.quoteDepth ?? 0) !== (based.counterpart.quoteDepth ?? 0) ||
       this.sectionMoved(counterpart, based)
     );
   }
@@ -1143,6 +1144,16 @@ export class DocumentPatch {
       properties = Properties.paragraph(reference ? reference.pPr : "");
       formatBefore = reference?.format ?? {};
       rPr = reference?.rPr ?? "";
+    }
+    const quoteDepth = counterpart.quoteDepth ?? 0;
+    const baseQuoteDepth = based?.counterpart.quoteDepth ?? 0;
+    if (quoteDepth > 0 && (!based || quoteDepth !== baseQuoteDepth)) {
+      if (!based && level === null && !counterpart.list) {
+        properties.set("w:pStyle", `<w:pStyle w:val="${escapeXml(styles.id("quote"))}"/>`);
+      }
+      properties.set("w:ind", `<w:ind w:left="${INDENT * quoteDepth}"/>`);
+    } else if (based && baseQuoteDepth > 0 && quoteDepth === 0) {
+      properties.remove("w:ind");
     }
     const format = formatOf(counterpart.node);
     writeFormat(

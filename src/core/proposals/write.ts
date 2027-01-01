@@ -3703,7 +3703,20 @@ export function createRewriteStream(
           );
         } else {
           writeHeld(segments.length);
+          const replacedByBlock = oneForOne && placedAny && at === 0 ? segments[0] : undefined;
           removeUpTo(segments.length);
+          if (replacedByBlock && place) {
+            const keptNodes: NewToken[] = replacedByBlock.tokens.flatMap((t) =>
+              t.keep && t.node ? [{ key: t.key, node: t.node }] : [],
+            );
+            if (keptNodes.length > 0) {
+              place = {
+                element: addBlock(place, "paragraph", keptNodes, next(""), newId),
+                kind: "paragraph",
+                side: "after",
+              };
+            }
+          }
         }
         settleLeftOut();
         // A task that adds nothing, whose every line is talk, writes nothing.

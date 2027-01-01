@@ -7,6 +7,7 @@
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  FOOTNOTE_NODE,
   PROPOSAL_ATTRIBUTE,
   type ProposalAttribute,
   type ProposalRef,
@@ -79,6 +80,7 @@ export function hasUserContent(
     for (const span of collectStagedOrAiSpans(node, ranges)) removed += span.length;
     return node.length > removed;
   }
+  if (node.nodeName === FOOTNOTE_NODE && ranges === REJECTED) return false;
   for (const child of node.toArray()) {
     if (child instanceof Y.XmlElement || child instanceof Y.XmlText) {
       if (hasUserContent(child, ranges)) return true;
@@ -234,6 +236,7 @@ function pruneStagedElement(
   if (element.nodeName === "tableRow") {
     return pruneStagedRow(element, ranges, wanted, readRef, narrowed, items);
   }
+  if (element.nodeName === FOOTNOTE_NODE && ranges === REJECTED) return false;
   let keptAny = false;
   const children = element.toArray();
   for (let index = children.length - 1; index >= 0; index--) {
