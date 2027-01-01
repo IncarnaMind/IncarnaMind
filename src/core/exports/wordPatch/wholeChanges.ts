@@ -2,8 +2,8 @@ import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
 import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../../api";
-import { isWordChange, type Pendings } from "../../mindText";
-import { changesWithin, importedChangesWithin } from "./mind";
+import { isWordChange, type Pendings, type ReviewReading } from "../../mindText";
+import { type Counterpart, changesWithin, importedChangesWithin, nodePendings } from "./mind";
 import { alignTokens, type Token } from "./paragraph";
 
 /** A resolved inner change can leave the Block's fingerprint unchanged (#858). */
@@ -49,6 +49,7 @@ export function wordChangeTokens(
   tokens: Token[],
   pending: Pendings,
   base?: () => readonly Token[],
+  pushDown?: { del?: boolean; ins?: boolean },
 ): { tokens: Token[]; hasTyped: boolean } {
   const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
   const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
@@ -57,6 +58,31 @@ export function wordChangeTokens(
     const hasTyped = alignTokens(base(), tokens).some((each) => each.step === "insert");
     return { tokens, hasTyped };
   }
+  const applyPushDown = (list: Token[]): Token[] => {
+    if (!pushDown?.del && !pushDown?.ins) return list;
+    return list.map((token) => {
+      if (token.kind === "special") return token;
+      const addDel =
+        pushDown.del &&
+        deleted &&
+        isWordChange(token.pending.inserted) &&
+        !isWordChange(token.pending.deleted);
+      const addIns =
+        pushDown.ins &&
+        inserted &&
+        isWordChange(token.pending.deleted) &&
+        !isWordChange(token.pending.inserted);
+      if (!addDel && !addIns) return token;
+      return {
+        ...token,
+        pending: {
+          ...token.pending,
+          ...(addIns && { inserted }),
+          ...(addDel && { deleted }),
+        },
+      };
+    });
+  };
   const changed = tokens.map((token) =>
     token.kind === "special" ||
     isWordChange(token.pending.inserted) ||
@@ -71,7 +97,7 @@ export function wordChangeTokens(
           },
         },
   );
-  if (!base) return { tokens: changed, hasTyped: false };
+  if (!base) return { tokens: applyPushDown(changed), hasTyped: false };
   const baseList = base();
   // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
   // without a space, while word-level alignTokens prevents a replaced figure from inheriting
@@ -89,7 +115,9 @@ export function wordChangeTokens(
       baseList.every((token, at) => !tokens[at]?.pending.inserted && changed[at]?.key === token.key)
     ) {
       return {
-        tokens: changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token))),
+        tokens: applyPushDown(
+          changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token))),
+        ),
         hasTyped: tokens.slice(baseList.length).some(isUserToken),
       };
     }
@@ -101,7 +129,9 @@ export function wordChangeTokens(
       )
     ) {
       return {
-        tokens: changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token))),
+        tokens: applyPushDown(
+          changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token))),
+        ),
         hasTyped: tokens.slice(0, shift).some(isUserToken),
       };
     }
@@ -112,7 +142,9 @@ export function wordChangeTokens(
     ),
   );
   return {
-    tokens: changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token)),
+    tokens: applyPushDown(
+      changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token)),
+    ),
     hasTyped: typed.size > 0,
   };
 }
@@ -127,8 +159,65 @@ export function withWordChanges(
   tokens: Token[],
   pending: Pendings,
   base?: () => readonly Token[],
+  pushDown?: { del?: boolean; ins?: boolean },
 ): Token[] {
-  return wordChangeTokens(tokens, pending, base).tokens;
+  return wordChangeTokens(tokens, pending, base, pushDown).tokens;
+}
+
+/**
+ * Whether any User-typed token stands in `cell` (recursing into nested tables, and pairing any
+ * unbased paragraph split out of a preceding imported paragraph with that base paragraph so
+ * splitting imported text with Enter isn't mistaken for typing).
+ */
+export function cellHasTyped(
+  cell: NodeJSON,
+  enclosing: Pendings,
+  host: {
+    reading: ReviewReading | undefined;
+    currentOf: (blocks: readonly NodeJSON[]) => Counterpart[];
+    basedOf: (key: string) => boolean;
+    rawTokensOf: (node: NodeJSON) => Token[];
+    baseTokensOf: (key: string) => Token[];
+  },
+): boolean {
+  const cellPending = { ...enclosing, ...nodePendings(cell, host.reading) };
+  const items = host.currentOf(cell.content ?? []);
+  for (let i = 0; i < items.length; i++) {
+    const inner = items[i] as Counterpart;
+    if (inner.kind === "table") {
+      for (const row of inner.node.content ?? []) {
+        const rowPending = { ...cellPending, ...nodePendings(row, host.reading) };
+        for (const nestedCell of row.content ?? []) {
+          if (cellHasTyped(nestedCell, rowPending, host)) return true;
+        }
+      }
+      continue;
+    }
+    const key = inner.key && host.basedOf(inner.key) ? inner.key : null;
+    if (!key) {
+      if (
+        host
+          .rawTokensOf(inner.node)
+          .some(
+            (t) => (!t.pending.inserted || isWordChange(t.pending.inserted)) && !t.pending.deleted,
+          )
+      )
+        return true;
+      continue;
+    }
+    const tokens = [...host.rawTokensOf(inner.node)];
+    // Pair immediately following unbased paragraphs carried out of this paragraph by Enter.
+    while (i + 1 < items.length) {
+      const next = items[i + 1] as Counterpart;
+      if (next.kind !== "paragraph" || (next.key && host.basedOf(next.key))) break;
+      tokens.push(...host.rawTokensOf(next.node));
+      i++;
+    }
+    const pending = { ...cellPending, ...inner.pending };
+    const { hasTyped } = wordChangeTokens(tokens, pending, () => host.baseTokensOf(key));
+    if (hasTyped) return true;
+  }
+  return false;
 }
 
 function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> {

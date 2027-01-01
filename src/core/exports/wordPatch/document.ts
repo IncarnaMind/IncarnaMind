@@ -82,7 +82,7 @@ import {
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import { patchTableXml } from "./tablePatch";
-import { waitingWordChangesOf, withWordChanges, wordChangeTokens } from "./wholeChanges";
+import { cellHasTyped, waitingWordChangesOf, withWordChanges } from "./wholeChanges";
 
 export interface DocumentPatchInput {
   base: WordDocument;
@@ -525,32 +525,28 @@ export class DocumentPatch {
     if (cached) return cached;
     const tokens = this.rawTokensOf(counterpart.node, true);
     const result = based
-      ? withWordChanges(tokens, counterpart.pending, () => this.baseTokensOf(based))
+      ? withWordChanges(
+          tokens,
+          counterpart.pending,
+          () => this.baseTokensOf(based),
+          this.strippedMarks.get(based.element),
+        )
       : tokens;
     this.writtenTokens.set(counterpart.node, result);
     return result;
   }
 
   private hasTypedInCell(cell: NodeJSON, enclosing: Pendings): boolean {
-    const cellPending = { ...enclosing, ...nodePendings(cell, this.input.reading) };
-    for (const inner of this.currentOf(cell.content ?? [])) {
-      const based = inner.key ? this.based.get(inner.key) : undefined;
-      if (!based) {
-        if (
-          this.rawTokensOf(inner.node, false).some(
-            (t) => (!t.pending.inserted || isWordChange(t.pending.inserted)) && !t.pending.deleted,
-          )
-        )
-          return true;
-        continue;
-      }
-      const pending = { ...cellPending, ...inner.pending };
-      const { hasTyped } = wordChangeTokens(this.rawTokensOf(inner.node, false), pending, () =>
-        this.baseTokensOf(based),
-      );
-      if (hasTyped) return true;
-    }
-    return false;
+    return cellHasTyped(cell, enclosing, {
+      reading: this.input.reading,
+      currentOf: (blocks) => this.currentOf(blocks),
+      basedOf: (key) => this.based.has(key),
+      rawTokensOf: (node) => this.rawTokensOf(node, false),
+      baseTokensOf: (key) => {
+        const based = this.based.get(key);
+        return based ? this.baseTokensOf(based) : [];
+      },
+    });
   }
 
   /** The main part's text with every change made. */
@@ -1007,16 +1003,32 @@ export class DocumentPatch {
   private baseTokensOf(based: Based): Token[] {
     if (based.counterpart.node.type === "blockMath") return baseBlockMathTokens(based);
     const stripped = this.strippedMarks.get(based.element);
-    const pending: Pendings = stripped
-      ? {
-          ...(stripped.ins ? {} : { inserted: based.counterpart.pending.inserted }),
-          ...(stripped.del ? {} : { deleted: based.counterpart.pending.deleted }),
-        }
-      : based.counterpart.pending;
-    return withWordChanges(
-      baseTokens(based.counterpart.node.content ?? [], this.input.base.origins, this.baseReading),
-      pending,
+    const tokens = baseTokens(
+      based.counterpart.node.content ?? [],
+      this.input.base.origins,
+      this.baseReading,
     );
+    if (!stripped) return withWordChanges(tokens, based.counterpart.pending);
+    const inside = (run: XmlElement | null, tag: "w:del" | "w:ins"): boolean => {
+      for (
+        let at = run ? this.parents.get(run) : undefined;
+        at && at !== based.element;
+        at = this.parents.get(at)
+      ) {
+        if (at.name === tag) return true;
+      }
+      return false;
+    };
+    return tokens.map((token) => {
+      const keepIns = !stripped.ins || inside(token.run, "w:ins");
+      const keepDel = !stripped.del || inside(token.run, "w:del");
+      return (
+        withWordChanges([token], {
+          ...(keepIns && { inserted: based.counterpart.pending.inserted }),
+          ...(keepDel && { deleted: based.counterpart.pending.deleted }),
+        })[0] ?? token
+      );
+    });
   }
 
   /** A paragraph's new properties that say what they were before the User changed them (`w:pPrChange`). */
@@ -1390,8 +1402,7 @@ export class DocumentPatch {
     if (pushDown) {
       const hasUnwrappedRun = (p: XmlElement, wrapper: "w:del" | "w:ins"): boolean => {
         const visit = (el: XmlElement, wrapped: boolean): boolean => {
-          const nowWrapped =
-            wrapped || el.name === wrapper || el.name === "w:del" || el.name === "w:ins";
+          const nowWrapped = wrapped || el.name === wrapper;
           if (el.name === "w:r") return !nowWrapped;
           for (const ch of elements(el)) {
             if (ch.name === "w:pPr") continue;

@@ -1178,14 +1178,22 @@ export class WordWalk {
           `read again, line ${other.at}: ${JSON.stringify(other.read)} for ${JSON.stringify(other.own)}`,
         );
       if (options.trackChanges) return void (await this.core.deleteMind(mindId));
+      const document = unzip(sent.data).get("word/document.xml")?.toString("utf8") ?? "";
+      const delTextInXml = holdsWhole(client)
+        ? descendants(parseXml(document || "<a/>"), "w:del")
+            .map((el) => plainText(document.slice(el.start ?? 0, el.end ?? 0)))
+            .join("\n")
+        : "";
       for (const kind of ["struck", "added"] as const) {
         const not = [...mine[kind]].filter(
-          (each) => !theirs[kind].has(each) && !this.typed.has(each),
+          (each) =>
+            !theirs[kind].has(each) &&
+            !this.typed.has(each) &&
+            !(kind === "struck" && delTextInXml && standsIn(delTextInXml, each)),
         );
         if (not.length > 0) say(`read again, no longer ${kind}: ${not.join(" ")}`);
       }
       // A suggested paragraph the User emptied and wrote in is their words with its mark alone.
-      const document = unzip(sent.data).get("word/document.xml")?.toString("utf8") ?? "";
       const suggests = /<w:(?:ins|del) [^>]*w:author="Codex"[^>]*[^/]>/.test(document);
       const waiting = changesOf(this.client).filter((each) => suggests || !/^Codex /.test(each));
       const read = changesOf(client).join();
@@ -1471,7 +1479,8 @@ function stripAddedWrappers(
   afterXml: string,
   beforeXml: string,
 ): { stripped: string; added: number } {
-  const existing = new Map<string, number>();
+  const wrapperKey = (open: string) => open.replace(/\bw:id="\d+"/, 'w:id=""');
+  const existing = new Map<string, string[]>();
   for (const el of walk(parseXml(beforeXml))) {
     if (
       (el.name !== "w:del" && el.name !== "w:ins") ||
@@ -1482,7 +1491,10 @@ function stripAddedWrappers(
     const raw = beforeXml.slice(el.start, el.end);
     if (raw.endsWith("/>")) continue;
     const open = raw.slice(0, raw.indexOf(">") + 1);
-    existing.set(open, (existing.get(open) ?? 0) + 1);
+    const key = wrapperKey(open);
+    const list = existing.get(key) ?? [];
+    list.push(open);
+    existing.set(key, list);
   }
   let added = 0;
   const renderChildren = (
@@ -1512,10 +1524,10 @@ function stripAddedWrappers(
     const open = afterXml.slice(el.start, openEnd);
     const close = afterXml.slice(closeStart, el.end);
     if (el.name === "w:del" || el.name === "w:ins") {
-      const left = existing.get(open) ?? 0;
-      if (left > 0) {
-        existing.set(open, left - 1);
-        return open + renderChildren(el, openEnd, closeStart, false) + close;
+      const list = existing.get(wrapperKey(open));
+      const matchedOpen = list?.shift();
+      if (matchedOpen !== undefined) {
+        return matchedOpen + renderChildren(el, openEnd, closeStart, false) + close;
       }
       added++;
       return renderChildren(el, openEnd, closeStart, el.name === "w:del");
@@ -1596,12 +1608,19 @@ function findNestedWordChangeInTrackedRow(
         }
       } else if (ch instanceof Y.XmlElement) {
         const attr = readProposalAttribute(ch.getAttribute(PROPOSAL_ATTRIBUTE));
-        const nextKind =
+        const isTrackedRow =
           ch.nodeName === "tableRow" &&
           attr?.id.startsWith(WORD_CHANGE_ID) &&
-          (attr.kind === "delete" || attr.kind === "insert")
-            ? attr.kind
-            : rowKind;
+          (attr.kind === "delete" || attr.kind === "insert");
+        if (isTrackedRow) {
+          const rowText = ch.toString();
+          if (
+            figuresIn(rowText).some((fig) => typed.has(fig)) ||
+            [...ADDED_CELL_WORDS].some((word) => rowText.includes(word))
+          )
+            continue;
+        }
+        const nextKind = isTrackedRow && attr ? (attr.kind as "delete" | "insert") : rowKind;
         visit(ch, nextKind);
       }
     }

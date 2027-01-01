@@ -466,4 +466,96 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
       }
     }
   });
+
+  test("typing in a waiting deleted row pushes Dana's deletion onto Bob's still-open insertion", async () => {
+    const body = tbl(2, [
+      plainRow("Item", "Cur"),
+      `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(
+        paragraph(
+          tracked("del", 30, "Dana Kim", "Cable ") + tracked("ins", 40, "Bob Lee", "extra "),
+        ),
+      )}${cell(paragraph(tracked("del", 34, "Dana Kim", "EUR")))}</w:tr>`,
+      plainRow("Rope", "GBP"),
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      const eur = findText(client.blocks, "EUR");
+      expect(eur).toBeDefined();
+      client.doc.transact(() => eur?.insert(eur.length, " 99", {}), "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      // Row mark leaves so " 99" survives Accept All, while Bob's waiting insertion stays deleted.
+      expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(false);
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
+        "Item",
+        "Cur",
+        " 99",
+        "Rope",
+        "GBP",
+      ]);
+      expect(rejectedParagraphs(xml).some((p) => p.includes("extra"))).toBe(false);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("splitting a paragraph inside a waiting deleted row keeps the row mark and removes all carried text on Accept All", async () => {
+    const body = tbl(2, [
+      plainRow("Item", "Cur"),
+      `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(paragraph(run("Cable 450")))}${cell(paragraph(run("EUR")))}</w:tr>`,
+      plainRow("Rope", "GBP"),
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      client.doc.transact(() => {
+        const table = client.blocks
+          .toArray()
+          .find((el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "table");
+        const row = table?.toArray()[1] as Y.XmlElement | undefined;
+        const firstCell = row?.toArray()[0] as Y.XmlElement | undefined;
+        const para = firstCell?.toArray()[0] as Y.XmlElement | undefined;
+        const text = para?.toArray()[0] as Y.XmlText | undefined;
+        if (!firstCell || !text) throw new Error("missing cell");
+        text.delete(6, 3);
+        const second = new Y.XmlElement("paragraph");
+        second.setAttribute("id", crypto.randomUUID());
+        second.insert(0, [new Y.XmlText("450")]);
+        firstCell.insert(1, [second]);
+      }, "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(true);
+      expect(acceptedParagraphs(xml)).toEqual(["Item", "Cur", "Rope", "GBP"]);
+      expect(rejectedParagraphs(xml)).toContain("450");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("an unchanged nested table inside a waiting deleted row keeps the outer row deletion mark", async () => {
+    const nested = tbl(1, [`<w:tr>${cell(paragraph(run("450")))}</w:tr>`]);
+    const body = tbl(2, [
+      plainRow("Item", "Cur"),
+      `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(nested + paragraph(run("Cable")))}${cell(paragraph(run("EUR")))}</w:tr>`,
+      plainRow("Rope", "GBP"),
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      const rope = findText(client.blocks, "Rope");
+      expect(rope).toBeDefined();
+      client.doc.transact(() => rope?.insert(4, "s"), "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(true);
+      expect(acceptedParagraphs(xml)).toEqual(["Item", "Cur", "Ropes", "GBP"]);
+    } finally {
+      core.close();
+    }
+  });
 });
