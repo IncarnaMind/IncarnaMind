@@ -1,3 +1,4 @@
+import { workedIndexText } from "../answers/workedCells";
 import type { DocumentTextMatch } from "../api";
 import type { Database } from "../storage";
 import { excerptOf, holdsNumbers, phraseTerm, searchTerms, termQuery } from "../wordSearch";
@@ -99,23 +100,34 @@ export function textSearch(
       atMs: null,
     });
   };
-  const speakerTextOf = (row: ReturnType<typeof ranked>[number]): string | undefined => {
+  const augmentedTextOf = (row: ReturnType<typeof ranked>[number]): string | undefined => {
     if (!pageTexts) return undefined;
     const doc = db.get<{ kind: string; content_hash: string | null; speakers: string | null }>(
       "SELECT kind, content_hash, speakers FROM documents WHERE id = ? AND deleted_at IS NULL",
       [row.document_id],
     );
-    if (doc?.kind !== "transcript" || doc.speakers === null || !doc.content_hash) return undefined;
-    return transcriptPassageSpeakerNames(
-      pageTexts(row.document_id, doc.content_hash, row.page_from, row.page_to),
-      doc.speakers,
-    );
+    if (!doc?.content_hash) return undefined;
+    if (doc.kind === "transcript" && doc.speakers !== null) {
+      const speakers = transcriptPassageSpeakerNames(
+        pageTexts(row.document_id, doc.content_hash, row.page_from, row.page_to),
+        doc.speakers,
+      );
+      return speakers ? `${row.text} ${speakers}` : undefined;
+    }
+    if (doc.kind === "xlsx") {
+      const units = pageTexts(row.document_id, doc.content_hash, row.page_from, row.page_to);
+      if (!units.some((unit) => unit.kind === "rows" && unit.label?.worked !== undefined)) {
+        return undefined;
+      }
+      return workedIndexText(row.text, row.text, units, 0);
+    }
+    return undefined;
   };
   const add = (row: ReturnType<typeof ranked>[number], words: string[][]) => {
     if (matches.length === limit || seen.has(row.document_id)) return;
     if (!holdsNumbers(row.text, words)) {
-      const extra = speakerTextOf(row);
-      if (!extra || !holdsNumbers(`${row.text} ${extra}`, words)) return;
+      const augmented = augmentedTextOf(row);
+      if (!augmented || !holdsNumbers(augmented, words)) return;
     }
     const { excerpt, highlights } = excerptOf(row.text, words);
     if (highlights.length === 0) {

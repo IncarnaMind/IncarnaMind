@@ -196,7 +196,7 @@ export function AllItems({
               <span className="@max-[640px]/all:hidden">{t("all.column.folder")}</span>
             )}
             <span>{t("all.column.check")}</span>
-            <span className="text-right">{t("all.column.opened")}</span>
+            <span className="text-right @max-[480px]/all:hidden">{t("all.column.opened")}</span>
             <span />
           </div>
           <div className="relative" style={{ height: total * ROW_HEIGHT }}>
