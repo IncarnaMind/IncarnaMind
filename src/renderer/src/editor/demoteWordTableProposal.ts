@@ -7,6 +7,7 @@ import type { MarkType, Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { ReplaceAroundStep, type Step } from "@tiptap/pm/transform";
 import {
+  GENERATED_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -66,6 +67,7 @@ function markUntouchedInline(
   inserted: readonly EditRange[],
   markType: MarkType,
   propMarks: readonly MarkType[],
+  generatedMark: MarkType | undefined,
   tr: Transaction,
 ): void {
   const mark = markType.create({
@@ -87,8 +89,16 @@ function markUntouchedInline(
         }
         return;
       }
+      if (child.type.name === "tableCell" || child.type.name === "tableHeader") {
+        const cellOwn = readProposalAttribute(child.attrs[PROPOSAL_ATTRIBUTE]);
+        if (cellOwn && cellOwn.id !== attr.id && cellOwn.kind === "insert") return;
+      }
       if (child.isText) {
-        if (propMarks.some((type) => Boolean(type.isInSet(child.marks)))) return;
+        if (
+          propMarks.some((type) => Boolean(type.isInSet(child.marks))) ||
+          (generatedMark && Boolean(generatedMark.isInSet(child.marks)))
+        )
+          return;
         for (const span of subtractRanges(pos, pos + child.nodeSize, inserted)) {
           tr.addMark(span.from, span.to, mark);
         }
@@ -122,6 +132,7 @@ export function demoteWordTableProposals(
   const delMark = state.schema.marks[PROPOSAL_DELETE_MARK];
   if (!insMark || !delMark) return existing;
   const propMarks = [insMark, delMark];
+  const generatedMark = state.schema.marks[GENERATED_MARK];
 
   let tr = existing;
   const ensureTr = () => {
@@ -158,7 +169,16 @@ export function demoteWordTableProposals(
               [PROPOSAL_ATTRIBUTE]: { ...tableAttr },
             });
           } else if (rowOwn.id !== tableAttr.id) {
-            markUntouchedInline(row, rowPos, tableAttr, inserted, markType, propMarks, edit);
+            markUntouchedInline(
+              row,
+              rowPos,
+              tableAttr,
+              inserted,
+              markType,
+              propMarks,
+              generatedMark,
+              edit,
+            );
           }
         });
       }
@@ -195,14 +215,32 @@ export function demoteWordTableProposals(
         const rowOwn = readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]);
         if (!isWordTableOwnRow(rowOwn, tableAttr.id)) return;
         if (overlaps(rowPos, rowPos + row.nodeSize, inserted)) {
-          markUntouchedInline(row, rowPos, tableAttr, inserted, markType, propMarks, edit);
+          markUntouchedInline(
+            row,
+            rowPos,
+            tableAttr,
+            inserted,
+            markType,
+            propMarks,
+            generatedMark,
+            edit,
+          );
         } else if (rowOwn === null) {
           edit.setNodeMarkup(rowPos, undefined, {
             ...row.attrs,
             [PROPOSAL_ATTRIBUTE]: { ...tableAttr },
           });
         } else if (rowOwn.id !== tableAttr.id) {
-          markUntouchedInline(row, rowPos, tableAttr, inserted, markType, propMarks, edit);
+          markUntouchedInline(
+            row,
+            rowPos,
+            tableAttr,
+            inserted,
+            markType,
+            propMarks,
+            generatedMark,
+            edit,
+          );
         }
       });
     }
@@ -216,7 +254,16 @@ export function demoteWordTableProposals(
         const edit = ensureTr();
         const markType = rowAttr.kind === "insert" ? insMark : delMark;
         edit.setNodeMarkup(rowPos, undefined, withoutProposal(row.attrs));
-        markUntouchedInline(row, rowPos, rowAttr, inserted, markType, propMarks, edit);
+        markUntouchedInline(
+          row,
+          rowPos,
+          rowAttr,
+          inserted,
+          markType,
+          propMarks,
+          generatedMark,
+          edit,
+        );
       }
     }
 
@@ -239,7 +286,16 @@ export function demoteWordTableProposals(
             if (!own || own.id !== cellAttr.id || handled.has(eachPos)) return;
             handled.add(eachPos);
             edit.setNodeMarkup(eachPos, undefined, withoutProposal(eachCell.attrs));
-            markUntouchedInline(eachCell, eachPos, own, inserted, markType, propMarks, edit);
+            markUntouchedInline(
+              eachCell,
+              eachPos,
+              own,
+              inserted,
+              markType,
+              propMarks,
+              generatedMark,
+              edit,
+            );
           });
         });
       }

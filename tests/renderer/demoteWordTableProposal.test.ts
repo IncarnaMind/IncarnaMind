@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -342,5 +343,79 @@ describe("demoteWordTableProposals", () => {
         .map((each) => each.id)
         .sort(),
     ).toEqual([aiDel.id, aiIns.id]);
+  });
+
+  it("demoting a tracked row skips cells with their own AI Proposal and accepted AI text", () => {
+    const aiCol = { id: "ai-col-1", request: "req-col" };
+    const aiPendingCell = cell([p("PendingAI")]);
+    setProposal(aiPendingCell, blockProposal(aiCol, "insert", ""));
+    const aiAcceptedCell = cell([p("AcceptedAI", { [GENERATED_MARK]: {} })]);
+    const trackedRow = row([
+      cell([p("Harbour")]),
+      cell([p("85,356")]),
+      aiPendingCell,
+      aiAcceptedCell,
+    ]);
+    setProposal(trackedRow, blockProposal(LUIS_INS, "insert", ""));
+    const table = new Y.XmlElement("table");
+    table.setAttribute(BLOCK_ID_ATTRIBUTE, "tbl-row-ai-col");
+    table.insert(0, [
+      row([cell([p("H1")]), cell([p("H2")]), cell([p("H3")]), cell([p("H4")])]),
+      trackedRow,
+    ]);
+    const { blocks, editor } = makeEditor(table);
+
+    replaceText(editor, "85,356", "48,953");
+    expect(trackedRow.getAttribute(PROPOSAL_ATTRIBUTE)).toBeUndefined();
+    expect(aiPendingCell.getAttribute(PROPOSAL_ATTRIBUTE)).toEqual(
+      blockProposal(aiCol, "insert", ""),
+    );
+
+    // Rejecting Luis removes only Harbour, leaving 48,953, PendingAI, and AcceptedAI intact.
+    resolveInEditor(editor, new Set([LUIS_INS.id]), "reject");
+    expect(cellTexts(editor)).toEqual([
+      ["H1", "H2", "H3", "H4"],
+      ["", "48,953", "PendingAI", "AcceptedAI"],
+    ]);
+    expect(pendingProposals(blocks).map((each) => each.id)).toEqual([aiCol.id]);
+  });
+
+  it("addColumnAfter on a table with a tracked row demotes that row so typing in the new cell stays unmarked (seed 18000773)", () => {
+    const trackedRow = row([cell([p("Harbour")]), cell([p("85,356")])]);
+    setProposal(trackedRow, blockProposal(LUIS_INS, "insert", ""));
+    const table = new Y.XmlElement("table");
+    table.setAttribute(BLOCK_ID_ATTRIBUTE, "tbl-add-col");
+    table.insert(0, [row([cell([p("H1")]), cell([p("H2")])]), trackedRow]);
+    const { blocks, editor } = makeEditor(table);
+
+    let h2 = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isTextblock && node.textContent === "H2") h2 = pos + 1;
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, h2)));
+    expect(editor.commands.addColumnAfter()).toBe(true);
+    expect(trackedRow.getAttribute(PROPOSAL_ATTRIBUTE)).toBeUndefined();
+
+    // Type 27,130 into the newly added cell of the tracked row, then edit the existing 85,356 cell.
+    let newCellPos = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "tableRow" && node.textContent.includes("Harbour")) {
+        const lastCell = node.lastChild;
+        if (lastCell) newCellPos = pos + node.nodeSize - lastCell.nodeSize + 2;
+      }
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, newCellPos)),
+    );
+    typeText(editor, "27,130");
+    replaceText(editor, "85,356", "48,953");
+
+    // Rejecting Luis removes only untouched Harbour, keeping User's 48,953 and 27,130.
+    resolveInEditor(editor, new Set([LUIS_INS.id]), "reject");
+    expect(cellTexts(editor)).toEqual([
+      ["H1", "H2", ""],
+      ["", "48,953", "27,130"],
+    ]);
+    expect(pendingProposals(blocks)).toEqual([]);
   });
 });

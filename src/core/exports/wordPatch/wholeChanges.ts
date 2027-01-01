@@ -227,6 +227,7 @@ export function cellHasTyped(
     }
     const key = inner.key && host.basedOf(inner.key) ? inner.key : null;
     if (!key) {
+      if (cellPending.inserted && !isWordChange(cellPending.inserted)) continue;
       if (
         host
           .rawTokensOf(inner.node)

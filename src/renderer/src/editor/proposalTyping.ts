@@ -24,6 +24,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
+  WORD_CHANGE_ID,
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { demoteWordTableProposals, isMarkupOnlyStep } from "./demoteWordTableProposal";
@@ -231,7 +232,8 @@ function collectPendingAiSpans(
   const spans: PendingAiSpan[] = [];
   const walk = (node: ProseMirrorNode, pos: number, enclosing: ProposalAttribute | null) => {
     const attr = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
-    const active = attr?.kind === "insert" ? attr : enclosing;
+    const active =
+      attr?.kind === "insert" && !attr.id.startsWith(WORD_CHANGE_ID) ? attr : enclosing;
     if (node.isText) {
       if (!active || !generated.isInSet(node.marks)) return;
       const existing = insertMark.isInSet(node.marks);

@@ -620,19 +620,17 @@ export class WordWalk {
         if (!table?.content || table.content.length === 0) return;
         for (const [r, row] of table.content.entries()) {
           const header = r === 0 && row.content?.[0]?.type === "tableHeader";
-          row.content = [
-            ...(row.content ?? []),
-            {
-              type: header ? "tableHeader" : "tableCell",
-              attrs: { colspan: 1, rowspan: 1 },
-              content: [
-                {
-                  type: "paragraph",
-                  content: [{ type: "text", text: r === 0 ? "Notes" : this.write("figure") }],
-                },
-              ],
-            },
-          ];
+          const paragraph: JSONContent = {
+            type: "paragraph",
+            content: [{ type: "text", text: r === 0 ? "Notes" : this.write("figure") }],
+          };
+          const addedCell: JSONContent = {
+            type: header ? "tableHeader" : "tableCell",
+            attrs: { colspan: 1, rowspan: 1 },
+            content: [paragraph],
+          };
+          row.content = [...(row.content ?? []), addedCell];
+          demoteWordTableJson(table, row, addedCell, paragraph);
         }
       }),
     "a suggestion": () => this.suggest(this.rng.pick(["rewrite", "add", "remove"])),

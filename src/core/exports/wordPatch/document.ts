@@ -422,7 +422,7 @@ export class DocumentPatch {
         }
         const tokens = this.tokensOfWritten(counterpart, based ?? null);
         for (const each of alignTokens(
-          based ? this.baseTokensOf(based) : [],
+          based ? this.baseTokensOf(based, false) : [],
           tokens,
           this.waitingWordChanges,
         )) {
@@ -551,7 +551,7 @@ export class DocumentPatch {
     const { tokens: result, typed } = wordChangeTokens(
       tokens,
       counterpart.pending,
-      () => this.baseTokensOf(based),
+      () => this.baseTokensOf(based, false),
       this.strippedMarks.get(based.element),
     );
     this.writtenTokens.set(counterpart.node, result);
@@ -567,7 +567,7 @@ export class DocumentPatch {
       rawTokensOf: (node) => this.rawTokensOf(node, false),
       baseTokensOf: (key) => {
         const based = this.based.get(key);
-        return based ? this.baseTokensOf(based) : [];
+        return based ? this.baseTokensOf(based, false) : [];
       },
     });
   }
@@ -1010,6 +1010,14 @@ export class DocumentPatch {
       user && based && properties.pPr !== basePPr
         ? this.propertiesChanged(properties.pPr, basePPr, user)
         : properties.pPr;
+    const stripped = based ? this.strippedMarks.get(based.element) : undefined;
+    const strippedEnclosing =
+      stripped && based
+        ? {
+            ...(stripped.ins && { inserted: based.counterpart.pending.inserted }),
+            ...(stripped.del && { deleted: based.counterpart.pending.deleted }),
+          }
+        : undefined;
     const { xml, lost } = writeParagraph(
       {
         base: based ? { element: based.element, tokens: this.baseTokensOf(based) } : null,
@@ -1021,7 +1029,9 @@ export class DocumentPatch {
         scope,
         track: !counterpart.pending.inserted || isWordChange(counterpart.pending.inserted),
         ...(counterpart.pending.inserted?.keepsTyped && { typed: this.input.review.typed() }),
-        enclosing: counterpart.pending,
+        enclosing: strippedEnclosing
+          ? { ...strippedEnclosing, ...counterpart.pending }
+          : counterpart.pending,
       },
       {
         ...this.context,
@@ -1043,9 +1053,9 @@ export class DocumentPatch {
   }
 
   /** A paragraph's text as imported, with someone's changes to it in the file. */
-  private baseTokensOf(based: Based): Token[] {
+  private baseTokensOf(based: Based, withStripped = true): Token[] {
     if (based.counterpart.node.type === "blockMath") return baseBlockMathTokens(based);
-    const stripped = this.strippedMarks.get(based.element);
+    const stripped = withStripped ? this.strippedMarks.get(based.element) : undefined;
     const tokens = baseTokens(
       based.counterpart.node.content ?? [],
       this.input.base.origins,

@@ -211,7 +211,19 @@ export function remapResolvedInner(
     const resolvedInner =
       (innerIns !== undefined && innerIns.id !== outerIns?.id && !waitingNow.has(innerIns.id)) ||
       (innerDel !== undefined && innerDel.id !== outerDel?.id && !waitingNow.has(innerDel.id));
-    return resolvedInner ? { ...token, pending: outer } : token;
+    if (resolvedInner) return { ...token, pending: outer };
+    if (innerIns !== undefined || innerDel !== undefined) return token;
+    const addIns = outerIns && waitingNow.has(outerIns.id) ? outerIns : undefined;
+    const addDel = outerDel && waitingNow.has(outerDel.id) ? outerDel : undefined;
+    if (!addIns && !addDel) return token;
+    return {
+      ...token,
+      pending: {
+        ...token.pending,
+        ...(addIns && { inserted: addIns }),
+        ...(addDel && { deleted: addDel }),
+      },
+    };
   });
 }
 
