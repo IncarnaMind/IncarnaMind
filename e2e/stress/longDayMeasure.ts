@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { backup, DatabaseSync } from "node:sqlite";
 import { finished } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { CDPSession, ElectronApplication, Page } from "@playwright/test";
@@ -314,6 +315,15 @@ export async function takeHeap(cdp: CDPSession, file: string): Promise<void> {
     cdp.off("HeapProfiler.addHeapSnapshotChunk", chunk);
     stream.end();
     await finished(stream);
+  }
+}
+
+export async function takeDatabase(data: string, file: string): Promise<void> {
+  const db = new DatabaseSync(join(data, "incarnamind.db"), { readOnly: true });
+  try {
+    await backup(db, file);
+  } finally {
+    db.close();
   }
 }
 

@@ -1,8 +1,9 @@
 import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
-import { macOpenFiles, openFiles, trend } from "../../e2e/stress/longDayMeasure";
+import { macOpenFiles, openFiles, takeDatabase, trend } from "../../e2e/stress/longDayMeasure";
 
 test("a short measurement is not called a trend, and a fluctuating cache is not called a leak", () => {
   expect(trend([1, 2])).toBe("too-few");
@@ -35,6 +36,27 @@ test("macOS counts regular file descriptors, not mapped libraries or directories
     "npipe",
   ].join("\n");
   expect(macOpenFiles(listing)).toEqual(["note.db", "note.db"]);
+});
+
+test("the database snapshot includes committed changes still in the WAL", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "long-day-database-"));
+  const source = new DatabaseSync(join(folder, "incarnamind.db"));
+  try {
+    source.exec(
+      "PRAGMA journal_mode = WAL; CREATE TABLE notes (words TEXT); INSERT INTO notes VALUES ('harbour');",
+    );
+    const file = join(folder, "copy.sqlite");
+    await takeDatabase(folder, file);
+    const copy = new DatabaseSync(file, { readOnly: true });
+    try {
+      expect(copy.prepare("SELECT words FROM notes").get()).toMatchObject({ words: "harbour" });
+    } finally {
+      copy.close();
+    }
+  } finally {
+    source.close();
+    await rm(folder, { recursive: true, force: true });
+  }
 });
 
 test.skipIf(process.platform !== "darwin")(

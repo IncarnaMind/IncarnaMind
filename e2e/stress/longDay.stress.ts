@@ -30,6 +30,7 @@ import {
   measureDay,
   minuteIdle,
   openFiles,
+  takeDatabase,
   takeHeap,
   trend,
 } from "./longDayMeasure";
@@ -573,11 +574,13 @@ test("a long day of work and hidden idle", async () => {
       console.log(`LONG_DAY_ROUND ${JSON.stringify(rows.at(-1))}`);
       if (round === 3) {
         thirdHeap = join(OUTPUT, `heap-${round}.heapsnapshot`);
+        await takeDatabase(data, join(OUTPUT, `database-${round}.sqlite`));
         await takeHeap(cdp, thirdHeap);
       }
       done = performance.now() - started >= MINUTES * 60_000;
       if (done && thirdHeap && round > 3) {
         const file = join(OUTPUT, `heap-${round}.heapsnapshot`);
+        await takeDatabase(data, join(OUTPUT, `database-${round}.sqlite`));
         await takeHeap(cdp, file);
         const [firstHeap, lastHeap] = await Promise.all([
           heapClasses(thirdHeap),
