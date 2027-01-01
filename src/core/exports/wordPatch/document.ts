@@ -87,6 +87,7 @@ import {
   cellHasTyped,
   waitingWordChangesOf,
   withWordChanges,
+  wordChangeTokens,
 } from "./wholeChanges";
 
 export interface DocumentPatchInput {
@@ -504,6 +505,7 @@ export class DocumentPatch {
    * their characters, as the writer writes them.
    */
   private readonly writtenTokens = new Map<NodeJSON, Token[]>();
+  private readonly writtenTyped = new Map<NodeJSON, ReadonlySet<number>>();
 
   private rawTokensOf(node: NodeJSON, recordCopy: boolean): Token[] {
     const { plan } = this.input;
@@ -529,15 +531,18 @@ export class DocumentPatch {
     const cached = this.writtenTokens.get(counterpart.node);
     if (cached) return cached;
     const tokens = this.rawTokensOf(counterpart.node, true);
-    const result = based
-      ? withWordChanges(
-          tokens,
-          counterpart.pending,
-          () => this.baseTokensOf(based),
-          this.strippedMarks.get(based.element),
-        )
-      : tokens;
+    if (!based) {
+      this.writtenTokens.set(counterpart.node, tokens);
+      return tokens;
+    }
+    const { tokens: result, typed } = wordChangeTokens(
+      tokens,
+      counterpart.pending,
+      () => this.baseTokensOf(based),
+      this.strippedMarks.get(based.element),
+    );
     this.writtenTokens.set(counterpart.node, result);
+    this.writtenTyped.set(counterpart.node, typed);
     return result;
   }
 
@@ -1456,7 +1461,13 @@ export class DocumentPatch {
           this.forced.add(based.element);
           this.strippedMarks.set(based.element, mergedMarks);
           const cached = this.writtenTokens.get(each.node);
-          if (cached) applyPushDownInPlace(cached, each.pending, mergedMarks);
+          if (cached)
+            applyPushDownInPlace(
+              cached,
+              each.pending,
+              mergedMarks,
+              this.writtenTyped.get(each.node),
+            );
           marked = true;
         }
         return marked;

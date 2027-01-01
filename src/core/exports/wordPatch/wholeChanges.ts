@@ -49,11 +49,14 @@ export function applyPushDownInPlace(
   tokens: readonly Token[],
   pending: Pendings,
   pushDown: { del?: boolean; ins?: boolean } | undefined,
+  typed?: ReadonlySet<number>,
 ): void {
   if (!pushDown?.del && !pushDown?.ins) return;
   const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
   const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
-  for (const token of tokens) {
+  for (let at = 0; at < tokens.length; at++) {
+    if (typed?.has(at)) continue;
+    const token = tokens[at] as Token;
     if (token.kind === "special") continue;
     const addDel =
       pushDown.del &&
@@ -84,16 +87,18 @@ export function wordChangeTokens(
   pending: Pendings,
   base?: () => readonly Token[],
   pushDown?: { del?: boolean; ins?: boolean },
-): { tokens: Token[]; hasTyped: boolean } {
+): { tokens: Token[]; hasTyped: boolean; typed: ReadonlySet<number> } {
   const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
   const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
   if (!inserted && !deleted) {
-    if (!base) return { tokens, hasTyped: false };
-    const hasTyped = alignTokens(base(), tokens).some((each) => each.step === "insert");
-    return { tokens, hasTyped };
+    if (!base) return { tokens, hasTyped: false, typed: new Set() };
+    const typed = new Set(
+      alignTokens(base(), tokens).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
+    );
+    return { tokens, hasTyped: typed.size > 0, typed };
   }
-  const withPushDown = (list: Token[]): Token[] => {
-    applyPushDownInPlace(list, pending, pushDown);
+  const withPushDown = (list: Token[], typedSet: ReadonlySet<number>): Token[] => {
+    applyPushDownInPlace(list, pending, pushDown, typedSet);
     return list;
   };
   const changed = tokens.map((token) =>
@@ -110,7 +115,7 @@ export function wordChangeTokens(
           },
         },
   );
-  if (!base) return { tokens: withPushDown(changed), hasTyped: false };
+  if (!base) return { tokens: withPushDown(changed, new Set()), hasTyped: false, typed: new Set() };
   const baseList = base();
   // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
   // without a space, while word-level alignTokens prevents a replaced figure from inheriting
@@ -127,11 +132,17 @@ export function wordChangeTokens(
     if (
       baseList.every((token, at) => !tokens[at]?.pending.inserted && changed[at]?.key === token.key)
     ) {
+      const typed = new Set<number>();
+      for (let at = baseList.length; at < tokens.length; at++) {
+        if (isUserToken(tokens[at])) typed.add(at);
+      }
       return {
         tokens: withPushDown(
           changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token))),
+          typed,
         ),
-        hasTyped: tokens.slice(baseList.length).some(isUserToken),
+        hasTyped: typed.size > 0,
+        typed,
       };
     }
     const shift = changed.length - baseList.length;
@@ -141,11 +152,17 @@ export function wordChangeTokens(
           !tokens[shift + at]?.pending.inserted && changed[shift + at]?.key === token.key,
       )
     ) {
+      const typed = new Set<number>();
+      for (let at = 0; at < shift; at++) {
+        if (isUserToken(tokens[at])) typed.add(at);
+      }
       return {
         tokens: withPushDown(
           changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token))),
+          typed,
         ),
-        hasTyped: tokens.slice(0, shift).some(isUserToken),
+        hasTyped: typed.size > 0,
+        typed,
       };
     }
   }
@@ -157,8 +174,10 @@ export function wordChangeTokens(
   return {
     tokens: withPushDown(
       changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token)),
+      typed,
     ),
     hasTyped: typed.size > 0,
+    typed,
   };
 }
 
