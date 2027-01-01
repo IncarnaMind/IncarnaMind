@@ -102,6 +102,7 @@ import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
 import { HIDDEN_KEPT, type KeptWhole, opensControl } from "./wordControls";
 import { holdsOnlyWords } from "./wordHidden";
+import { absorbTableChanges, nodeTargetText } from "./wordRowChanges";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -654,14 +655,6 @@ const changeRequestOf = (element: XmlElement): WordChangeRequest => ({
   date: element.attrs["w:date"] || null,
 });
 
-/** A Block's text as a Proposal's target reads it: an inline node as `NODE_CHARACTER`. */
-const nodeText = (node: NodeJSON): string =>
-  node.type === "text"
-    ? (node.text ?? "")
-    : node.type === "hardBreak"
-      ? NODE_CHARACTER
-      : (node.content ?? []).map(nodeText).join("");
-
 const paragraphNode = (
   type: "paragraph" | "heading",
   attrs: Record<string, unknown>,
@@ -1110,7 +1103,7 @@ class Reader {
       const found = this.whole.get(paragraph);
       if (!found) return;
       const id = `${WORD_CHANGE_ID}${this.place(found.mark)}`;
-      const target = targetHash(found.kind === "delete" ? nodeText(paragraph) : "");
+      const target = targetHash(found.kind === "delete" ? nodeTargetText(paragraph) : "");
       this.changes.set(id, changeRequestOf(found.mark));
       for (const each of paragraph.content ?? []) {
         const ref =
@@ -1162,9 +1155,13 @@ class Reader {
     const add = (kind: KeptChangeKind) => this.keep(kind);
     for (const element of walk(this.document)) {
       const kind = KEPT_CHANGES[element.name];
-      if (kind) add(kind);
+      if (kind && !this.absorbed.has(element)) add(kind);
       else if (element.name === "w:trPr") {
-        if (elements(element).some((each) => each.name === "w:ins" || each.name === "w:del"))
+        if (
+          elements(element).some(
+            (each) => (each.name === "w:ins" || each.name === "w:del") && !this.absorbed.has(each),
+          )
+        )
           add("row");
       } else if (element.name === "w:pPr") {
         const markRPr = child(element, "w:rPr");
@@ -1399,18 +1396,44 @@ class Reader {
     this.tablesAround++;
     const gridColumns = descendants(child(tbl, "w:tblGrid") ?? tbl, "w:gridCol").length;
 
+    const hasCellDel = rows.some((row) =>
+      row.cells.some((cell) => {
+        const tcPr = child(cell, "w:tcPr");
+        return Boolean(tcPr && child(tcPr, "w:cellDel"));
+      }),
+    );
+    const rawWidths = rows.map((row) => {
+      const trPr = child(row.element, "w:trPr");
+      let col = gridCount(trPr && child(trPr, "w:gridBefore"), 0);
+      for (const cell of row.cells) {
+        const tcPr = child(cell, "w:tcPr");
+        col += Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
+      }
+      return col;
+    });
+    const maxRawWidth = Math.max(gridColumns, ...rawWidths);
+
     interface Placed {
       cell: XmlElement;
       column: number;
       span: number;
       merge: "restart" | "continue" | null;
     }
-    const placed: Placed[][] = rows.map((row) => {
+    const placed: Placed[][] = rows.map((row, r) => {
       const trPr = child(row.element, "w:trPr");
       let column = gridCount(trPr && child(trPr, "w:gridBefore"), 0);
+      let slack = hasCellDel ? Math.max(0, maxRawWidth - (rawWidths[r] ?? 0)) : 0;
       return row.cells.map((cell) => {
         const tcPr = child(cell, "w:tcPr");
-        const span = Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
+        let span = Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
+        if (slack > 0 && tcPr) {
+          const oldTcPr = child(child(tcPr, "w:tcPrChange") ?? tcPr, "w:tcPr");
+          const oldSpan = oldTcPr ? Math.max(1, gridCount(child(oldTcPr, "w:gridSpan"), 1)) : span;
+          if (oldSpan > span && oldSpan - span <= slack) {
+            slack -= oldSpan - span;
+            span = oldSpan;
+          }
+        }
         const vMerge = tcPr && child(tcPr, "w:vMerge");
         const merge = vMerge
           ? vMerge.attrs["w:val"] === "restart"
@@ -1545,7 +1568,19 @@ class Reader {
     const id = newId();
     this.sources.set(id, { n: this.place(tbl) });
     this.report.tables++;
-    return importedTableNode(id, tableLook.key, tbl, tableRows);
+    const tableNode = importedTableNode(id, tableLook.key, tbl, tableRows);
+    absorbTableChanges({
+      tableNode,
+      rows,
+      tableRows,
+      origins: this.origins,
+      merged: this.merged,
+      place: (element) => this.place(element),
+      changes: this.changes,
+      requestOf: changeRequestOf,
+      absorbed: this.absorbed,
+    });
+    return tableNode;
   }
 
   // -------------------------------------------------------------------------

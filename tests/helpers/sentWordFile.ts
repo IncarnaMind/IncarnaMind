@@ -70,7 +70,7 @@ function cut(text: string, { next }: Random, format: Parameters<typeof run>[1] =
     .join("");
 }
 
-export function sentWordFile(rng: Random): SentFile {
+export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): SentFile {
   const { next, pick } = rng;
   const { language, words, figure, sentence } = sentWords(rng);
   let ids = 100;
@@ -212,6 +212,115 @@ export function sentWordFile(rng: Random): SentFile {
       `<w:p><w:pPr><w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/></w:sectPr></w:pPr>${text()}</w:p>`,
     equation: () => paragraph(`<m:oMath><m:r><m:t>x=${figure()}</m:t></m:r></m:oMath>${text()}`),
     empty: () => "<w:p/>",
+    ...(options?.legacyParts
+      ? {}
+      : {
+          tableRemovedRow: () => {
+            const who = pick(words.people);
+            const cell = (inside: string, tcPr = "") =>
+              `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(inside)}</w:tc>`;
+            const row = (cells: string, trPr = "") => `<w:tr>${trPr}${cells}</w:tr>`;
+            const vmerge = next() < 0.5;
+            const delBody = next() < 0.5;
+            const delCell = (val: string) => (delBody ? tracked("del", id(), who, val) : run(val));
+            return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
+              row(
+                cell(run(pick(words.headings))) +
+                  cell(run(pick(words.subjects))) +
+                  cell(run(figure())),
+              ),
+              row(
+                cell(run(pick(words.subjects)), vmerge ? '<w:vMerge w:val="restart"/>' : "") +
+                  cell(run(pick(words.subjects))) +
+                  cell(run(figure())),
+              ),
+              row(
+                cell(vmerge ? "" : delCell(pick(words.subjects)), vmerge ? "<w:vMerge/>" : "") +
+                  cell(delCell(pick(words.subjects))) +
+                  cell(delCell(figure())),
+                `<w:trPr><w:del w:id="${id()}" w:author="${who}" ${DATE}/></w:trPr>`,
+              ),
+              row(
+                cell(vmerge ? "" : run(pick(words.subjects)), vmerge ? "<w:vMerge/>" : "") +
+                  cell(run(pick(words.subjects))) +
+                  cell(run(figure())),
+              ),
+            ].join("")}</w:tbl>`;
+          },
+          tableInsertedRow: () => {
+            const who = pick(words.people);
+            const cell = (inside: string, tcPr = "") =>
+              `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(inside)}</w:tc>`;
+            const row = (cells: string, trPr = "") => `<w:tr>${trPr}${cells}</w:tr>`;
+            return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
+              row(cell(run(pick(words.headings))) + cell(run(figure()))),
+              row(
+                cell(tracked("ins", id(), who, pick(words.subjects))) +
+                  cell(tracked("ins", id(), who, figure())),
+                `<w:trPr><w:ins w:id="${id()}" w:author="${who}" ${DATE}/></w:trPr>`,
+              ),
+              row(cell(run(pick(words.subjects))) + cell(run(figure()))),
+            ].join("")}</w:tbl>`;
+          },
+          tableTrackedColumn: () => {
+            const who = pick(words.people);
+            const isDel = next() < 0.6;
+            const tag = isDel ? "w:cellDel" : "w:cellIns";
+            const runKind = isDel ? "del" : "ins";
+            const cell = (inside: string, tcPr = "") =>
+              `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(inside)}</w:tc>`;
+            const row = (cells: string) => `<w:tr>${cells}</w:tr>`;
+            const trackedCol = (val: string) =>
+              cell(
+                tracked(runKind, id(), who, val),
+                `<${tag} w:id="${id()}" w:author="${who}" ${DATE}/>`,
+              );
+            return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
+              row(cell(run(pick(words.headings))) + cell(run(figure())) + trackedCol(figure())),
+              row(cell(run(pick(words.subjects))) + cell(run(figure())) + trackedCol(figure())),
+              row(cell(run(pick(words.subjects))) + cell(run(figure())) + trackedCol(figure())),
+            ].join("")}</w:tbl>`;
+          },
+          tableWholeRemoved: () => {
+            const who = pick(words.people);
+            const cell = (inside: string) =>
+              `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>${paragraph(inside)}</w:tc>`;
+            const row = (cells: string) =>
+              `<w:tr><w:trPr><w:del w:id="${id()}" w:author="${who}" ${DATE}/></w:trPr>${cells}</w:tr>`;
+            return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
+              row(
+                cell(tracked("del", id(), who, pick(words.headings))) +
+                  cell(tracked("del", id(), who, figure())),
+              ),
+              row(
+                cell(tracked("del", id(), who, pick(words.subjects))) +
+                  cell(tracked("del", id(), who, figure())),
+              ),
+            ].join("")}</w:tbl>`;
+          },
+          tableVMergeTracked: () => {
+            const who = pick(words.people);
+            const cell = (inside: string, tcPr = "") =>
+              `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(inside)}</w:tc>`;
+            const row = (cells: string) => `<w:tr>${cells}</w:tr>`;
+            const contChange =
+              next() < 0.5
+                ? cell(tracked("ins", id(), who, pick(words.subjects)), "<w:vMerge/>")
+                : cell(
+                    "",
+                    `<w:vMerge/><w:cellMerge w:id="${id()}" w:author="${who}" ${DATE} w:vMerge="cont"/>`,
+                  );
+            return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
+              row(cell(run(pick(words.headings)), '<w:gridSpan w:val="2"/>') + cell(run(figure()))),
+              row(
+                cell(run(pick(words.subjects)), '<w:vMerge w:val="restart"/>') +
+                  cell(run(pick(words.subjects))) +
+                  cell(run(figure())),
+              ),
+              row(contChange + cell(run(pick(words.subjects))) + cell(run(figure()))),
+            ].join("")}</w:tbl>`;
+          },
+        }),
   };
 
   const title = `${pick(words.headings)} ${figure()}`;

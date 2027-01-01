@@ -1,6 +1,6 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
-import type { ReviewReading, TableCell } from "../../mindText";
+import { isWordChange, type ReviewReading, type TableCell } from "../../mindText";
 import { closeTag, endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
 import type { WordIds } from "../wordml";
 import type { Review } from "../wordReview";
@@ -14,7 +14,7 @@ import {
   rebuiltColumnTracking,
   removedBaseColumns,
 } from "./tableChanges";
-import type { CellTrackTag, ResolvedTableMarks } from "./tableResolvedMarks";
+import type { CellTrackTag, ResolvedTableMarks, TableResolvedFlags } from "./tableResolvedMarks";
 import { CELL_ORDER } from "./tableSize";
 
 interface XmlRowCell {
@@ -217,10 +217,14 @@ export function rebuiltTableTracking(input: {
   nodeOf: ReadonlyMap<TableCell, NodeJSON>;
   originOf: (node: NodeJSON) => CellOrigin | null;
   origins: ReadonlyMap<NodeJSON, XmlElement>;
+  merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>;
   baseWidths: readonly number[];
   columnWidths: readonly number[];
   columns: number;
+  baseReading: ReviewReading | undefined;
   reading: ReviewReading | undefined;
+  tableResolved?: TableResolvedFlags;
+  legacyTableChanges?: boolean;
   review: Review;
   ids: WordIds;
   removeRow: (tr: XmlElement, node: NodeJSON, extra: readonly Splice[]) => string;
@@ -245,6 +249,9 @@ export function rebuiltTableTracking(input: {
     input.rows,
     input.nodeOf,
     input.originOf,
+    input.merged,
+    input.tableResolved,
+    input.legacyTableChanges,
   );
   const alignment = userDelete
     ? removedRowAlignment(
@@ -264,7 +271,13 @@ export function rebuiltTableTracking(input: {
     let removed = "";
     for (; removedTo < until; removedTo++) {
       const { tr, node } = input.baseRows[removedTo] as { tr: XmlElement; node: NodeJSON };
-      if (input.used.has(tr)) continue;
+      const basePending = nodePendings(node, input.baseReading);
+      if (
+        input.used.has(tr) ||
+        isWordChange(basePending.inserted) ||
+        isWordChange(basePending.deleted)
+      )
+        continue;
       const extra = alignment
         ? removedRowSplices(input.text, tr, alignment, input.review, input.ids)
         : [];

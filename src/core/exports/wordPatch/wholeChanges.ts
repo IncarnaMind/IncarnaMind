@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
-import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
+import { proposalRequestOf, readProposalAttribute, TABLE_PARTS } from "../../../shared/proposals";
 import { INVISIBLE_WORD_ATOMS, readWordAtom, wordAtomText } from "../../../shared/wordFiles";
 import {
   PROPOSAL_ATTRIBUTE,
@@ -12,16 +12,33 @@ import { isWordChange, type Pendings } from "../../mindText";
 import { changesWithin, importedChangesWithin } from "./mind";
 import { alignTokens, type Token } from "./paragraph";
 
+function tablePartWordKeys(node: NodeJSON): Set<string> {
+  const keys = new Set<string>();
+  const visit = (parent: NodeJSON) => {
+    for (const child of parent.content ?? []) {
+      const own = readProposalAttribute(child.attrs?.[PROPOSAL_ATTRIBUTE]);
+      if (own && TABLE_PARTS.has(child.type) && own.id.startsWith(WORD_CHANGE_ID))
+        keys.add(`${own.id} ${own.kind}`);
+      visit(child);
+    }
+  };
+  visit(node);
+  return keys;
+}
+
 /** A resolved inner change can leave the Block's fingerprint unchanged (#858). */
 export function changesResolvedOrMade(
   doc: Y.Doc,
   element: Y.XmlElement,
   imported: NodeJSON | undefined,
+  legacyTableChanges = false,
 ): boolean {
   if (!imported) return false;
   const now = changesWithin(element);
+  const skipKeys =
+    legacyTableChanges && element.nodeName === "table" ? tablePartWordKeys(imported) : null;
   const before = [...importedChangesWithin(imported)].filter(
-    ([, id]) => proposalRequestOf(doc, id) !== null,
+    ([key, id]) => proposalRequestOf(doc, id) !== null && !skipKeys?.has(key),
   );
   return before.length !== now.size || before.some(([key]) => !now.has(key));
 }
@@ -69,11 +86,24 @@ export function withWordChanges(
           },
         },
   );
-  if (!inserted || !base) return changed;
+  if (!base) return changed;
+  const baseList = base();
+  // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
+  // without a space, while word-level alignTokens prevents a replaced figure from inheriting
+  // scattered digits' deletion marks from the old figure (#5192).
+  if (baseList.length > 0 && changed.length > baseList.length) {
+    if (baseList.every((token, at) => changed[at]?.key === token.key)) {
+      return changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token)));
+    }
+    const shift = changed.length - baseList.length;
+    if (baseList.every((token, at) => changed[shift + at]?.key === token.key)) {
+      return changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token)));
+    }
+  }
   const typed = new Set(
-    alignTokens(base(), changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
+    alignTokens(baseList, changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
   );
-  return changed.map((token, y) => (typed.has(y) ? (tokens[y] ?? token) : token));
+  return changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token));
 }
 
 const INLINE_LEAVES = new Set([
@@ -85,9 +115,15 @@ const INLINE_LEAVES = new Set([
   "image",
 ]);
 
-function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> {
+function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete", includeOwn = true): Set<string> {
   const suffix = ` ${kind}`;
   const found = new Set<string>();
+  if (includeOwn) {
+    const own = readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE]);
+    if (own && own.kind === kind && own.id.startsWith(WORD_CHANGE_ID)) {
+      found.add(`${own.id} ${own.kind}`);
+    }
+  }
   for (const key of importedChangesWithin(node).keys()) {
     if (key.startsWith(WORD_CHANGE_ID) && key.endsWith(suffix)) found.add(key);
   }
@@ -139,10 +175,11 @@ export function importedChangeResolved(
   baseNode: NodeJSON,
   currentNode: NodeJSON,
   kind: "insert" | "delete",
+  legacyTableMark = false,
 ): boolean {
-  const baseKeys = wordChangeKeys(baseNode, kind);
+  const baseKeys = wordChangeKeys(baseNode, kind, !legacyTableMark);
   if (baseKeys.size > 0) {
-    const currentKeys = wordChangeKeys(currentNode, kind);
+    const currentKeys = wordChangeKeys(currentNode, kind, !legacyTableMark);
     for (const key of baseKeys) {
       if (!currentKeys.has(key)) return true;
     }

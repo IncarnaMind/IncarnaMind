@@ -4,7 +4,7 @@
  * shown. Inline content in stretches by the change each is part of, a
  * Block's change on its words, and Blocks with every change accepted.
  */
-import { type Block, type Inline, isWordChange, type Pending } from "./mindText";
+import { type Block, type Inline, isWordChange, type Pending, type TableCell } from "./mindText";
 
 /** A change as shown: what it does to the words it is on, and who made it when. */
 export interface ShownChange {
@@ -87,6 +87,86 @@ function acceptedInline(content: readonly Inline[]): Inline[] {
   });
 }
 
+function acceptedTableRows(rows: readonly TableCell[][]): TableCell[][] {
+  const rowKept = rows.map(
+    (row) => row.length > 0 && !row.every((cell) => someoneElses(cell.deleted)),
+  );
+  const taken = rows.map(() => new Set<number>());
+  const injected = new Map<number, { col: number; cell: TableCell }[]>();
+  const kept: TableCell[][] = [];
+
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r] as TableCell[];
+    const placed: { col: number; cell: TableCell }[] = [];
+    let col = 0;
+    for (const cell of row) {
+      while (taken[r]?.has(col)) col++;
+      const startCol = col;
+      const across = Math.max(1, cell.colspan);
+      const down = Math.min(Math.max(1, cell.rowspan), rows.length - r);
+      for (let rr = r; rr < r + down; rr++) {
+        for (let cc = startCol; cc < startCol + across; cc++) taken[rr]?.add(cc);
+      }
+      col += across;
+      if (!rowKept[r]) {
+        let firstKept = -1;
+        let staying = 0;
+        for (let rr = r + 1; rr < r + down; rr++) {
+          if (rowKept[rr]) {
+            if (firstKept === -1) firstKept = rr;
+            staying++;
+          }
+        }
+        if (firstKept !== -1) {
+          const list = injected.get(firstKept) ?? [];
+          list.push({
+            col: startCol,
+            cell: {
+              header: cell.header,
+              colspan: across,
+              rowspan: staying,
+              align: cell.align,
+              content: [{ kind: "paragraph", content: [] }],
+            },
+          });
+          injected.set(firstKept, list);
+        }
+        continue;
+      }
+      if (someoneElses(cell.cellChange?.deleted)) continue;
+      let rowspan = down;
+      if (down > 1) {
+        rowspan = 0;
+        for (let rr = r; rr < r + down; rr++) if (rowKept[rr]) rowspan++;
+        rowspan = Math.max(1, rowspan);
+      }
+      const { inserted: _ins, deleted: _del, cellChange, ...rest } = cell;
+      const keptCellChange =
+        cellChange && !someoneElses(cellChange.inserted) && !someoneElses(cellChange.deleted)
+          ? { cellChange }
+          : {};
+      placed.push({
+        col: startCol,
+        cell: {
+          ...rest,
+          rowspan,
+          ...(!someoneElses(cell.inserted) && cell.inserted && { inserted: cell.inserted }),
+          ...(!someoneElses(cell.deleted) && cell.deleted && { deleted: cell.deleted }),
+          ...keptCellChange,
+          content: withTheirChangesAccepted(cell.content),
+        },
+      });
+    }
+    if (!rowKept[r]) continue;
+    const extra = injected.get(r);
+    const merged = extra
+      ? [...placed, ...extra].sort((a, b) => a.col - b.col).map((entry) => entry.cell)
+      : placed.map((entry) => entry.cell);
+    if (merged.length > 0) kept.push(merged);
+  }
+  return kept;
+}
+
 /**
  * Blocks with someone else's changes accepted: what they added kept as plain text, what they
  * removed gone. The AI's own changes stay marked (#2292).
@@ -104,15 +184,10 @@ export function withTheirChangesAccepted(blocks: readonly Block[]): Block[] {
         return [{ ...kept, items: kept.items.map(withTheirChangesAccepted) }];
       case "quote":
         return [{ ...kept, content: withTheirChangesAccepted(kept.content) }];
-      case "table":
-        return [
-          {
-            ...kept,
-            rows: kept.rows.map((row) =>
-              row.map((cell) => ({ ...cell, content: withTheirChangesAccepted(cell.content) })),
-            ),
-          },
-        ];
+      case "table": {
+        const rows = acceptedTableRows(kept.rows);
+        return rows.length > 0 ? [{ ...kept, rows }] : [];
+      }
       case "chart":
         return [{ ...kept, sources: acceptedInline(kept.sources) }];
       default:

@@ -72,7 +72,7 @@ import {
   type SurroundingText,
   stripNoteEndPeriod,
 } from "./footnoteCitations";
-import { cellChangeXml } from "./wordTableChanges";
+import { cellChangeXml, nativeDeletedColumns, nativeSpanChangeAt } from "./wordTableChanges";
 
 export {
   NEW_DOCUMENT_STYLE_IDS,
@@ -1093,6 +1093,12 @@ export class DocxWriter {
       context.indent,
       dimensions,
     );
+    const deletedCols = nativeDeletedColumns(
+      layout.rows,
+      rows,
+      (row) => rowChange(row).deleted !== undefined,
+      this.review,
+    );
     let xml = openXml;
     layout.rows.forEach((slots, index) => {
       const header = (rows[index] as TableCell[]).every((each) => each.header);
@@ -1132,6 +1138,14 @@ export class DocxWriter {
           each.header,
           merge,
           tracking,
+          nativeSpanChangeAt(
+            at,
+            each.colspan,
+            each.cellChange,
+            sizes,
+            deletedCols,
+            this.target.ids,
+          ),
         );
         at += each.colspan;
       }

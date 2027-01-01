@@ -44,6 +44,7 @@ import {
   wordOriginOf,
 } from "../shared/wordFiles";
 import { setWordLook } from "../shared/wordLook";
+import { setWordTableChangesVersion } from "../shared/wordTableVersion";
 import type { Logger } from "./adapters";
 import { createElement, type NodeJSON } from "./answers/blocks";
 import {
@@ -584,6 +585,7 @@ export function createWordImports(options: WordImportsOptions) {
             );
             setWordLook(doc, structure.look);
             setWordNoteNumbering(doc, structure.noteNumbering);
+            setWordTableChangesVersion(doc);
             // Its comments are the Mind's own (#328): their words get the mark as the Blocks arrive.
             const comments = doc.getMap(MIND_COMMENTS_FIELD);
             for (const comment of structure.comments) comments.set(comment.id, comment);

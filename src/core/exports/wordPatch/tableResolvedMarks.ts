@@ -1,12 +1,10 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { child, type XmlElement } from "../../documents/formats/xml";
-import { type ReviewReading, type TableCell, tableLayout } from "../../mindText";
+import { type TableCell, tableLayout } from "../../mindText";
 import { endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
-import type { Review } from "../wordReview";
-import { nodePendings } from "./mind";
 import { Properties } from "./properties";
-import { type CellOrigin, hasCellLevelTableChanges } from "./tableChanges";
-import { CELL_ORDER, patchSameShapeTableSizes, ROW_ORDER, sameTableShape } from "./tableSize";
+import type { CellOrigin } from "./tableChanges";
+import { CELL_ORDER, ROW_ORDER } from "./tableSize";
 import { importedChangeResolved } from "./wholeChanges";
 
 export type CellTrackTag = "w:cellIns" | "w:cellDel";
@@ -50,6 +48,11 @@ const addCellWithContinued = (
  * When a uniform imported `<w:cellDel>` or `<w:cellIns>` column has any resolved cell, every
  * remaining cell in that column drops the mark too so Word's table widths stay uniform.
  */
+export interface TableResolvedFlags {
+  del: boolean;
+  ins: boolean;
+}
+
 export function resolvedTableMarks(
   entries: readonly {
     tr: XmlElement | null;
@@ -64,6 +67,8 @@ export function resolvedTableMarks(
       cell: NodeJSON;
     }[];
   }[],
+  tableResolved?: TableResolvedFlags,
+  legacyTableChanges = false,
 ): ResolvedTableMarks {
   const rows = new Map<XmlElement, Set<RowTrackTag>>();
   const cells = new Map<XmlElement, Set<CellTrackTag>>();
@@ -77,13 +82,20 @@ export function resolvedTableMarks(
       const trPr = child(entry.tr, "w:trPr");
       if (trPr) {
         if (child(trPr, "w:del")) {
-          if (importedChangeResolved(entry.baseRow, entry.row, "delete")) {
+          if (
+            tableResolved?.del ||
+            importedChangeResolved(entry.baseRow, entry.row, "delete", legacyTableChanges)
+          ) {
             addTag(rows, entry.tr, "w:del");
           } else {
             rowDeletedAndWaiting = true;
           }
         }
-        if (child(trPr, "w:ins") && importedChangeResolved(entry.baseRow, entry.row, "insert")) {
+        if (
+          child(trPr, "w:ins") &&
+          (tableResolved?.ins ||
+            importedChangeResolved(entry.baseRow, entry.row, "insert", legacyTableChanges))
+        ) {
           addTag(rows, entry.tr, "w:ins");
         }
       }
@@ -92,11 +104,19 @@ export function resolvedTableMarks(
       const hasDel = hasCellTag(each.tc, "w:cellDel");
       const hasIns = hasCellTag(each.tc, "w:cellIns");
       let cellResolved = false;
-      if (hasDel && importedChangeResolved(each.baseCell, each.cell, "delete")) {
+      if (
+        hasDel &&
+        (tableResolved?.del ||
+          importedChangeResolved(each.baseCell, each.cell, "delete", legacyTableChanges))
+      ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellDel");
         cellResolved = true;
       }
-      if (hasIns && importedChangeResolved(each.baseCell, each.cell, "insert")) {
+      if (
+        hasIns &&
+        (tableResolved?.ins ||
+          importedChangeResolved(each.baseCell, each.cell, "insert", legacyTableChanges))
+      ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellIns");
         cellResolved = true;
       }
@@ -152,6 +172,8 @@ export function sameShapeResolvedMarks(
   rows: readonly NodeJSON[],
   origins: ReadonlyMap<NodeJSON, XmlElement>,
   merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
+  tableResolved?: TableResolvedFlags,
+  legacyTableChanges = false,
 ): ResolvedTableMarks {
   const cellIndex = new Map<TableCell, number>();
   const shapes: TableCell[][] = rows.map((row) =>
@@ -189,6 +211,8 @@ export function sameShapeResolvedMarks(
       });
       return { tr: origins.get(baseRow) ?? null, baseRow, row, cells };
     }),
+    tableResolved,
+    legacyTableChanges,
   );
 }
 
@@ -200,6 +224,9 @@ export function rebuiltResolvedMarks(
   rows: readonly NodeJSON[],
   nodeOf: ReadonlyMap<TableCell, NodeJSON>,
   originOf: (node: NodeJSON) => CellOrigin | null,
+  merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
+  tableResolved?: TableResolvedFlags,
+  legacyTableChanges = false,
 ): ResolvedTableMarks {
   return resolvedTableMarks(
     layoutRows.map((slots, r) => {
@@ -214,11 +241,22 @@ export function rebuiltResolvedMarks(
         const cell = nodeOf.get(slot.cell);
         const origin = cell ? originOf(cell) : null;
         return cell && origin
-          ? [{ col: start, span, tc: origin.tc, baseCell: origin.node, cell }]
+          ? [
+              {
+                col: start,
+                span,
+                tc: origin.tc,
+                continued: merged.get(origin.node),
+                baseCell: origin.node,
+                cell,
+              },
+            ]
           : [];
       });
       return { tr, baseRow, row: rows[r] as NodeJSON, cells };
     }),
+    tableResolved,
+    legacyTableChanges,
   );
 }
 
@@ -233,60 +271,3 @@ export const splicesClash = (
     c.some((x) => a.some((y) => hit(x, y)) || b.some((y) => hit(x, y)))
   );
 };
-
-/** Returns in-place table splices when the table can be patched in place, or null if it must rebuild. */
-export function sameShapeTableSplices(
-  text: string,
-  element: XmlElement,
-  baseRows: readonly NodeJSON[],
-  rows: readonly NodeJSON[],
-  origins: ReadonlyMap<NodeJSON, XmlElement>,
-  merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
-  reading: ReviewReading | undefined,
-  review: Review,
-  isHeader: (row: NodeJSON) => boolean,
-): Splice[] | null {
-  if (!sameTableShape(baseRows, rows)) return null;
-  const sizes = patchSameShapeTableSizes(
-    text,
-    element,
-    baseRows,
-    rows,
-    (node) => origins.get(node),
-    isHeader,
-  );
-  const pendings = rows.map((row) => nodePendings(row, reading));
-  if (pendings.some((each) => each.inserted) || hasCellLevelTableChanges(rows, reading))
-    return null;
-  const resolvedMarks = sameShapeResolvedMarks(baseRows, rows, origins, merged);
-  // If a row's imported `w:del` was refused and a new Proposal now deletes that same row, rebuild
-  // so the old `w:del` is replaced by the new pending deletion instead of silently stripped.
-  if (
-    baseRows.some((row, r) => {
-      const tr = origins.get(row);
-      return Boolean(pendings[r]?.deleted && tr && resolvedMarks.rows.get(tr)?.has("w:del"));
-    })
-  ) {
-    return null;
-  }
-  // If stripping a resolved `<w:cellIns>` column leaves an unresolved deleted row narrower in
-  // the base XML, rebuild so that deleted row gets its padded empty cell.
-  if (
-    [...resolvedMarks.resolvedCols.values()].includes("w:cellIns") &&
-    baseRows.some((baseRow) => {
-      const tr = origins.get(baseRow);
-      if (!tr) return false;
-      const trPr = child(tr, "w:trPr");
-      if (!trPr || !child(trPr, "w:del") || resolvedMarks.rows.get(tr)?.has("w:del")) return false;
-      return (baseRow.content ?? []).some((cell) => !origins.get(cell));
-    })
-  ) {
-    return null;
-  }
-  const taken = baseRows.flatMap((row, r) =>
-    review.rowTakenOut(origins.get(row), pendings[r] ?? {}),
-  );
-  const resolved = patchResolvedTableMarks(text, resolvedMarks);
-  if (splicesClash(taken, sizes, resolved)) return null;
-  return [...sizes, ...taken, ...resolved];
-}

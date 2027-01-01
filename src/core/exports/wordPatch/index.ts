@@ -22,6 +22,10 @@ import type { SourceContext } from "../../../shared/sources";
 import { wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import { wordLookOf } from "../../../shared/wordLook";
 import {
+  WORD_TABLE_CHANGES_VERSION,
+  wordTableChangesVersionOf,
+} from "../../../shared/wordTableVersion";
+import {
   CALCULATED_FIGURE_NODE,
   CITATION_NODE,
   type CitationFormatRequest,
@@ -214,6 +218,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     firstReferenceOf(yOf, input.readOptions, input.style.id, input.formatCitations),
     (element) => (input.readOptions.withheldFootnote?.(element) ?? null) !== null,
   );
+  const legacyTableChanges = wordTableChangesVersionOf(doc) < WORD_TABLE_CHANGES_VERSION;
   const editedNodes = new Map<NodeJSON, boolean>();
   const edited = (node: NodeJSON) => {
     const known = editedNodes.get(node);
@@ -225,7 +230,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       !source ||
       !element ||
       wordFingerprint(element) !== source.f ||
-      changesResolvedOrMade(doc, element, importedByPlace.get(source.n));
+      changesResolvedOrMade(doc, element, importedByPlace.get(source.n), legacyTableChanges);
     editedNodes.set(node, result);
     return result;
   };
@@ -451,6 +456,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     review,
     ids: target.ids,
     lookCurrent: (wordLookOf(doc)?.version ?? 0) >= WORD_LOOK_VERSION,
+    legacyTableChanges,
   });
   let text: string;
   let placedWatermark = false;

@@ -16,20 +16,40 @@ const span = (cell: Y.XmlElement, name: string) =>
 const hasBlockText = (block: Block): boolean =>
   block.kind !== "paragraph" || block.content.length > 0;
 
-/** Reads a table's rows into `TableCell[][]`, applying column suggestion state (#5192). */
+/** Reads a table's rows into `TableCell[][]`, applying column suggestion state and rowspan refits (#5192). */
 export function readTableRows(
   table: Y.XmlElement,
   state: TableColumnState,
   readers: TableCellReaders,
 ): TableCell[][] {
+  const rawRows = table.toArray().filter((el): el is Y.XmlElement => el instanceof Y.XmlElement);
+  const rowChanges = rawRows.map((row) => readers.changeOf(row));
+  const keptRow = rowChanges.map((change) => change !== null);
+  const hasSkipped = keptRow.some((kept) => !kept);
+
+  // Track visual column placement when any row is skipped so `rowspan` stays aligned across kept rows.
+  const taken = hasSkipped ? rawRows.map(() => new Set<number>()) : [];
+  const injected = new Map<number, { col: number; cell: TableCell }[]>();
   const rows: TableCell[][] = [];
-  for (const row of table.toArray()) {
-    if (!(row instanceof Y.XmlElement)) continue;
-    const rowChange = readers.changeOf(row);
-    if (!rowChange) continue;
-    const cells: TableCell[] = [];
+
+  for (let r = 0; r < rawRows.length; r++) {
+    const row = rawRows[r] as Y.XmlElement;
+    const rowChange = rowChanges[r] ?? null;
+    const placed: { col: number; cell: TableCell }[] = [];
+    let col = 0;
     for (const cell of row.toArray()) {
-      if (!(cell instanceof Y.XmlElement) || state.dropped.has(cell)) continue;
+      if (!(cell instanceof Y.XmlElement)) continue;
+      if (hasSkipped) while (taken[r]?.has(col)) col++;
+      const rawAcross = span(cell, "colspan");
+      const rawDown = Math.min(span(cell, "rowspan"), rawRows.length - r);
+      const startCol = col;
+      if (hasSkipped) {
+        for (let rr = r; rr < r + rawDown; rr++) {
+          for (let cc = startCol; cc < startCol + rawAcross; cc++) taken[rr]?.add(cc);
+        }
+      }
+      col += rawAcross;
+      if (state.dropped.has(cell)) continue;
       const kept = state.keptUserCells.has(cell);
       const inh = state.inherited.get(cell);
       const inhPending = inh ? readers.pendingOf(inh) : undefined;
@@ -41,6 +61,44 @@ export function readTableRows(
             : { deleted: inhPending }
           : readers.changeOf(cell);
       if (!cellChange) continue;
+      const align = cell.getAttribute("align");
+      const textAlign: TableAlign =
+        align === "left" || align === "center" || align === "right" ? align : null;
+      const colspan = Math.max(1, rawAcross - (state.narrowed.get(cell) ?? 0));
+
+      if (!rowChange) {
+        // A skipped row that started a vertical merge leaves an empty placeholder in the first kept row it covered.
+        let firstKept = -1;
+        let staying = 0;
+        for (let rr = r + 1; rr < r + rawDown; rr++) {
+          if (keptRow[rr]) {
+            if (firstKept === -1) firstKept = rr;
+            staying++;
+          }
+        }
+        if (firstKept !== -1) {
+          const list = injected.get(firstKept) ?? [];
+          list.push({
+            col: startCol,
+            cell: {
+              header: cell.nodeName === "tableHeader",
+              colspan,
+              rowspan: staying,
+              align: textAlign,
+              content: [{ kind: "paragraph", content: [] }],
+            },
+          });
+          injected.set(firstKept, list);
+        }
+        continue;
+      }
+
+      let rowspan = rawDown;
+      if (hasSkipped && rawDown > 1) {
+        rowspan = 0;
+        for (let rr = r; rr < r + rawDown; rr++) if (keptRow[rr]) rowspan++;
+        rowspan = Math.max(1, rowspan);
+      }
       const change = { ...rowChange, ...cellChange };
       const cellOnly: Pendings = {
         ...(cellChange.inserted &&
@@ -48,24 +106,29 @@ export function readTableRows(
         ...(cellChange.deleted &&
           cellChange.deleted.id !== rowChange.deleted?.id && { deleted: cellChange.deleted }),
       };
-      const align = cell.getAttribute("align");
-      const textAlign: TableAlign =
-        align === "left" || align === "center" || align === "right" ? align : null;
       let content = readers.readChildren(cell, kept);
       if (kept) {
         const nonEmpty = content.filter(hasBlockText);
         if (nonEmpty.length > 0) content = nonEmpty;
       }
-      cells.push({
-        header: cell.nodeName === "tableHeader",
-        colspan: span(cell, "colspan") - (state.narrowed.get(cell) ?? 0),
-        rowspan: span(cell, "rowspan"),
-        align: textAlign,
-        content: content.map((each) => ({ ...change, ...each })),
-        ...rowChange,
-        ...((cellOnly.inserted || cellOnly.deleted) && { cellChange: cellOnly }),
+      placed.push({
+        col: startCol,
+        cell: {
+          header: cell.nodeName === "tableHeader",
+          colspan,
+          rowspan,
+          align: textAlign,
+          content: content.map((each) => ({ ...change, ...each })),
+          ...rowChange,
+          ...((cellOnly.inserted || cellOnly.deleted) && { cellChange: cellOnly }),
+        },
       });
     }
+    if (!rowChange) continue;
+    const extra = injected.get(r);
+    const cells = extra
+      ? [...placed, ...extra].sort((a, b) => a.col - b.col).map((entry) => entry.cell)
+      : placed.map((entry) => entry.cell);
     readers.spreadRowCheck(cells);
     if (cells.length > 0) rows.push(cells);
   }

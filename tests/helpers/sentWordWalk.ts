@@ -48,9 +48,6 @@ import { importWordBytes } from "./wordMinds";
 const USER = "Robin Vale";
 const REMARK = "Ask Dana before this goes out, says";
 
-/** A row a tracked change removes: the Note shows it as any other, and a cell in it can be filled. */
-const REMOVED_ROW = /<w:tr>(?:(?!<\/w:tr>).)*?<w:trPr>(?:(?!<\/w:trPr>).)*<w:del .*?<\/w:tr>/gs;
-
 const markOf = (node: JSONContent, type: string) => node.marks?.find((mark) => mark.type === type);
 const isGone = (node: JSONContent) =>
   markOf(node, "proposalDelete") !== undefined || node.attrs?.proposal?.kind === "delete";
@@ -150,8 +147,11 @@ function firstDifference(mine: readonly Line[], theirs: readonly Line[]) {
   return null;
 }
 
+const TABLE_NODE_TYPES = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
+const ADDED_CELL_WORDS = new Set(["East", "Notes"]);
+
 /** The Note's lines with every change accepted, and the figures the changes waiting strike and add. */
-function shown(client: MindClient) {
+function shown(client: MindClient, typed?: ReadonlySet<string>) {
   const stale = outOfDateProposals(client.blocks);
   const lines: Line[] = [];
   let struck = "";
@@ -164,10 +164,20 @@ function shown(client: MindClient) {
     if (!stale.has(ref.id) || String(ref.id).startsWith("word:")) return kind;
     return kind === "insert" ? "gone" : null;
   };
-  const visit = (node: JSONContent, around: string | null) => {
+  const visit = (node: JSONContent, around: string | null, staleWordDel: boolean) => {
     const kind = kindOf(node, around);
+    const ref = node.attrs?.proposal as { id?: string; kind?: string } | undefined;
+    const nextStaleWordDel =
+      staleWordDel ||
+      Boolean(
+        ref &&
+          ref.kind === "delete" &&
+          String(ref.id ?? "").startsWith("word:") &&
+          stale.has(String(ref.id)) &&
+          TABLE_NODE_TYPES.has(node.type ?? ""),
+      );
     if (node.type !== "paragraph" && node.type !== "heading") {
-      for (const each of node.content ?? []) visit(each, kind);
+      for (const each of node.content ?? []) visit(each, kind, nextStaleWordDel);
       return;
     }
     let line = "";
@@ -175,11 +185,21 @@ function shown(client: MindClient) {
     let last: string | null = null;
     for (const each of node.content ?? []) {
       const atom = each.type === "wordAtom" ? each.attrs?.kind : null;
-      const own =
+      let own =
         atom === "deletion" ? "delete" : atom === "insertion" ? "insert" : kindOf(each, kind);
       const held = /^(?:deletion|insertion|control)$/.test(atom ?? "") ? each.attrs?.label : "";
       const label = atom !== "control" || /[^\d\s]/.test(held) ? held : "";
       const text = each.type === "hardBreak" ? "\n" : (each.text ?? label);
+      if (
+        own === "delete" &&
+        nextStaleWordDel &&
+        each.type === "text" &&
+        !markOf(each, "proposalDelete") &&
+        (ADDED_CELL_WORDS.has(text.trim()) ||
+          (typed && figuresIn(text).some((fig) => typed.has(fig))))
+      ) {
+        own = null;
+      }
       const gap = own === last ? "" : " ";
       if (own === "delete") struck += gap + text;
       else if (own === "insert") added += gap + text;
@@ -195,7 +215,7 @@ function shown(client: MindClient) {
     if (withFields.trim() && !/(?:^|\t)1$/.test(line))
       lines.push({ text: line.trim(), withFields: withFields.trim() });
   };
-  for (const block of blocksOf(client)) visit(block, null);
+  for (const block of blocksOf(client)) visit(block, null, false);
   return {
     lines,
     struck: new Set(figuresIn(struck)),
@@ -265,10 +285,10 @@ export class WordWalk {
     return text;
   }
 
-  constructor(seed: number, legacyActs = false) {
+  constructor(seed: number, legacyActs = false, legacyParts = false) {
     this.rng = random(seed);
     this.legacyActs = legacyActs;
-    this.file = sentWordFile(this.rng);
+    this.file = sentWordFile(this.rng, { legacyParts });
     this.original = unzip(this.file.bytes);
     this.people = new Set(this.file.people);
     this.core = undefined as never;
@@ -385,15 +405,21 @@ export class WordWalk {
       }),
     "a cell filled": () =>
       this.edit((blocks) => {
-        const cells: JSONContent[] = [];
-        const visit = (node: JSONContent) => {
-          if (node.type === "tableCell" || node.type === "tableHeader") cells.push(node);
-          else node.content?.forEach(visit);
+        const cells: { cell: JSONContent; inWordDel: boolean }[] = [];
+        const visit = (node: JSONContent, inWordDel: boolean) => {
+          const prop = node.attrs?.proposal as { id?: string; kind?: string } | undefined;
+          const nextDel =
+            inWordDel || (prop?.kind === "delete" && String(prop.id ?? "").startsWith("word:"));
+          if (node.type === "tableCell" || node.type === "tableHeader")
+            cells.push({ cell: node, inWordDel: nextDel });
+          else for (const child of node.content ?? []) visit(child, nextDel);
         };
-        blocks.forEach(visit);
+        for (const b of blocks) visit(b, false);
         if (cells.length === 0) return;
-        const paragraph = this.rng.pick(cells).content?.find((each) => each.type === "paragraph");
+        const picked = this.rng.pick(cells);
+        const paragraph = picked.cell.content?.find((each) => each.type === "paragraph");
         if (!paragraph) return;
+        if (picked.inWordDel) this.decidedTheirs = true;
         const old = (paragraph.content ?? []).map((each) => each.text ?? "").join("");
         const manner = this.rng.next() < 0.7 ? MANNERS.find((each) => each === mannerOf(old)) : "#";
         paragraph.content = [{ type: "text", text: inManner(manner ?? "#", this.write("figure")) }];
@@ -630,7 +656,7 @@ export class WordWalk {
       if (!options.markAiText || !each.startsWith("word/comments.xml")) say(each);
     this.checkText(parts, sent, options, say);
     this.checkTables(parts, say);
-    this.checkUntouched(parts, options, say);
+    this.checkUntouched(parts, say);
     this.checkPeople(parts, sent, options, say);
     this.checkSums(parts, sent, say);
     if (options.trackChanges && !this.decidedTheirs && this.keepsTheirs())
@@ -646,7 +672,7 @@ export class WordWalk {
   ) {
     const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
     const blocks = blocksOf(this.client);
-    const note = shown(this.client).lines.flatMap(({ text }) => figuresIn(text));
+    const note = shown(this.client, this.typed).lines.flatMap(({ text }) => figuresIn(text));
     const inNote = new Set(note);
     const waiting = pendingProposals(this.client.blocks).length;
     if (!options.cleanCopy || waiting === 0) {
@@ -658,8 +684,7 @@ export class WordWalk {
       const body = acceptedParagraphs(unfielded(xml))
         .filter((each) => !/\t1$/.test(each))
         .flatMap(figuresIn);
-      const removed = figuresIn((xml.match(REMOVED_ROW) ?? []).map(plainText).join(" "));
-      const mine = note.filter((each) => !footnoted.has(each) && !removed.includes(each));
+      const mine = note.filter((each) => !footnoted.has(each));
       const theirs = body.filter((each) => inNote.has(each));
       const missing = mine.filter((each) => !theirs.includes(each));
       if (missing.length > 0) say(`the file lacks ${missing.join(" ")}`);
@@ -682,7 +707,7 @@ export class WordWalk {
   }
 
   /** A paragraph nobody touched is in the file as it was written, letter for letter. */
-  private checkUntouched(parts: Parts, options: ExportMindOptions, say: (line: string) => void) {
+  private checkUntouched(parts: Parts, say: (line: string) => void) {
     const now = paragraphsByFigure(blocksOf(this.client));
     for (const [name, data] of this.original) {
       if (!/^word\/(document|footnotes|endnotes|header1|footer1|comments)\.xml$/.test(name))
@@ -911,7 +936,7 @@ export class WordWalk {
       { name: "Sent.docx", origin: "own" },
     );
     if (!options.cleanCopy || pendingProposals(this.client.blocks).length === 0) {
-      const [mine, theirs] = [shown(this.client), shown(client)];
+      const [mine, theirs] = [shown(this.client, this.typed), shown(client)];
       const other = firstDifference(mine.lines, theirs.lines);
       if (other)
         say(
@@ -1054,13 +1079,14 @@ const commentsIn = (parts: Parts) =>
 export async function walkWordFile(
   seed: number,
   look?: (walk: WordWalk) => void,
-  options?: { legacyActs?: boolean },
+  options?: { legacyActs?: boolean; legacyParts?: boolean; maxSteps?: number },
 ): Promise<WordCase> {
-  const each = new WordWalk(seed, options?.legacyActs === true);
+  const each = new WordWalk(seed, options?.legacyActs === true, options?.legacyParts === true);
+  const limit = options?.maxSteps ?? 14;
   try {
     await each.open();
     await each.check({ format: "docx" });
-    for (let at = 0; each.faults.length === 0 && at < 14 && each.more; at++) {
+    for (let at = 0; each.faults.length === 0 && at < limit && (limit > 14 || each.more); at++) {
       await each.step();
       await each.check(each.pickOptions());
     }

@@ -141,6 +141,7 @@ function readBlocks(
           const charts: string[] = [];
           const marks: RunMarks = { references: [], starts: [], drawings, charts };
           const trPr = child(row, "w:trPr");
+          const deleted = trPr !== undefined && child(trPr, "w:del") !== undefined;
           const skipped = (name: string) =>
             Array.from({ length: gridCount(trPr && child(trPr, name), 0) }, () => "");
           // A merged cell keeps its grid's columns (#448): the cells right of one spanning two
@@ -151,20 +152,23 @@ function readBlocks(
           const continued: boolean[] = [];
           const hiddenBefore = styles.hidden.length;
           for (const cell of held) {
+            const tcPr = child(cell, "w:tcPr");
+            const cellDeleted =
+              deleted || (tcPr !== undefined && child(tcPr, "w:cellDel") !== undefined);
             const inner: Paragraph[] = [];
-            readBlocks(cell, styles, inner);
+            if (!cellDeleted) readBlocks(cell, styles, inner);
             for (const paragraph of inner) {
               marks.references.push(...paragraph.references);
               marks.starts.push(...paragraph.starts);
               drawings.push(...(paragraph.drawings ?? []));
               charts.push(...(paragraph.charts ?? []));
             }
-            const vMerge = child(child(cell, "w:tcPr") ?? cell, "w:vMerge");
+            const vMerge = tcPr && child(tcPr, "w:vMerge");
             const continues =
               vMerge !== undefined &&
               (vMerge.attrs["w:val"] === undefined || vMerge.attrs["w:val"] === "continue");
             const span = spanOf(cell);
-            cells.push(cellText(inner));
+            cells.push(cellDeleted ? "" : cellText(inner));
             covered.push(false);
             continued.push(continues);
             for (let at = 1; at < span; at++) {
@@ -187,7 +191,6 @@ function readBlocks(
           cells.push(...after);
           covered.push(...after.map(() => false));
           continued.push(...after.map(() => false));
-          const deleted = trPr !== undefined && child(trPr, "w:del") !== undefined;
           return { marks, cells, covered, continued, deleted };
         },
       );

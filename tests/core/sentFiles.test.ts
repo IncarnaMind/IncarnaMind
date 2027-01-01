@@ -44,19 +44,25 @@ describe("a file the User corrects and sends", () => {
   }, 60_000);
 
   test("Undo keeps another program's suggestion out of the window history", async () => {
-    const { steps, faults } = await walkWordFile(14552028, undefined, { legacyActs: true });
+    const { steps, faults } = await walkWordFile(14552028, undefined, {
+      legacyActs: true,
+      legacyParts: true,
+    });
     expect(steps).toContain("a suggestion");
     expect(faults).toEqual([]);
   }, 30_000);
 
   test("Undo restores an accepted row's proposal across a later delete proposal", async () => {
-    const { steps, faults } = await walkWordFile(14601309, undefined, { legacyActs: true });
+    const { steps, faults } = await walkWordFile(14601309, undefined, {
+      legacyActs: true,
+      legacyParts: true,
+    });
     expect(steps).toContain("a row suggested");
     expect(faults).toEqual([]);
   }, 30_000);
 
   test("Undo after accepting a rewrite beside an endnote reference keeps later AI words rejectable", async () => {
-    const { steps, faults } = await walkWordFile(15382235);
+    const { steps, faults } = await walkWordFile(15382235, undefined, { legacyParts: true });
     expect(steps).toContain("a change accepted");
     expect(faults).toEqual([]);
   }, 30_000);
@@ -67,11 +73,20 @@ describe("a file the User corrects and sends", () => {
     ];
     const bad: string[] = [];
     for (const seed of seeds5348) {
-      const { steps, faults } = await walkWordFile(seed);
+      const { steps, faults } = await walkWordFile(seed, undefined, { legacyParts: true });
       bad.push(...told(seed, steps, faults));
     }
     expect(bad).toEqual([]);
   }, 60_000);
+
+  test("25 steps of edits and Undo on Word files with tracked table rows, columns, and merges (#5192)", async () => {
+    const bad: string[] = [];
+    for (const seed of [519201, 519202, 519203, 519204]) {
+      const { steps, faults } = await walkWordFile(seed, undefined, { maxSteps: 25 });
+      bad.push(...told(seed, steps, faults));
+    }
+    expect(bad).toEqual([]);
+  }, 90_000);
 
   // protects=a Word file corrected in any order holds the User's corrections and nothing else that is new, everyone's changes under their own name, no old total, and opens (#5189); fails_when=a part, change or comment is lost or changed, a total is old without a word, the text read again isn't the Note's, or Undo or Reject All doesn't give the first text
   test("Word", { timeout: TIMEOUT }, async () => {
