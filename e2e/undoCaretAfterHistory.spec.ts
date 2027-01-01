@@ -47,6 +47,7 @@ test("Redo of Enter keeps the caret in the new paragraph beside a hidden origina
               deleted: block._item?.deleted ?? null,
             }),
           );
+        const events = (dom as unknown as { historyEvents?: unknown[] }).historyEvents ?? [];
         return {
           selection: {
             from: selection.from,
@@ -57,6 +58,7 @@ test("Redo of Enter keeps the caret in the new paragraph beside a hidden origina
           undo: stack(manager.undoStack),
           redo: stack(manager.redoStack),
           blocks,
+          events,
         };
       });
       trace.push({ step, ...state });
@@ -67,7 +69,34 @@ test("Redo of Enter keeps the caret in the new paragraph beside a hidden origina
       const plugin = editor.state.plugins.find(
         (entry) => (entry as unknown as { key: string }).key === "y-undo$",
       );
-      plugin?.getState(editor.state)?.undoManager.clear();
+      const manager = plugin?.getState(editor.state)?.undoManager;
+      const sync = editor.state.plugins.find(
+        (entry) => (entry as unknown as { key: string }).key === "y-sync$",
+      );
+      const binding = sync?.getState(editor.state)?.binding;
+      if (!manager || !binding) throw new Error("The Note has no collaboration history.");
+      manager.clear();
+      const events: unknown[] = [];
+      (dom as unknown as { historyEvents: unknown[] }).historyEvents = events;
+      manager.on(
+        "stack-item-added",
+        (event: { type: string; stackItem: { meta: Map<unknown, unknown> } }) => {
+          events.push({
+            kind: "added",
+            type: event.type,
+            selection: editor.state.selection.from,
+            saved: event.stackItem.meta.get(binding.type),
+          });
+        },
+      );
+      editor.on("transaction", ({ transaction }) => {
+        events.push({
+          kind: "transaction",
+          changed: transaction.docChanged,
+          selection: transaction.selection.from,
+          meta: Object.keys((transaction as unknown as { meta: Record<string, unknown> }).meta),
+        });
+      });
     });
     await editor.locator('p[data-id="removed"]').click();
     await window.keyboard.press("End");
