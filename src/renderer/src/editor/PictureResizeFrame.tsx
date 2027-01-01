@@ -291,7 +291,7 @@ export function PictureResizeFrame({
               data-testid={`picture-resize-${corner}`}
               className={`mind-picture-handle mind-picture-handle--${corner}`}
               tabIndex={-1}
-              aria-label={t("editor.picture.resize")}
+              aria-hidden="true"
               title={t("editor.picture.resize")}
               onPointerDown={(event) => startDrag(corner, event)}
             />

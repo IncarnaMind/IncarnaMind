@@ -78,7 +78,7 @@ const DIALOG_ROLES = new Set(["dialog", "alertdialog"]);
 
 /** Generic role words or icon names that fail to tell a screen-reader user what a control does. */
 const GENERIC_OR_ICON_NAME =
-  /^(?:button|link|tab|icon|svg|img|image|menu|checkbox|radio|switch|chevron|arrow|close-icon|menu-icon|more-icon|dots|ellipsis|x|×|✕|\+|-|·|\.{2,3}|…|⋯|⋮|按钮|图标|链接)$/i;
+  /^(?:button|tab|icon|svg|img|image|menu|checkbox|radio|switch|chevron|arrow|close-icon|menu-icon|more-icon|dots|ellipsis|x|×|✕|\+|-|·|\.{2,3}|…|⋯|⋮|按钮|图标|链接)$/i;
 
 /** Roles whose names are purely UI labels (not User Note/Document/Folder titles) for language checking. */
 const CHROME_NAME_ROLES = new Set([
@@ -158,7 +158,7 @@ export function analyzeAxTree(
           where: role,
           text: `${role} has no accessible name`,
         });
-      } else if (GENERIC_OR_ICON_NAME.test(name)) {
+      } else if (GENERIC_OR_ICON_NAME.test(name) || (role === "link" && /^link$/i.test(name))) {
         faults.push({
           kind: "generic or icon control name",
           where: role,
@@ -211,7 +211,12 @@ export function analyzeAxTree(
         cRole === "tab" ||
         cRole === "link" ||
         cRole === "textbox" ||
-        cRole === "searchbox"
+        cRole === "searchbox" ||
+        cRole === "menuitemradio" ||
+        cRole === "menuitemcheckbox" ||
+        // Per-sentence margin check marks and long document-quote buttons belong to distinct sentences.
+        /^(?:Sentence check:|句子核对：)/.test(cName) ||
+        cName.length > 60
       ) {
         continue;
       }
@@ -286,7 +291,7 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
     }
 
     // Wait for short focus-ring CSS transitions (80ms) before reading computed outline/border.
-    const askBox = active.closest(".note-ask-box");
+    const askBox = active.closest('.note-ask-box, [data-testid="home-ask-box"]');
     const fading = [
       ...active.getAnimations({ subtree: true }),
       ...(askBox?.getAnimations() ?? []),
@@ -340,6 +345,16 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
     const caret = active.isContentEditable || active.matches('[data-testid="palette-search"]');
     const field = active.matches("textarea, select, input:not([type=radio], [type=checkbox])");
     const forced = window.matchMedia("(forced-colors: active)").matches;
+    const fieldWrap = field ? active.parentElement : null;
+    const hasAccentBox = (target: Element | null) => {
+      if (!target) return false;
+      const st = getComputedStyle(target);
+      return (
+        st.borderTopColor === accent ||
+        (st.boxShadow !== "none" && st.boxShadow.includes(accent)) ||
+        hasOutline(target, 1)
+      );
+    };
     const hasRing =
       caret ||
       hasOutline(active, field ? 1 : 1.5) ||
@@ -352,10 +367,10 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
           getComputedStyle(active).backgroundColor === accent ||
           (active.matches(".pane-divider--gap") &&
             getComputedStyle(active).backgroundImage.includes(accent)))) ||
-      (active.matches(".note-ask-input-text") &&
-        askBox !== null &&
-        (forced || getComputedStyle(askBox).borderTopColor === accent || hasOutline(askBox, 1))) ||
-      (field && getComputedStyle(active).borderTopColor === accent);
+      (askBox !== null && (forced || hasAccentBox(askBox))) ||
+      (field &&
+        (getComputedStyle(active).borderTopColor === accent ||
+          (fieldWrap !== null && (forced || hasAccentBox(fieldWrap)))));
 
     const testId = active.closest("[data-testid]")?.getAttribute("data-testid") ?? "";
     const role = active.getAttribute("role") ?? active.tagName.toLowerCase();

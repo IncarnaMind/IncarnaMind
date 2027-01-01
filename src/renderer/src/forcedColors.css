@@ -12,9 +12,14 @@
   dialog,
   [popover]:not(.editor-popover),
   .editor-popover > *,
+  [data-testid="home-ask-box"],
   [class*="shadow-popover"],
   [class*="shadow-dialog"] {
     border: 1px solid CanvasText;
+  }
+
+  [data-testid="home-ask-box"]:focus-within {
+    outline: 2px solid Highlight;
   }
 
   button:is(.bg-ink, .bg-danger, .note-check-button, .citation-card-action) {

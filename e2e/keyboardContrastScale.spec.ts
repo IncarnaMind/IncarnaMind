@@ -578,9 +578,9 @@ for (const language of ["en", "zh-CN"] as const) {
 
         // 2. Chosen tab vs unselected tab distinct.
         const tabCheck = await window.evaluate(() => {
-          const selected = document.querySelector<HTMLElement>(
-            '[role="tab"][aria-selected="true"] .tab-inner, [role="tab"][aria-selected="true"]',
-          );
+          const selected =
+            document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"] .tab-inner') ??
+            document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
           if (!selected) return null;
           const probe = document.createElement("span");
           probe.style.backgroundColor = "Canvas";

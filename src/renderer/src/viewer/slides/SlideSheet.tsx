@@ -151,7 +151,7 @@ export function SlideSheet({
                 key={image.part}
                 type="button"
                 data-picture-button=""
-                aria-label={image.alt || undefined}
+                aria-label={image.alt || t("editor.picture.open")}
                 className="my-1 inline-block max-w-full cursor-zoom-in border-0 bg-transparent p-0"
               >
                 <img

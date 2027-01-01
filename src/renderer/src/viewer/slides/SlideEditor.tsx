@@ -671,7 +671,7 @@ export function SlideEditor({
             key={side}
             type="button"
             tabIndex={-1}
-            aria-label={labelOf(item)}
+            aria-hidden="true"
             data-shape-id={item.shapeId}
             data-path={path}
             data-edge={side}
@@ -691,8 +691,8 @@ export function SlideEditor({
         key={path}
         type="button"
         tabIndex={-1}
+        aria-hidden="true"
         className="slide-editor-hit"
-        aria-label={labelOf(item)}
         data-shape-id={item.shapeId}
         data-path={path}
         style={{

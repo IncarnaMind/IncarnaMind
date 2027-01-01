@@ -94,4 +94,21 @@ describe("Chromium AX-tree accessibility audit", () => {
     ];
     expect(analyzeAxTree(cards, "en")).toEqual([]);
   });
+
+  test("allows Link formatting menuitemcheckbox while flagging generic link role named Link", () => {
+    const ok: AxNode[] = [
+      {
+        nodeId: "item",
+        role: { value: "menuitemcheckbox" },
+        name: { value: "Link" },
+        properties: [{ name: "checked", value: { type: "tristate", value: "false" } }],
+      },
+    ];
+    expect(analyzeAxTree(ok, "en")).toEqual([]);
+
+    const bad: AxNode[] = [{ nodeId: "a", role: { value: "link" }, name: { value: "Link" } }];
+    expect(analyzeAxTree(bad, "en").map((fault) => fault.kind)).toEqual([
+      "generic or icon control name",
+    ]);
+  });
 });

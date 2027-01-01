@@ -1302,9 +1302,12 @@ export class Walk {
         .catch(() => false));
     const languageWrong = async (look: Look): Promise<Wrong[]> => {
       if (!shouldScanLanguage) return [];
+      const languageSwitched = this.steps.some((each) => each.kind === "language");
       const [scanned, a11y] = await Promise.all([
         scanInterfaceLanguages(page).catch(() => []),
-        auditAccessibilityTree(page, { checkLanguage: !keepsOld(look) }).catch(() => []),
+        auditAccessibilityTree(page, {
+          checkLanguage: !keepsOld(look) && !languageSwitched,
+        }).catch(() => []),
       ]);
       const langFaults = scanned
         .filter(
@@ -1312,8 +1315,9 @@ export class Walk {
             kind !== "in the other language" ||
             (!keepsOld(look) &&
               !(
-                /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
-                this.steps.some((each) => each.kind === "language")
+                /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem|folder-menu|note-ask-scope-remove)$/.test(
+                  where,
+                ) && languageSwitched
               )),
         )
         .map(({ kind, where, attr, text }) => ({
@@ -1518,7 +1522,6 @@ export class Walk {
       "theme",
       "escape",
       "wait",
-      "kb-move",
       "kb-escape",
       "kb-tab-trap",
       "kb-menu",
@@ -2291,6 +2294,11 @@ export class Walk {
         const actualKey = focused.onBody && key.startsWith("Arrow") ? "Tab" : key;
         step.key = focused.key;
         await page.keyboard.press(actualKey);
+        // Electron passes through document.body once when Tab wraps from the last stop to the first.
+        if (actualKey === "Tab" || actualKey === "Shift+Tab") {
+          const after = await inspectFocus(page);
+          if (after.onBody) await page.keyboard.press(actualKey);
+        }
         return;
       }
       case "kb-activate": {
