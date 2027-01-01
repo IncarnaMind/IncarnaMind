@@ -3,6 +3,7 @@ import { showAppearance } from "./appearance";
 import { AppShell } from "./components/AppShell";
 import { FocusAfterSetup } from "./components/firstRun/FocusAfterSetup";
 import { ProblemMark } from "./components/ProblemLine";
+import { watchDraggedObjects } from "./dragWatch";
 import { registerWorkspacePreloader } from "./firstRunReady";
 import { useLanguage, useT } from "./i18n";
 import { setMotionPreference } from "./motion";
@@ -44,6 +45,14 @@ export function App() {
   useEffect(() => setMotionPreference(motion), [motion]);
   const appearance = useAppStore((state) => state.settings?.device.appearance ?? "system");
   useEffect(() => showAppearance(appearance), [appearance]);
+  useEffect(
+    () =>
+      watchDraggedObjects(
+        () => useAppStore.getState(),
+        (listener) => useAppStore.subscribe(listener),
+      ),
+    [],
+  );
 
   const [afterSetup, setAfterSetup] = useState(false);
   const workspaceComponent = useRef<ComponentType | null>(null);
