@@ -9,6 +9,7 @@ export const UNREAD_REASON_KEYS: Record<UnreadReason, MessageKey> = {
   picture: "unread.reason.picture",
   password: "unread.reason.password",
   damaged: "unread.reason.damaged",
+  "not-saved": "unread.reason.notSaved",
   "too-large": "unread.reason.too-large",
   pages: "unread.reason.pages",
   parts: "unread.reason.parts",

@@ -129,7 +129,9 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
                 }}
               />
             ),
-            file.reason === "damaged" && retryable && documentId !== null && (
+            (file.reason === "damaged" || file.reason === "not-saved") &&
+              retryable &&
+              documentId !== null && (
               <LineAction
                 action={{
                   label: t("documents.retryAction"),

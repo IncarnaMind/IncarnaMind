@@ -674,14 +674,19 @@ export function createDocuments(options: DocumentsOptions) {
   };
 
   const unreadDocuments = (documentIds?: readonly string[]): Document[] => {
-    const matching = readCache.problemIdsIn(documentIds);
+    const allowed = documentIds === undefined ? null : new Set(documentIds);
+    const matching = [
+      ...new Set([
+        ...readCache.problemIdsIn(documentIds),
+        ...refusedReads.failedIds().filter((id) => allowed === null || allowed.has(id)),
+      ]),
+    ];
     if (matching.length === 0) return [];
     const { where, params } = filterWhere({ ids: matching });
     return toDocuments(
       db.all<DocumentRow>(
         `SELECT ${COLUMNS} FROM documents
-         WHERE ${where} AND (status IN ('failed', 'no-text') OR failure_reason IS NOT NULL
-           OR unread_parts IS NOT NULL)
+         WHERE ${where}
          ORDER BY created_at DESC, rowid DESC`,
         params,
       ),
@@ -3856,6 +3861,7 @@ export function createDocuments(options: DocumentsOptions) {
     /** The live unread and partly read Documents (of these, or all of them), with `partial: true` on PDFs that hold Passages (#3995). */
     unreadFiles(documentIds?: readonly string[]): UnreadFile[] {
       const docs = unreadDocuments(documentIds);
+      const refused = new Set(refusedReads.failedIds());
       const pdfIds = docs
         .filter(
           (doc) =>
@@ -3864,7 +3870,9 @@ export function createDocuments(options: DocumentsOptions) {
         )
         .map((doc) => doc.id);
       return withChangedUnread(
-        findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)),
+        findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)).map((file) =>
+          refused.has(file.id) ? { ...file, reason: "not-saved" as const } : file,
+        ),
         savedAgain.unread(documentIds),
         find,
       );

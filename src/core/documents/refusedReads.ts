@@ -47,6 +47,9 @@ export function createRefusedReads(deps: {
   }
 
   return {
+    failedIds(): string[] {
+      return [...refused].flatMap(([id, message]) => (message === null ? [] : [id]));
+    },
     add(documentId: string, error: unknown): void {
       deps.reportError(error);
       if (unsavedReason(error) === "busy" && rest.passing()) {
