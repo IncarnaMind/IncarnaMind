@@ -73,7 +73,7 @@ import {
 } from "../shared/markKeys";
 import { cutTitle } from "../shared/naming";
 import { type NumberingScheme, nextNumbers } from "../shared/numbering";
-import { type TableColumnState, tableColumnState } from "../shared/omittedColumns";
+import { tableColumnState } from "../shared/omittedColumns";
 import {
   readParagraphFormat,
   readTextColor,
@@ -148,7 +148,7 @@ import {
 import { detectOwnLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
 import { isRecord } from "./errors";
 import { leftOut } from "./leftOut";
-import { readTableRows } from "./mindTableRead";
+import { hasDistinctRowProposal, readTableRows, tablePartKept } from "./mindTableRead";
 import { type TableDimensions, tableBlock, withWordLook } from "./tableDimensions";
 
 const endnoteNumbering = (element: Y.XmlElement): WordNoteNumbering["endnote"] =>
@@ -688,6 +688,7 @@ export function readBlocks(parent: Y.XmlFragment | Y.XmlElement, options: ReadOp
  */
 export function readBlock(element: Y.XmlElement, options: ReadOptions): Block[] {
   const change = changeOf(element, options);
+  if (hasDistinctRowProposal(element)) return readBlockElement(element, options, change);
   return change ? withChange(readBlockElement(element, options), change) : [];
 }
 
@@ -797,9 +798,7 @@ function readChildren(
     const said = options.leftOutText && leftOutLine(children, index, options.leftOutText);
     if (said !== undefined) blocks.push(...said);
     else if (child instanceof Y.XmlElement) {
-      const change = changeOf(child, childOptions);
-      if (!change) continue;
-      const read = withChange(readBlockElement(child, childOptions), change);
+      const read = readBlock(child, childOptions);
       const id = withBlockIds ? child.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
       if (typeof id === "string" && id !== "") for (const each of read) each.blockId = id;
       blocks.push(...read);
@@ -837,7 +836,11 @@ import { firstNumberOf, numberingOf, type OuterList, orderedListMarker } from ".
 
 export { firstNumberOf };
 
-function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] {
+function readBlockElement(
+  element: Y.XmlElement,
+  options: ReadOptions,
+  tableChange?: Pendings | null,
+): Block[] {
   switch (element.nodeName) {
     case "paragraph":
       return [
@@ -938,14 +941,22 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
         (ref) => !pendingOf(ref, options.review),
         (ref) => changeReading(ref, options.review) === "waiting",
       );
+      const rows = readTableRows(
+        element,
+        state,
+        {
+          changeOf: (el) => changeOf(el, options),
+          pendingOf: (value) => pendingOf(value, options.review),
+          readChildren: (cell, omit) =>
+            readChildren(cell.toArray(), omit ? { ...options, omitGenerated: true } : options),
+          spreadRowCheck: (cells) => spreadRowCheck(cells.flatMap((c) => textOfBlocks(c.content))),
+        },
+        tableChange,
+      );
+      if (tableChange !== undefined && rows.length === 0) return [];
       return [
-        tableBlock(
-          element,
-          readTable(element, options, state),
-          options.wordLook,
-          (part) =>
-            !state.dropped.has(part) &&
-            (state.keptUserCells.has(part) || changeOf(part, options) !== null),
+        tableBlock(element, rows, options.wordLook, (part) =>
+          tablePartKept(part, state, (el) => changeOf(el, options), tableChange),
         ),
       ];
     }
@@ -987,20 +998,6 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
       if (hasBlockChildren(element)) return readChildren(element.toArray(), options);
       return [{ kind: "paragraph", content: readInline(element.toArray(), options) }];
   }
-}
-
-function readTable(
-  table: Y.XmlElement,
-  options: ReadOptions,
-  state: TableColumnState,
-): TableCell[][] {
-  return readTableRows(table, state, {
-    changeOf: (el) => changeOf(el, options),
-    pendingOf: (value) => pendingOf(value, options.review),
-    readChildren: (cell, omitGenerated) =>
-      readChildren(cell.toArray(), omitGenerated ? { ...options, omitGenerated: true } : options),
-    spreadRowCheck: (cells) => spreadRowCheck(cells.flatMap((cell) => textOfBlocks(cell.content))),
-  });
 }
 
 type TextInline = Extract<Inline, { kind: "text" }>;

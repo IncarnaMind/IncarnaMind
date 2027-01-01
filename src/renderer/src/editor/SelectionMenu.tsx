@@ -34,10 +34,10 @@ import { canInsertPageBreak, insertPageBreak, PAGE_BREAK_KEYS } from "./pageBrea
 import {
   applyLink,
   asOwnUndoStep,
+  canSelectionToMath,
   canTurnInto,
   clearFormatting,
   currentTurnInto,
-  inOneTextblock,
   LINK_EDIT,
   selectionToMath,
   TURN_INTO,
@@ -248,8 +248,8 @@ export function SelectionMenu({
       link: current.isActive("link"),
       turnable: canTurnInto(current),
       turn: currentTurnInto(current).label,
-      // A formula replaces text in a Note only: not in a Question or an Answer.
-      oneLine: inOneTextblock(current) && canTurnInto(current),
+      // A formula replaces text in a Note only: not in a Question, an Answer, or pending deletions.
+      oneLine: canSelectionToMath(current) && canTurnInto(current),
       // A footnote goes after the selection, in text: not in a Question or code.
       footnote: footnotePlace(current.state) !== null,
       pageBreak: canInsertPageBreak(current.state),
@@ -546,12 +546,13 @@ export function SelectionMenu({
               title={t("editor.format.math")}
               aria-label={t("editor.format.math")}
               onMouseDown={keepSelection}
-              onClick={() =>
+              onClick={() => {
+                if (!state.oneLine) return;
                 act(() => {
                   const at = selectionToMath(editor);
                   if (at !== null) editor.commands.editMath(at);
-                })
-              }
+                });
+              }}
               className="selection-format"
             >
               <SumIcon />
@@ -740,7 +741,10 @@ function TurnIntoMenu({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (isComposing(event)) return;
-    const all = items.current.filter((each): each is HTMLButtonElement => each !== null);
+    const all = items.current.filter(
+      (each): each is HTMLButtonElement =>
+        each !== null && each.getAttribute("aria-disabled") !== "true",
+    );
     const index = all.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === "Escape") {
       event.preventDefault();
@@ -782,25 +786,31 @@ function TurnIntoMenu({
       onKeyDown={onKeyDown}
       className="editor-menu w-[200px]"
     >
-      {TURN_INTO.map((kind, index) => (
-        <button
-          key={kind.id}
-          ref={(element) => {
-            items.current[index] = element;
-            if (index === Math.max(current, 0)) chosen.current = element;
-          }}
-          type="button"
-          role="menuitemradio"
-          aria-checked={index === current}
-          data-testid={`turn-into-${kind.id}`}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onChoose(() => kind.run(editor))}
-          className="editor-menu-item"
-        >
-          <span className="editor-menu-icon">{index === current ? "✓" : ""}</span>
-          <span className="truncate">{t(kind.label)}</span>
-        </button>
-      ))}
+      {TURN_INTO.map((kind, index) => {
+        const disabled = kind.disabled?.(editor) ?? false;
+        return (
+          <button
+            key={kind.id}
+            ref={(element) => {
+              items.current[index] = element;
+              if (index === Math.max(current, 0)) chosen.current = element;
+            }}
+            type="button"
+            role="menuitemradio"
+            aria-checked={index === current}
+            aria-disabled={disabled || undefined}
+            data-testid={`turn-into-${kind.id}`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (!disabled) onChoose(() => kind.run(editor));
+            }}
+            className="editor-menu-item"
+          >
+            <span className="editor-menu-icon">{index === current ? "✓" : ""}</span>
+            <span className="truncate">{t(kind.label)}</span>
+          </button>
+        );
+      })}
     </Popover>
   );
 }

@@ -26,7 +26,7 @@ import {
   WORD_CHANGE_ID,
 } from "../../src/core/api";
 import { markKeyOf } from "../../src/shared/markKeys";
-import { targetHash } from "../../src/shared/proposals";
+import { recordedTarget } from "../../src/shared/proposals";
 
 const PNG_1X1 =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -92,15 +92,16 @@ export function rewrittenBlock(
     options.proposalId ?? `${options.wordChange ? WORD_CHANGE_ID : "prop-"}${randomUUID()}`;
   const request = options.request ?? `req-${randomUUID()}`;
   setProposalRequest(doc, request, { wordChange: options.wordChange });
-  const ref = { id: proposalId, request, target: targetHash(oldText) };
+  const ref = { id: proposalId, request, target: recordedTarget(oldText) };
   const el = new Y.XmlElement(options.nodeName ?? "paragraph");
   el.setAttribute(BLOCK_ID_ATTRIBUTE, options.id ?? randomUUID());
   if (options.nodeName === "heading") {
     el.setAttribute("level", (options.level ?? 2) as unknown as string);
   }
   const t = new Y.XmlText();
-  t.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, proposalId)]: ref });
-  t.insert(oldText.length, newText, {
+  t.insert(0, oldText + newText);
+  t.format(0, oldText.length, { [markKeyOf(PROPOSAL_DELETE_MARK, proposalId)]: ref });
+  t.format(oldText.length, newText.length, {
     [markKeyOf(PROPOSAL_INSERT_MARK, proposalId)]: ref,
     ...(options.wordChange ? {} : { [GENERATED_MARK]: {} }),
   });
@@ -129,23 +130,16 @@ export function wordsChangedParagraph(
     options.proposalId ?? `${options.wordChange ? WORD_CHANGE_ID : "prop-"}${randomUUID()}`;
   const request = options.request ?? `req-${randomUUID()}`;
   setProposalRequest(doc, request, { wordChange: options.wordChange });
-  const ref = { id: proposalId, request, target: targetHash(removed) };
+  const ref = { id: proposalId, request, target: recordedTarget(removed) };
   const p = new Y.XmlElement("paragraph");
   p.setAttribute(BLOCK_ID_ATTRIBUTE, options.id ?? randomUUID());
   const t = new Y.XmlText();
-  let at = 0;
-  if (before) {
-    t.insert(at, before);
-    at += before.length;
-  }
-  t.insert(at, removed, { [markKeyOf(PROPOSAL_DELETE_MARK, proposalId)]: ref });
-  at += removed.length;
-  t.insert(at, added, {
+  t.insert(0, before + removed + added + after);
+  t.format(before.length, removed.length, { [markKeyOf(PROPOSAL_DELETE_MARK, proposalId)]: ref });
+  t.format(before.length + removed.length, added.length, {
     [markKeyOf(PROPOSAL_INSERT_MARK, proposalId)]: ref,
     ...(options.wordChange ? {} : { [GENERATED_MARK]: {} }),
   });
-  at += added.length;
-  if (after) t.insert(at, after);
   p.insert(0, [t]);
   return p;
 }
@@ -172,7 +166,7 @@ export function blockProposalParagraph(
     id: proposalId,
     request,
     kind,
-    target: targetHash(kind === "delete" ? text : ""),
+    target: recordedTarget(kind === "delete" ? text : ""),
   };
   const el = new Y.XmlElement(options.nodeName ?? "paragraph");
   el.setAttribute(BLOCK_ID_ATTRIBUTE, options.id ?? randomUUID());
@@ -249,7 +243,10 @@ export function pictureBlock(
   node.setAttribute("alt", alt);
   node.setAttribute("caption", caption);
   if (proposal) {
-    node.setAttribute(PROPOSAL_ATTRIBUTE, { ...proposal, target: "" } as unknown as string);
+    node.setAttribute(PROPOSAL_ATTRIBUTE, {
+      ...proposal,
+      target: recordedTarget(""),
+    } as unknown as string);
   }
   return node;
 }
@@ -418,7 +415,7 @@ export function tableWithMergedAndProposal(
     id: proposalId,
     request,
     kind: "delete",
-    target: targetHash(options.removedRow.join("")),
+    target: recordedTarget(options.removedRow.join("")),
   } as unknown as string);
   options.removedRow.forEach((value, idx) => {
     const c = new Y.XmlElement("tableCell");

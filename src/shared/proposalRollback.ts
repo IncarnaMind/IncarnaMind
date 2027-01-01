@@ -21,7 +21,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollbackText";
-import { byColumns, dropRows } from "./tableRows";
+import { byColumns, dropRows, dropTableRow, dropWordTableOwnRows } from "./tableRows";
 import { holdsAiWords, keepsTypedWords } from "./typedWords";
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
@@ -284,6 +284,7 @@ export function removeRejectedElement(opts: {
   outcome: "accept" | "reject";
   staged: StagedClockRanges | undefined;
   wanted: (ref: ProposalRef) => boolean;
+  readAttribute: (value: unknown) => ProposalAttribute | null;
   readRef: (value: unknown) => ProposalRef | null;
   revisedIds: (request: string) => ReadonlySet<string>;
   answerOf: (element: Y.XmlElement) => string | null;
@@ -295,8 +296,9 @@ export function removeRejectedElement(opts: {
   kept: ReadonlySet<Y.XmlElement>;
   /** The targets of a Proposal that only adds (`keepsTyped`). */
   addOnly: ReadonlySet<string>;
-}): void {
+}): boolean {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
+  if (dropWordTableOwnRows(child, attribute.id, opts.readAttribute)) return true;
   let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert") {
     // A cell added to the User's table keeps their words only with its column (`keepTypedColumns`).
@@ -309,7 +311,7 @@ export function removeRejectedElement(opts: {
       kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
     if (opts.kept.has(child)) {
       keepCell(child);
-      return;
+      return false;
     }
   }
   if (kept) {
@@ -322,19 +324,18 @@ export function removeRejectedElement(opts: {
         opts.removedFrom.set(attribute.request, opts.answerOf(child));
       }
     }
-    return;
+    return false;
   }
   if (parent === blocks) {
     opts.removedAt.set(attribute.request, index);
     opts.removedFrom.set(attribute.request, opts.answerOf(child));
   }
-  if (parent instanceof Y.XmlElement && parent.nodeName === "table") {
-    dropRows(parent, new Set([index]));
-    return;
+  const target = dropTableRow(parent, index);
+  if (target) {
+    narrowed.add(target);
+    if (LIST_ITEMS.has(target.nodeName)) items.add(target);
   }
-  parent.delete(index, 1);
-  if (parent instanceof Y.XmlElement) narrowed.add(parent);
-  if (parent instanceof Y.XmlElement && LIST_ITEMS.has(parent.nodeName)) items.add(parent);
+  return false;
 }
 
 /** List items, the most deeply nested first: each lifts out of its parent before that one does. */
