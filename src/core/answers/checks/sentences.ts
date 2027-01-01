@@ -89,7 +89,7 @@ import {
   waitingChangesIn,
   waitingProposalRanges,
 } from "./inlinePieces";
-import { figuresIn, readTextOf, sentenceSpansIn, textOf } from "./readText";
+import { figuresIn, hasGeneratedMark, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import { type TableReading, tableReading } from "./tableReading";
 import { updateMarkedChecks } from "./updateChecks";
@@ -1092,6 +1092,7 @@ export function hasAiText(
     (top.getAttributes() as Record<string, unknown>).generatedMarks !== true
   )
     return true;
+  if (!hasGeneratedMark(element)) return false;
   for (const { node, start } of layout(element)) {
     if (!(node instanceof Y.XmlText)) continue;
     let offset = start;

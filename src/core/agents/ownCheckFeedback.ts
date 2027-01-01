@@ -62,6 +62,7 @@ export function createOwnCheckFeedback(options: {
   let lastProgress: ProgressFloor | undefined;
   let lastEarly: EarlyCheckSentence[] = [];
   let lastEarlyKey = "";
+  let syncedOnLand = false;
   let active = true;
 
   const emitProgress = (next: ProgressFloor): ProgressFloor => {
@@ -141,7 +142,12 @@ export function createOwnCheckFeedback(options: {
     syncEarly,
     onShareChanged(kind: OwnCheckShareChangeKind): void {
       if (!active) return;
-      if (kind === "landed") syncProgress();
+      if (kind === "landed") {
+        syncProgress();
+        syncedOnLand = true;
+      } else {
+        syncedOnLand = false;
+      }
       syncEarly();
     },
     onToolDone(call: { tool: string; outcome: string }, onMore: (total: number) => void): void {
@@ -150,7 +156,10 @@ export function createOwnCheckFeedback(options: {
         (call.tool !== "check_mind_yourself" && call.tool !== "report_check")
       )
         return;
-      const now = syncProgress();
+      const reuseLanded =
+        call.tool === "report_check" && syncedOnLand && progressFloor !== undefined;
+      syncedOnLand = false;
+      const now = reuseLanded ? (progressFloor ?? null) : syncProgress();
       if (now && options.wholeNote && options.share.left > 0) onMore(now.total);
     },
     releaseWorkerTasks(tasks: ReadonlySet<string>): void {
@@ -300,10 +309,11 @@ export function createSharedCheckFeedback(
   feedback: OwnCheckFeedback | undefined;
 } {
   const { share } = run;
+  const { progress, ...feedbackDeps } = deps;
   const progressOf = () => {
     if (!share) return null;
     try {
-      return deps.progress(run.mindId, share);
+      return progress(run.mindId, share);
     } catch (error) {
       deps.log.warn("agents.ownCheckProgress", {
         error: error instanceof Error ? error.name : "unknown",
@@ -312,20 +322,7 @@ export function createSharedCheckFeedback(
     }
   };
   const feedback = share
-    ? createOwnCheckFeedback({
-        mindId: run.mindId,
-        pairingId: run.pairingId,
-        requestId: run.requestId,
-        share,
-        wholeNote: run.wholeNote,
-        progressOf,
-        heldEarly: deps.heldEarly,
-        progressed: deps.progressed,
-        checkingEarly: deps.checkingEarly,
-        onMindUpdate: deps.onMindUpdate,
-        publishObservation: run.publishObservation,
-        log: deps.log,
-      })
+    ? createOwnCheckFeedback({ ...run, ...feedbackDeps, share, progressOf })
     : undefined;
   return { progressOf, feedback };
 }

@@ -180,7 +180,6 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
 
   async function readFigureScheduleAsync(mindId: string) {
     if (!deps.isLoadedBlock?.(mindId)) return readFigureSchedule(mindId);
-    await waitForTypingPause();
     const mind = deps.getMind(mindId);
     const title = mindName(mind);
     const scope = deps.readMindScope(mind.id);
@@ -199,7 +198,6 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
       if (judged !== null) break;
       await waitForTypingPause();
     }
-    await waitForTypingPause();
     return deps.readBlocks(mind.id, (blocks) =>
       run(mind, blocks, scope, undefined, judged ? { basis, title, judged } : undefined),
     );

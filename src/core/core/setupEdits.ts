@@ -6,7 +6,6 @@ import { mindScopeIn, setMindScope } from "../../shared/mindScope";
 import { DEFAULT_MIND_STYLE, sameStyle, writeMindStyle } from "../../shared/mindStyle";
 import { missingNumberWords } from "../../shared/missingNumbers";
 import { hasSearchScope } from "../../shared/searchScope";
-import { yieldCheckTurn } from "../agents/passagesWithPauses";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { outsideWallGateFor } from "../answers/checks/outsideWall";
 import { createFigureScheduleReader } from "../answers/checks/readFigureSchedule";
@@ -207,8 +206,6 @@ export function setupEdits(ctx: Stage9) {
   let scheduleTokens = 0;
   async function figureScheduleChangeFor(mindId: string, since: unknown) {
     const schedule = await readFigureScheduleAsync(mindId);
-    // Let a pending keystroke run between building the schedule and diffing its rows.
-    if (schedule.rows.length >= 64) await yieldCheckTurn();
     // A token this core didn't give, or no longer keeps, gets the whole schedule.
     const given = typeof since === "string" ? givenSchedules.get(since) : undefined;
     const token = String(++scheduleTokens);

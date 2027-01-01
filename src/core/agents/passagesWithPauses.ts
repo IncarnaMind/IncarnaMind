@@ -9,7 +9,7 @@ import type {
 
 const IDLE_TURN_YIELD_MS = 15;
 const TYPING_TURN_YIELD_MS = 4;
-const TYPING_WINDOW_MS = 250;
+const TYPING_WINDOW_MS = 400;
 const TYPING_PAUSE_MS = 40;
 /** Gap between calls that proves the event loop already ran between turns. */
 const IDLE_GAP_MS = 4;
