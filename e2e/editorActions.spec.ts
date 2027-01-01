@@ -806,7 +806,7 @@ test("editor action matrix across Proposals, annotations, tables, tabs, fold, an
         await pointAndClick(window, editor.locator("p.change-rewritten").first());
         await setSelectionInEditor(window, {
           from: 1 + OLD.length,
-          to: 1 + OLD.length + 7,
+          to: 1 + OLD.length + NEW.length,
         });
         await expect(window.getByTestId("selection-menu")).toBeVisible();
         await window.getByTestId("format-bold").click();
@@ -819,17 +819,21 @@ test("editor action matrix across Proposals, annotations, tables, tabs, fold, an
         const beforeFn = await takeSnapshot(window, mindId);
         await setSelectionInEditor(window, {
           from: 1 + OLD.length,
-          to: 1 + OLD.length + 7,
+          to: 1 + OLD.length + NEW.length,
         });
         await expect(window.getByTestId("selection-menu")).toBeVisible();
         await window.getByTestId("format-footnote").click();
+        await window.keyboard.press("Escape");
         const afterFn = await takeSnapshot(window, mindId);
-        if (afterFn.visibleDomText.includes(OLD)) {
-          violations.push(`Rule 2 (Footnote): exposed hidden "${OLD}"`);
+        // Adding a User footnote turns the paragraph into a mixed change: struck waiting-change
+        // text is expected, while hidden text as ordinary text is forbidden.
+        if (afterFn.visibleOrdinaryText.includes(OLD)) {
+          violations.push(`Rule 2 (Footnote): exposed hidden "${OLD}" as ordinary text`);
         }
         if (afterFn.footnotes.length !== beforeFn.footnotes.length + 1) {
           violations.push("Rule 1 (Footnote): did not insert footnote");
         }
+        await checkAcceptAndRefuse(window, mindId, NEW, OLD, violations, "Footnote");
         await checkUndoRedoAndStored(window, mindId, beforeFn, afterFn, violations);
         record({
           id: "case-11",
