@@ -1,29 +1,41 @@
-# PDF life: coverage before the walk
+# PDF life: coverage
 
-The references below name assertions, not only fixtures. A partial reference is labelled as such.
+The references name the test and its assertion. The first column's shapes are made in the test. In
+Passages, adjacent windows deliberately overlap, so the walk checks that every page's original text
+is present once on the page and findable in a Passage, rather than counting overlapping windows as
+extra words. A blank page is different from an unread scan: the latter is named as unread.
 
-| Requirement | Existing assertion before the walk |
+| Requirement | Assertion |
 | --- | --- |
-| One column | `verifyChinesePdf.test.ts`, Chinese PDF check, line 72 (exact page text). |
-| Two columns | `pdfTableRows.test.ts`, “two columns of text are each joined”, line 179 (Chinese text); `pdfCheckPlaces.spec.ts`, “a PDF's results stand where its sentences are”, lines 203–209 (Check mark placement). |
-| Table over two pages, repeated header | None. `pdfTableRows.test.ts`, “a table with %s keeps a line for each row”, line 89, covers only one page. |
-| Running headers, footers and page numbers | `pdfReading.test.ts`, “each sentence is asked whole, and nothing that is the page's own”, line 142 (Check requests). |
-| Footnotes | `pdfReading.test.ts`, same test, line 142 (Check requests and their order). |
-| Hyphen at line end | None for a generated PDF read and Citation together. |
-| fi and fl ligatures | None. |
-| Rotated pages | `pdfTableRows.test.ts`, “a table on a page stored on its side reads as on an upright one”, lines 73–75 (text and table). |
-| Landscape pages | None for the text read in a generated landscape PDF. `pdfFitWidePages.spec.ts`, “Fit width draws a wider page smaller so it fits, and the rest keep the first page's size”, line 176 checks the viewer. |
-| Pages of different sizes | None for all extracted text. The preceding viewer test checks widths at lines 165–176. |
-| Chinese | `verifyChinesePdf.test.ts`, Chinese PDF check, lines 72 and 77–78 (page and Check text). |
-| Chinese mixed with English and figures | `pdfTableRows.test.ts`, “running text that ends at one edge stays joined”, line 161 checks only the line count; exact contents are not asserted. |
-| Minus, brackets, currency, per cent, separators and superscripts | None for the full set in PDF text and Passages. `pdfReading.test.ts`, “each sentence is asked whole, and nothing that is the page's own”, line 142 covers per cent and thousands separators in Check. |
-| Textless page among text; empty page | `pdfReading.test.ts`, “a page without text is named, and a picture in other words”, lines 172–175 names an image-only page. An empty page among text is not separately asserted. |
-| 1, 30 and 300 pages | None for every page's text. `pdfFitWidePages.spec.ts`, “a 300-page file with one wide page opens and scrolls to its end”, line 308 checks the viewer. |
-| Every sentence and figure once, whole, in order and on its page | None across generated PDF shapes. `verifyChinesePdf.test.ts`, line 72 asserts a single Chinese page; `pdfTableRows.test.ts`, lines 73 and 89 assert single-page examples. |
-| Headers and numbers do not join sentences or figures | `pdfReading.test.ts`, “each sentence is asked whole, and nothing that is the page's own”, line 142, in the Check request. |
+| One column | `verifyChinesePdf.test.ts`, Chinese PDF check, line 72; `pdfWalk.test.ts`, “every page of a short or long PDF is read on its own page”, lines 306–319. |
+| Two columns | `pdfTableRows.test.ts`, “two columns of text are each joined”, line 179; `pdfWalk.test.ts`, “the sentences in two columns read in their printed order”, line 97. |
+| A two-page table with its header repeated | `pdfWalk.test.ts`, “a table continued on the next page keeps each row and its heading”, lines 157–174. |
+| Running headers, footers and page numbers | `pdfReading.test.ts`, “each sentence is asked whole, and nothing that is the page's own”, line 142; `pdfWalk.test.ts`, “running lines, footnotes and figures do not join a page's sentences”, lines 414–427. |
+| Footnotes | The two tests in the preceding row assert the Check requests and the page's own text. |
+| A word broken by a hyphen at the line end | `pdfWalk.test.ts`, “words broken at a line end are read whole”, lines 31–62, including a search and Citation. The stored text keeps the printed line break for quote placement; comparisons normalize it. |
+| fi and fl ligatures | `pdfWalk.test.ts`, “mixed language, figures and ligatures stay whole”, lines 112–131. |
+| Rotated pages | `pdfTableRows.test.ts`, “a table on a page stored on its side reads as on an upright one”, lines 73–75; `pdfWalk.test.ts`, “a changed PDF keeps the right words and says when a highlight is gone”, lines 203–257. |
+| Landscape pages and different page sizes | `pdfWalk.test.ts`, “a changed PDF keeps the right words and says when a highlight is gone”, lines 189–257; `pdfFitWidePages.spec.ts`, “Fit width draws a wider page smaller so it fits, and the rest keep the first page's size”, lines 165–176 checks the viewer. |
+| Chinese and Chinese mixed with English and figures | `verifyChinesePdf.test.ts`, Chinese PDF check, lines 72 and 77–78; `pdfWalk.test.ts`, “mixed language, figures and ligatures stay whole”, lines 112–131. |
+| Minus, brackets, currency, per cent, separators and superscripts | `pdfWalk.test.ts`, “running lines, footnotes and figures do not join a page's sentences”, line 428; “mixed language, figures and ligatures stay whole”, line 132; “a raised footnote digit stays apart from its figure”, lines 523–527, asserts a separately raised glyph and the figure it qualifies. |
+| Textless page among text | `pdfReading.test.ts`, “a page without text is named, and a picture in other words”, lines 172–175, names the unread image page. |
+| An empty page | `pdfWalk.test.ts`, “an empty page between text pages does not move their words”, lines 484–493. |
+| 1, 30 and 300 pages | `pdfWalk.test.ts`, “every page of a short or long PDF is read on its own page”, lines 293–319; `pdfFitWidePages.spec.ts`, “a 300-page file with one wide page opens and scrolls to its end”, line 308. |
+| Every sentence and figure once, whole, in order and on its page | `pdfWalk.test.ts`, “every page of a short or long PDF is read on its own page”, lines 307–320; “the sentences in two columns read in their printed order”, line 97; “a table continued on the next page keeps each row and its heading”, lines 157–175. These generated cases do not establish this for every PDF layout. |
+| A header or page number never joins a sentence or figure | `pdfWalk.test.ts`, “running lines, footnotes and figures do not join a page's sentences”, lines 414–427; `pdfReading.test.ts`, “each sentence is asked whole, and nothing that is the page's own”, line 142. |
 | A page that could not be read is named | `pdfReading.test.ts`, “a page without text is named, and a picture in other words”, lines 172–175. |
-| Quote a sentence; across a line, column, or page end, mark exactly its words | `songtiPdfQuotes.spec.ts`, “a PDF in a Mac's Songti is quoted, marked and copied with 口”, lines 41 and 49 (single-page quote). `pdfCheckPlaces.spec.ts`, “a PDF's results stand where its sentences are”, lines 216–217 (cross-page Check marks). No generated walk covers every requested boundary. |
-| Add a page in front, remove a page; kept and missing Citations | `annotations.test.ts`, “a User highlight follows added, removed, and moved pages, updates its anchor, and leaves citeSelection strict”, lines 1137–1167; “a cross-page highlight moves with both pages and is not found if either half is gone”, lines 1277–1300. These are highlights, not the whole requested Citation life. |
-| Correct a figure and Check a Note and Word report before and after | None for both kinds against the same changed PDF. |
+| Cite a sentence, across a line, column or page end, on the correct page and exact words | `pdfWalk.test.ts`, “selections across lines, columns and pages keep their own words and pages”, lines 369–376; `pdfWalkCitations.spec.ts`, “PDF Citations mark the quoted words over lines, columns and pages”, lines 82–102. |
+| Add a page in front, remove a page, and correct a figure | `pdfWalk.test.ts`, “a changed PDF keeps the right words and says when a highlight is gone”, lines 223–280. |
+| Kept words open on their new page | `openCurrentVersion.test.ts`, “opens a moved PDF quote at its new page without marking the old Citation found”, lines 107–114; `pdfWalkCitations.spec.ts`, “opening the current PDF follows a Citation to its new page”, lines 151–163. |
+| Missing or ambiguous words never mark other words | `pdfWalk.test.ts`, “a Citation does not guess between repeated words in a new PDF”, lines 450–460; `openCurrentVersion.test.ts`, “does not guess a new page when the quote is repeated or gone”, line 128. |
+| Check a Note and Word report before and after the figure changes | `pdfWalkChecks.test.ts`, “a changed PDF makes a Note's and a Word report's results need a new check”, lines 49–78. The scripted Check case uses the first seed of each shard. |
 
-The nightly “Files read whole” job generates Excel, CSV, Word, PowerPoint, HTML, Markdown and text; one in ten generated Word files and workbooks are printed to PDF. It compares figures and selected locations in those printed files, with known exclusions for row labels and some Chinese lines. It does not walk a generated PDF through changes and both checks.
+The nightly “Files read whole” job also generates Excel, CSV, Word, PowerPoint, HTML, Markdown and
+text; one in ten generated Word files and workbooks are printed to PDF. It compares figures and
+selected locations in those printed files, with known exclusions for row labels and some Chinese
+lines. The PDF walk makes its own PDFs and checks changed versions separately.
+
+The moved-Citation fault came from the action that opens the current version: it did not ask the
+core to find the quote elsewhere. The original Citation remains not found at its old place; the
+current-version action uses the core's unique location when one exists. The renderer test above and
+the window case guard that fault without reading stored PDFs again.

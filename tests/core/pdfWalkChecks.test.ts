@@ -21,12 +21,14 @@ test("a changed PDF makes a Note's and a Word report's results need a new check"
   let verdict = "supported";
   const { core, press, asked } = await checkingCore(() => verdict);
   const folder = await createSourceFolder();
+  const seed = Number((process.env.PDF_WALK ?? "1:16").split(":")[0]);
   try {
     const coast = await core.createLibraryGroup({
       name: "Harbour",
       description: "Harbour records.",
     });
-    const sentence = "The ferry carried 412 passengers.";
+    const figure = 412 + seed;
+    const sentence = `The ferry carried ${figure} passengers.`;
     const pdf = (text: string) => buildPdf([{ lines: [text] }]);
     const sourcePath = await writeSourceFile(folder, "Source.pdf", pdf(sentence));
     const [source] = await addAndProcess(core, [sourcePath]);
@@ -58,11 +60,17 @@ test("a changed PDF makes a Note's and a Word report's results need a new check"
     expect((await countsOf(core, client, mind.id, coast.id)).health.recheck).toEqual([]);
     expect((await countsOf(core, file, file.targetId, coast.id)).health.recheck).toEqual([]);
 
-    await writeSourceFile(folder, "Source.pdf", pdf("The ferry carried 413 passengers."));
+    await writeSourceFile(folder, "Source.pdf", pdf(`The ferry carried ${figure + 1} passengers.`));
     await core.reconcileDocuments();
     await waitForProcessing(core, [source.id]);
-    expect((await countsOf(core, client, mind.id, coast.id)).health.recheck).toHaveLength(1);
-    expect((await countsOf(core, file, file.targetId, coast.id)).health.recheck).toHaveLength(1);
+    expect(
+      (await countsOf(core, client, mind.id, coast.id)).health.recheck,
+      `seed ${seed}: Note still shows an old figure as supported`,
+    ).toHaveLength(1);
+    expect(
+      (await countsOf(core, file, file.targetId, coast.id)).health.recheck,
+      `seed ${seed}: Word report still shows an old figure as supported`,
+    ).toHaveLength(1);
     verdict = "contradicted";
     await press({ kind: "note", mindId: mind.id });
     await press({ kind: "file", documentId: word.id });

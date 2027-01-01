@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { readFigures } from "../../src/shared/figures";
 import { normaliseText } from "../../src/shared/text";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {
@@ -7,7 +8,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
-import { buildPdf } from "../helpers/pdf";
+import { buildPdf, widthOf } from "../helpers/pdf";
 import { random } from "../helpers/random";
 
 const [FIRST = 1, COUNT = 16] = (process.env.PDF_WALK ?? "1:16").split(":").map(Number);
@@ -491,6 +492,40 @@ test("an empty page between text pages does not move their words", {
       parts: [{ unit: 3, text: "The ferry returns before dusk." }],
     });
     expect(citation).toMatchObject({ check: "found", pageFrom: 3, pageTo: 3 });
+  } finally {
+    await core.close();
+  }
+});
+
+test("a raised footnote digit stays apart from its figure", { timeout }, async () => {
+  const core = startCore(await createTempDataFolder());
+  const folder = await createSourceFolder();
+  try {
+    for (const seed of seeds) {
+      const amount = 1000 + Math.floor(random(seed).next() * 8000);
+      const text = `Fees paid ${amount}`;
+      const path = await writeSourceFile(
+        folder,
+        `raised-${seed}.pdf`,
+        buildPdf([
+          {
+            placed: [
+              { text, x: 72, y: 700, size: 10 },
+              { text: "1", x: 72 + widthOf(text, 10), y: 703, size: 7 },
+            ],
+          },
+        ]),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error(`seed ${seed}: the PDF was not added`);
+      const { pages } = await core.readDocumentText(document.id);
+      const read = pages[0]?.text ?? "";
+      expect(read, `seed ${seed}: the raised footnote was lost`).toBe(`${text}¹`);
+      expect(
+        readFigures(read).map(({ value, footnote }) => [value, footnote]),
+        `seed ${seed}: the footnote joined the amount`,
+      ).toEqual([[amount, "¹"]]);
+    }
   } finally {
     await core.close();
   }
