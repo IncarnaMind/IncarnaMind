@@ -1,10 +1,10 @@
-import { type ReactNode, type ToggleEvent, useEffect, useId, useRef, useState } from "react";
+import { type ToggleEvent, useContext, useEffect, useId, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { DocumentStatus, EmbeddingModelError } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { mindName } from "../../../shared/naming";
 import { agentNoteWords, dismissAgentNote, openAgentNote, useAgentNotes } from "../agentNotes";
-import { alreadyAddedLine, savedOutsideLine, skippedNamesLine } from "../fileNoticeLines";
+import { savedOutsideLine } from "../fileNoticeLines";
 import { useLanguage, useT } from "../i18n";
 import { useJoinedMeetings } from "../joinedMeetings";
 import { saidInLine } from "../lineNames";
@@ -19,6 +19,7 @@ import { openSandboxHelp, useRunsWithoutSandbox } from "../sandbox";
 import { useSettled } from "../settling";
 import { useAppStore } from "../store";
 import { textRecognitionStatus, useTextRecognition } from "../textRecognition";
+import { showsUndoPill } from "../undoPill";
 import {
   canTryAgain,
   heldInLocalMode,
@@ -28,18 +29,17 @@ import {
   useWebPages,
 } from "../webPages";
 import { failedEverySource, useDownloadSources } from "./DownloadSources";
-import { CloseLineIcon } from "./icons";
 import { useMeetingsLeftApartDetails } from "./MeetingsLeftApart";
 import { embeddingProviderLabel, embeddingRebuildTooltip, testErrorKey } from "./providers/shared";
-import { useSkippedFilesDetails } from "./SkippedFilesLine";
-import { rowActionButtonClass } from "./sidebarRows";
+import { SidebarControlContext } from "./SidebarToggle";
+import {
+  type SidebarStatusItem as Status,
+  StatusRow,
+  statusActionClass,
+  statusActionPillClass,
+  useAddFileNotices,
+} from "./StatusRow";
 import { usePlacedOnResize } from "./usePlacedOnResize";
-
-const statusActionClass =
-  "group inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md text-small text-ink-secondary focus-visible:outline-offset-0 aria-disabled:cursor-default aria-disabled:opacity-50";
-
-const statusActionPillClass =
-  "inline-flex h-6 items-center rounded-md px-2 group-hover:bg-rule group-hover:text-ink";
 
 const statusActionPillOpenClass = "bg-rule text-ink";
 
@@ -58,36 +58,6 @@ const PROCESSING: ReadonlySet<DocumentStatus> = new Set([
   "waiting-for-model",
   "embedding",
 ]);
-
-/** In progress (a blue dot), waiting for the User or failed (amber), or for information (grey). */
-type Tone = "progress" | "waiting" | "error" | "info";
-
-const dotTones: Record<Tone, string> = {
-  progress: "bg-accent",
-  waiting: "bg-attention",
-  error: "bg-attention",
-  info: "bg-ink-placeholder",
-};
-
-interface Status {
-  testId: string;
-  tone: Tone;
-  /** What the row shows: short enough for one line. It gives way to `figure`. */
-  short: string;
-  /** How far along it is ("3/22 MB"): shown after `short`, never cut. */
-  figure?: string;
-  /** All of it: the tooltip, and what a screen reader reads. */
-  full: string;
-  /** `busy`: its work is under way, so the action shows it and takes no second press. */
-  action?: { label: string; testId?: string; title?: string; busy?: boolean; run(): void };
-  dismiss?: () => void;
-  /** What the dismissing control says, where "Dismiss" isn't what it does. */
-  dismissLabel?: string;
-  /** It may take two lines, its action said after it, so nothing it names is cut off. */
-  wraps?: boolean;
-  /** A failed model download's Details (./DownloadSources): their toggle in the line, their panel under it. */
-  details?: { toggle: ReactNode; panel: ReactNode };
-}
 
 /**
  * The sidebar footer's status row, above Settings: what the app is doing
@@ -136,102 +106,6 @@ export function SidebarStatus({ problemsOnly = false }: { problemsOnly?: boolean
 // A failure, or a one-off the User dismisses (skipped files, a web page not added): the quiet
 // first open hides the footer's other news, never these (DESIGN.md, Problems).
 const isProblem = (status: Status) => status.tone === "error" || status.dismiss !== undefined;
-
-function StatusRow({ status, children }: { status: Status; children?: ReactNode }) {
-  const t = useT();
-  const { tone, short, figure, full, action, dismiss, details } = status;
-  const wraps = status.wraps === true || details !== undefined;
-  return (
-    <div
-      role={tone === "error" ? "alert" : "status"}
-      data-testid={status.testId}
-      title={full}
-      className={`flex shrink-0 gap-2 pr-1 pl-2 text-ui leading-5 text-ink-meta ${
-        wraps ? "min-h-7 items-start py-1" : "h-7 items-center"
-      }`}
-    >
-      <span aria-hidden="true" className="flex h-5 w-4 shrink-0 items-center justify-center">
-        <span
-          className={`size-1.5 rounded-full ${dotTones[tone]} ${
-            tone === "progress" ? "motion-safe:animate-pulse" : ""
-          }`}
-        />
-      </span>
-      {wraps ? (
-        <span className="min-w-0 flex-1">
-          <span aria-hidden="true" data-testid="status-label">
-            {short}
-          </span>
-          {action && (
-            <span className="whitespace-nowrap">
-              <span aria-hidden="true"> · </span>
-              <button
-                type="button"
-                data-testid={action.testId}
-                title={action.title}
-                onClick={action.run}
-                aria-busy={action.busy || undefined}
-                aria-disabled={action.busy || undefined}
-                className="rounded-sm px-0.5 text-accent hover:text-accent-strong aria-disabled:cursor-default aria-disabled:opacity-50"
-              >
-                {action.label}
-              </button>
-            </span>
-          )}
-          {details && (
-            <span className="whitespace-nowrap">
-              <span aria-hidden="true"> · </span>
-              {details.toggle}
-            </span>
-          )}
-          {details?.panel}
-        </span>
-      ) : (
-        <span aria-hidden="true" className="flex min-w-0 flex-1 items-center gap-1">
-          <span data-testid="status-label" className="min-w-0 truncate">
-            {figure ? `${short} ·` : short}
-          </span>
-          {figure && (
-            <span data-testid="status-figure" className="shrink-0 tabular-nums">
-              {figure}
-            </span>
-          )}
-        </span>
-      )}
-      <span className="sr-only">{full}</span>
-      {children}
-      {action && !wraps && (
-        <>
-          <span aria-hidden="true" className="-mx-1 shrink-0">
-            ·
-          </span>
-          <button
-            type="button"
-            data-testid={action.testId}
-            title={action.title}
-            onClick={action.run}
-            aria-busy={action.busy || undefined}
-            aria-disabled={action.busy || undefined}
-            className={statusActionClass}
-          >
-            <span className={statusActionPillClass}>{action.label}</span>
-          </button>
-        </>
-      )}
-      {dismiss && (
-        <button
-          type="button"
-          aria-label={status.dismissLabel ?? t("error.dismiss")}
-          title={status.dismissLabel ?? t("error.dismiss")}
-          onClick={dismiss}
-          className={rowActionButtonClass}
-        >
-          <CloseLineIcon />
-        </button>
-      )}
-    </div>
-  );
-}
 
 /**
  * "+N": the statuses the row has no room for, listed (each with its own
@@ -305,10 +179,9 @@ function MoreStatuses({ others }: { others: Status[] }) {
 function useStatuses(): Status[] {
   const t = useT();
   const language = useLanguage();
-  const skipped = useAppStore((state) => state.skippedFiles);
-  const skippedDetails = useSkippedFilesDetails(skipped, "skipped-files");
+  const sidebar = useContext(SidebarControlContext);
+  const addNotices = useAddFileNotices();
   const cantRecord = useMeetings((state) => state.cantRecord);
-  const alreadyAdded = useAppStore((state) => state.alreadyAdded);
   const savedOutside = useAppStore((state) => state.savedOutside);
   const dismissSavedOutside = useAppStore((state) => state.dismissSavedOutside);
   const joined = useJoinedMeetings((state) => state.joined);
@@ -379,8 +252,6 @@ function useStatuses(): Status[] {
     "text-recognition",
   );
   const retryEmbedding = useAppStore((state) => state.retryEmbedding);
-  const dismissSkipped = useAppStore((state) => state.dismissSkippedFiles);
-  const dismissAlreadyAdded = useAppStore((state) => state.dismissAlreadyAdded);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const sandboxOff = useRunsWithoutSandbox();
   const sandboxNoticeDismissed = useAppStore(
@@ -515,33 +386,9 @@ function useStatuses(): Status[] {
     });
   }
 
-  if (skipped.length > 0) {
-    statuses.push({
-      testId: "skipped-files",
-      tone: "waiting",
-      short:
-        skipped.length === 1
-          ? t("skipped.count.one")
-          : t("skipped.count.other", { count: skipped.length }),
-      full: skippedNamesLine(skipped, language),
-      wraps: true,
-      details: skippedDetails,
-      dismiss: dismissSkipped,
-    });
-  }
-
-  if (alreadyAdded.length > 0) {
-    statuses.push({
-      testId: "already-added",
-      tone: "info",
-      short:
-        alreadyAdded.length === 1
-          ? t("status.alreadyAdded.one")
-          : t("status.alreadyAdded.other", { count: alreadyAdded.length }),
-      full: alreadyAddedLine(t, language, alreadyAdded),
-      dismiss: dismissAlreadyAdded,
-    });
-  }
+  // While the sidebar is hidden, UndoPill surfaces these in the card so adding a skipped or
+  // duplicate file never looks silent.
+  if (!showsUndoPill(sidebar)) statuses.push(...addNotices);
 
   // What the User's own AI did to a Note while IncarnaMind was open (#3371), the newest first.
   for (const change of [...agentNotes].reverse()) {
