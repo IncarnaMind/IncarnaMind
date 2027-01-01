@@ -91,7 +91,7 @@ public static class LongDayOpenFiles
                 {
                     int error = Marshal.GetLastWin32Error();
                     if (error == 6) continue;
-                    throw new Win32Exception(error, "DuplicateHandle");
+                    throw new Win32Exception(error, "DuplicateHandle " + error);
                 }
                 try
                 {
