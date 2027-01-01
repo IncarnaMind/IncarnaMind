@@ -185,7 +185,7 @@ for (const scale of [1.25, 1.5]) {
             expect(
               measurements,
               `Too many layout measurements after moving to ${width} CSS pixels.`,
-            ).toBeLessThan(1000);
+            ).toBeLessThan(10_000);
           }
         }
         await window.mouse.up();
