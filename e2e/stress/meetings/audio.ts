@@ -198,11 +198,13 @@ export async function synthesizeLine(
   cacheDir: string,
   voice: string,
   text: string,
+  { requireCached = false }: { requireCached?: boolean } = {},
 ): Promise<Int16Array> {
   await mkdir(cacheDir, { recursive: true });
   const key = createHash("sha256").update(`${voice}\0${text}`).digest("hex").slice(0, 16);
   const wav = join(cacheDir, `${key}.wav`);
   if (!existsSync(wav)) {
+    if (requireCached) throw new Error(`Missing meeting speech fixture: ${key}`);
     const aiff = join(cacheDir, `${key}.aiff`);
     await run("say", ["-v", voice, "-r", "165", "-o", aiff, text]);
     await run("ffmpeg", [
@@ -249,6 +251,7 @@ export async function buildLongCallTurns(
   language: "en" | "zh-CN",
   targetDurationMs: number,
   pauseBetweenMs = 1500,
+  { requireCached = false }: { requireCached?: boolean } = {},
 ): Promise<RenderedTurn[]> {
   const bank = language === "en" ? LONG_TOPICS_EN : LONG_TOPICS_ZH;
   const voices = language === "en" ? EN_VOICES : ZH_VOICES;
@@ -260,7 +263,7 @@ export async function buildLongCallTurns(
     if (!entry) continue;
     const text = entry.template(i + 1);
     const voice = voices[entry.side];
-    const samples = await synthesizeLine(cacheDir, voice, text);
+    const samples = await synthesizeLine(cacheDir, voice, text, { requireCached });
     pool.push({
       side: entry.side,
       voice,

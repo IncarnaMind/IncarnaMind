@@ -97,6 +97,8 @@
     "eval:live:result-limit": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/resultLimitProbe.ts",
     "stress:meetings": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsCore.stress.ts busyHour.stress.ts",
     "stress:meetings:duration": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsDuration.stress.ts",
+    "stress:meetings:real": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingReal.stress.ts",
+    "stress:meetings:audio": "playwright test -c e2e/stress/meetings/playwright.config.ts synthesizeMeetingAudio.stress.ts",
     "stress:meetings:ui": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsUi.stress.ts",
     "stress:meetings:motion": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsMotion.stress.ts",
     "stress:meetings:goose": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs e2e/stress/meetings/meetingsGoose.ts",

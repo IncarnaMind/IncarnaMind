@@ -16,8 +16,10 @@ import {
 } from "../../src/renderer/src/viewer/lineAnchors";
 import { findTranscriptMatches } from "../../src/renderer/src/viewer/transcriptFind";
 import type { PartRow } from "../../src/renderer/src/viewer/transcriptTurnRows";
+import * as transcriptWordsModule from "../../src/renderer/src/viewer/transcriptWords";
 import { wordPieces } from "../../src/renderer/src/viewer/transcriptWords";
 import * as speakersModule from "../../src/shared/speakers";
+import { withLineSplit } from "../../src/shared/speakers";
 
 let servedVtt = "WEBVTT\n";
 
@@ -211,6 +213,7 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
 
     const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
     const speakerSpy = vi.spyOn(speakersModule, "shownSpeaker");
+    const piecesSpy = vi.spyOn(transcriptWordsModule, "piecesBetween");
     segmentSpy.mockClear();
     speakerSpy.mockClear();
 
@@ -230,6 +233,42 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     expect(container.querySelectorAll('[data-testid="transcript-turn"]')).toHaveLength(601);
     expect(segmentSpy.mock.calls.length).toBeLessThanOrEqual(2);
     expect(speakerSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(piecesSpy.mock.calls.length).toBeLessThanOrEqual(2);
+
+    piecesSpy.mockClear();
+    servedVtt = makeVtt(601).replace("roof budget item 3.", "revised budget item 3.");
+    await act(async () => {
+      root?.render(
+        createElement(TranscriptView, { document: transcriptDoc("v601-edit"), target: TARGET }),
+      );
+    });
+    await flush();
+    expect(container.textContent).toContain("revised budget item 3.");
+    expect(piecesSpy.mock.calls.length).toBeLessThanOrEqual(2);
+
+    piecesSpy.mockClear();
+    const text = "Turn number 1 discusses Rotterdam roof budget item 1.";
+    const speakers = withLineSplit(
+      null,
+      { startMs: 0, endMs: 4000, text, label: "Me" },
+      "Turn number 1 ".length,
+      2000,
+      [{ startMs: 0, label: "Me" }],
+    );
+    await act(async () => {
+      root?.render(
+        createElement(TranscriptView, {
+          document: { ...transcriptDoc("v601-edit"), speakers },
+          target: TARGET,
+        }),
+      );
+    });
+    await flush();
+    const lines = container.querySelectorAll('[data-testid="transcript-line"]');
+    expect(lines).toHaveLength(602);
+    expect(lines[0]?.textContent).toBe("Turn number 1");
+    expect(lines[1]?.textContent).toBe("discusses Rotterdam roof budget item 1.");
+    expect(piecesSpy.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   // protects=a live Transcript part is one text run, so a turn adds no element per word (Chromium walks every layout object after each layout, so each one slowed every arriving line, #4351), Pause and Resume leave every line's nodes where they are, the jump-to-live button stays in the page, hidden, while it records (its coming and going restyled the whole Transcript, #4351), and the words come back once the Meeting stops and go again when it records more; fails_when=a live part renders a [data-word] element again, a live turn's text differs from the cue's, Pause or Resume replaces a line's text node, the jump button leaves the page while the view follows the newest line, or a stopped Meeting's Transcript loses its word elements (play from a word, split at a word)

@@ -100,7 +100,9 @@ export interface ProcessMemorySample {
   atSec: number;
   totalRssKb: number;
   byType: Record<string, number>;
+  processes: { pid: number; type: string; rssKb: number }[];
   diskBytes: number;
+  meetingDiskBytes: number;
   partCount: number;
   transcriptLines: number;
   meetingRecordedMs: number;
@@ -109,20 +111,23 @@ export interface ProcessMemorySample {
 export async function folderBytesAndParts(
   dataDir: string,
   meetingId: string,
-): Promise<{ diskBytes: number; partCount: number }> {
+): Promise<{ diskBytes: number; meetingDiskBytes: number; partCount: number }> {
   let diskBytes = 0;
+  let meetingDiskBytes = 0;
   let partCount = 0;
-  const dirs = [join(dataDir, "meetings", meetingId), join(dataDir, "Transcripts")];
+  const folder = join(dataDir, "meetings", meetingId);
+  const dirs = [folder, join(dataDir, "Transcripts")];
   for (const dir of dirs) {
     const names = await readdir(dir).catch(() => []);
     for (const name of names) {
       const info = await stat(join(dir, name)).catch(() => null);
       if (!info?.isFile()) continue;
       diskBytes += info.size;
+      if (dir === folder) meetingDiskBytes += info.size;
       if (name.endsWith(".wav")) partCount++;
     }
   }
-  return { diskBytes, partCount };
+  return { diskBytes, meetingDiskBytes, partCount };
 }
 
 export async function sampleAppMetrics(
@@ -134,6 +139,7 @@ export async function sampleAppMetrics(
 ): Promise<ProcessMemorySample> {
   const metrics = await app.evaluate(({ app: electronApp }) =>
     electronApp.getAppMetrics().map((m) => ({
+      pid: m.pid,
       type: m.serviceName || m.type,
       rssKb: m.memory.workingSetSize,
     })),
@@ -144,7 +150,7 @@ export async function sampleAppMetrics(
     totalRssKb += m.rssKb;
     byType[m.type] = (byType[m.type] ?? 0) + m.rssKb;
   }
-  const { diskBytes, partCount } = await folderBytesAndParts(dataDir, meetingId);
+  const { diskBytes, meetingDiskBytes, partCount } = await folderBytesAndParts(dataDir, meetingId);
   const meeting = await window.evaluate(async (id) => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     return (await core.listMeetings()).find((m) => m.id === id) ?? null;
@@ -153,7 +159,9 @@ export async function sampleAppMetrics(
     atSec,
     totalRssKb,
     byType,
+    processes: metrics,
     diskBytes,
+    meetingDiskBytes,
     partCount,
     transcriptLines: meeting?.transcript?.lines ?? 0,
     meetingRecordedMs: meeting?.recordedMs ?? 0,
@@ -345,11 +353,12 @@ export async function findTranscriberProcess(
   });
 }
 
-/** Waits until the meeting's Transcript is saved and speaker pass finished (or failed). */
+/** Waits for a saved Transcript and, by default, its speaker pass. */
 export async function waitForMeetingSaved(
   window: Page,
   meetingId: string,
   timeoutMs = 5 * 60_000,
+  { waitForSpeakers = true }: { waitForSpeakers?: boolean } = {},
 ): Promise<Meeting> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -361,13 +370,15 @@ export async function waitForMeetingSaved(
       meeting &&
       meeting.status === "stopped" &&
       meeting.transcript?.state === "saved" &&
-      !meeting.transcript.separating
+      (!waitForSpeakers || !meeting.transcript.separating)
     ) {
       return meeting;
     }
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new Error(`Timed out waiting for meeting ${meetingId} to save and separate speakers.`);
+  throw new Error(
+    `Timed out waiting for meeting ${meetingId} to save${waitForSpeakers ? " and separate speakers" : ""}.`,
+  );
 }
 
 /** Reads the app log and returns any lines indicating outbound cloud transcription attempts. */
