@@ -16,6 +16,16 @@ function wordBoundaryAtOrBefore(tokens: readonly Token[], limit: number): number
   return at;
 }
 
+/** Smallest word/figure boundary of `tokens` (using `splitWords` via `tokenWords`) at or after `limit`. */
+function wordBoundaryAtOrAfter(tokens: readonly Token[], limit: number): number {
+  let at = 0;
+  for (const word of tokenWords(tokens)) {
+    at += word.length;
+    if (at >= limit) return at;
+  }
+  return at;
+}
+
 /**
  * Matches the contiguous tail removed from `base` after `own` against consecutive split
  * paragraphs `after`, returning for each paragraph the `[from, to)` range of tokens carried
@@ -60,8 +70,9 @@ export function carriedRanges(
     let len = 0;
     while (len < rem.length && len < tokens.length && rem[len]?.key === tokens[len]?.key) len++;
     const end = wordBoundaryAtOrBefore(tokens, len);
+    if (len > end) pos += wordBoundaryAtOrAfter(rem, len);
     if (end > 0 && tokens.slice(0, end).some((t) => t.kind !== "char" || t.char.trim() !== "")) {
-      pos += end;
+      if (len === end) pos += end;
       return { from: 0, to: end };
     }
     return null;

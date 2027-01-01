@@ -260,7 +260,8 @@ function foundTargets(blocks: Y.XmlFragment): {
     entry.target ??= ref.target;
     if (part) entry.follows.push(...followsOf(part.getAttribute(PROPOSAL_ATTRIBUTE)));
     const placed = part === null || !TABLE_PARTS.has(part.nodeName);
-    if (placed) entry.table = false;
+    const wordTable = part?.nodeName === "table" && ref.id.startsWith(WORD_CHANGE_ID);
+    if (placed && !wordTable) entry.table = false;
     if (removes !== null) {
       entry.text += removes.text;
       entry.before += removes.before;
