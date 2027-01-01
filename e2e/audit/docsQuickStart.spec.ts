@@ -8,6 +8,7 @@ import {
   createDataFolder,
   frontMind,
   launchApp,
+  markShownFor,
   noteCheck,
   pointAndClick,
   removeDataFolder,
@@ -494,6 +495,7 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
       );
       const addCiteCount = await notCitedMark.count();
       if (addCiteCount > 0) {
+        await markShownFor(window, notCitedMark.first());
         await pointAndClick(window, notCitedMark.first());
         await expect(card).toBeVisible({ timeout: 10_000 });
         for (const lang of ["en", "zh-CN"] as const) {
@@ -511,7 +513,7 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
         const addBtn = card.getByTestId("claim-add-citation");
         if (await addBtn.isVisible()) {
           await pointAndClick(window, addBtn);
-          await expect(notePane.locator('[data-testid="citation-chip"]')).toHaveCount(1, {
+          await expect(notePane.locator('[data-testid="citation"]')).toHaveCount(1, {
             timeout: 10_000,
           });
         }
