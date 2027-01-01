@@ -150,6 +150,8 @@ export function readingOf(window: Page): Promise<KeyReading> {
     .evaluate((dom) => {
       const editor = (dom as unknown as { editor: Editor }).editor;
       const { doc, selection } = editor.state;
+      const from = Math.min(...selection.ranges.map((range) => range.$from.pos));
+      const to = Math.max(...selection.ranges.map((range) => range.$to.pos));
       const hidden: Record<string, string> = {};
       const objects: KeyObject[] = [];
       const marks: KeyObject[] = [];
@@ -186,8 +188,8 @@ export function readingOf(window: Page): Promise<KeyReading> {
           const type = node.type.name;
           if (type === "hardBreak") {
             if (isVisible(editor.view.nodeDOM(at))) visibleBreaks += 1;
-            if (at >= selection.$from.start() && at < selection.from) visibleLineBeforeCaret = "";
-            if (at >= selection.to && at < selection.$to.end()) lineAfterEnded = true;
+            if (at >= selection.$from.start() && at < from) visibleLineBeforeCaret = "";
+            if (at >= to && at < selection.$to.end()) lineAfterEnded = true;
           }
           const element = editor.view.nodeDOM(at);
           if (type === "wordBlock" && isVisible(element) && element instanceof HTMLElement) {
@@ -251,21 +253,13 @@ export function readingOf(window: Page): Promise<KeyReading> {
         }
         if (shown) {
           visible += text;
-          visibleBeforeCaret += text.slice(
-            0,
-            Math.max(0, Math.min(text.length, selection.from - at)),
-          );
+          visibleBeforeCaret += text.slice(0, Math.max(0, Math.min(text.length, from - at)));
           if (at >= selection.$from.start())
-            visibleLineBeforeCaret += text.slice(
-              0,
-              Math.max(0, Math.min(text.length, selection.from - at)),
-            );
+            visibleLineBeforeCaret += text.slice(0, Math.max(0, Math.min(text.length, from - at)));
           if (!lineAfterEnded && at >= selection.$to.start() && at < selection.$to.end())
-            visibleLineAfterCaret += text.slice(
-              Math.max(0, Math.min(text.length, selection.to - at)),
-            );
-          const start = Math.max(0, Math.min(text.length, selection.from - at));
-          const end = Math.max(0, Math.min(text.length, selection.to - at));
+            visibleLineAfterCaret += text.slice(Math.max(0, Math.min(text.length, to - at)));
+          const start = Math.max(0, Math.min(text.length, from - at));
+          const end = Math.max(0, Math.min(text.length, to - at));
           visibleSelected += text.slice(start, end);
           if (!target?.textContent?.includes(text)) {
             const start = editor.view.domAtPos(at);
@@ -322,8 +316,8 @@ export function readingOf(window: Page): Promise<KeyReading> {
         marks,
         screenProblems,
         selection: {
-          from: selection.from,
-          to: selection.to,
+          from,
+          to,
           empty: selection.empty,
           visible: dom.contains(anchor) && isVisible(anchor),
           type: selection.constructor.name,
