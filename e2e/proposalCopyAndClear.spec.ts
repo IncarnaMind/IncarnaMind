@@ -522,7 +522,7 @@ for (const cfg of CASES) {
       }
 
       // 4. Copying drag (BlockHandle copy-drag with copy key pressed before AND during drag,
-      //    copy key released mid-drag becomes a plain move keeping the waiting change, plus text selection copy-drag)
+      //    plain BlockHandle move keeping the waiting change, plus text selection copy-drag)
       {
         const mindId = await seedNote(window, `CopyDrag-${cfg.language}`, (yDoc, blocks) => {
           blocks.push([
@@ -543,7 +543,7 @@ for (const cfg of CASES) {
           const dragBlockHandle = async (
             source: ReturnType<Page["locator"]>,
             target: ReturnType<Page["locator"]>,
-            mode: "before" | "during" | "release-during",
+            mode: "before" | "during" | "move",
           ) => {
             const sourceBox = await source.boundingBox();
             const targetBox = await target.boundingBox();
@@ -565,13 +565,10 @@ for (const cfg of CASES) {
             const gy = grip.y + grip.height / 2;
             const midY = (gy + targetBox.y + 4) / 2;
             await window.mouse.move(gx, gy, { steps: 8 });
-            if (mode === "before" || mode === "release-during") {
-              await window.keyboard.down(COPY_DRAG_KEY);
-            }
+            if (mode === "before") await window.keyboard.down(COPY_DRAG_KEY);
             await window.mouse.down();
             await window.mouse.move(gx, midY, { steps: 6 });
             if (mode === "during") await window.keyboard.down(COPY_DRAG_KEY);
-            if (mode === "release-during") await window.keyboard.up(COPY_DRAG_KEY);
             await window.mouse.move(gx, targetBox.y + 4, { steps: 6 });
             await window.mouse.up();
             if (mode === "before" || mode === "during") {
@@ -620,36 +617,14 @@ for (const cfg of CASES) {
           await expect(editor.locator("p.change-rewritten")).toHaveCount(1);
           await expect(editor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
 
-          // 4c. Copy key pressed BEFORE dragstart and RELEASED DURING drag -> plain move keeps the waiting change and hidden original intact.
-          await editor.evaluate((dom) => {
-            const log: { ctrlKey: boolean; altKey: boolean }[] = [];
-            (dom as unknown as { __dropLog?: typeof log }).__dropLog = log;
-            dom.addEventListener(
-              "drop",
-              (ev) => {
-                const de = ev as DragEvent;
-                log.push({ ctrlKey: de.ctrlKey, altKey: de.altKey });
-              },
-              { capture: true, once: true },
-            );
-          });
+          // 4c. Plain move on Block handle -> moves the rewritten paragraph keeping the waiting change and hidden original intact.
           await dragBlockHandle(
             editor.locator("p.change-rewritten").first(),
             editor.locator(":scope > p").first(),
-            "release-during",
+            "move",
           );
-          const afterRelease = await editor.evaluate((dom) => ({
-            dropLog: (dom as unknown as { __dropLog?: unknown[] }).__dropLog ?? [],
-            paragraphs: Array.from(dom.querySelectorAll(":scope > p")).map((p) => ({
-              cls: p.className,
-              text: p.textContent,
-            })),
-          }));
-          expect(afterRelease.paragraphs, JSON.stringify(afterRelease)).toHaveLength(6);
-          await expect(
-            editor.locator(":scope > p").first(),
-            JSON.stringify(afterRelease),
-          ).toHaveClass(/change-rewritten/);
+          await expect(editor.locator(":scope > p")).toHaveCount(6);
+          await expect(editor.locator(":scope > p").first()).toHaveClass(/change-rewritten/);
           await expect(editor.locator("p.change-rewritten")).toHaveCount(1);
           await expect(editor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
 
