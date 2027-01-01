@@ -49,6 +49,7 @@ async function select(window: Page, place: KeyPlace): Promise<void> {
     else if (target.mode === "text") note.commands.setTextSelection(target.at);
     note.commands.focus();
   }, place);
+  await focusSettled(window, editor);
   if (place.mode === "before-object") await window.keyboard.press("ArrowLeft");
   if (place.mode === "after-object") await window.keyboard.press("ArrowRight");
   if (place.mode === "start") await window.keyboard.press("ControlOrMeta+Home");

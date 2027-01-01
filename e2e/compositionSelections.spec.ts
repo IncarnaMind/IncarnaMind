@@ -141,13 +141,14 @@ for (const language of ["en", "zh-CN"] as const)
       const editor = frontMind(window).getByTestId("mind-editor");
       await editor.getByTestId("mind-picture").click();
       const before = await savedAsShown(window, id);
+      const screenBefore = await editor.innerText();
       expect((before as { content: { type: string }[] }).content.map((node) => node.type)).toEqual([
         "picture",
       ]);
       await compose(window, "潮汐");
       const after = await savedAsShown(window, id);
       expect(after).toEqual(before);
-      expect(await editor.innerText()).not.toContain("潮汐");
+      expect(await editor.innerText()).toBe(screenBefore);
       await editor.getByTestId("mind-picture").click();
       await window.keyboard.press("ArrowRight");
       await compose(window, "海", "hai");
