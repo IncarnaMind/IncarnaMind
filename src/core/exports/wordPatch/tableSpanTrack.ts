@@ -209,13 +209,13 @@ export function buildContinuedSlotXml(input: {
   const colResolved = ctx.resolvedCols?.get(ctx.col);
   const newIns =
     contPending?.inserted &&
-    contPending.inserted.id !== baseContPending?.inserted?.id &&
+    (!originContTc || contPending.inserted.id !== baseContPending?.inserted?.id) &&
     !(colResolved === "w:cellIns" && isWordChange(contPending.inserted))
       ? contPending.inserted
       : undefined;
   const newDel =
     contPending?.deleted &&
-    contPending.deleted.id !== baseContPending?.deleted?.id &&
+    (!originContTc || contPending.deleted.id !== baseContPending?.deleted?.id) &&
     !(colResolved === "w:cellDel" && isWordChange(contPending.deleted))
       ? contPending.deleted
       : undefined;

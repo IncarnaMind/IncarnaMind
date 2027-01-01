@@ -80,6 +80,8 @@ function paragraphPlacesOf(
     const src = sources.get(id);
     if (src) out.push(src.n);
   }
+  const retained = node.attrs?.source;
+  if (typeof retained === "string" && retained) out.push(`s:${retained}`);
   for (const child of node.content ?? []) {
     if (child.type !== "table") paragraphPlacesOf(child, sources, out);
   }
@@ -92,6 +94,8 @@ function yParagraphPlacesOf(doc: Y.Doc, element: Y.XmlElement, out: string[] = [
     const src = wordSourceOf(doc, id);
     if (src) out.push(src.n);
   }
+  const retained = element.getAttribute("source");
+  if (typeof retained === "string" && retained) out.push(`s:${retained}`);
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlElement && child.nodeName !== "table")
       yParagraphPlacesOf(doc, child, out);
@@ -188,6 +192,7 @@ export function upgradeWordTableChanges(
   collectTables(structure.blocks);
 
   let updated = 0;
+  let complete = true;
   const record = (request: string) => {
     const made = structure.changes.get(request);
     if (made) recordProposalRequest(doc, request, made);
@@ -240,10 +245,20 @@ export function upgradeWordTableChanges(
           }
         }
       }
-      for (const yRow of child.toArray()) {
-        if (!(yRow instanceof Y.XmlElement) || yRow.nodeName !== "tableRow") continue;
+      const baseRows = baseTable.content ?? [];
+      const yRows = child
+        .toArray()
+        .filter((r): r is Y.XmlElement => r instanceof Y.XmlElement && r.nodeName === "tableRow");
+      const matchedRows = new Set<NodeJSON>();
+      const matchedCells = new Set<NodeJSON>();
+      yRows.forEach((yRow, r) => {
         const rowPlaces = yParagraphPlacesOf(doc, yRow);
-        const baseRow = rowPlaces.map((p) => rowByPlace.get(p)).find((r) => r !== undefined);
+        const baseRow =
+          rowPlaces.map((p) => rowByPlace.get(p)).find((x) => x !== undefined) ??
+          (wasUnchanged && rowPlaces.length === 0 && yRows.length === baseRows.length
+            ? baseRows[r]
+            : undefined);
+        if (baseRow) matchedRows.add(baseRow);
         const rowAttr = baseRow ? isWordProposal(baseRow.attrs?.[PROPOSAL_ATTRIBUTE]) : null;
         if (rowAttr) {
           if (!yRow.getAttribute(PROPOSAL_ATTRIBUTE)) {
@@ -258,12 +273,20 @@ export function upgradeWordTableChanges(
             setProposalAttr(yRow, rowAttr);
             touched = true;
           }
-          continue;
+          return;
         }
-        for (const yCell of yRow.toArray()) {
-          if (!(yCell instanceof Y.XmlElement)) continue;
+        const yCells = yRow.toArray().filter((c): c is Y.XmlElement => c instanceof Y.XmlElement);
+        yCells.forEach((yCell, c) => {
           const cellPlaces = yParagraphPlacesOf(doc, yCell);
-          const baseCell = cellPlaces.map((p) => cellByPlace.get(p)).find((c) => c !== undefined);
+          const baseCell =
+            cellPlaces.map((p) => cellByPlace.get(p)).find((x) => x !== undefined) ??
+            (wasUnchanged &&
+            cellPlaces.length === 0 &&
+            baseRow &&
+            yCells.length === (baseRow.content?.length ?? 0)
+              ? baseRow.content?.[c]
+              : undefined);
+          if (baseCell) matchedCells.add(baseCell);
           const cellAttr = baseCell ? isWordProposal(baseCell.attrs?.[PROPOSAL_ATTRIBUTE]) : null;
           if (cellAttr && !yCell.getAttribute(PROPOSAL_ATTRIBUTE)) {
             const made = record(cellAttr.request);
@@ -277,7 +300,19 @@ export function upgradeWordTableChanges(
             setProposalAttr(yCell, cellAttr);
             touched = true;
           }
-        }
+        });
+      });
+      if (
+        wasUnchanged &&
+        baseRows.some(
+          (br) =>
+            (isWordProposal(br.attrs?.[PROPOSAL_ATTRIBUTE]) && !matchedRows.has(br)) ||
+            (br.content ?? []).some(
+              (bc) => isWordProposal(bc.attrs?.[PROPOSAL_ATTRIBUTE]) && !matchedCells.has(bc),
+            ),
+        )
+      ) {
+        complete = false;
       }
     }
 
@@ -289,6 +324,6 @@ export function upgradeWordTableChanges(
     }
   }
 
-  setWordTableChangesVersion(doc);
+  if (complete) setWordTableChangesVersion(doc);
   return updated > 0;
 }

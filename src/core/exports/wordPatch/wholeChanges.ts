@@ -91,8 +91,15 @@ export function withWordChanges(
   // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
   // without a space, while word-level alignTokens prevents a replaced figure from inheriting
   // scattered digits' deletion marks from the old figure (#5192). Exclude tokens that already
-  // carry a pending insertion (e.g. an AI insertion) so they cannot steal the original mark.
-  if (baseList.length > 0 && changed.length > baseList.length) {
+  // carry a pending insertion (e.g. an AI insertion) and never split a single word or figure
+  // (e.g. 1200 -> 12000 or 91200 stays whole-token aligned so Accept All keeps the new amount).
+  const singleToken = (list: readonly Token[]) => {
+    const text = list.map((t) => (t.kind === "char" ? t.char : "\u0000")).join("");
+    return (
+      /^[+-]?(?:\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/.test(text) || /^[\p{L}]+$/u.test(text)
+    );
+  };
+  if (baseList.length > 0 && changed.length > baseList.length && !singleToken(changed)) {
     if (
       baseList.every((token, at) => !tokens[at]?.pending.inserted && changed[at]?.key === token.key)
     ) {
