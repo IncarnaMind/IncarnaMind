@@ -29,6 +29,7 @@ import {
   CITATION_NODE,
   type CitationAttributes,
   CONTENT_SCHEMA_VERSION,
+  MIND_COMMENTS_FIELD,
   MIND_CONTENT_FIELD,
   type MindComparison,
   RECENTLY_DELETED_DAYS,
@@ -322,6 +323,9 @@ export function createCheckpoints(options: CheckpointsOptions) {
           if (!blocks.doc) throw new Error("The Mind has no content document.");
           installFigureRuns(blocks.doc, runs);
           restoreBlocks(blocks);
+          const comments = blocks.doc.getMap(MIND_COMMENTS_FIELD);
+          comments.clear();
+          for (const [id, comment] of old.getMap(MIND_COMMENTS_FIELD)) comments.set(id, comment);
           // A Checkpoint saved before #2996 keeps checks, comments and changes under their old keys.
           keyMarks(blocks);
         });
