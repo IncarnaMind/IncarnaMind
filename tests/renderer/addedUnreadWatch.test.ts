@@ -205,7 +205,7 @@ describe("useAddedUnreadWatch", () => {
     expect(listUnreadFiles).not.toHaveBeenCalled();
   });
 
-  test("does not replace another active line when the slow add finishes", async () => {
+  test("does not replace another active line, then shows the slow add once that line goes", async () => {
     listUnreadFiles.mockResolvedValue([unreadFile("d1", "damaged")]);
     await mount();
     const added = addChange(["d1"]);
@@ -220,6 +220,23 @@ describe("useAddedUnreadWatch", () => {
     });
     await flush();
     expect(useUndo.getState().line?.change).toBe(other);
+    expect(listUnreadFiles).not.toHaveBeenCalled();
+
+    // Once the other line goes, the slow add's unread line appears (and only once).
+    await act(async () => {
+      useUndo.getState().dismiss();
+    });
+    await flush();
+    expect(useUndo.getState().line?.change).toBe(added);
+    expect(container?.querySelector('[data-testid="undo-action"]')).toBeNull();
+    const callsAfter = listUnreadFiles.mock.calls.length;
+
+    await act(async () => {
+      useUndo.getState().dismiss();
+    });
+    await flush();
+    expect(useUndo.getState().line).toBeNull();
+    expect(listUnreadFiles).toHaveBeenCalledTimes(callsAfter);
   });
 
   test("restoring an older add keeps useJustAdded order unchanged and hides Undo when another change sits on top", async () => {

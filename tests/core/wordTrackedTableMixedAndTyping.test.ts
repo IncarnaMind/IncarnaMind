@@ -472,4 +472,115 @@ describe("typing over absorbed Word tracked table rows, columns, and whole table
       core.close();
     }
   });
+
+  const aiRemovesRow = (blocks: Y.XmlFragment, drop: number) => {
+    const note = namedNote(blocks, NAMED);
+    const [blockId, table] = [...note.tables][0] ?? [];
+    if (!blockId || !table) throw new Error("No table found");
+    const rows = table.rows.map((r) => r.cells.map((c) => c.shown)).filter((_, at) => at !== drop);
+    const [first = [], ...rest] = rows;
+    const text = [first, first.map(() => "---"), ...rest]
+      .map((r) => `| ${r.join(" | ")} |`)
+      .join("\n");
+    const at = note.paragraphs.findIndex((p) => p.blockId === blockId);
+    const request = crypto.randomUUID();
+    blocks.doc?.transact(() => {
+      proposeNamed(blocks, note, [{ kind: "rewrite", at, text }], {
+        ...optionsWith(() => crypto.randomUUID()),
+        request,
+      });
+    }, "agent");
+    return request;
+  };
+
+  for (const kind of ["ins", "del"] as const) {
+    for (const outcome of ["accept", "reject"] as const) {
+      for (const rowKind of ["insert", "delete"] as const) {
+        test(`whole-table Word ${kind} + AI ${rowKind} row -> ${outcome} Word table`, async () => {
+          const dataDir = await createTempDataFolder();
+          const core = startCore(dataDir);
+          try {
+            const { mindId, client } = await importWordBytes(
+              core,
+              dataDir,
+              wholeTrackedTableDoc(kind),
+              {
+                name: `OwnRows-${kind}-${rowKind}-${outcome}.docx`,
+                origin: "own",
+              },
+            );
+            const undo = withProposalUndo(
+              new Y.UndoManager(client.blocks, { trackedOrigins: new Set([null, "editor"]) }),
+            );
+            const wordId = pendingProposals(client.blocks)[0]?.id ?? "";
+            // Resolve the table so the AI can propose a row change, then Undo to put both on the same table.
+            await resolveChanges(
+              client,
+              kind === "ins" ? "accept" : "reject",
+              (id) => id === wordId,
+            );
+            if (rowKind === "insert") suggestRowOnFirstTable(client.blocks, ["新航线", "79,832"]);
+            else aiRemovesRow(client.blocks, 1);
+            await client.settled();
+            undo.undo();
+            await client.settled();
+
+            // Word table must never be marked out of date by an AI row insert or AI row delete.
+            expect(outOfDateProposals(client.blocks).has(wordId)).toBe(false);
+
+            await resolveChanges(client, outcome, (id) => id === wordId);
+            expect(pendingProposals(client.blocks).some((p) => p.id === wordId)).toBe(false);
+
+            const tableGone =
+              (kind === "ins" && outcome === "reject") || (kind === "del" && outcome === "accept");
+            const tbl = client.blocks
+              .toArray()
+              .find((b): b is Y.XmlElement => b instanceof Y.XmlElement && b.nodeName === "table");
+            const { data } = await core.exportMind(mindId, { format: "docx" });
+            const parts = unzip(data);
+            expect(packageFaults(parts)).toEqual([]);
+            const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+
+            if (tableGone && rowKind === "delete") {
+              // Own row with AI delete goes with the whole table.
+              expect(tbl).toBeUndefined();
+              expect(pendingProposals(client.blocks)).toEqual([]);
+              expect(acceptedParagraphs(xml)).toEqual([
+                "Before table.",
+                "货运收入核定为19,779万元，已经审计。",
+              ]);
+              expect(rejectedParagraphs(xml)).toEqual([
+                "Before table.",
+                "货运收入核定为19,779万元，已经审计。",
+              ]);
+            } else if (tableGone && rowKind === "insert") {
+              // Distinct AI-inserted row outlives the Word table.
+              expect(tbl).toBeDefined();
+              expect(tbl?.length).toBe(1);
+              expect(acceptedParagraphs(xml)).toContain("79,832");
+              expect(acceptedParagraphs(xml)).not.toContain("96,170");
+              expect(rejectedParagraphs(xml)).not.toContain("79,832");
+            } else if (!tableGone && rowKind === "delete") {
+              // Table stays; AI row delete stays waiting on Row 1.
+              expect(tbl?.length).toBe(2);
+              expect(pendingProposals(client.blocks)).toHaveLength(1);
+              expect(acceptedParagraphs(xml)).toContain("96,170");
+              expect(acceptedParagraphs(xml)).not.toContain("75,119");
+              expect(rejectedParagraphs(xml)).toContain("75,119");
+            } else {
+              // Table stays; AI row insert stays waiting on Row 2.
+              expect(tbl?.length).toBe(3);
+              expect(pendingProposals(client.blocks)).toHaveLength(1);
+              expect(acceptedParagraphs(xml)).toContain("96,170");
+              expect(acceptedParagraphs(xml)).toContain("79,832");
+              expect(rejectedParagraphs(xml)).toContain("96,170");
+              expect(rejectedParagraphs(xml)).not.toContain("79,832");
+            }
+          } finally {
+            core.close();
+          }
+        });
+      }
+    }
+  }
 });

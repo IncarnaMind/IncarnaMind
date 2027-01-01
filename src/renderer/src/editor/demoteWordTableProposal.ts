@@ -6,7 +6,6 @@
 import type { MarkType, Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { ReplaceAroundStep, type Step } from "@tiptap/pm/transform";
-import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -16,43 +15,12 @@ import {
   WORD_CHANGE_ID,
 } from "../../../core/api";
 import { readProposalAttribute } from "../../../shared/proposals";
+import { isWordTableOwnRow } from "../../../shared/tableRows";
 
 export interface EditRange {
   from: number;
   to: number;
   pureInsert?: boolean;
-}
-
-export interface ComposeState {
-  composing: boolean;
-  ranges: EditRange[];
-}
-
-export function applyComposeState(
-  tr: Transaction,
-  prev: ComposeState,
-  flag: { composing: boolean } | undefined,
-  carriedMeta: string,
-): ComposeState {
-  let ranges = tr.docChanged ? mapEditRanges(prev.ranges, tr) : prev.ranges;
-  const composing = flag ? flag.composing : prev.composing;
-  if (flag && !flag.composing) ranges = [];
-  else if (composing) {
-    const added = compositionInsertedRanges([tr], carriedMeta);
-    if (added.length > 0) ranges = [...ranges, ...added];
-  }
-  return { composing, ranges };
-}
-
-/** Maps buffered composition ranges across a transaction, dropping any emptied spans. */
-export function mapEditRanges(ranges: readonly EditRange[], tr: Transaction): EditRange[] {
-  const mapped: EditRange[] = [];
-  for (const range of ranges) {
-    const from = tr.mapping.map(range.from, 1);
-    const to = tr.mapping.map(range.to, -1);
-    if (from < to) mapped.push({ from, to, pureInsert: range.pureInsert });
-  }
-  return mapped;
 }
 
 /** Whether `step` only rewrites a node's attributes/type (`setNodeMarkup`), inserting no content. */
@@ -62,42 +30,6 @@ export const isMarkupOnlyStep = (step: Step | undefined): boolean =>
   step.gapTo === step.to - 1 &&
   step.slice.size === 2 &&
   step.insert === 1;
-
-/** Ranges inserted by local composition transactions (which `isLocalEdit` excludes). */
-export function compositionInsertedRanges(
-  transactions: readonly Transaction[],
-  carriedMeta: string,
-): EditRange[] {
-  const ranges: EditRange[] = [];
-  transactions.forEach((tr, txIndex) => {
-    if (
-      !tr.docChanged ||
-      tr.getMeta(ySyncPluginKey)?.isChangeOrigin ||
-      tr.getMeta(carriedMeta) ||
-      tr.getMeta("composition") === undefined
-    )
-      return;
-    const local: EditRange[] = [];
-    tr.mapping.maps.forEach((map, stepIndex) => {
-      if (isMarkupOnlyStep(tr.steps[stepIndex])) return;
-      const afterStep = tr.mapping.slice(stepIndex + 1);
-      map.forEach((oldStart, oldEnd, newStart, newEnd) => {
-        if (newEnd <= newStart) return;
-        const from = afterStep.map(newStart, 1);
-        const to = afterStep.map(newEnd, -1);
-        if (from < to) local.push({ from, to, pureInsert: oldEnd === oldStart });
-      });
-    });
-    for (const later of transactions.slice(txIndex + 1)) {
-      for (const range of local) {
-        range.from = later.mapping.map(range.from, 1);
-        range.to = later.mapping.map(range.to, -1);
-      }
-    }
-    for (const range of local) if (range.from < range.to) ranges.push(range);
-  });
-  return ranges;
-}
 
 const isWordProposal = (node: ProseMirrorNode): ProposalAttribute | null => {
   const attr = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
@@ -211,17 +143,23 @@ export function demoteWordTableProposals(
       if (tableAttr && !handled.has(tablePos)) {
         handled.add(tablePos);
         const edit = ensureTr();
+        const markType = tableAttr.kind === "insert" ? insMark : delMark;
         edit.setNodeMarkup(tablePos, undefined, withoutProposal(table.attrs));
         let rowOffset = 0;
         table.forEach((row) => {
           const rowPos = tablePos + 1 + rowOffset;
           rowOffset += row.nodeSize;
-          if (row.attrs[PROPOSAL_ATTRIBUTE] != null) return;
           if (overlaps(rowPos, rowPos + row.nodeSize, inserted)) return;
-          edit.setNodeMarkup(rowPos, undefined, {
-            ...row.attrs,
-            [PROPOSAL_ATTRIBUTE]: { ...tableAttr },
-          });
+          const rowOwn = readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]);
+          if (!isWordTableOwnRow(rowOwn, tableAttr.id)) return;
+          if (rowOwn === null) {
+            edit.setNodeMarkup(rowPos, undefined, {
+              ...row.attrs,
+              [PROPOSAL_ATTRIBUTE]: { ...tableAttr },
+            });
+          } else if (rowOwn.id !== tableAttr.id) {
+            markUntouchedInline(row, rowPos, tableAttr, inserted, markType, propMarks, edit);
+          }
         });
       }
       continue;
@@ -254,14 +192,17 @@ export function demoteWordTableProposals(
       table.forEach((row) => {
         const rowPos = tablePos + 1 + rowOffset;
         rowOffset += row.nodeSize;
-        if (row.attrs[PROPOSAL_ATTRIBUTE] != null) return;
+        const rowOwn = readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]);
+        if (!isWordTableOwnRow(rowOwn, tableAttr.id)) return;
         if (overlaps(rowPos, rowPos + row.nodeSize, inserted)) {
           markUntouchedInline(row, rowPos, tableAttr, inserted, markType, propMarks, edit);
-        } else {
+        } else if (rowOwn === null) {
           edit.setNodeMarkup(rowPos, undefined, {
             ...row.attrs,
             [PROPOSAL_ATTRIBUTE]: { ...tableAttr },
           });
+        } else if (rowOwn.id !== tableAttr.id) {
+          markUntouchedInline(row, rowPos, tableAttr, inserted, markType, propMarks, edit);
         }
       });
     }

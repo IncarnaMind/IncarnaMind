@@ -6,7 +6,7 @@
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -20,14 +20,6 @@ import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/p
 import { markKeyOf } from "../../src/shared/markKeys";
 import { pendingProposals, recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo, typeText } from "../helpers/editor";
-import { stubEditorDom } from "../helpers/editorDom";
-
-beforeAll(() => {
-  stubEditorDom();
-});
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
 
 const LUIS_INS = { id: "word:w:ins#0", request: "word:w:ins#0" };
 const DANA_DEL = { id: "word:w:del#0", request: "word:w:del#0" };
@@ -58,11 +50,11 @@ function row(cells: Y.XmlElement[]): Y.XmlElement {
   return el;
 }
 
-function makeEditor(table: Y.XmlElement, mounted = false) {
+function makeEditor(table: Y.XmlElement) {
   const doc = new Y.Doc();
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
   doc.transact(() => blocks.insert(0, [table]));
-  const editor = boundEditorTo(doc, [ProposalReview], mounted);
+  const editor = boundEditorTo(doc, [ProposalReview]);
   return { doc, blocks, editor };
 }
 
@@ -315,43 +307,40 @@ describe("demoteWordTableProposals", () => {
     expect(pendingProposals(blocks)).toEqual([]);
   });
 
-  it("demotes an added Word row on IME composition edits (both compositionstart/end and synthetic composition meta)", () => {
-    for (const withDomEvents of [true, false]) {
-      const r2 = row([cell([p("Original")]), cell([p("Keep")])]);
-      setProposal(r2, blockProposal(LUIS_INS, "insert", ""));
-      const table = new Y.XmlElement("table");
-      table.setAttribute(BLOCK_ID_ATTRIBUTE, `tbl-ime-${withDomEvents}`);
-      table.insert(0, [row([cell([p("H1")]), cell([p("H2")])]), r2]);
-      const { blocks, editor } = makeEditor(table, withDomEvents);
+  it("demoting a whole-table Word Proposal carries onto an own AI-deleted row but skips a distinct AI-inserted row", () => {
+    const aiDel = { id: "ai-del-1", request: "req-del" };
+    const aiIns = { id: "ai-ins-1", request: "req-ins" };
+    const r0 = row([cell([p("RowA")]), cell([p("100")])]);
+    const r1 = row([cell([p("RowB")]), cell([p("200")])]);
+    const r2 = row([cell([p("RowC")]), cell([p("300")])]);
+    setProposal(r1, blockProposal(aiDel, "delete", "RowB200"));
+    setProposal(r2, blockProposal(aiIns, "insert", ""));
+    const table = new Y.XmlElement("table");
+    table.setAttribute(BLOCK_ID_ATTRIBUTE, "tbl-own-vs-ins");
+    table.insert(0, [r0, r1, r2]);
+    setProposal(table, blockProposal(LUIS_INS, "insert", ""));
+    const { blocks, editor } = makeEditor(table);
 
-      let from = -1;
-      editor.state.doc.descendants((node, pos) => {
-        if (from < 0 && node.isTextblock && node.textContent === "Original") from = pos + 1;
-      });
-      if (withDomEvents) {
-        editor.view.someProp("handleDOMEvents", (h) => {
-          h.compositionstart?.(editor.view, { type: "compositionstart" } as CompositionEvent);
-        });
-      }
-      editor.view.dispatch(
-        editor.state.tr
-          .insertText("我的", from, from + "Original".length)
-          .setMeta("composition", 1),
-      );
-      if (withDomEvents) {
-        editor.view.someProp("handleDOMEvents", (h) => {
-          h.compositionend?.(editor.view, { data: "我的" } as CompositionEvent);
-        });
-      }
-      stopCapture(editor);
+    replaceText(editor, "RowA", "Mine");
+    expect(table.getAttribute(PROPOSAL_ATTRIBUTE)).toBeUndefined();
+    expect((table.get(1) as Y.XmlElement).getAttribute(PROPOSAL_ATTRIBUTE)).toEqual(
+      blockProposal(aiDel, "delete", "RowB200"),
+    );
+    expect((table.get(2) as Y.XmlElement).getAttribute(PROPOSAL_ATTRIBUTE)).toEqual(
+      blockProposal(aiIns, "insert", ""),
+    );
 
-      expect((table.get(1) as Y.XmlElement).getAttribute(PROPOSAL_ATTRIBUTE)).toBeUndefined();
-      resolveInEditor(editor, new Set([LUIS_INS.id]), "reject");
-      expect(cellTexts(editor)).toEqual([
-        ["H1", "H2"],
-        ["我的", ""],
-      ]);
-      expect(pendingProposals(blocks)).toEqual([]);
-    }
+    // Rejecting Luis clears Luis's own words from RowA and RowB (AI-deleted own row), keeping Mine and RowC (AI-inserted row).
+    resolveInEditor(editor, new Set([LUIS_INS.id]), "reject");
+    expect(cellTexts(editor)).toEqual([
+      ["Mine", ""],
+      ["", ""],
+      ["RowC", "300"],
+    ]);
+    expect(
+      pendingProposals(blocks)
+        .map((each) => each.id)
+        .sort(),
+    ).toEqual([aiDel.id, aiIns.id]);
   });
 });

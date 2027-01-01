@@ -196,9 +196,21 @@ export function byColumns(table: Y.XmlElement, cells: readonly Y.XmlElement[]): 
 }
 
 /**
+ * Whether a row inside a Word-tracked `<table>` (`tableId`) is one of the table's own rows rather
+ * than a distinct row added after the table (#5192): a row with no Proposal, the same Proposal,
+ * or a `delete` Proposal belongs to the table and goes with it; only a row carrying its own
+ * distinct `insert` Proposal may outlive it.
+ */
+export const isWordTableOwnRow = (
+  rowProposal: ProposalAttribute | null,
+  tableId: string,
+): boolean => rowProposal === null || rowProposal.id === tableId || rowProposal.kind !== "insert";
+
+/**
  * Takes out the rows belonging to a Word table-level Proposal (`id`) when other rows carry
- * distinct Proposals, removing `PROPOSAL_ATTRIBUTE` from `table` and returning `true`.
- * Returns `false` when every row belongs to `id` (the caller deletes the whole `table`).
+ * distinct `insert` Proposals that outlive it, removing `PROPOSAL_ATTRIBUTE` from `table` and
+ * returning `true`. Returns `false` when every row belongs to `id` (the caller deletes the whole
+ * `table`).
  */
 export function dropWordTableOwnRows(
   table: Y.XmlElement,
@@ -210,7 +222,7 @@ export function dropWordTableOwnRows(
   const dropped = new Set<number>();
   rows.forEach((row, at) => {
     const own = readAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (!own || own.id === id) dropped.add(at);
+    if (isWordTableOwnRow(own, id)) dropped.add(at);
   });
   if (dropped.size >= rows.length) return false;
   dropRows(table, dropped);

@@ -3,17 +3,17 @@ import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../core/api";
 import type { TableAlign } from "../shared/markdownTables";
 import type { TableColumnState } from "../shared/omittedColumns";
 import { readProposalAttribute } from "../shared/proposals";
+import { isWordTableOwnRow } from "../shared/tableRows";
 import type { Block, Pending, Pendings, TableCell } from "./mindText";
 
-/** Whether a Word-tracked `<table>` encloses at least one row with its own distinct Proposal. */
+/** Whether a Word-tracked `<table>` encloses at least one row that may outlive it (`!isWordTableOwnRow`). */
 export function hasDistinctRowProposal(table: Y.XmlElement): boolean {
   if (table.nodeName !== "table") return false;
   const own = readProposalAttribute(table.getAttribute(PROPOSAL_ATTRIBUTE));
   if (!own?.id.startsWith(WORD_CHANGE_ID)) return false;
   return table.toArray().some((row) => {
     if (!(row instanceof Y.XmlElement)) return false;
-    const rowAttr = readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE));
-    return rowAttr !== null && rowAttr.id !== own.id;
+    return !isWordTableOwnRow(readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE)), own.id);
   });
 }
 
@@ -39,12 +39,15 @@ export function tablePartKept(
 ): boolean {
   if (state.dropped.has(part)) return false;
   if (state.keptUserCells.has(part)) return true;
-  if (
-    tableChange !== undefined &&
-    part.nodeName === "tableRow" &&
-    part.getAttribute(PROPOSAL_ATTRIBUTE) === undefined
-  )
-    return tableChange !== null;
+  if (tableChange !== undefined && part.nodeName === "tableRow") {
+    const tableId =
+      part.parent instanceof Y.XmlElement
+        ? (readProposalAttribute(part.parent.getAttribute(PROPOSAL_ATTRIBUTE))?.id ?? "")
+        : "";
+    if (isWordTableOwnRow(readProposalAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE)), tableId)) {
+      return tableChange !== null && changeOf(part) !== null;
+    }
+  }
   return changeOf(part) !== null;
 }
 
@@ -56,11 +59,20 @@ export function readTableRows(
   tableChange?: Pendings | null,
 ): TableCell[][] {
   const rawRows = table.toArray().filter((el): el is Y.XmlElement => el instanceof Y.XmlElement);
-  const rowChanges = rawRows.map((row) =>
-    tableChange !== undefined && row.getAttribute(PROPOSAL_ATTRIBUTE) === undefined
-      ? tableChange
-      : readers.changeOf(row),
-  );
+  const tableId =
+    tableChange !== undefined
+      ? (readProposalAttribute(table.getAttribute(PROPOSAL_ATTRIBUTE))?.id ?? "")
+      : "";
+  const rowChanges = rawRows.map((row) => {
+    const own = readers.changeOf(row);
+    if (
+      tableChange !== undefined &&
+      isWordTableOwnRow(readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE)), tableId)
+    ) {
+      return tableChange && own ? { ...tableChange, ...own } : null;
+    }
+    return own;
+  });
   const keptRow = rowChanges.map((change) => change !== null);
   const hasSkipped = keptRow.some((kept) => !kept);
 

@@ -49,6 +49,7 @@ import {
 import {
   type ColumnPlace,
   cellsInColumnsOf,
+  isWordTableOwnRow,
   layoutGrid,
   spanOf,
   type TableGrid,
@@ -287,11 +288,14 @@ function foundTargets(blocks: Y.XmlFragment): {
             wordTable
               ? child
                   .toArray()
-                  .filter((row): row is Y.XmlElement => {
-                    if (!(row instanceof Y.XmlElement)) return false;
-                    const own = readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE));
-                    return !own || own.id === attribute.id;
-                  })
+                  .filter(
+                    (row): row is Y.XmlElement =>
+                      row instanceof Y.XmlElement &&
+                      isWordTableOwnRow(
+                        readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE)),
+                        attribute.id,
+                      ),
+                  )
                   .map((row) => targetText(row, figures))
                   .join("")
               : targetText(child, figures);

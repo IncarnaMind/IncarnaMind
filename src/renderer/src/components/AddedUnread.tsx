@@ -10,6 +10,7 @@ import { type Undoable, useUndo } from "../undo";
 import { useUnreadFiles } from "../unreadFiles";
 
 const watchedAdds = new WeakSet<Undoable>();
+const inFlight = new WeakSet<Undoable>();
 
 /**
  * Re-shows an add's undo line once every file of it is read and some couldn't be read, when the
@@ -17,6 +18,7 @@ const watchedAdds = new WeakSet<Undoable>();
  */
 export function useAddedUnreadWatch(): void {
   const done = useUndo((state) => state.done);
+  const line = useUndo((state) => state.line);
   const documents = useAppStore((state) => state.documents);
   const mounted = useRef(true);
   useEffect(() => {
@@ -28,18 +30,33 @@ export function useAddedUnreadWatch(): void {
   useEffect(() => {
     for (const change of done) {
       const ids = change.addedDocuments;
-      if (!ids || ids.size === 0 || watchedAdds.has(change)) continue;
+      if (!ids || ids.size === 0 || watchedAdds.has(change) || inFlight.has(change)) continue;
       if (!documents.some((doc) => ids.has(doc.id)) || stillBeingRead(documents, ids)) continue;
-      watchedAdds.add(change);
-      if (useUndo.getState().line?.change === change) continue;
+      if (line?.change === change) {
+        watchedAdds.add(change);
+        continue;
+      }
+      if (line !== null) continue;
+      inFlight.add(change);
       core
         .listUnreadFiles({ folderIds: [], tagIds: [], documentIds: [...ids] })
         .then((found) => {
-          if (mounted.current && found.length > 0) useUndo.getState().show(change);
+          inFlight.delete(change);
+          if (!mounted.current) return;
+          if (found.length === 0) {
+            watchedAdds.add(change);
+            return;
+          }
+          useUndo.getState().show(change);
+          if (useUndo.getState().line?.change === change) watchedAdds.add(change);
         })
-        .catch(logCaught);
+        .catch((error) => {
+          inFlight.delete(change);
+          watchedAdds.add(change);
+          logCaught(error);
+        });
     }
-  }, [done, documents]);
+  }, [done, line, documents]);
 }
 
 /** The files of an add that couldn't be read (#5038): none until every file of it is read. */

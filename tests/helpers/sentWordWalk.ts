@@ -42,6 +42,7 @@ import {
   resolveProposals,
 } from "../../src/shared/proposals";
 import { withProposalUndo } from "../../src/shared/proposalUndo";
+import { isWordTableOwnRow } from "../../src/shared/tableRows";
 import { optionsWith } from "./agentChanges";
 import { createTempDataFolder, startCore } from "./core";
 import { acceptedParagraphs, rejectedParagraphs, unzip } from "./docx";
@@ -160,9 +161,12 @@ function demoteWordTableJson(
   if (tableAttr) {
     clearProp(table);
     for (const eachRow of table.content ?? []) {
-      if (eachRow.attrs?.[PROPOSAL_ATTRIBUTE] != null) continue;
+      const rowOwn = readProposalAttribute(eachRow.attrs?.[PROPOSAL_ATTRIBUTE]);
+      if (!isWordTableOwnRow(rowOwn, tableAttr.id)) continue;
       if (eachRow === row) markUntouched(eachRow, tableAttr);
-      else eachRow.attrs = { ...eachRow.attrs, [PROPOSAL_ATTRIBUTE]: { ...tableAttr } };
+      else if (rowOwn === null)
+        eachRow.attrs = { ...eachRow.attrs, [PROPOSAL_ATTRIBUTE]: { ...tableAttr } };
+      else if (rowOwn.id !== tableAttr.id) markUntouched(eachRow, tableAttr);
     }
   }
   const rowAttr = wordProp(row);
@@ -584,7 +588,9 @@ export class WordWalk {
         if (tableAttr?.id.startsWith(WORD_CHANGE_ID)) {
           if (table.attrs) delete table.attrs[PROPOSAL_ATTRIBUTE];
           for (const existing of table.content) {
-            if (existing.attrs?.[PROPOSAL_ATTRIBUTE] == null) {
+            const rowOwn = readProposalAttribute(existing.attrs?.[PROPOSAL_ATTRIBUTE]);
+            if (!isWordTableOwnRow(rowOwn, tableAttr.id)) continue;
+            if (rowOwn === null) {
               existing.attrs = { ...existing.attrs, [PROPOSAL_ATTRIBUTE]: { ...tableAttr } };
             }
           }

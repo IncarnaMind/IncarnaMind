@@ -45,7 +45,7 @@ import {
   targetTextIn,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
-import { spanOf } from "../../../shared/tableRows";
+import { isWordTableOwnRow, spanOf } from "../../../shared/tableRows";
 import { iconMarkup } from "../components/icons";
 import { changeWordsOf, typedIn } from "./aiWords";
 import { proposalRewritesKey } from "./changeOriginals";
@@ -352,7 +352,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
           let out = "";
           node.forEach((row) => {
             const own = readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]);
-            if (!own || own.id === attribute.id) out += targetTextOf(row, figures);
+            if (isWordTableOwnRow(own, attribute.id)) out += targetTextOf(row, figures);
           });
           return out;
         };
