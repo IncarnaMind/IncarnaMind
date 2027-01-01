@@ -80,6 +80,7 @@ const emptyText = (item: Y.Item) =>
   item.content.type instanceof Y.XmlText &&
   item.content.type.length === 0;
 
+// Another window can write into a placeholder; the history's delete filter keeps those words.
 function compositionPlaceholder(item: Y.Item, ids: ReadonlySet<string>): boolean {
   if (!ids.size) return false;
   const node =

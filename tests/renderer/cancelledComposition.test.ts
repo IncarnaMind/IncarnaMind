@@ -724,6 +724,35 @@ describe("a composition over a Document chip", () => {
         } else await ime.cancel();
         expect(editor.getJSON()).toEqual(before);
       });
+
+  it("leaves the preceding edit available to Undo after cancellation", async () => {
+    const { editor } = note(["Before.", "After."]);
+    editor.commands.insertContentAt(at(editor, "Before."), {
+      type: "documentChip",
+      attrs: { documentId: "doc", name: "Tides" },
+    });
+    const history = undoStackOf(editor);
+    if (history instanceof Y.UndoManager) history.clear();
+    type(editor, at(editor, "After."), " Draft");
+    const before = editor.getJSON();
+    let chip = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "documentChip") chip = pos;
+    });
+    expect(chip).toBeGreaterThanOrEqual(0);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chip)),
+    );
+    const ime = compose(editor);
+    ime.show("chao");
+    await ime.cancel();
+    expect(editor.getJSON()).toEqual(before);
+    await undoInNote(editor);
+    expect(read(editor)).toEqual(["Before.", "After."]);
+    expect(JSON.stringify(editor.getJSON())).toContain("documentChip");
+    await redoInNote(editor);
+    expect(editor.getJSON()).toEqual(before);
+  });
 });
 
 describe("a composition over a Block", () => {
