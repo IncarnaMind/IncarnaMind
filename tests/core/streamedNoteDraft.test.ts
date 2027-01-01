@@ -2672,7 +2672,7 @@ rl.on("line", (line) => {
   });
 
   // protects=on an empty Note, ¶end+, ¶0+, ¶+, and chained ¶+ stream at once when version is missing or arrives valid later, never show when an old version arrives first, and hold subsequent add chunks if an earlier invalid anchor is already held (#4107); fails_when=empty Note stalls waiting for version or flashes on an old version or invalid mixed batch
-  it("empty Note streams ¶end+, ¶0+, ¶+, and chained ¶+ at once without version or with late valid version, and never shows with an old version (#4107)", async () => {
+  it("empty Note streams ¶end+, ¶0+, ¶+, and chained ¶+ at once without version or with late valid version, and never shows with another Note's version (#4107)", async () => {
     const stepGates = Array.from({ length: 10 }, () => gate());
     const finishRun = gate();
     const emptyIds: Record<string, string> = {};
@@ -2814,8 +2814,14 @@ rl.on("line", (line) => {
         expect(res.status).toBe(id === mindIdOf(request) ? "applied" : "waiting");
       }
 
-      // 3. Old version arriving BEFORE text on an empty Note (schema order): never shown for any anchor form.
+      // 3. Another Note's version arriving BEFORE text on an empty Note (schema order): never shown for any anchor form.
       const oldEmptyId = emptyIds.oldEmpty ?? "";
+      const otherNote = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mindIdOf(request), named: true },
+        }),
+      );
       for (const [callId, changes] of [
         ["empty-old-end", [{ index: 0, paragraph: "¶end+", textDelta: "Old empty end." }]],
         ["empty-old-zero", [{ index: 0, paragraph: "¶0+", textDelta: "Old empty zero." }]],
@@ -2832,7 +2838,7 @@ rl.on("line", (line) => {
           kind: "draft",
           callId,
           mindId: oldEmptyId,
-          version: "stale-empty-v",
+          version: otherNote.version,
           changes: [],
         });
         for (const ch of changes) {
@@ -2842,7 +2848,7 @@ rl.on("line", (line) => {
           name: "propose_changes",
           arguments: {
             mindId: oldEmptyId,
-            version: "stale-empty-v",
+            version: otherNote.version,
             changes: changes.map((c) => ({ paragraph: c.paragraph, text: c.textDelta })),
           },
           _meta: { "claudecode/toolUseId": callId },

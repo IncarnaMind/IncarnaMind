@@ -143,17 +143,23 @@ async function movedPlace(
       pageTo: citation.pageTo,
       contentHash: citation.contentHash,
       location: citation.location,
+      ...(citationLocation(citation)?.kind === "page" && { lookElsewhere: true }),
     })
     .catch((failure: unknown) => {
       console.error("A moved quote couldn't be looked for in its Document's new version.", failure);
       return null;
     });
-  if (recheck === null || "keptInside" in recheck || quoteStanding(citation, recheck) !== "moved") {
+  if (recheck === null || "keptInside" in recheck) {
     return null;
   }
-  const location = recheck.location ?? citationLocation(citation);
+  const elsewhere = recheck.elsewhere?.location;
+  const pageElsewhere = elsewhere?.kind === "page" ? elsewhere : null;
+  if (quoteStanding(citation, recheck) !== "moved" && !pageElsewhere) return null;
+  const location = pageElsewhere ?? recheck.location ?? citationLocation(citation);
   return {
-    place: { pageFrom: recheck.pageFrom, pageTo: recheck.pageTo },
+    place: pageElsewhere
+      ? { pageFrom: pageElsewhere.from, pageTo: pageElsewhere.to }
+      : { pageFrom: recheck.pageFrom, pageTo: recheck.pageTo },
     location,
     label: location
       ? formatLocation(location, translateNow, {

@@ -479,6 +479,7 @@ const UNREAD_WORDS: Record<WholeReason, (pages: readonly number[]) => string> = 
   },
   password: () => "password-protected",
   damaged: () => "damaged or couldn't be opened",
+  "not-saved": () => "couldn't finish reading it",
   "too-large": () => "too large to open",
   format: () => "a format IncarnaMind doesn't read",
   binary: () => "binary data, not text",

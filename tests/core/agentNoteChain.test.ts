@@ -6194,6 +6194,48 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     ]);
   }, 120_000);
 
+  // protects=text for an empty Note lands the first time when the AI makes up a version, so it isn't written twice; fails_when=the first write is refused as out of date, or a made-up version writes into a Note with words or repeats a write the User undid
+  it("lands a first write with a made-up version in an empty Note, and not in one with words", async () => {
+    const { core, folder, agent } = await setup();
+    const write = (mindId: string, version: string) =>
+      agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId, version, changes: [{ paragraph: "¶0+", text: "Opening line." }] },
+      });
+    const empty = await core.createMind({ folderId: folder.id, title: "Folder summary" });
+    const emptyClient = await connectToMind(core, empty.id);
+    writeMind(emptyClient, [heading(1, "Folder summary"), note("")]);
+    const full = await core.createMind({ folderId: folder.id, title: "Q3 Review" });
+    const fullClient = await connectToMind(core, full.id);
+    writeMind(fullClient, [heading(1, "Q3 Review"), note("Existing paragraph.")]);
+    await Promise.all([emptyClient.settled(), fullClient.settled()]);
+
+    await agent.callTool({ name: "read_mind", arguments: { mindId: empty.id } });
+    expect(structured<Proposed>(await write(empty.id, "0")).status).toBe("applied");
+    await emptyClient.settled();
+    expect(lines(readMind(emptyClient).toJSON() as JSONContent)).toContain("Opening line.");
+
+    // The User undoes it, and the same call arrives again late.
+    writeMind(emptyClient, [heading(1, "Folder summary"), note("")]);
+    await emptyClient.settled();
+    refusal(await write(empty.id, "0"));
+    await emptyClient.settled();
+    expect(lines(readMind(emptyClient).toJSON() as JSONContent)).not.toContain("Opening line.");
+
+    // A version in the app's own form was told for something else, as before a restart.
+    const other = await core.createMind({ folderId: folder.id, title: "Second summary" });
+    const otherClient = await connectToMind(core, other.id);
+    writeMind(otherClient, [heading(1, "Second summary"), note("")]);
+    await otherClient.settled();
+    expect(refusal(await write(other.id, "1q2w3e4r5t6"))).toBe(
+      translate("en", "agents.problem.versionOutOfDate"),
+    );
+
+    expect(refusal(await write(full.id, "0"))).toBe(
+      translate("en", "agents.problem.versionOutOfDate"),
+    );
+  });
+
   // protects=versionless propose_changes refuses Notes with real content (body text, a second heading, non-prose blocks), waiting proposals, non-add changes (including rewriting ¶0 on a titled empty Note), stale versions, and write-time races (#4033, #4161); fails_when=a Note with content skips version protection or a versionless call rewrites ¶0
   it("refuses versionless propose_changes on non-empty Notes, waiting proposals, non-add changes, stale versions, and write-time races", async () => {
     const { core, folder, agent } = await setup();

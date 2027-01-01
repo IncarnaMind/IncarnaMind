@@ -44,6 +44,9 @@ function opened(view: View, stopped: boolean): View {
   });
   return {
     ...view,
+    notes: Object.fromEntries(
+      Object.entries(view.notes).map(([name, { unreadByMark: _unread, ...note }]) => [name, note]),
+    ),
     calls: Object.fromEntries(calls),
     documents: Object.fromEntries(documents),
     // A folder's files wait too while a call records, and are read once a stop ended it.
@@ -170,8 +173,17 @@ function partlyChecked(there: View, before: View, after: View | undefined, step?
     if (at >= 0) marked.splice(at, 1);
     return at >= 0;
   });
-  // One a refused write kept from being checked says so.
-  const isKnown = (mark: string) => known.has(mark) || mark.startsWith(EVIDENCE_UNKEPT);
+  // A Not found can differ when its saved unread list names the source the finished run found.
+  const isKnown = (mark: string, index: number) => {
+    if (known.has(mark) || mark.startsWith(EVIDENCE_UNKEPT)) return true;
+    const prefix = "unsupported: ";
+    if (!mark.startsWith(prefix)) return false;
+    const text = mark.slice(prefix.length);
+    if (!after?.notes[step.note]?.marks.includes(`supported: ${text}`)) return false;
+    return (note.unreadByMark?.[index] ?? []).some((name) =>
+      after?.documents[name]?.text.includes(text),
+    );
+  };
   if (!kept || !note.marks.every(isKnown)) return there;
   return { ...there, notes: { ...there.notes, [step.note]: { ...note, marks: had } } };
 }

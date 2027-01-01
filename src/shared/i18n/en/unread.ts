@@ -67,6 +67,8 @@ export const messages = {
   "unread.reason.changedOnline":
     "Changed since it was last read, and it’s online-only. Download it, then check again.",
   "unread.reason.damaged": "The file is damaged or couldn’t be opened.",
+  "unread.reason.notSaved":
+    "Couldn’t finish reading it. Check disk space and permissions, then try again.",
   "unread.reason.empty": "There’s no text in it.",
   "unread.reason.emptyPictures":
     "There’s no text in it. Pictures in a file with no other text aren’t read.",

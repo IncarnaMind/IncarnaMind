@@ -8768,7 +8768,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         expect(request?.instructions).not.toContain("read_request");
         expect(request?.instructions).toContain("Otherwise answer in the conversation.");
         expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
-        expect(request?.prompt).toContain("This note is empty.");
+        expect(request?.prompt).toContain("This note is empty (no version needed).");
         expect(request?.prompt).not.toContain("bound both ends of the affected range");
         expect(request?.prompt).not.toContain("write the total, rate or other calculation");
       } else {
@@ -8966,7 +8966,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(prompts[0]).toContain(`In their untitled note (mindId: ${untitled.id})`);
       expect(prompts[0]).toContain(
         files
-          ? "This note is empty."
+          ? "This note is empty (no version needed)."
           : `This note is empty (if writing into it, call ${emptyWriteCall} with ¶0+ directly — no read_mind or version needed).`,
       );
       expect(queuedPrompt).toContain("Tighten the opening");
@@ -9010,7 +9010,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(prompts[2]).toContain(`In their note “Q3 Review” (mindId: ${headingOnly.id})`);
       expect(prompts[2]).toContain(
         files
-          ? "This note is empty."
+          ? "This note is empty (no version needed)."
           : `This note is empty except for its title (if writing into it, call ${emptyWriteCall} with ¶0+ directly — no read_mind or version needed).`,
       );
       expect(seenTools[2]).toEqual(["propose_changes"]);
@@ -9029,7 +9029,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(prompts[3]).toContain(`In their note “Q3 Review” (mindId: ${storedTitle.id})`);
       expect(prompts[3]).toContain(
         files
-          ? "This note is empty."
+          ? "This note is empty (no version needed)."
           : `This note is empty except for its title (if writing into it, call ${emptyWriteCall} with ¶0+ directly — no read_mind or version needed).`,
       );
       expect(seenTools[3]).toEqual(["propose_changes"]);
@@ -9046,7 +9046,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       await core.askInNote({ mindId: raced.id, words: "Write race test" });
       const racedEnd = await ended(6);
       expect(racedEnd).toMatchObject({ state: "landed" });
-      expect(prompts[4]).toContain(files ? "This note is empty." : "This note is empty (");
+      expect(prompts[4]).toContain(
+        files ? "This note is empty (no version needed)." : "This note is empty (",
+      );
       expect(seenTools[4]).toEqual([
         "propose_changes:no-version",
         "read_mind",

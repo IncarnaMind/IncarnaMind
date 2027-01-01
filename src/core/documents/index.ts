@@ -675,14 +675,14 @@ export function createDocuments(options: DocumentsOptions) {
   };
 
   const unreadDocuments = (documentIds?: readonly string[]): Document[] => {
-    const matching = readCache.problemIdsIn(documentIds);
+    const matching = refusedReads.matching(readCache.problemIdsIn(documentIds), documentIds);
     if (matching.length === 0) return [];
     const { where, params } = filterWhere({ ids: matching });
     return toDocuments(
       db.all<DocumentRow>(
         `SELECT ${COLUMNS} FROM documents
-         WHERE ${where} AND (status IN ('failed', 'no-text') OR failure_reason IS NOT NULL
-           OR unread_parts IS NOT NULL)
+         WHERE ${where} AND (status IN ('failed', 'no-text', 'queued', 'extracting')
+           OR failure_reason IS NOT NULL OR unread_parts IS NOT NULL)
          ORDER BY created_at DESC, rowid DESC`,
         params,
       ),
@@ -3853,7 +3853,7 @@ export function createDocuments(options: DocumentsOptions) {
         )
         .map((doc) => doc.id);
       return withChangedUnread(
-        findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)),
+        findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)).map(refusedReads.unread),
         savedAgain.unread(documentIds),
         find,
       );
