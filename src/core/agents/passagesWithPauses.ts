@@ -7,14 +7,19 @@ import type {
   WorkbookSentencePassages,
 } from "./workbookRowPassages";
 
-const IDLE_TURN_YIELD_MS = 12;
+const IDLE_TURN_YIELD_MS = 15;
 const TYPING_TURN_YIELD_MS = 4;
 const TYPING_WINDOW_MS = 250;
 const TYPING_PAUSE_MS = 40;
+/** Gap between calls that proves the event loop already ran between turns. */
+const IDLE_GAP_MS = 4;
 
 let lastInteractiveAt = 0;
-let sliceBudgetStarted = 0;
+let sliceBusyMs = 0;
+let lastWorkEndedAt = 0;
 let checkTail: Promise<void> = Promise.resolve();
+let checkQueueDepth = 0;
+let turnEpoch = 0;
 
 /** Marks that the User just typed in a Note so background Check slices yield promptly for keys. */
 export function noteInteractiveEdit(): void {
@@ -31,7 +36,11 @@ const pauseForTurn = (now: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, isUserTyping(now) ? TYPING_PAUSE_MS : 0));
 
 /** Yields one cooperative turn, pausing longer while the User is actively typing. */
-export const yieldCheckTurn = (): Promise<void> => pauseForTurn(Date.now());
+export const yieldCheckTurn = async (): Promise<void> => {
+  await pauseForTurn(Date.now());
+  sliceBusyMs = 0;
+  turnEpoch += 1;
+};
 
 /** Warms per-block caches cooperatively before running a `checkTask` call in a cooperative turn. */
 export async function runCheckTaskTurn<T>(
@@ -39,7 +48,7 @@ export async function runCheckTaskTurn<T>(
   mindId: string,
   work: () => T,
 ): Promise<T> {
-  await warmNote?.(mindId, yieldCheckTurn);
+  if (warmNote) await warmNote(mindId, yieldCheckTurn);
   return inCheckTurn(work);
 }
 
@@ -52,45 +61,72 @@ export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
   const limit = isUserTyping(now) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
   if (now - turnStarted < limit) return turnStarted;
   await pauseForTurn(now);
-  sliceBudgetStarted = Date.now();
-  return sliceBudgetStarted;
+  sliceBusyMs = 0;
+  turnEpoch += 1;
+  return Date.now();
 }
 
 /**
  * Serializes synchronous main-thread Check steps across parallel workers and inserts a pause
- * whenever Check work has held the event loop past the current slice budget (shorter slices and
- * a quiet pause while the User is actively typing, full speed otherwise). Only runs synchronous
- * work so async I/O (such as embeddings) never holds the turn queue. Uses `Date.now()` so
- * fake-timer unit tests never stall.
+ * whenever continuous Check work has held the event loop past the current slice budget (shorter
+ * slices and a quiet pause while the User is actively typing, full speed otherwise). Only runs
+ * synchronous work so async I/O (such as embeddings) never holds the turn queue. Uses `Date.now()`
+ * so fake-timer unit tests never stall.
  */
 export async function inCheckTurn<T>(work: () => T): Promise<T> {
+  const now = Date.now();
+  if (now - lastWorkEndedAt >= IDLE_GAP_MS) sliceBusyMs = 0;
+  const limit = isUserTyping(now) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
+  // Fast path when no other turn is waiting and the current slice budget still has room.
+  if (checkQueueDepth === 0 && !isUserTyping(now) && sliceBusyMs < limit) {
+    const start = Date.now();
+    try {
+      return work();
+    } finally {
+      const end = Date.now();
+      sliceBusyMs += Math.max(0, end - start);
+      lastWorkEndedAt = end;
+    }
+  }
+  checkQueueDepth += 1;
   const prev = checkTail;
   let release = () => {};
   checkTail = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await prev;
+  let waited = checkQueueDepth > 1;
+  if (waited) await prev;
   let deferredRelease = false;
   try {
     const before = Date.now();
-    const limit = isUserTyping(before) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
-    if (sliceBudgetStarted === 0) sliceBudgetStarted = before;
-    if (before - sliceBudgetStarted >= limit) {
+    if (before - lastWorkEndedAt >= IDLE_GAP_MS) sliceBusyMs = 0;
+    const beforeLimit = isUserTyping(before) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
+    if (sliceBusyMs >= beforeLimit) {
       await pauseForTurn(before);
-      sliceBudgetStarted = Date.now();
+      waited = true;
+      sliceBusyMs = 0;
     }
+    if (waited) turnEpoch += 1;
+    const start = Date.now();
     const result = work();
     const after = Date.now();
-    if (isUserTyping(after) && after - sliceBudgetStarted >= TYPING_TURN_YIELD_MS) {
+    sliceBusyMs += Math.max(0, after - start);
+    lastWorkEndedAt = after;
+    if (isUserTyping(after) && sliceBusyMs >= TYPING_TURN_YIELD_MS) {
       deferredRelease = true;
       void pauseForTurn(after).finally(() => {
-        sliceBudgetStarted = Date.now();
+        sliceBusyMs = 0;
+        turnEpoch += 1;
+        checkQueueDepth -= 1;
         release();
       });
     }
     return result;
   } finally {
-    if (!deferredRelease) release();
+    if (!deferredRelease) {
+      checkQueueDepth -= 1;
+      release();
+    }
   }
 }
 
@@ -99,7 +135,8 @@ const sameMembers = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
 
 /**
  * Each sentence's Passages, made with pauses for the rest of the app: a recording and the User's
- * typing go on meanwhile (#5048). What the agent may read is read again inside each turn, and all
+ * typing go on meanwhile (#5048). Whenever a yield or turn wait occurred since the scope was last
+ * read, what the agent may read is refreshed inside the turn before building the Passage, and all
  * of it is made anew where that changed so no Passage is ever built from a stale scope.
  */
 export async function assembled<P extends WorkbookPassageCandidate>(
@@ -114,7 +151,11 @@ export async function assembled<P extends WorkbookPassageCandidate>(
   ) => WorkbookSentencePassages,
 ): Promise<WorkbookSentencePassages[]> {
   let turnStarted = await yieldTurnIfLong(started);
-  let state = await inCheckTurn(() => deps.refreshScope());
+  let stateEpoch = turnEpoch;
+  let state = await inCheckTurn(() => {
+    stateEpoch = turnEpoch;
+    return deps.refreshScope();
+  });
   let ofCitations = state.resolveCitedAt
     ? null
     : await inCheckTurn(() => state.resolveCited(sentences));
@@ -127,10 +168,14 @@ export async function assembled<P extends WorkbookPassageCandidate>(
       ():
         | { restart: true; state: ReadScope<P> }
         | { restart: false; built: WorkbookSentencePassages } => {
-        const now = deps.refreshScope();
-        if (!sameMembers(now.inScope, state.inScope)) return { restart: true, state: now };
-        const cited = now.resolveCitedAt ? now.resolveCitedAt(sentence, at) : ofCitations?.[at];
-        return { restart: false, built: make(sentence, at, now, cited) };
+        if (turnEpoch !== stateEpoch) {
+          const now = deps.refreshScope();
+          stateEpoch = turnEpoch;
+          if (!sameMembers(now.inScope, state.inScope)) return { restart: true, state: now };
+          state = now;
+        }
+        const cited = state.resolveCitedAt ? state.resolveCitedAt(sentence, at) : ofCitations?.[at];
+        return { restart: false, built: make(sentence, at, state, cited) };
       },
     );
     if (step.restart) {

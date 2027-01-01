@@ -6972,7 +6972,7 @@ export function createAgentAccess(
               if (left && !leftOutNow) {
                 moreAgainPending = left.unskipped().some((id) => !trackedAgain.ids.has(id));
               } else {
-                const leftAgain = await checkTaskTurn(
+                const leftAgain = deps.checkTask(
                   mind.id,
                   inScope,
                   true,
@@ -6995,9 +6995,9 @@ export function createAgentAccess(
           // Told to report again what didn't land, or with more bounded pages to judge, keep the ask
           // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
           const again = unconfirmed.length > 0 || unreported.length > 0;
-          const pendingNow = async () => {
+          const pendingNow = () => {
             if (left && !leftOutNow) return left.pending();
-            const leftNow = await checkTaskTurn(
+            const leftNow = deps.checkTask(
               mind.id,
               inScope,
               false,
@@ -7008,7 +7008,7 @@ export function createAgentAccess(
             );
             return leftNow.ok && leftNow.value.sentences.length > 0;
           };
-          const morePending = !share && (moreAgainPending || (await pendingNow()));
+          const morePending = !share && (moreAgainPending || pendingNow());
           const isConversation = grant?.kind === "conversation";
           const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
             items.flatMap(({ n, text }) =>

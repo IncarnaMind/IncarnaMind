@@ -214,7 +214,7 @@ export function createMindContent(
       needsRestore: false,
       cachedState: upgraded === 0 ? singleRow : null,
       batchDepth: 0,
-      touch: trackPersistedTouch(doc),
+      touch: trackPersistedTouch(doc, hasPendingMindChanges(doc)),
     };
     // Listening only after loading, so the stored rows aren't stored again. The
     // listener must not throw: Yjs calls it while finishing a transaction.

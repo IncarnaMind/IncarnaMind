@@ -16,12 +16,15 @@ export interface PersistedTouch {
 }
 
 /** Tracks whether edits since the last save touched check marks or figure sources. */
-export function trackPersistedTouch(doc: Y.Doc): {
+export function trackPersistedTouch(
+  doc: Y.Doc,
+  initialDirty = false,
+): {
   take(forceAll: boolean): PersistedTouch;
   reset(): void;
 } {
-  let checkMarks = false;
-  let figures = false;
+  let checkMarks = initialDirty;
+  let figures = initialDirty;
   const seenChecks = new Map<string, string>();
   const clearSeenOnDelete = () => {
     seenChecks.clear();

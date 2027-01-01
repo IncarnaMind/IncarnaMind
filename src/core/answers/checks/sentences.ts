@@ -82,7 +82,7 @@ import {
 } from "./figureOccurrences";
 import { isFootnote, notedWords } from "./footnotes";
 import {
-  hasWaitingAround,
+  ancestorChangeState,
   inlinePieces,
   isInText,
   type Run,
@@ -398,21 +398,22 @@ function buildClaimFrame(element: Y.XmlElement, inWorkbookCell: boolean) {
   return { ...built, checkable: checkableSentenceSpans(built) };
 }
 
-const claimFramePlain = perElement((element: Y.XmlElement) => buildClaimFrame(element, false));
-const claimFrameCell = perElement((element: Y.XmlElement) => buildClaimFrame(element, true));
-const claimFramePlainBlocked = perElement((element: Y.XmlElement) =>
-  buildClaimFrame(element, false),
+const claimFramesByElement = perElement(
+  (_element: Y.XmlElement) => new Map<number, ReturnType<typeof buildClaimFrame>>(),
 );
-const claimFrameCellBlocked = perElement((element: Y.XmlElement) => buildClaimFrame(element, true));
 
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
   const inWorkbookCell =
     isTableCellParagraph(element) &&
     (isPerCellWorkbook ? isPerCellWorkbook() : tableReading(element.doc).perCellWorkbook());
-  if (hasWaitingAround(element)) {
-    return inWorkbookCell ? claimFrameCellBlocked(element) : claimFramePlainBlocked(element);
+  const variant = (inWorkbookCell ? 1 : 0) | (ancestorChangeState(element) << 1);
+  const byVariant = claimFramesByElement(element);
+  let frame = byVariant.get(variant);
+  if (!frame) {
+    frame = buildClaimFrame(element, inWorkbookCell);
+    byVariant.set(variant, frame);
   }
-  return inWorkbookCell ? claimFrameCell(element) : claimFramePlain(element);
+  return frame;
 }
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */

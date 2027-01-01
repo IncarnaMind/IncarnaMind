@@ -97,13 +97,16 @@ export function inlinePieces(
 const waitingIn = (changes: TextChange[]): string[] =>
   changes.flatMap((change) => (changeForChecks([change]) === "waiting" ? [change.ref.id] : []));
 
-/** Where changes made in the app still wait for the User. */
-/** Whether any ancestor of `element` carries a Proposal still waiting. */
-export const hasWaitingAround = (element: Y.XmlElement): boolean =>
-  waitingIn(changesAround(element)).length > 0;
+/** Bitmask of ancestor change states (`waiting` app Proposal and `removed` Word deletion). */
+export const ancestorChangeState = (element: Y.XmlElement): number => {
+  const around = changesAround(element);
+  return (waitingIn(around).length > 0 ? 1 : 0) | (changeForChecks(around) === "removed" ? 2 : 0);
+};
 
+/** Where changes made in the app still wait for the User. */
 export function waitingProposalRanges(element: Y.XmlElement): WaitingProposalRange[] {
-  if (hasWaitingAround(element)) return [{ from: 0, to: Number.POSITIVE_INFINITY }];
+  if (waitingIn(changesAround(element)).length > 0)
+    return [{ from: 0, to: Number.POSITIVE_INFINITY }];
   return stretchesOf(element).filter(({ changes }) => waitingIn(changes).length > 0);
 }
 
