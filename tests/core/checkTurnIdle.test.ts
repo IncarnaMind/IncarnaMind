@@ -47,9 +47,6 @@ test("assembled refreshes read scope after an idle pause", async () => {
   const result = await assembled(
     sentences,
     {
-      scope: ["doc-a", "doc-b"],
-      search: async () => [],
-      windowFor: () => ({ start: 0, end: 0, location: null }),
       refreshScope: () => {
         refreshes += 1;
         return {

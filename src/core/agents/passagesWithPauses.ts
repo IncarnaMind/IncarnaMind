@@ -153,7 +153,7 @@ const sameMembers = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
  */
 export async function assembled<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
-  deps: ResolveWorkbookPassagesDeps<P>,
+  deps: Pick<ResolveWorkbookPassagesDeps<P>, "refreshScope">,
   started: number,
   make: (
     sentence: AgentCheckSentence,
