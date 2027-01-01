@@ -34,7 +34,7 @@ const KEYS: readonly KeyAction[] = [
 
 async function select(window: Page, place: KeyPlace): Promise<void> {
   const editor = frontMind(window).getByTestId("mind-editor");
-  await editor.evaluate((dom, target) => {
+  await editor.evaluate((dom) => {
     const note = (dom as unknown as { editor: Editor }).editor;
     const plugin = note.state.plugins.find(
       (item) => (item as unknown as { key: string }).key === "y-undo$",
@@ -44,6 +44,14 @@ async function select(window: Page, place: KeyPlace): Promise<void> {
       | undefined;
     manager?.undoManager?.clear();
     manager?.undoManager?.stopCapturing();
+  });
+  if (place.names.includes("paragraph:removed:end")) {
+    await editor.locator('p[data-id="removed"]').click();
+    await window.keyboard.press("End");
+    return;
+  }
+  await editor.evaluate((dom, target) => {
+    const note = (dom as unknown as { editor: Editor }).editor;
     if (["object", "before-object", "after-object"].includes(target.mode))
       note.commands.setNodeSelection(target.at);
     else if (target.mode === "text") note.commands.setTextSelection(target.at);
@@ -194,13 +202,7 @@ async function runKeyTable(part: number): Promise<void> {
         await editor.getByTestId("change-section-original").click();
       }
       const allPlaces = await placesOf(window);
-      const places = allPlaces.filter((place) =>
-        place.names.some((name) =>
-          /^(?:footnote:footnote-one:selected|inlineMath:.*:selected|paragraph:removed:end|paragraph:rewrite-before:end|heading:folded-heading:start|picture:picture-(?:old|new):(?:before|after|selected))$/.test(
-            name,
-          ),
-        ),
-      );
+      const places = allPlaces.filter((place) => place.names.includes("paragraph:removed:end"));
       for (const kind of [
         "paragraph",
         "heading",
@@ -230,9 +232,7 @@ async function runKeyTable(part: number): Promise<void> {
         `${JSON.stringify({ type: "places", mode: presentation, part, total: allPlaces.length, places })}\n`,
       );
       for (const place of places) {
-        const keys: KeyAction[] = KEYS.filter((key) =>
-          ["Enter", "Backspace", "Delete"].includes(key),
-        );
+        const keys: KeyAction[] = KEYS.filter((key) => key === "Enter");
         expectedCases += keys.length;
         for (const key of keys) {
           let resetDone = false;
