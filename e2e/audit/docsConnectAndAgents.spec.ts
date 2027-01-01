@@ -266,7 +266,7 @@ test("Connect your AI, Claude Code, Codex, Cursor & Agents walkthrough (EN & ZH)
   ).catch(() => undefined);
 
   {
-    const { app, window } = await launchApp(dataDir, { home, ownAi: claudeBin });
+    const { app, window } = await launchApp(dataDir, { home, ownAi: claudeBin, agentApps: [bin] });
     try {
       await setWindowSize(app, window, 1440, 900);
       await acceptPlainTextKeys(window);

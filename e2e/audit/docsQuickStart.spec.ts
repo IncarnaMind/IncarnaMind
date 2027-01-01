@@ -65,7 +65,7 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
 
   // Phase 1: Fresh first start with NO AI program on PATH (walks Step 2 + Set up later + Step 3 + Wrong Turn 1).
   {
-    const { app, window } = await launchApp(dataDir, { home });
+    const { app, window } = await launchApp(dataDir, { home, firstRunSetup: true });
     try {
       await setWindowSize(app, window, 1440, 900);
       await assertNoBuiltInChatModel(window);
@@ -365,6 +365,7 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
     const { app, window } = await launchApp(dataDir, {
       home,
       ownAi,
+      agentApps: [bin],
       extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
     });
     try {

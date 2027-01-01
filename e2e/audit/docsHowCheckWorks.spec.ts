@@ -116,7 +116,7 @@ test("How the check works walkthrough (EN & ZH) + connection lost mid-check", as
         },
         {
           match: "The port authority should expand the eastern pier next year.",
-          verdict: "opinion",
+          verdict: "own view",
         },
         {
           match: "Pilotage is mandatory for every coastal barge entering the harbour.",
@@ -126,7 +126,7 @@ test("How the check works walkthrough (EN & ZH) + connection lost mid-check", as
         },
         {
           match: "Annual cargo volume reached 4.2 million tonnes in 2025, led by grain.",
-          verdict: "partly-supported",
+          verdict: "partly supported",
           sourceQuote: "Annual cargo volume reached 4.2 million tonnes in 2025.",
           explanation: "The total is stated, but grain is not mentioned.",
         },
@@ -137,7 +137,7 @@ test("How the check works walkthrough (EN & ZH) + connection lost mid-check", as
         },
         {
           match: "Winter icebreakers operated from berth nine.",
-          verdict: "not-found",
+          verdict: "not found",
           explanation: "Nothing about winter icebreakers was found in the Documents.",
         },
         {

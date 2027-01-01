@@ -11,11 +11,11 @@ import {
   launchApp,
   noteCheck,
   openPrivacySettings,
-  openSettings,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  showSettingsPage,
   writeNote,
 } from "../app";
 import {
@@ -208,7 +208,7 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
 
     // Turn on Keep everything on this computer -> pauses connected AI and locks usage data off.
     await setLanguage(window, "en");
-    const aiSettings = await openSettings(window, "ai");
+    const aiSettings = await showSettingsPage(window, "ai");
     await pointAndClick(window, aiSettings.getByTestId("local-only"));
     await expect(aiSettings.getByTestId("agents-paused")).toBeVisible({ timeout: 10_000 });
     await pointAndClick(window, window.getByTestId("settings-nav-privacy"));

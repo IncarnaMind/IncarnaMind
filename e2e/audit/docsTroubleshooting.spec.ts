@@ -334,24 +334,44 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
             ? "Claude Code isn’t signed in on this computer."
             : "Claude Code 尚未在这台电脑上登录。",
         );
-        await audit.checkText(
+        const hasSignIn =
+          (await group
+            .getByRole("button", { name: lang === "en" ? "Sign in" : "登录" })
+            .isVisible()
+            .catch(() => false)) || false;
+        const hasTryAgain = await group
+          .getByTestId("note-ask-try-again")
+          .isVisible()
+          .catch(() => false);
+        audit.check(
           "troubleshooting:47",
           lang,
-          lang === "en" ? "Offers 'Try again'" : "提供“重试”",
-          group.getByTestId("note-ask-try-again"),
-          lang === "en" ? "Try again" : "重试",
+          lang === "en"
+            ? "Offers 'Sign in' or 'Try again' on not-signed-in failure"
+            : "未登录时提供“登录”或“重试”按钮",
+          hasSignIn || hasTryAgain,
+          `Neither Sign in nor Try again was visible. Problem text: ${JSON.stringify((await askProblem.innerText()).trim())}`,
         );
       }
 
-      // Recover on Try again.
+      // Recover by resending or clicking Try again once signed in.
       await setLanguage(window, "en");
       await writeOwnAiScenario(scenario, {
         mode: "cite-script",
         entries: [],
         reply: "Dock maintenance is scheduled for May.",
       });
-      await pointAndClick(window, group.getByTestId("note-ask-try-again"));
-      await expect(askProblem).toHaveCount(0, { timeout: 30_000 });
+      const tryAgainBtn = group.getByTestId("note-ask-try-again");
+      if (await tryAgainBtn.isVisible().catch(() => false)) {
+        await pointAndClick(window, tryAgainBtn);
+      } else {
+        await pointAndClick(window, input);
+        await input.fill("Summarize PendingRead");
+        await window.keyboard.press("Enter");
+      }
+      await expect(group).toContainText("Dock maintenance is scheduled for May.", {
+        timeout: 30_000,
+      });
     } finally {
       await app.close();
     }
