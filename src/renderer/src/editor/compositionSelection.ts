@@ -47,13 +47,6 @@ function hasWaiting(node: ProseMirrorNode): boolean {
 function needsPreparation(state: EditorState): boolean {
   const { selection, doc } = state;
   if (selection.empty) return false;
-  const { $from, $to } = selection;
-  if (
-    ($from.parent.isTextblock && hasWaiting($from.parent)) ||
-    ($from.nodeBefore?.isBlock && hasWaiting($from.nodeBefore)) ||
-    ($to.nodeAfter?.isBlock && hasWaiting($to.nodeAfter))
-  )
-    return false;
   let waiting = false;
   doc.nodesBetween(
     Math.max(0, selection.from - 1),

@@ -31,7 +31,10 @@ function startComposition(editor: ReturnType<typeof headlessEditor>, view: Edito
 describe("the page selection at composition start", () => {
   for (const place of ["selected", "before", "after", "inside"] as const)
     test(`leaves a picture ${place} a waiting Block to the input method`, () => {
-      const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
+      const editor = headlessEditor(
+        [...editorExtensions(), CompositionStartSelection, NoteUndoKeys],
+        true,
+      );
       const pending = blockProposal({ id: "change", request: "request" }, "delete", "");
       const picture = {
         type: "picture",
@@ -70,7 +73,10 @@ describe("the page selection at composition start", () => {
 
   for (const side of ["before", "after"] as const)
     test(`leaves a picture next to a paragraph with a waiting mark ${side}`, () => {
-      const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
+      const editor = headlessEditor(
+        [...editorExtensions(), CompositionStartSelection, NoteUndoKeys],
+        true,
+      );
       const mark = {
         type: "proposalDelete",
         attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
@@ -101,7 +107,10 @@ describe("the page selection at composition start", () => {
     });
 
   test("leaves a whole checklist to the input method", () => {
-    const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
+    const editor = headlessEditor(
+      [...editorExtensions(), CompositionStartSelection, NoteUndoKeys],
+      true,
+    );
     editor.commands.setContent({
       type: "doc",
       content: [
@@ -125,7 +134,10 @@ describe("the page selection at composition start", () => {
   });
 
   test("leaves Select all containing a waiting change to the input method", () => {
-    const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
+    const editor = headlessEditor(
+      [...editorExtensions(), CompositionStartSelection, NoteUndoKeys],
+      true,
+    );
     editor.commands.setContent({
       type: "doc",
       content: [
