@@ -32,7 +32,7 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   }
 }
 
-for (const level of [0, 1, 2, 3, 4]) {
+for (const level of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
 for (const split of ["equal", "narrow"] as const) {
 test(`ask probe level ${level} ${split}`, async () => {
   test.setTimeout(120_000);
