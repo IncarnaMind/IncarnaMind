@@ -19,14 +19,14 @@ import { readProposalAttribute } from "../../../shared/proposals";
 /**
  * Marks that may be dropped when a Block's text moves into a kind that doesn't hold them
  * (for example, turning a paragraph into a code Block, or joining one into it): visual
- * formatting and a sentence's check mark, never comments, waiting changes, or AI provenance.
+ * formatting and a sentence's check mark, never comments, waiting changes, AI provenance,
+ * or links whose visible words differ from their address.
  */
 export const DISCARDABLE_BLOCK_MARKS: ReadonlySet<string> = new Set([
   "bold",
   "italic",
   "underline",
   "strike",
-  "link",
   "highlight",
   INLINE_CODE_MARK,
   SUPERSCRIPT_MARK,
@@ -38,6 +38,23 @@ export const DISCARDABLE_BLOCK_MARKS: ReadonlySet<string> = new Set([
   WORD_TAB_MARK,
   CLAIM_CHECK_MARK,
 ]);
+
+function stripTrailingSlash(value: string): string {
+  return value.endsWith("/") ? value.slice(0, -1) : value;
+}
+
+function linkMatchesText(href: unknown, text: string): boolean {
+  if (typeof href !== "string") return false;
+  const shown = stripTrailingSlash(text.trim().toLowerCase());
+  const target = stripTrailingSlash(href.trim().toLowerCase());
+  if (shown === "" || target === "") return false;
+  return (
+    shown === target ||
+    `https://${shown}` === target ||
+    `http://${shown}` === target ||
+    `mailto:${shown}` === target
+  );
+}
 
 export type BlockLoss =
   | { readonly kind: "node"; readonly name: string }
@@ -84,6 +101,14 @@ export function blockLossesAs(block: ProseMirrorNode, targetType: NodeType): rea
     add({ kind: "node", name: block.type.name });
     return losses;
   }
+  let linkRun: { href: unknown; text: string } | null = null;
+  const flushLinkRun = () => {
+    if (!linkRun) return;
+    if (!linkMatchesText(linkRun.href, linkRun.text)) {
+      add({ kind: "mark", name: "link" });
+    }
+    linkRun = null;
+  };
   block.forEach((child) => {
     if (!targetAllowsProposals && readProposalAttribute(child.attrs[PROPOSAL_ATTRIBUTE])) {
       add({ kind: "attribute", name: PROPOSAL_ATTRIBUTE });
@@ -91,12 +116,32 @@ export function blockLossesAs(block: ProseMirrorNode, targetType: NodeType): rea
     if (!canKeepChild(child, targetType)) {
       add({ kind: "node", name: child.type.name });
     }
+    let childLinkHref: unknown;
+    let hasDisallowedLink = false;
     for (const mark of child.marks) {
-      if (!targetType.allowsMarkType(mark.type) && !DISCARDABLE_BLOCK_MARKS.has(mark.type.name)) {
-        add({ kind: "mark", name: mark.type.name });
+      if (targetType.allowsMarkType(mark.type) || DISCARDABLE_BLOCK_MARKS.has(mark.type.name)) {
+        continue;
       }
+      if (mark.type.name === "link") {
+        hasDisallowedLink = true;
+        childLinkHref = mark.attrs.href;
+        continue;
+      }
+      add({ kind: "mark", name: mark.type.name });
+    }
+    if (hasDisallowedLink && child.isText) {
+      if (linkRun && linkRun.href === childLinkHref) {
+        linkRun.text += child.text ?? "";
+      } else {
+        flushLinkRun();
+        linkRun = { href: childLinkHref, text: child.text ?? "" };
+      }
+    } else {
+      flushLinkRun();
+      if (hasDisallowedLink) add({ kind: "mark", name: "link" });
     }
   });
+  flushLinkRun();
   return losses;
 }
 

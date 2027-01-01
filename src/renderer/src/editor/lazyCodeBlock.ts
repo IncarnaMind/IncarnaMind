@@ -1,4 +1,4 @@
-import { findChildren, InputRule, isNodeActive } from "@tiptap/core";
+import { type Editor, findChildren, InputRule, isNodeActive } from "@tiptap/core";
 import { CodeBlock } from "@tiptap/extension-code-block";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -144,6 +144,19 @@ export function notifyCodeBlockTextOnly(): void {
   useNotices.getState().showError(new InvalidInputError({ key: "editor.codeBlock.textOnly" }));
 }
 
+export function toggleCodeBlockOrNotify(editor: Editor): boolean {
+  const codeBlock = editor.schema.nodes.codeBlock;
+  if (
+    codeBlock &&
+    !isNodeActive(editor.state, codeBlock) &&
+    selectionLossesAs(editor.state, codeBlock).length > 0
+  ) {
+    notifyCodeBlockTextOnly();
+    return true;
+  }
+  return editor.commands.toggleCodeBlock();
+}
+
 export const LazyCodeBlock = CodeBlock.extend({
   addOptions() {
     return {
@@ -184,16 +197,7 @@ export const LazyCodeBlock = CodeBlock.extend({
   addKeyboardShortcuts() {
     return {
       ...this.parent?.(),
-      "Mod-Alt-c": () => {
-        if (
-          !isNodeActive(this.editor.state, this.type) &&
-          selectionLossesAs(this.editor.state, this.type).length > 0
-        ) {
-          notifyCodeBlockTextOnly();
-          return true;
-        }
-        return this.editor.commands.toggleCodeBlock();
-      },
+      "Mod-Alt-c": () => toggleCodeBlockOrNotify(this.editor),
     };
   },
 

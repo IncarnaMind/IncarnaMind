@@ -38,6 +38,7 @@ import {
   DISCARDABLE_BLOCK_MARKS,
   rangeLossesAs,
 } from "../../src/renderer/src/editor/blockKindLoss";
+import { toggleCodeBlockOrNotify } from "../../src/renderer/src/editor/lazyCodeBlock";
 import { ProposalRewrites } from "../../src/renderer/src/editor/proposalRewrites";
 import { noteSlashItems } from "../../src/renderer/src/editor/slashItems";
 import { useNotices } from "../../src/renderer/src/notices";
@@ -49,7 +50,7 @@ function makeEditor(build: (blocks: Y.XmlFragment) => void) {
   const yDoc = new Y.Doc();
   const blocks = yDoc.getXmlFragment(MIND_CONTENT_FIELD);
   yDoc.transact(() => build(blocks));
-  const editor = boundEditorTo(yDoc, [ProposalRewrites.configure({ t: (k) => String(k) })]);
+  const editor = boundEditorTo(yDoc, [ProposalRewrites.configure({ translate: (k) => String(k) })]);
   yUndoPluginKey.getState(editor.state)?.undoManager?.clear();
   return { editor, yDoc, blocks };
 }
@@ -61,16 +62,7 @@ function codeTypeOf(editor: ReturnType<typeof boundEditorTo>) {
 }
 
 function runCodeShortcut(editor: ReturnType<typeof boundEditorTo>): boolean {
-  const ext = editor.extensionManager.extensions.find((e) => e.name === "codeBlock");
-  const shortcuts = ext?.config.addKeyboardShortcuts?.call({
-    name: ext.name,
-    options: ext.options,
-    storage: ext.storage,
-    editor,
-    type: editor.schema.nodes.codeBlock,
-    parent: () => ({}),
-  });
-  return Boolean(shortcuts?.["Mod-Alt-c"]?.({ editor }));
+  return toggleCodeBlockOrNotify(editor);
 }
 
 function runCodeInputRule(
@@ -86,7 +78,7 @@ function runCodeInputRule(
   let handled = false;
   for (const plugin of editor.state.plugins) {
     const fn = plugin.props.handleTextInput;
-    if (fn?.(editor.view, pos, pos, trigger, () => editor.state.tr)) {
+    if (fn?.call(plugin, editor.view, pos, pos, trigger, () => editor.state.tr)) {
       handled = true;
       break;
     }
@@ -117,21 +109,21 @@ describe("blockLossesAs and turning a Block into Code", () => {
       p.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
       const t1 = new Y.XmlText();
       t1.insert(0, "bold ", { bold: {} });
-      t1.insert(5, "link ", { link: { href: "https://example.com" } });
-      t1.insert(10, "hi ", { highlight: {}, [INLINE_CODE_MARK]: {} });
-      t1.insert(13, "styled ", {
+      t1.insert(5, "https://example.com", { link: { href: "https://example.com" } });
+      t1.insert(24, " hi ", { highlight: {}, [INLINE_CODE_MARK]: {} });
+      t1.insert(28, "styled ", {
         [SUPERSCRIPT_MARK]: {},
         [TEXT_COLOR_MARK]: { color: "#111" },
         [TEXT_FONT_MARK]: { font: "serif" },
         [TEXT_SIZE_MARK]: { size: 14 },
         [WORD_RUN_MARK]: { k: "r1" },
       });
-      t1.insert(20, "\t", { [WORD_TAB_MARK]: {} });
-      t1.insert(21, "checked ", {
+      t1.insert(35, "\t", { [WORD_TAB_MARK]: {} });
+      t1.insert(36, "checked ", {
         [CLAIM_CHECK_MARK]: { verdict: "supported", sentence: "checked" },
         [SUBSCRIPT_MARK]: {},
       });
-      t1.insert(29, "ai", { [GENERATED_MARK]: {} });
+      t1.insert(44, "ai", { [GENERATED_MARK]: {} });
       const br = new Y.XmlElement("hardBreak");
       const t2 = new Y.XmlText("line two");
       p.insert(0, [t1, br, t2]);
@@ -148,7 +140,7 @@ describe("blockLossesAs and turning a Block into Code", () => {
     expect(useNotices.getState().errors).toEqual([]);
     const code = editor.state.doc.child(0);
     expect(code.type.name).toBe("codeBlock");
-    expect(code.textContent).toBe("bold link hi styled \tchecked ai\nline two");
+    expect(code.textContent).toBe("bold https://example.com hi styled \tchecked ai\nline two");
     const keptMarks = new Set<string>();
     code.descendants((node) => {
       for (const m of node.marks) keptMarks.add(m.type.name);
@@ -299,6 +291,17 @@ describe("blockLossesAs and turning a Block into Code", () => {
         build: (b) => {
           const p = new Y.XmlElement("paragraph");
           p.insert(0, [new Y.XmlText("Before "), new Y.XmlElement(PAGE_BREAK_NODE)]);
+          b.push([p]);
+        },
+      },
+      {
+        name: "link with custom label text",
+        expectedLoss: { kind: "mark", name: "link" },
+        build: (b) => {
+          const p = new Y.XmlElement("paragraph");
+          const t = new Y.XmlText();
+          t.insert(0, "See harbour report", { link: { href: "https://example.com/report" } });
+          p.insert(0, [t]);
           b.push([p]);
         },
       },
