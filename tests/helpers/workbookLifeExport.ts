@@ -46,7 +46,7 @@ const FORMULA_PREFIX_TEXTS = [
   "=SUM(A1:A3)",
   "=1+1",
   "+007",
-  "+44 20 7946 0000",
+  "+00-99-00",
   "+notes pending",
   "- see appendix",
   "-007",

@@ -229,7 +229,7 @@ export function createLifeModel(rng: Random): LifeModel {
     language === "en" ? rng.pick(["#,##0;(#,##0)", '"$"#,##0;("$"#,##0)']) : "#,##0;(#,##0)";
   const dateFmt = language === "en" ? rng.pick(["yyyy-mm-dd", "dd/mm/yyyy"]) : 'yyyy"年"m"月"d"日"';
   const randInt = (lo: number, hi: number) => lo + Math.floor(rng.next() * (hi - lo + 1));
-  const codes = ["00445790", "02139", "007", "+44 20 7946 0000", "000812", "12345678901234567890"];
+  const codes = ["00445790", "02139", "007", "+00-99-00", "000812", "12345678901234567890"];
 
   const longDetail = rng.next() < 0.2;
   const count = longDetail ? 62 : 4 + (rng.next() < 0.5 ? 1 : 0);

@@ -21,9 +21,8 @@ export function unitsOnCitedSheet<
   U extends { kind?: string; label?: { sheet?: string | null } | null },
 >(units: readonly U[], location: CitationLocation | null | undefined): readonly U[] {
   const sheet = location?.kind === "rows" ? location.sheet : null;
-  return sheet === null
-    ? units
-    : units.filter((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === sheet);
+  if (sheet === null || !units.some((unit) => unit.kind === "rows")) return units;
+  return units.filter((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === sheet);
 }
 
 /** What re-checking a Citation against the current version needs from Documents. */

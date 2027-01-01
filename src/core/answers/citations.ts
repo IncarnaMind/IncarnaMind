@@ -1182,7 +1182,10 @@ function recheckInCurrent(
     }
   }
   const wrongSheet =
-    input.location?.kind === "rows" && input.location.sheet !== null && range.length === 0;
+    input.location?.kind === "rows" &&
+    input.location.sheet !== null &&
+    units.some((unit) => unit.kind === "rows") &&
+    range.length === 0;
   return notOnPages(documents, input, (check) => {
     const out = result(check, cited);
     return wrongSheet ? { ...out, location: input.location ?? null } : out;
