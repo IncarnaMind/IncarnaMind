@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
 import { buildPdf } from "../../tests/helpers/pdf";
+import { openAll, openFromAllByKey, searchAll } from "../all";
 import {
   addDocuments,
   createDataFolder,
@@ -33,7 +34,10 @@ for (const motion of ["on", "off"] as const) {
           });
         }, motion);
         await expect(window.locator("html")).toHaveAttribute("data-motion", motion);
-        await writeNote(window, "Harbour notes", [{ text: "Ferry plans." }]);
+        const note = await writeNote(window, "Harbour notes", [{ text: "Ferry plans." }]);
+        await openAll(window);
+        await searchAll(window, "Harbour notes");
+        await openFromAllByKey(window, `mind:${note}`);
         await addDocuments(window, [pdf]);
         await openDocumentAt(window, { documentId: await documentIdOf(window, "Harbour") });
         await expect(window.getByTestId("viewer")).toBeVisible();
