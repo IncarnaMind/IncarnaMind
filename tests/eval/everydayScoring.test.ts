@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type EverydayReport,
   type EverydayRunResult,
+  everydayArmOrder,
   renderEverydayMarkdown,
   summarizeEverydayMedians,
 } from "../../eval/ownAiLive/everyday";
@@ -25,6 +26,13 @@ import {
 import { buildRequestProfile } from "../../eval/ownAiLive/stretches";
 import type { NoteStep } from "../../src/core/api";
 import { extractText } from "../../src/core/documents/extract";
+
+it("alternates everyday arms by repeat", () => {
+  expect(everydayArmOrder(1, true)).toEqual(["note", "standalone"]);
+  expect(everydayArmOrder(2, true)).toEqual(["standalone", "note"]);
+  expect(everydayArmOrder(3, true)).toEqual(["note", "standalone"]);
+  expect(everydayArmOrder(2, false)).toEqual(["note"]);
+});
 
 async function extractBytes(kind: "pdf" | "docx" | "xlsx" | "markdown", content: Buffer | string) {
   const bytes =
