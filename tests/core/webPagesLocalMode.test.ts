@@ -5,7 +5,7 @@
  */
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { waitForProcessing } from "../helpers/documents";
 
@@ -112,5 +112,26 @@ describe("A web page by address in Local mode", { timeout: 30_000 }, () => {
     const once = await core.fetchWebPageAgain(first.document.id, { localModeOnce: true });
     expect(once.outcome).toBe("saved");
     expect(site.requests).toHaveLength(before + 1);
+  });
+
+  test("webPages.save logs only the reason for local-mode and not-public, never the site name", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+
+    const core = startCore(await createTempDataFolder());
+    const notPublic = await core.saveWebPage({ address: "http://127.0.0.1:9/private-corp" });
+    expect(notPublic).toMatchObject({ outcome: "failed", failure: { reason: "not-public" } });
+
+    await core.setLocalOnly(true);
+    const localMode = await core.saveWebPage({ address: "https://secret-harbour.example/doc" });
+    expect(localMode).toMatchObject({ outcome: "failed", failure: { reason: "local-mode" } });
+
+    const calls = warn.mock.calls.filter((call) => call[0] === "webPages.save");
+    expect(calls).toEqual([
+      ["webPages.save", "not-public"],
+      ["webPages.save", "local-mode"],
+    ]);
+    expect(JSON.stringify(calls)).not.toContain("127.0.0.1");
+    expect(JSON.stringify(calls)).not.toContain("secret-harbour.example");
   });
 });

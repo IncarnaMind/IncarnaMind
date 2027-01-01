@@ -159,11 +159,11 @@ export function createWebPages(options: WebPagesOptions) {
   };
 
   const failed = (address: string, error: unknown): WebPageResult => {
-    if (error instanceof WebPageError) {
-      console.warn("webPages.save", error.failure.reason, redactMessage(error.failure.message));
-      return { outcome: "failed", address, failure: error.failure };
-    }
-    throw error;
+    if (!(error instanceof WebPageError)) throw error;
+    const { reason, message } = error.failure;
+    if (reason === "local-mode" || reason === "not-public") console.warn("webPages.save", reason);
+    else console.warn("webPages.save", reason, redactMessage(message));
+    return { outcome: "failed", address, failure: error.failure };
   };
 
   async function keepPicture(picture: FetchedPicture): Promise<WebPagePicture> {
