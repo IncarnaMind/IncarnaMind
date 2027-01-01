@@ -1,7 +1,8 @@
-import { type KeyboardEvent, useContext, useEffect, useMemo, useRef } from "react";
+import { type KeyboardEvent, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFindHandle, ViewerTabContext } from "../commands/handles";
 import { ChevronDownLineIcon, ChevronUpLineIcon, CloseLineIcon } from "../components/icons";
 import { ProblemMark } from "../components/ProblemLine";
+import { focusPageFallback, useFocusReturn } from "../components/useFocusReturn";
 import { useT } from "../i18n";
 
 export function PdfFindBar({
@@ -32,6 +33,17 @@ export function PdfFindBar({
   const tabId = tabIdProp ?? tabIdFromContext;
   const bar = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const focusBack = useFocusReturn();
+
+  useLayoutEffect(() => {
+    focusBack.remember();
+  }, [focusBack]);
+
+  const closeBar = () => {
+    const element = bar.current;
+    onClose();
+    if (!focusBack.giveBack(element)) focusPageFallback(element);
+  };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `focusRequest` asks to focus the field.
   useEffect(() => {
@@ -58,7 +70,7 @@ export function PdfFindBar({
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      closeBar();
     }
   };
 
@@ -66,7 +78,7 @@ export function PdfFindBar({
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    onClose();
+    closeBar();
   };
 
   const hasQuery = query.trim() !== "";
@@ -131,7 +143,7 @@ export function PdfFindBar({
           data-testid={`${testIdPrefix}-close`}
           title={t("editor.find.close")}
           aria-label={t("editor.find.close")}
-          onClick={onClose}
+          onClick={closeBar}
         >
           <CloseLineIcon />
         </button>

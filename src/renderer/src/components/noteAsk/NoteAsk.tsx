@@ -717,7 +717,7 @@ function ConversationHandle({
         type="button"
         data-testid="note-ask-handle-toggle"
         aria-expanded="false"
-        aria-label={line ? label : undefined}
+        aria-label={unread && !line ? undefined : label}
         title={line ? label : undefined}
         onMouseDown={(event) => event.preventDefault()}
         onClick={onOpen}
