@@ -28,7 +28,6 @@ import type {
 } from "../api";
 import type { Consent } from "../consent";
 import { isInside } from "../documents/files";
-import { redactMessage } from "../redact";
 import {
   ConsentDeclinedError,
   ConsentRevokedError,
@@ -37,6 +36,7 @@ import {
   LocalModeError,
 } from "../errors";
 import { readApiKey } from "../providers/apiKey";
+import { redactMessage } from "../redact";
 import { fillReference, linkReference, writeUnlinkedReference } from "../referenceRecords/store";
 import type { Secrets } from "../secrets";
 import { createSendGate } from "../sendGate";

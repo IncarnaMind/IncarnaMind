@@ -30,7 +30,6 @@ import type * as Y from "yjs";
 import { waitsForUser as waitsForUserIn } from "../../shared/askedChanges";
 import { translate } from "../../shared/i18n";
 import { outOfDateProposals, pendingProposals, resolveProposals } from "../../shared/proposals";
-import { redactMessage } from "../redact";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ChatModelChoice,
@@ -92,6 +91,7 @@ import {
 import type { PreparedChatModel } from "../providers/chat";
 import { outputTokens } from "../providers/outputLimits";
 import { classifyProviderError } from "../providers/providerErrors";
+import { redactMessage } from "../redact";
 import { gateStop } from "../sendGate";
 import { inFlow } from "../timing/flows";
 import { waitsForUser } from "./applies";
