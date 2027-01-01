@@ -375,24 +375,24 @@ describe("hidden Proposal zero-width editing table", () => {
       rejected: "First line.Old original words.\nLast line.",
     },
     {
-      name: "rewritten(en, collapsed): Alt+Backspace at visual start joins with previous paragraph",
+      name: "rewritten(en, collapsed): beforeinput deleteWordBackward at visual start joins with previous paragraph",
       build: buildRewrittenEn,
       act: (ed) => {
         const p2 = findBlock(ed, 1);
         setPos(ed, p2.start + "Old original words.".length);
-        pressKey(ed, "Backspace", { altKey: true });
+        expect(fireBeforeInput(ed, "deleteWordBackward")).toBe(true);
       },
       visible: "First line.Old original words.New replacement words.\nLast line.",
       accepted: "First line.New replacement words.\nLast line.",
       rejected: "First line.Old original words.\nLast line.",
     },
     {
-      name: "rewritten(en, collapsed): Meta+Backspace (line backward) at visual start does nothing",
+      name: "rewritten(en, collapsed): beforeinput deleteSoftLineBackward at visual start does nothing",
       build: buildRewrittenEn,
       act: (ed) => {
         const p2 = findBlock(ed, 1);
         setPos(ed, p2.start + "Old original words.".length);
-        pressKey(ed, "Backspace", { metaKey: true });
+        expect(fireBeforeInput(ed, "deleteSoftLineBackward")).toBe(true);
       },
       visible: "First line.\nNew replacement words.\nLast line.",
       hidden: ["Old original words."],
@@ -401,24 +401,24 @@ describe("hidden Proposal zero-width editing table", () => {
       expectUndo: false,
     },
     {
-      name: "rewritten(en, collapsed): Meta+Backspace at end deletes only visible text, keeping hidden original",
+      name: "rewritten(en, collapsed): beforeinput deleteSoftLineBackward at end deletes only visible text, keeping hidden original",
       build: buildRewrittenEn,
       act: (ed) => {
         const p2 = findBlock(ed, 1);
         setPos(ed, p2.end);
-        pressKey(ed, "Backspace", { metaKey: true });
+        expect(fireBeforeInput(ed, "deleteSoftLineBackward")).toBe(true);
       },
       visible: "First line.\nOld original words.\nLast line.",
       accepted: "First line.\n\nLast line.",
       rejected: "First line.\nOld original words.\nLast line.",
     },
     {
-      name: "rewritten(en, collapsed): Alt+Backspace in middle deletes only visible word",
+      name: "rewritten(en, collapsed): beforeinput deleteWordBackward in middle deletes only visible word",
       build: buildRewrittenEn,
       act: (ed) => {
         const p2 = findBlock(ed, 1);
         setPos(ed, p2.start + "Old original words.New ".length);
-        pressKey(ed, "Backspace", { altKey: true });
+        expect(fireBeforeInput(ed, "deleteWordBackward")).toBe(true);
       },
       visible: "First line.\nreplacement words.\nLast line.",
       hidden: ["Old original words."],
@@ -751,13 +751,13 @@ describe("hidden Proposal zero-width editing table", () => {
         rejected: "Before.\nalpha OLD \nAfter.",
       },
       {
-        name: "applying(inline middle): Alt+Backspace right after hidden stretch deletes visible word before it",
+        name: "applying(inline middle): beforeinput deleteWordBackward right after hidden stretch deletes visible word before it",
         build: buildInlineApplying,
         opts: { applying: true },
         act: (ed) => {
           const p2 = findBlock(ed, 1);
           setPos(ed, p2.start + "alpha OLD ".length);
-          pressKey(ed, "Backspace", { altKey: true });
+          expect(fireBeforeInput(ed, "deleteWordBackward")).toBe(true);
         },
         visible: "Before.\nbeta\nAfter.",
         hidden: ["OLD "],
@@ -765,13 +765,13 @@ describe("hidden Proposal zero-width editing table", () => {
         rejected: "Before.\nOLD \nAfter.",
       },
       {
-        name: "applying(inline middle): Alt+Delete right before hidden stretch deletes visible word after it",
+        name: "applying(inline middle): beforeinput deleteWordForward right before hidden stretch deletes visible word after it",
         build: buildInlineApplying,
         opts: { applying: true },
         act: (ed) => {
           const p2 = findBlock(ed, 1);
           setPos(ed, p2.start + "alpha ".length);
-          pressKey(ed, "Delete", { altKey: true });
+          expect(fireBeforeInput(ed, "deleteWordForward")).toBe(true);
         },
         visible: "Before.\nalpha \nAfter.",
         hidden: ["OLD "],
@@ -1246,17 +1246,32 @@ describe("hidden Proposal zero-width editing table", () => {
 
     // protects=clipboard cut and paste over a single-paragraph selection overlapping a hidden original act only on visible text while keeping the hidden original; fails_when=paste is rejected or cut deletes hidden text
     it("handles clipboard cut and paste over a single-paragraph selection overlapping hidden text", () => {
-      // Cut
+      // Cut uses view.serializeForClipboard and keeps hidden original
       {
         const { editor } = openFixture(buildRewrittenEn);
         const p2 = findBlock(editor, 1);
         setPos(editor, p2.start, p2.end);
         let copied = "";
         let prevented = false;
+        const view = Object.assign(Object.create(editor.view), {
+          get state() {
+            return editor.state;
+          },
+          dispatch: (tr: Transaction) => editor.view.dispatch(tr),
+          serializeForClipboard: (slice: Slice) => {
+            let out = slice;
+            for (const p of editor.state.plugins) {
+              if (p.props.transformCopied) out = p.props.transformCopied.call(p, out, editor.view);
+            }
+            const text = out.content.textBetween(0, out.content.size, "\n");
+            return { dom: { innerHTML: `<p>${text}</p>` }, text };
+          },
+        });
         const cutEvent = {
           clipboardData: {
-            setData: (_type: string, value: string) => {
-              copied = value;
+            clearData: () => {},
+            setData: (type: string, value: string) => {
+              if (type === "text/plain") copied = value;
             },
           },
           preventDefault: () => {
@@ -1264,10 +1279,11 @@ describe("hidden Proposal zero-width editing table", () => {
           },
         } as unknown as ClipboardEvent;
         const handled = editor.state.plugins.some((p) =>
-          p.props.handleDOMEvents?.cut?.call(p, editor.view, cutEvent),
+          p.props.handleDOMEvents?.cut?.call(p, view, cutEvent),
         );
         expect(handled && prevented).toBe(true);
-        expect(copied).toBe("New replacement words.");
+        // Copy/Cut of a pending change copies the text it would replace (`acceptedSlice`), while deleting only visible words.
+        expect(copied).toBe("Old original words.");
         expect(allText(editor)).toBe("First line.\nOld original words.\nLast line.");
       }
       // Paste

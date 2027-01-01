@@ -6,6 +6,7 @@ import {
   BREAK,
   blockIndexOf,
   isProposedInsertNode,
+  type RelativeRange,
   type SearchMode,
   type TextCut,
   wordStartsOf,
@@ -83,8 +84,9 @@ function searchBlock(
   wordStart: boolean,
   skipProposed: boolean,
   matches: FindMatch[],
+  hiddenInline?: readonly RelativeRange[],
 ): void {
-  const index = blockIndexOf(block, mode, skipProposed);
+  const index = blockIndexOf(block, mode, skipProposed, hiddenInline);
   const { text } = index;
   if (text.length < needle.length) return;
   const base = blockPos + 1;
@@ -94,7 +96,7 @@ function searchBlock(
   let wordStarts: Set<number> | null = null;
   const atWordStart = (at: number): boolean => {
     if (!wordStart) return true;
-    wordStarts ??= wordStartsOf(block, index, skipProposed);
+    wordStarts ??= wordStartsOf(block, index, skipProposed, hiddenInline);
     return wordStarts.has(at);
   };
 
@@ -172,6 +174,19 @@ function walkMatches(
   const matches: FindMatch[] = [];
   let hasFootnoteMatch = false;
 
+  const inlineHiddenFor = (pos: number, size: number): RelativeRange[] | undefined => {
+    if (!hasHidden) return undefined;
+    const start = pos + 1;
+    const end = pos + size - 1;
+    let out: RelativeRange[] | undefined;
+    for (const range of hidden) {
+      if (range.from >= end || range.to <= start) continue;
+      out ??= [];
+      out.push({ from: Math.max(range.from, start) - start, to: Math.min(range.to, end) - start });
+    }
+    return out;
+  };
+
   const visit = (node: ProseMirrorNode, pos: number): boolean => {
     if (hasHidden && hidden.some((range) => pos >= range.from && pos < range.to)) return false;
     if (skipProposed && isProposedInsertNode(node)) return false;
@@ -188,6 +203,7 @@ function walkMatches(
         wordStart,
         skipProposed,
         matches,
+        inlineHiddenFor(pos, node.nodeSize),
       );
       if (matches.length > before) hasFootnoteMatch = true;
       return false;
@@ -203,6 +219,7 @@ function walkMatches(
       wordStart,
       skipProposed,
       matches,
+      inlineHiddenFor(pos, node.nodeSize),
     );
     return includeFootnotes;
   };

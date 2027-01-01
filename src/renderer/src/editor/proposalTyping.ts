@@ -125,7 +125,39 @@ function caretOnPage(view: EditorView): TextSelection | null {
   return TextSelection.create(view.state.doc, view.posAtDOM(focusNode, selected.focusOffset));
 }
 
-/** Keeps Proposal marks off what the User types, pastes or composes. */
+function removedMarkedCounts(
+  transactions: readonly Transaction[],
+  types: readonly MarkType[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const tr of transactions) {
+    if (!isLocalEdit(tr)) continue;
+    for (let i = 0; i < tr.steps.length; i++) {
+      const step = tr.steps[i];
+      const beforeDoc = tr.docs[i];
+      if (!step || !beforeDoc) continue;
+      step.getMap().forEach((oldStart, oldEnd) => {
+        if (oldEnd <= oldStart) return;
+        beforeDoc.nodesBetween(oldStart, oldEnd, (node, pos) => {
+          if (!node.isText || !node.text) return true;
+          const a = Math.max(pos, oldStart);
+          const b = Math.min(pos + node.nodeSize, oldEnd);
+          if (b <= a) return false;
+          const slice = node.text.slice(a - pos, b - pos);
+          for (const mark of node.marks) {
+            if (!types.includes(mark.type)) continue;
+            const key = `${mark.type.name}\0${readProposalRef(mark.attrs)?.id ?? ""}\0${slice}`;
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+          }
+          return false;
+        });
+      });
+    }
+  }
+  return counts;
+}
+
+/** Keeps Proposal marks off what the User types, pastes or composes, while preserving moved Proposals. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
     key: new PluginKey("ownProposalMarks"),
@@ -138,15 +170,31 @@ export function ownProposalMarksPlugin(): Plugin {
         types.some((type) => state.doc.rangeHasMark(from, to, type)),
       );
       if (marked.length === 0 || !hasProposalMark(before.doc, types)) return null;
-      let tr: Transaction | null = null;
+      const removed = removedMarkedCounts(transactions, types);
+      const tr = state.tr;
+      let changed = false;
       for (const { from, to } of marked) {
-        for (const type of types) {
-          if (!state.doc.rangeHasMark(from, to, type)) continue;
-          tr ??= state.tr;
-          tr.removeMark(from, to, type);
-        }
+        state.doc.nodesBetween(from, to, (node, pos) => {
+          if (!node.isText || !node.text) return true;
+          const a = Math.max(pos, from);
+          const b = Math.min(pos + node.nodeSize, to);
+          if (b <= a) return false;
+          const slice = node.text.slice(a - pos, b - pos);
+          for (const mark of node.marks) {
+            if (!types.includes(mark.type)) continue;
+            const key = `${mark.type.name}\0${readProposalRef(mark.attrs)?.id ?? ""}\0${slice}`;
+            const left = removed.get(key) ?? 0;
+            if (left > 0) {
+              removed.set(key, left - 1);
+              continue;
+            }
+            tr.removeMark(a, b, mark.type);
+            changed = true;
+          }
+          return false;
+        });
       }
-      return tr?.docChanged ? tr : null;
+      return changed && tr.docChanged ? tr : null;
     },
     props: {
       handleDOMEvents: {

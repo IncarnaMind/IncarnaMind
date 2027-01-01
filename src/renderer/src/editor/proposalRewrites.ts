@@ -14,7 +14,7 @@ import {
   toggled,
   wasLine,
 } from "./changeOriginals";
-import { hiddenProposalEditPlugin } from "./hiddenProposalEdit";
+import { cutVisibleSelectionPlugin, hiddenProposalEditPlugin } from "./hiddenProposalEdit";
 import { collectHiddenProposalRanges, type HiddenProposalRange } from "./hiddenProposalRanges";
 import { applyingIn, paragraphWrittenAnew, proposalsIn } from "./proposalReview";
 
@@ -179,6 +179,7 @@ export const ProposalRewrites = Extension.create<{ translate: Translate }>({
           decorations: (state) => proposalRewritesKey.getState(state)?.decorations ?? null,
         },
       }),
+      cutVisibleSelectionPlugin(hiddenProposalRanges),
     ];
   },
 });

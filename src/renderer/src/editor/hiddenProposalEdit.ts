@@ -1,35 +1,38 @@
 /**
- * ProseMirror editing plugin enforcing zero-width hidden Proposal stretches across `beforeinput`,
- * `keydown`, `handleTextInput`, clipboard cut/paste, IME `compositionstart`, selection clamping,
- * and `filterTransaction`.
+ * ProseMirror editing plugins enforcing zero-width hidden Proposal stretches across `beforeinput`
+ * (using `getTargetRanges()`), `keydown`, `handleTextInput`, clipboard copy/cut/paste, IME
+ * `compositionstart`, direction-aware selection clamping, and `filterTransaction`.
  */
-import type { Fragment, Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   type EditorState,
   Plugin,
   PluginKey,
+  Selection,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
+  applyTargetRangeDelete,
   applyVisibleDelete,
   enterAtHidden,
   HIDDEN_EDIT_META,
   insertVisibleText,
+  pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
 import {
   type DeleteUnit,
-  deleteVisibleBetween,
   type HiddenProposalRange,
   inlineIn,
+  stripHiddenFromSelection,
   textblockAt,
-  visibleMap,
 } from "./hiddenProposalRanges";
+import { pendingIn } from "./proposalReview";
 import { isLocalEdit } from "./proposalTyping";
 
 const KEY = new PluginKey("hiddenProposalEdit");
+const CUT_KEY = new PluginKey("hiddenProposalCut");
 
 const INPUT_DELETES: Readonly<Record<string, readonly [-1 | 1, DeleteUnit]>> = {
   deleteContentBackward: [-1, "char"],
@@ -45,48 +48,16 @@ const INPUT_DELETES: Readonly<Record<string, readonly [-1 | 1, DeleteUnit]>> = {
   deleteHardLineForward: [1, "line"],
 };
 
-function fragmentContained(haystack: Fragment, needle: Fragment): boolean {
-  if (needle.childCount === 0) return true;
-  for (let i = 0; i <= haystack.childCount - needle.childCount; i++) {
-    let ok = true;
-    for (let j = 0; j < needle.childCount; j++) {
-      if (!haystack.child(i + j).eq(needle.child(j))) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return true;
+function readTargetRange(view: EditorView, event: InputEvent): { from: number; to: number } | null {
+  const range = event.getTargetRanges?.()[0];
+  if (!range) return null;
+  try {
+    const a = view.posAtDOM(range.startContainer, range.startOffset);
+    const b = view.posAtDOM(range.endContainer, range.endOffset);
+    return { from: Math.min(a, b), to: Math.max(a, b) };
+  } catch {
+    return null;
   }
-  return false;
-}
-
-function preservedInOutput(
-  beforeDoc: ProseMirrorNode,
-  afterDoc: ProseMirrorNode,
-  h: HiddenProposalRange,
-  newStart: number,
-  newEnd: number,
-): boolean {
-  if (newEnd <= newStart) return false;
-  const expected = beforeDoc.slice(h.from, h.to).content;
-  if (expected.size === 0) return true;
-  const from = Math.max(0, Math.min(newStart, afterDoc.content.size));
-  const to = Math.max(from, Math.min(newEnd, afterDoc.content.size));
-  let found = false;
-  afterDoc.nodesBetween(from, to, (node) => {
-    if (found) return false;
-    if (h.kind === "inline") {
-      if (!node.isTextblock) return true;
-      if (fragmentContained(node.content, expected)) found = true;
-      return false;
-    }
-    if (fragmentContained(node.content, expected)) {
-      found = true;
-      return false;
-    }
-    return true;
-  });
-  return found || fragmentContained(afterDoc.content, expected);
 }
 
 function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange[]): boolean {
@@ -94,31 +65,31 @@ function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange
   for (let i = 0; i < tr.steps.length; i++) {
     const step = tr.steps[i];
     const beforeDoc = tr.docs[i];
-    const afterDoc = tr.docs[i + 1] ?? tr.doc;
     if (!step || !beforeDoc) continue;
     const map = step.getMap();
     let hit = false;
-    map.forEach((oldStart, oldEnd, newStart, newEnd) => {
+    map.forEach((oldStart, oldEnd) => {
       if (hit || oldEnd <= oldStart) return;
       for (const h of current) {
         if (oldStart >= h.to || oldEnd <= h.from) continue;
-        if (preservedInOutput(beforeDoc, afterDoc, h, newStart, newEnd)) continue;
         if (h.kind === "block") {
-          const wholeMulti =
-            oldStart <= h.from + 1 && oldEnd >= h.to - 1 && (oldStart < h.from || oldEnd > h.to);
-          if (!wholeMulti) {
+          const wholeBlock =
+            (oldStart <= h.from && oldEnd >= h.to) ||
+            (oldStart <= h.from + 1 && oldEnd >= h.to - 1 && (oldStart < h.from || oldEnd > h.to));
+          if (!wholeBlock) {
             hit = true;
             return;
           }
           continue;
         }
         const $h = beforeDoc.resolve(h.from);
-        const wholeMulti =
+        const wholeTextblock =
           $h.depth > 0 &&
-          oldStart <= $h.start() &&
-          oldEnd >= $h.end() &&
-          (oldStart < $h.before() || oldEnd > $h.after());
-        if (!wholeMulti) {
+          ((oldStart <= $h.before() && oldEnd >= $h.after()) ||
+            (oldStart <= $h.start() &&
+              oldEnd >= $h.end() &&
+              (oldStart < $h.before() || oldEnd > $h.after())));
+        if (!wholeTextblock) {
           hit = true;
           return;
         }
@@ -132,58 +103,86 @@ function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange
   return false;
 }
 
-function pasteIntoVisibleSelection(
-  view: EditorView,
+function clampHiddenSelection(
+  before: EditorState,
+  state: EditorState,
   hidden: readonly HiddenProposalRange[],
-  slice: Slice,
-): boolean {
-  const { state } = view;
+): Transaction | null {
   const { selection, doc } = state;
-  if (
-    !(selection instanceof TextSelection) ||
-    selection.empty ||
-    !selection.$from.sameParent(selection.$to)
-  ) {
-    return false;
+  if (!(selection instanceof TextSelection) || !selection.empty) return null;
+  const movingLeft = before.selection.empty && before.selection.from > selection.from;
+  const inlineHit = hidden.find(
+    (h) => h.kind === "inline" && selection.from > h.from && selection.from < h.to,
+  );
+  if (inlineHit) {
+    if (movingLeft) {
+      const cur = textblockAt(doc, inlineHit.from);
+      if (cur && inlineHit.from === cur.start) {
+        const prev = Selection.findFrom(doc.resolve(cur.pos), -1, true);
+        if (prev) return state.tr.setSelection(prev).setMeta("addToHistory", false);
+      } else {
+        return state.tr
+          .setSelection(TextSelection.create(doc, inlineHit.from))
+          .setMeta("addToHistory", false);
+      }
+    }
+    return state.tr
+      .setSelection(TextSelection.create(doc, inlineHit.to))
+      .setMeta("addToHistory", false);
   }
-  const cur = textblockAt(doc, selection.from);
-  if (!cur) return false;
-  const inline = inlineIn(hidden, cur.start, cur.end);
-  if (!inline.some((h) => h.from < selection.to && h.to > selection.from)) return false;
-  const tr = state.tr;
-  deleteVisibleBetween(tr, selection.from, selection.to, inline);
-  const insertPos =
-    inline.find((h) => h.from <= selection.from && h.to > selection.from)?.to ?? selection.from;
-  const at = tr.mapping.map(insertPos);
-  tr.setSelection(TextSelection.create(tr.doc, at));
-  tr.replaceSelection(slice).setMeta(HIDDEN_EDIT_META, true);
-  view.dispatch(tr.scrollIntoView());
-  return true;
+  const blockHit = hidden.find(
+    (h) => h.kind === "block" && selection.from >= h.from && selection.from <= h.to,
+  );
+  if (!blockHit) return null;
+  const next = movingLeft
+    ? (Selection.findFrom(doc.resolve(blockHit.from), -1, true) ??
+      Selection.findFrom(doc.resolve(blockHit.to), 1, true))
+    : (Selection.findFrom(doc.resolve(blockHit.to), 1, true) ??
+      Selection.findFrom(doc.resolve(blockHit.from), -1, true));
+  return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
 }
 
-function cutVisibleSelection(
-  view: EditorView,
-  hidden: readonly HiddenProposalRange[],
-  event: ClipboardEvent,
-): boolean {
-  const { selection, doc } = view.state;
-  if (
-    !(selection instanceof TextSelection) ||
-    selection.empty ||
-    !selection.$from.sameParent(selection.$to)
-  ) {
-    return false;
-  }
-  const cur = textblockAt(doc, selection.from);
-  if (!cur) return false;
-  const inline = inlineIn(hidden, cur.start, cur.end);
-  if (!inline.some((h) => h.from < selection.to && h.to > selection.from)) return false;
-  const map = visibleMap(cur, inline);
-  const copied = map.text.slice(map.indexAt(selection.from), map.indexAt(selection.to));
-  event.clipboardData?.setData("text/plain", copied);
-  applyVisibleDelete(view, hidden, -1, "char");
-  event.preventDefault();
-  return true;
+/**
+ * Runs after `CopyCitations` (priority 102) and before `NoteClipboard` (priority 1) so Cut puts
+ * the exact same serialized HTML, formatting, Citations, and plain text on the clipboard as Copy,
+ * then deletes only visible words.
+ */
+export function cutVisibleSelectionPlugin(
+  getHidden: (state: EditorState) => readonly HiddenProposalRange[],
+): Plugin {
+  return new Plugin({
+    key: CUT_KEY,
+    props: {
+      handleDOMEvents: {
+        cut(view, event) {
+          const hidden = getHidden(view.state);
+          if (hidden.length === 0) return false;
+          const { selection, doc } = view.state;
+          if (
+            !(selection instanceof TextSelection) ||
+            selection.empty ||
+            !selection.$from.sameParent(selection.$to)
+          ) {
+            return false;
+          }
+          const cur = textblockAt(doc, selection.from);
+          if (!cur) return false;
+          const inline = inlineIn(hidden, cur.start, cur.end);
+          if (!inline.some((h) => h.from < selection.to && h.to > selection.from)) return false;
+          const data = event.clipboardData;
+          const { dom, text } = view.serializeForClipboard(selection.content());
+          if (data) {
+            event.preventDefault();
+            data.clearData();
+            data.setData("text/html", dom.innerHTML);
+            data.setData("text/plain", text);
+          }
+          applyVisibleDelete(view, hidden, -1, "char", "cut");
+          return true;
+        },
+      },
+    },
+  });
 }
 
 /** Plugin enforcing zero-width hidden Proposal editing across `beforeinput`, `keydown`, and IME. */
@@ -203,19 +202,18 @@ export function hiddenProposalEditPlugin(
       const hidden = getHidden(state);
       return hidden.length === 0 || !touchesHiddenStep(tr, hidden);
     },
-    appendTransaction(_trs, _before, state) {
-      const { selection } = state;
-      if (!(selection instanceof TextSelection) || !selection.empty) return null;
-      const hit = getHidden(state).find(
-        (h) => h.kind === "inline" && selection.from > h.from && selection.from < h.to,
-      );
-      return hit
-        ? state.tr
-            .setSelection(TextSelection.create(state.doc, hit.to))
-            .setMeta("addToHistory", false)
-        : null;
+    appendTransaction(_trs, before, state) {
+      const hidden = getHidden(state);
+      return hidden.length > 0 ? clampHiddenSelection(before, state, hidden) : null;
     },
     props: {
+      transformCopied(slice, view) {
+        // Pending Proposals already copy as the text they would replace (`acceptedSlice` in
+        // `ProposalReview`); strip hidden ranges here only when no pending Proposal will do so
+        // (e.g., an edit still applying) so hidden deletions never leak into a copy.
+        if (pendingIn(view.state).length > 0) return slice;
+        return stripHiddenFromSelection(view.state, slice, getHidden(view.state));
+      },
       handleTextInput(view, from, to, text) {
         const hidden = getHidden(view.state);
         return hidden.length > 0 && insertVisibleText(view, hidden, text, from, to);
@@ -239,14 +237,16 @@ export function hiddenProposalEditPlugin(
           event.preventDefault();
           return true;
         }
-        if (event.key === "Backspace" || event.key === "Delete") {
+        // Let word/line deletes (Alt/Ctrl/Meta + Backspace/Delete) reach beforeinput so
+        // getTargetRanges() supplies the exact visual word or line range on screen.
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey
+        ) {
           const dir: -1 | 1 = event.key === "Backspace" ? -1 : 1;
-          const unit: DeleteUnit = event.metaKey
-            ? "line"
-            : event.altKey || event.ctrlKey
-              ? "word"
-              : "char";
-          if (!applyVisibleDelete(view, hidden, dir, unit)) return false;
+          if (!applyVisibleDelete(view, hidden, dir, "char")) return false;
           event.preventDefault();
           return true;
         }
@@ -264,17 +264,14 @@ export function hiddenProposalEditPlugin(
         return false;
       },
       handleDOMEvents: {
-        cut(view, event) {
-          const hidden = getHidden(view.state);
-          return hidden.length > 0 && cutVisibleSelection(view, hidden, event);
-        },
         beforeinput(view, event) {
           if (view.composing) return false;
           const hidden = getHidden(view.state);
           if (hidden.length === 0) return false;
           const spec = INPUT_DELETES[event.inputType];
           if (spec) {
-            if (!applyVisibleDelete(view, hidden, spec[0], spec[1])) return false;
+            const target = readTargetRange(view, event);
+            if (!applyTargetRangeDelete(view, hidden, target, spec[0], spec[1])) return false;
             event.preventDefault();
             return true;
           }

@@ -1,14 +1,21 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { type FindMatch, type FindOptions, findMatches, footnoteAt } from "./findInMindMatch";
 import { replaceMatches } from "./findInMindReplace";
 import { focusNow, openFootnote } from "./footnoteSchema";
 import { myNotesHidden, myNotesToggled } from "./myNotes";
 import { openTabAt } from "./noteTabs";
+import { proposalReviewKey } from "./proposalReview";
+import { hiddenProposalRanges, proposalRewritesKey } from "./proposalRewrites";
 import { keepMenuClosed } from "./selectionDismissal";
 
 export { type FindMatch, type FindOptions, findMatches, replaceMatches };
+
+const hiddenForFind = (state: EditorState) => [
+  ...myNotesHidden(state),
+  ...hiddenProposalRanges(state),
+];
 
 export interface FindState {
   query: string;
@@ -36,7 +43,7 @@ export function replaceAllInMind(
     editor.state.doc,
     query,
     { ...options, exact: true },
-    myNotesHidden(editor.state),
+    hiddenForFind(editor.state),
   );
   return replaceMatches(editor, matches, replacement);
 }
@@ -61,7 +68,7 @@ export function replaceCurrentInMind(
     editor.state.doc,
     query,
     { ...options, exact: true },
-    myNotesHidden(editor.state),
+    hiddenForFind(editor.state),
   );
   const next = matches.findIndex((each) => each.from >= match.from + replacement.length);
   editor.view.dispatch(editor.state.tr.setMeta(KEY, { at: next === -1 ? 0 : next }));
@@ -110,7 +117,7 @@ export const FindInMind = Extension.create({
           init: () => ({ query: "", options: {}, matches: [], current: -1, marked: null }),
           apply(tr, state, _old, editorState) {
             const meta = tr.getMeta(KEY) as FindMeta | undefined;
-            const hidden = myNotesHidden(editorState);
+            const hidden = hiddenForFind(editorState);
             if (meta && "clear" in meta) {
               return { query: "", options: {}, matches: [], current: -1, marked: null };
             }
@@ -149,7 +156,10 @@ export const FindInMind = Extension.create({
                 (tr.selectionSet &&
                   (tr.selection.from < state.marked.from || tr.selection.to > state.marked.to)));
             const nextMarked = clearMark ? null : (state.marked ?? null);
-            if ((!tr.docChanged && !myNotesToggled(tr)) || state.query === "") {
+            const rewritesChanged =
+              tr.getMeta(proposalRewritesKey) !== undefined ||
+              tr.getMeta(proposalReviewKey) !== undefined;
+            if ((!tr.docChanged && !myNotesToggled(tr) && !rewritesChanged) || state.query === "") {
               return clearMark ? { ...state, marked: null } : state;
             }
             const kept = state.matches[state.current];

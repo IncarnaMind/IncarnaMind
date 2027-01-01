@@ -2,6 +2,7 @@
  * Editing commands that treat hidden Proposal stretches as zero-width: block joins, visible-only
  * deletions, Enter at a hidden boundary, and visible text insertion/replacement.
  */
+import type { Slice } from "@tiptap/pm/model";
 import { type EditorState, TextSelection } from "@tiptap/pm/state";
 import { canJoin, liftTarget } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
@@ -99,6 +100,7 @@ export function applyVisibleDelete(
   hidden: readonly HiddenProposalRange[],
   dir: -1 | 1,
   unit: DeleteUnit,
+  uiEvent?: string,
 ): boolean {
   const { state } = view;
   const { selection, doc } = state;
@@ -111,7 +113,9 @@ export function applyVisibleDelete(
     if (!inline.some((h) => h.from < selection.to && h.to > selection.from)) return false;
     const tr = state.tr;
     if (!deleteVisibleBetween(tr, selection.from, selection.to, inline)) return true;
-    view.dispatch(tr.setMeta(HIDDEN_EDIT_META, true).scrollIntoView());
+    tr.setMeta(HIDDEN_EDIT_META, true);
+    if (uiEvent) tr.setMeta("uiEvent", uiEvent);
+    view.dispatch(tr.scrollIntoView());
     return true;
   }
   const cur = textblockAt(doc, selection.from);
@@ -144,6 +148,73 @@ export function applyVisibleDelete(
     HIDDEN_EDIT_META,
     true,
   );
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+/** Handles a `beforeinput` deletion using the browser's exact `getTargetRanges()` range when available. */
+export function applyTargetRangeDelete(
+  view: EditorView,
+  hidden: readonly HiddenProposalRange[],
+  target: { from: number; to: number } | null,
+  dir: -1 | 1,
+  unit: DeleteUnit,
+): boolean {
+  if (!target || target.from === target.to) {
+    return applyVisibleDelete(view, hidden, dir, unit);
+  }
+  const { state } = view;
+  const { doc, selection } = state;
+  const $from = doc.resolve(target.from);
+  const $to = doc.resolve(target.to);
+  if ($from.sameParent($to)) {
+    const cur = textblockAt(doc, target.from);
+    if (!cur) return false;
+    const inline = inlineIn(hidden, cur.start, cur.end);
+    if (!inline.some((h) => h.from < target.to && h.to > target.from)) return false;
+    const tr = state.tr;
+    if (!deleteVisibleBetween(tr, target.from, target.to, inline)) {
+      return applyVisibleDelete(view, hidden, dir, unit);
+    }
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(target.from))).setMeta(
+      HIDDEN_EDIT_META,
+      true,
+    );
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+  if (!hidden.some((h) => h.from < target.to && h.to > target.from)) return false;
+  return selection.empty ? applyVisibleDelete(view, hidden, dir, unit) : false;
+}
+
+export function pasteIntoVisibleSelection(
+  view: EditorView,
+  hidden: readonly HiddenProposalRange[],
+  slice: Slice,
+): boolean {
+  const { state } = view;
+  const { selection, doc } = state;
+  if (
+    !(selection instanceof TextSelection) ||
+    selection.empty ||
+    !selection.$from.sameParent(selection.$to)
+  ) {
+    return false;
+  }
+  const cur = textblockAt(doc, selection.from);
+  if (!cur) return false;
+  const inline = inlineIn(hidden, cur.start, cur.end);
+  if (!inline.some((h) => h.from < selection.to && h.to > selection.from)) return false;
+  const tr = state.tr;
+  deleteVisibleBetween(tr, selection.from, selection.to, inline);
+  const insertPos =
+    inline.find((h) => h.from <= selection.from && h.to > selection.from)?.to ?? selection.from;
+  const at = tr.mapping.map(insertPos);
+  tr.setSelection(TextSelection.create(tr.doc, at));
+  tr.replaceSelection(slice)
+    .setMeta(HIDDEN_EDIT_META, true)
+    .setMeta("paste", true)
+    .setMeta("uiEvent", "paste");
   view.dispatch(tr.scrollIntoView());
   return true;
 }
