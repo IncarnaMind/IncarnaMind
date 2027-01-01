@@ -70,11 +70,19 @@ export function removedBaseColumns(
         return true;
       })
     ) {
-      removed.push({
-        at: Math.min(nextAt, currentColumns),
-        width: baseWidths[c] || fallbackWidth,
-        byRow,
+      // A refused imported `<w:cellIns>` column is dropped rather than re-deleted by the User,
+      // matching Reject All on any removed row that still carries that `<w:cellIns>` (#5192).
+      const allImportedIns = [...byRow.values()].every(({ tc }) => {
+        const tcPr = child(tc, "w:tcPr");
+        return tcPr !== undefined && child(tcPr, "w:cellIns") !== undefined;
       });
+      if (!allImportedIns) {
+        removed.push({
+          at: Math.min(nextAt, currentColumns),
+          width: baseWidths[c] || fallbackWidth,
+          byRow,
+        });
+      }
     } else {
       let advanced = nextAt + 1;
       for (const baseRow of surviving) {
