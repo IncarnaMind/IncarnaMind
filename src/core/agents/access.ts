@@ -306,6 +306,7 @@ import { areMonthsOfOne } from "./ownPeriodPassages";
 import { workedFrom } from "./ownWorking";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
+import { createCheckTurns } from "./passagesWithPauses";
 import {
   createPassageWindowFormatter,
   excerpt,
@@ -2314,6 +2315,8 @@ export function createAgentAccess(
   const checkShareMod = createCheckShare(stage3, readPartsMod, checkSheetsMod, checkFactsMod);
   const { standingShareState, redoLeadOf, redoOf, rowsAsked, packDrawn, inItsTask } = checkShareMod;
 
+  const checkTurns = createCheckTurns(deps.checkTask, deps.landJudged);
+
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
@@ -2376,7 +2379,7 @@ export function createAgentAccess(
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
       for (;;) {
-        const peeked = deps.checkTask(
+        const peeked = await checkTurns.task(
           mindId,
           checkReach(pairing),
           every,
@@ -2465,7 +2468,7 @@ export function createAgentAccess(
             return { ok: true, value: { task: provisionalTask, sentences: [] } };
           }
           const longIds = new Set(tooLongIds);
-          const claimedLong = deps.checkTask(
+          const claimedLong = await checkTurns.task(
             mindId,
             checkReach(pairing),
             every,
@@ -2583,7 +2586,7 @@ export function createAgentAccess(
         }
         const keptIds = allPending.slice(0, shownCount).map(sentenceIdOf);
         const keptSet = new Set(keptIds);
-        const claimed = deps.checkTask(
+        const claimed = await checkTurns.task(
           mindId,
           checkReach(pairing),
           every,
@@ -2724,7 +2727,7 @@ export function createAgentAccess(
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
       const { taskLimits, rollback } = claimSharedDraw(share, draws, deps);
-      const drawn = deps.checkTask(
+      const drawn = await checkTurns.task(
         mindId,
         checkReach(pairing),
         every,
@@ -6802,7 +6805,8 @@ export function createAgentAccess(
           const landed: Judged<LandedCheck> =
             held && !holder
               ? { ok: false, reason: "unknown-task" }
-              : deps.landJudged(
+              : await checkTurns.land(
+                  () => notStopped(hears),
                   mind.id,
                   inScope,
                   pairing.name,
@@ -7320,7 +7324,8 @@ export function createAgentAccess(
             !drawReadOnly &&
             share &&
             task === heldTasks.get(mind.id) &&
-            (!isConversation || !asksFirst)
+            (!isConversation || !asksFirst) &&
+            !(grant?.kind === "check" && grant.stopped?.())
           ) {
             if (isConversation) conversationHeld.delete(mind.id);
             if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
@@ -7383,13 +7388,13 @@ export function createAgentAccess(
                   : undefined,
               );
             } catch (error) {
-              if (error instanceof StoppedCall) throw error;
-              if (error instanceof MindReadOnlyError) {
+              if (error instanceof StoppedCall) {
+                if (grant?.kind !== "check" || marked === 0) throw error;
+              } else if (error instanceof MindReadOnlyError) {
                 drawError = readOnlyMessage(error);
                 drawReadOnly = true;
-              } else if (error instanceof AgentRefusedError) {
-                drawError = error.message;
-              } else {
+              } else if (error instanceof AgentRefusedError) drawError = error.message;
+              else {
                 deps.reportError(error);
                 drawError = t("agents.check.nextDrawFailed");
               }
@@ -7533,7 +7538,9 @@ export function createAgentAccess(
                     : "agents.check.countedUnseen.other",
                   { count: unseen },
                 );
-          notStopped(hears);
+          // Marks already landed for a background check must not turn into a refusal if another
+          // worker stops the check (e.g. disk full) while the next batch is being drawn.
+          if (grant?.kind !== "check" || marked === 0) notStopped(hears);
           const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
           const shown = page?.kind === "page" ? page : null;
           // Rules drawn for sentences that all turned out too long, or left to the next call, were

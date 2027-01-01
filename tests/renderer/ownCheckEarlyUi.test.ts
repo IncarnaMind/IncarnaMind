@@ -40,7 +40,12 @@ import {
 import { installEarlyChecks, useEarlyChecks } from "../../src/renderer/src/earlyChecks";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { cardHeadWords } from "../../src/renderer/src/editor/checkCardStage";
-import { resolveEarlySentence } from "../../src/renderer/src/editor/earlySentencePlace";
+import {
+  earlySentencesTouchChanged,
+  measureEarlyMarks,
+  resolveEarlySentence,
+  resolveEarlySentences,
+} from "../../src/renderer/src/editor/earlySentencePlace";
 
 const schema = getSchema(noteExtensions());
 
@@ -285,5 +290,72 @@ describe("window early checking marks and live progress (#4036)", () => {
     } finally {
       stopEarly();
     }
+  });
+
+  // protects=batch early-sentence resolution matches per-sentence resolution, skips already-marked ranges, and measureEarlyMarks reuses unchanged cached boxes; fails_when=early marks are dropped or re-measured on every keystroke
+  it("resolves early sentences in one pass and reuses cached boxes for unchanged marks", () => {
+    const s1 = "First sentence here.";
+    const s2 = "Second sentence here.";
+    const s3 = "Third sentence here.";
+    const doc = docOf([
+      { id: "p1", text: `${s1} ${s2}` },
+      { id: "p2", text: s3 },
+    ]);
+    const raw = [
+      {
+        from: { blockId: "p1", offset: 0 },
+        to: { blockId: "p1", offset: s1.length },
+        text: s1,
+        occurrence: 0,
+      },
+      {
+        from: { blockId: "p1", offset: s1.length + 1 },
+        to: { blockId: "p1", offset: s1.length + 1 + s2.length },
+        text: s2,
+        occurrence: 0,
+      },
+      {
+        from: { blockId: "p2", offset: 0 },
+        to: { blockId: "p2", offset: s3.length },
+        text: s3,
+        occurrence: 0,
+      },
+    ] as const;
+    const [e0, e1, e2] = raw;
+    const single1 = resolveEarlySentence(doc, e0);
+    const single3 = resolveEarlySentence(doc, e2);
+    if (!single1 || !single3) throw new Error("Expected early sentences to resolve.");
+
+    // Mark s2 as already landed so only s1 and s3 remain early.
+    const single2 = resolveEarlySentence(doc, e1);
+    if (!single2) throw new Error("Expected s2 to resolve.");
+    const batch = resolveEarlySentences(doc, raw, [
+      { sentence: { from: single2.from, to: single2.to } },
+    ]);
+    expect(batch).toEqual([single1, single3]);
+
+    expect(earlySentencesTouchChanged(doc, raw, [{ from: 0 }])).toBe(true);
+    const p2Start = doc.child(0).nodeSize;
+    expect(earlySentencesTouchChanged(doc, [e0], [{ from: p2Start }])).toBe(false);
+
+    // Unchanged marks reuse cached coordinates (with deltaShift applied below changed block) without calling readCoords.
+    const readCoords = vi.fn(() => ({ top: 100, bottom: 120, at: 10 }));
+    const prior = new Map([
+      [`early:${single1.key}`, { middle: 15, lineTop: 5, lineBottom: 25, startLeft: 8 }],
+      [`early:${single3.key}`, { middle: 65, lineTop: 55, lineBottom: 75, startLeft: 8 }],
+    ]);
+    const measured = measureEarlyMarks({
+      sentences: batch,
+      keepBoxes: true,
+      heightShift: null,
+      deltaShift: { from: 0, to: p2Start, deltaY: 20 },
+      changed: [],
+      measuredBefore: prior,
+      rectTop: 0,
+      readCoords,
+    });
+    expect(readCoords).toHaveBeenCalledTimes(1);
+    expect(measured[1]?.lineTop).toBe(75);
+    expect(measured[1]?.middle).toBe(85);
   });
 });

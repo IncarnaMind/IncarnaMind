@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readJudgedWith } from "../shared/claimChecks";
 import { isRecord } from "../shared/record";
+import { isUserTypingNow } from "./agents/passagesWithPauses";
+import { reframedNowSliced } from "./answers/checks/judgedNowAsync";
 import { reframedNow } from "./answers/checks/reframedNow";
 import { framingTitle } from "./answers/checks/standing";
 import type { JudgedWith } from "./api";
@@ -137,7 +139,9 @@ export function createReframedResults(options: {
     const key = digestOf(storedKey, title);
     let results: ReframedResults;
     try {
-      results = await content.inspectStored(mindId, async ({ blocks }) => workedOut(title)(blocks));
+      results = await content.inspectStored(mindId, async ({ blocks, yieldTurn }) =>
+        Object.fromEntries(await reframedNowSliced(blocks, title, yieldTurn)),
+      );
     } catch (error) {
       failedOn(mindId, key, error, "working out its results' frames for Home");
       return;
@@ -155,10 +159,20 @@ export function createReframedResults(options: {
     options.known(mindId);
   };
 
+  let deferTimer: ReturnType<typeof setTimeout> | undefined;
   const work = async () => {
     working = true;
     try {
       for (let [next] = waiting; next !== undefined && !closed; [next] = waiting) {
+        if (isUserTypingNow()) {
+          clearTimeout(deferTimer);
+          deferTimer = setTimeout(() => {
+            deferTimer = undefined;
+            if (!closed && !working && waiting.size > 0) void work();
+          }, 300);
+          deferTimer.unref?.();
+          return;
+        }
         waiting.delete(next);
         await workOut(next);
       }
@@ -219,7 +233,7 @@ export function createReframedResults(options: {
     },
 
     /** Works the Note's results out from what is stored of it, once its changes are stored. */
-    keep(mindId: string): void {
+    keep(mindId: string, sync = false): void {
       let key: string | null = null;
       try {
         const title = options.title(mindId);
@@ -227,6 +241,10 @@ export function createReframedResults(options: {
         if (title === null || storedKey === null) return;
         key = digestOf(storedKey, title);
         if (kept(mindId, key)) return;
+        if (!sync) {
+          wait(mindId, key);
+          return;
+        }
         store(mindId, key, content.peek(mindId, workedOut(title)));
       } catch (error) {
         // Its row is worked out when it is read next, as for a Note nothing was kept of.
@@ -253,6 +271,7 @@ export function createReframedResults(options: {
 
     close(): void {
       closed = true;
+      clearTimeout(deferTimer);
       waiting.clear();
     },
   };

@@ -49,7 +49,7 @@ export interface CitingDocuments {
     contentHash: string,
     from: number | null,
     to: number | null,
-  ): PageText[];
+  ): readonly PageText[];
 }
 
 /** A Passage found for the User's text. */
@@ -245,7 +245,7 @@ export function createCiting(documents: CitingDocuments): Citing {
   };
 
   /** Where the quote is; looked for near a place, that place: the Unit's Location is the same anywhere. */
-  const quotePlace = (pages: PageText[], quote: string, matching: Matching) =>
+  const quotePlace = (pages: readonly PageText[], quote: string, matching: Matching) =>
     matching.near ? [matching.near] : quoteInUnits(pages, quote, matching);
 
   const citationObject = (

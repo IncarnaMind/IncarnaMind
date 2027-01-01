@@ -19,7 +19,11 @@ import { otherFiguresIn } from "../otherLanguageSearch";
 import { RULES_GIVEN } from "../ownCheck";
 import { isSheetFile, textPeriods } from "../ownPeriodPassages";
 import { PassageStatements } from "../passageStatements";
-import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
+import {
+  attachPreloadOfferPassages,
+  resolveCitedForTask,
+  resolveCitedOne,
+} from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
 import type { SheetFramingPlan } from "../sheetParts";
 import type { WorkbookSentencePassages } from "../workbookRowPassages";
@@ -130,12 +134,14 @@ export function createCheckSheets(
         noteToCheck(pairing, mindId);
         const reach = checkReach(pairing);
         const inScope = new Set(scope.filter((id) => reach.has(id)));
+        const resolver = citedResolverFor(pairing, inScope);
         return {
           inScope,
           formatWindow: (passage, win, loc) =>
             formatPassageWindow(pairing, passage, win, true, loc),
-          resolveCited: (sentences) =>
-            resolveCitedForTask(sentences, task.drawn?.cited, citedResolverFor(pairing, inScope)),
+          resolveCited: (sentences) => resolveCitedForTask(sentences, task.drawn?.cited, resolver),
+          resolveCitedAt: (sentence, at) =>
+            resolveCitedOne(sentence, task.drawn?.cited?.[at], resolver),
         };
       },
     });

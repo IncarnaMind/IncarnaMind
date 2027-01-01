@@ -97,6 +97,10 @@ export function inlinePieces(
 const waitingIn = (changes: TextChange[]): string[] =>
   changes.flatMap((change) => (changeForChecks([change]) === "waiting" ? [change.ref.id] : []));
 
+/** Change state from `element` or any ancestor (`"waiting"`, `"removed"`, or `null`). */
+export const changeAround = (element: Y.XmlElement): ReturnType<typeof changeForChecks> =>
+  changeForChecks(changesAround(element));
+
 /** Where changes made in the app still wait for the User. */
 export function waitingProposalRanges(element: Y.XmlElement): WaitingProposalRange[] {
   if (waitingIn(changesAround(element)).length > 0)

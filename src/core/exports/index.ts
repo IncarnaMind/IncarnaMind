@@ -183,7 +183,7 @@ export interface ExportsDependencies {
    * The stored text of the Units a Citation cites, of the version it quotes (`pageTexts` in
    * ../documents): what a web page to share's card shows a part of. Empty once it is gone.
    */
-  citedUnits(citation: Partial<CitationAttributes>): UnitText[];
+  citedUnits(citation: Partial<CitationAttributes>): readonly UnitText[];
   /**
    * A Citation of the Note `mindId` checked again against its Document's current version, as the
    * Note's card is (`CoreApi.recheckCitation`); "failed" when it couldn't be.

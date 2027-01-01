@@ -73,6 +73,7 @@ import {
   ANALYSIS_TABLE_NODE,
   CALCULATED_FIGURE_NODE,
   CITATION_NODE,
+  type JudgedWith,
 } from "./api";
 import { scheduleModelOf } from "./chatModelNames";
 import { footTableAxis, horizontalSpans } from "./figureScheduleFooting";
@@ -116,6 +117,8 @@ export interface FigureScheduleInput extends CheckedNow {
   keptInside?: (documentId: string) => string | null;
   /** What a total's source footing reads, to name the rows of its source its table leaves out. */
   documents: SourceDocuments;
+  /** Precomputed `judgedNow` map when computed asynchronously in slices before building rows. */
+  judged?: ReadonlyMap<string, JudgedWith>;
 }
 
 function sourceFigure(input: FigureInput, units: readonly UnitText[]): Figure | null {
@@ -1020,7 +1023,8 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
     occurrences.map((occurrence) => occurrence.id),
     input.personId ?? null,
   );
-  let judged: ReturnType<typeof judgedNow> | undefined;
+  let judged: ReadonlyMap<string, JudgedWith> | undefined = input.judged;
+  const wholeByOwner = new Map<Owner, ClaimCheckShown>();
   const rows = occurrences.map((occurrence, index): FigureScheduleRow => {
     const state = states[index];
     const existing = state?.finding ?? emptyFinding(occurrence);
@@ -1062,7 +1066,11 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
       if (owner) shown = judgedShown(owner, shown, now);
     } else if (now && state?.owner) {
       const parent = state.owner.check;
-      const whole = claimCheckShown({ ...parent, figures: undefined }, now);
+      let whole = wholeByOwner.get(state.owner);
+      if (!whole) {
+        whole = claimCheckShown({ ...parent, figures: undefined }, now);
+        wholeByOwner.set(state.owner, whole);
+      }
       if (
         !parent.figures?.length ||
         whole.state === "needs-recheck" ||

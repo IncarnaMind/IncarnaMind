@@ -76,6 +76,15 @@ export interface ReadScope<P extends WorkbookPassageCandidate> {
     cited: AgentPassage[];
     cites: { token: string; passage: AgentPassage }[];
   }[];
+  /** Resolves one sentence's cited Passages at `at`, letting `assembled` yield between sentences. */
+  resolveCitedAt?(
+    sentence: AgentCheckSentence,
+    at: number,
+  ): {
+    sentence: AgentCheckSentence;
+    cited: AgentPassage[];
+    cites: { token: string; passage: AgentPassage }[];
+  };
 }
 
 export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate> {

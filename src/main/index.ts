@@ -467,6 +467,9 @@ function createWindow(options?: {
       sandbox: true,
       // A Canvas is drawn in one, and only as `allowCanvases` lets it (#3406).
       webviewTag: true,
+      // `INCARNAMIND_TEST_NO_FOCUS=1` opens windows unfocused under macOS accessory policy; keep
+      // Chromium from throttling `requestAnimationFrame` to 1 Hz during automated runs.
+      ...(testNoFocus && { backgroundThrottling: false }),
     },
   });
   const shouldFocus = options?.focus !== false;

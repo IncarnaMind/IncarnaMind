@@ -52,7 +52,7 @@ export function createReadableQuoteReader(deps: {
     contentHash: string,
     from: number | null,
     to: number | null,
-  ): UnitText[];
+  ): readonly UnitText[];
   ownLines: ReadonlySet<string>;
 }) {
   const docs = new Map<string, ReadableQuoteDocument | null>();

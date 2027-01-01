@@ -1,25 +1,31 @@
 import * as Y from "yjs";
 import { FiguresNotRead, holdsFigures } from "../../../shared/figures";
+import { memoized, perElement } from "../../../shared/memo";
 import { statesUnitOrScale } from "../../../shared/unitLines";
 import type { Verification } from "../../../shared/verification";
 import type { JudgedWith } from "../../api";
 import { isLeftOut, leftOut } from "../../leftOut";
 import { outerListOf, outsideTable, saysOfText } from "./figureOccurrences";
 import { isFootnote } from "./footnotes";
+import { isRemoved } from "./inlinePieces";
 import { type OutsideWallOmit, walledDetailOfSpan } from "./outsideWall";
 import { plainWords, readTextOf, sentenceSpansIn } from "./readText";
 import type { SelectedSentence } from "./sentences";
 import { unitsDigest } from "./standingDigest";
 import { type TableCache, wholeRowOf } from "./verifyTables";
 
-const hasFigure = (text: string): boolean => {
-  try {
-    return holdsFigures(text);
-  } catch (error) {
-    if (error instanceof FiguresNotRead) return false;
-    throw error;
-  }
-};
+const hasFigure = memoized(
+  4096,
+  (text: string) => text,
+  (text: string): boolean => {
+    try {
+      return holdsFigures(text);
+    } catch (error) {
+      if (error instanceof FiguresNotRead) return false;
+      throw error;
+    }
+  },
+);
 
 const EMPTY: readonly string[] = [];
 
@@ -37,19 +43,8 @@ export type UnitLinesCache = Map<Y.XmlElement, readonly string[]>;
 export const unitLinesCache = (): UnitLinesCache => new Map();
 
 const byTableCache = new WeakMap<TableCache, UnitLinesCache>();
-const spansByCache = new WeakMap<UnitLinesCache, Map<Y.XmlElement, readonly UnitSentenceSpan[]>>();
 
-function unitSpansInBlock(
-  element: Y.XmlElement,
-  cache: UnitLinesCache,
-): readonly UnitSentenceSpan[] {
-  let byElement = spansByCache.get(cache);
-  if (!byElement) {
-    byElement = new Map();
-    spansByCache.set(cache, byElement);
-  }
-  const hit = byElement.get(element);
-  if (hit !== undefined) return hit;
+function computeUnitSpans(element: Y.XmlElement): readonly UnitSentenceSpan[] {
   const read = readTextOf(element);
   const found: UnitSentenceSpan[] = [];
   for (const span of sentenceSpansIn(element, read)) {
@@ -58,9 +53,14 @@ function unitSpansInBlock(
       found.push({ start: read.at(span.from), end: read.at(span.to), text });
     }
   }
-  const stored = found.length > 0 ? found : EMPTY_SPANS;
-  byElement.set(element, stored);
-  return stored;
+  return found.length > 0 ? found : EMPTY_SPANS;
+}
+
+const unitSpansPerElement = perElement(computeUnitSpans);
+
+function unitSpansInBlock(element: Y.XmlElement): readonly UnitSentenceSpan[] {
+  if (isRemoved(element)) return EMPTY_SPANS;
+  return unitSpansPerElement(element);
 }
 
 /** Reuses one `UnitLinesCache` per `TableCache` so multi-sentence runs stay O(N) without extra plumbing. */
@@ -174,7 +174,7 @@ export function ownSectionUnitLines(
     omit?.wholeElements.has(place.element)
   )
     return before;
-  const spans = unitSpansInBlock(place.element, cache);
+  const spans = unitSpansInBlock(place.element);
   if (spans.length === 0) return before;
   const extra: string[] = [];
   for (const span of spans) {

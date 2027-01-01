@@ -9,7 +9,7 @@ import { type PlacedResult, recutsOf, sentenceSpansWith } from "../../../shared/
 import { type SentenceSpan, sentenceSpans } from "../../../shared/sentences";
 import { CALCULATED_FIGURE_NODE, CLAIM_CHECK_MARK, FOOTNOTE_NODE } from "../../api";
 import { layout, textBlocksOf } from "../../proposals/write";
-import { inlinePieces, type Run } from "./inlinePieces";
+import { inlinePieces, isRemoved, type Run } from "./inlinePieces";
 
 /** A letter or digit: a line with none states nothing to sort. */
 export const WORDS = /[\p{L}\p{N}]/u;
@@ -43,11 +43,7 @@ function resultsOn(element: Y.XmlElement): PlacedResult[] {
   return [...found.values()];
 }
 
-/**
- * Where the sentences of a Block's text are while an earlier check's results keep some of them cut
- * as they were; none for any other Block.
- */
-export const earlierCutsOf = perElement((element): readonly SentenceSpan[] => {
+const earlierCutsInner = perElement((element): readonly SentenceSpan[] => {
   const results = resultsOn(element);
   if (results.length === 0) return [];
   const projection = projectInlineText(inlinePieces(element));
@@ -60,16 +56,19 @@ export const earlierCutsOf = perElement((element): readonly SentenceSpan[] => {
   return spans.flatMap(({ from, to }) => inlineRange(projection, from, to) ?? []);
 });
 
+/**
+ * Where the sentences of a Block's text are while an earlier check's results keep some of them cut
+ * as they were; none for any other Block.
+ */
+export const earlierCutsOf = (element: Y.XmlElement): readonly SentenceSpan[] =>
+  isRemoved(element) ? [] : earlierCutsInner(element);
+
 /** A piece of a Block's text as it was cut before #5013, where it is in it. */
 export interface EarlierPiece extends SentenceSpan {
   text: string;
 }
 
-/**
- * The stretches of a Block's text cut differently since #5013: where the sentences of each are now,
- * and its pieces as they were cut then, each a line a file's check read.
- */
-export const recutsIn = perElement(
+const recutsInner = perElement(
   (element): readonly { now: readonly SentenceSpan[]; earlier: readonly EarlierPiece[] }[] => {
     const projection = projectInlineText(inlinePieces(element));
     const { text } = projection;
@@ -85,6 +84,15 @@ export const recutsIn = perElement(
     }));
   },
 );
+
+/**
+ * The stretches of a Block's text cut differently since #5013: where the sentences of each are now,
+ * and its pieces as they were cut then, each a line a file's check read.
+ */
+export const recutsIn = (
+  element: Y.XmlElement,
+): readonly { now: readonly SentenceSpan[]; earlier: readonly EarlierPiece[] }[] =>
+  isRemoved(element) ? [] : recutsInner(element);
 
 /** `earlierCutsOf` each text in a top-level Block, as one key; "" where there are none. */
 export const earlierCutsKey = perBlock((block): string =>

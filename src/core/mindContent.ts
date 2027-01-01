@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { noteInteractiveEdit } from "./agents/passagesWithPauses";
 import {
   CONTENT_SCHEMA_VERSION,
   type EditCause,
@@ -11,11 +12,14 @@ import {
   contentVersionOf,
   hasPendingMindChanges,
   holdsBytes,
+  inspectStoredDoc,
   MindDamagedError,
   mergeRestoredContent,
   missesEarlier,
+  type PersistedTouch,
   stampContentVersion,
   TABLE_NAME,
+  trackPersistedTouch,
 } from "./mindContentAccess";
 import { unlessRefused } from "./refusedWrites";
 import type { Database } from "./storage";
@@ -53,6 +57,8 @@ interface LoadedMind {
   needsRestore: boolean;
   /** Whole-doc state bytes while no update has been emitted since load/compact/encode (#3943). */
   cachedState: Uint8Array | null;
+  batchDepth: number;
+  touch: ReturnType<typeof trackPersistedTouch>;
 }
 
 /** A Mind's changes storage refused (#1119): kept in memory as one update, and tried again. */
@@ -69,7 +75,7 @@ interface Unsaved {
 /** What the core hears of changes that couldn't be stored. */
 export interface MindContentOptions {
   /** Runs inside the content write's transaction; an error rolls the write back. */
-  persisted?(mindId: string): void;
+  persisted?(mindId: string, touched: PersistedTouch): void;
   /**
    * The Mind's stored rows, which held what its document holds, were replaced by one row holding
    * the same (`storedKey` `before`, now `after`), inside that write's transaction.
@@ -207,6 +213,8 @@ export function createMindContent(
       deletedAt: null,
       needsRestore: false,
       cachedState: upgraded === 0 ? singleRow : null,
+      batchDepth: 0,
+      touch: trackPersistedTouch(doc, hasPendingMindChanges(doc)),
     };
     // Listening only after loading, so the stored rows aren't stored again. The
     // listener must not throw: Yjs calls it while finishing a transaction.
@@ -288,7 +296,7 @@ export function createMindContent(
 
   /** Reports what the document emitted since the last flush, and stores it. */
   const flush = (mindId: string, mind: LoadedMind) => {
-    if (mind.outbox.length === 0) return;
+    if (mind.batchDepth > 0 || mind.outbox.length === 0) return;
     const updates = report(mindId, mind);
     store(
       mindId,
@@ -304,20 +312,27 @@ export function createMindContent(
   const store = (mindId: string, mind: LoadedMind, updates: readonly Uint8Array[]): boolean => {
     const waiting = mind.unsaved;
     if (!waiting && updates.length === 0) return true;
-    let rows = waiting ? [Y.mergeUpdates([waiting.update, ...updates])] : updates;
+    const hadRestore = mind.needsRestore;
+    let rows =
+      waiting || updates.length > 1
+        ? [Y.mergeUpdates(waiting ? [waiting.update, ...updates] : [...updates])]
+        : updates;
     try {
       if (mind.needsRestore) {
         mergeRestored(mindId, mind);
         const restored = report(mindId, mind).map(({ update }) => update);
         if (restored.length > 0) rows = [Y.mergeUpdates([...rows, ...restored])];
       }
+      const touched = mind.touch.take(Boolean(waiting) || hadRestore);
       const at = now();
       db.transaction(() => {
         for (const row of rows) insert(mindId, row, at, mind.deletedAt);
         // What the rows hold is every change the document made, the waiting ones included.
         mind.stored = mind.outbox.length === 0;
-        options.persisted?.(mindId);
+        options.persisted?.(mindId, touched);
       });
+      // Retention callbacks return early while Yjs has pending predecessors; keep touch flags until they resolve.
+      if (!hasPendingMindChanges(mind.doc)) mind.touch.reset();
     } catch (failure) {
       mind.stored = false;
       if (waiting?.timer) clearTimeout(waiting.timer);
@@ -509,54 +524,14 @@ export function createMindContent(
       }) => Promise<T>,
       needsAsync?: (blocks: Y.XmlFragment) => boolean,
     ): Promise<T> {
-      const mind = loaded.get(mindId);
-      if (mind) {
-        const t0 = performance.now();
-        const state = Y.encodeStateAsUpdate(mind.doc);
-        const blocks = mind.doc.getXmlFragment(MIND_CONTENT_FIELD);
-        const settings = mind.doc.getMap(MIND_SETTINGS_FIELD);
-        if (!needsAsync?.(blocks)) {
-          const result = await look({ state, blocks, settings, yieldTurn });
-          if (performance.now() - t0 >= 15) await yieldTurn();
-          return result;
-        }
-        await yieldTurn();
-        const isolated = await docOfAsync([{ data: state }]);
-        try {
-          await yieldTurn();
-          return await look({
-            state,
-            blocks: isolated.getXmlFragment(MIND_CONTENT_FIELD),
-            settings: isolated.getMap(MIND_SETTINGS_FIELD),
-            yieldTurn,
-          });
-        } finally {
-          isolated.destroy();
-        }
-      }
-      const rows = storedRows(mindId, false);
-      const totalBytes = rows.reduce((sum, row) => sum + row.data.byteLength, 0);
-      if (totalBytes >= 100_000) await yieldTurn();
-      const doc = await docOfAsync(rows);
-      try {
-        if (totalBytes >= 100_000) await yieldTurn();
-        let state: Uint8Array;
-        if (rows.length === 1 && rows[0]) {
-          state = Uint8Array.from(rows[0].data);
-        } else {
-          const tEncode = performance.now();
-          state = Y.encodeStateAsUpdate(doc);
-          if (performance.now() - tEncode >= 15) await yieldTurn();
-        }
-        return await look({
-          state,
-          blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
-          settings: doc.getMap(MIND_SETTINGS_FIELD),
-          yieldTurn,
-        });
-      } finally {
-        doc.destroy();
-      }
+      return inspectStoredDoc(
+        loaded.get(mindId)?.doc,
+        () => storedRows(mindId, false),
+        docOfAsync,
+        yieldTurn,
+        look,
+        needsAsync,
+      );
     },
 
     /**
@@ -578,6 +553,7 @@ export function createMindContent(
       if (!(update instanceof Uint8Array) || update.byteLength === 0) {
         throw new InvalidInputError("A Note update must be a non-empty Uint8Array.");
       }
+      noteInteractiveEdit();
       const mind = load(mindId);
       requireWritable(mind);
       let failure: unknown;
@@ -657,6 +633,18 @@ export function createMindContent(
         flush(mindId, mind);
       }
       return result as T;
+    },
+
+    /** Coalesces `edit` and `editSettings` calls on `mindId` into one transaction and flush. */
+    batch<T>(mindId: string, run: () => T): T {
+      const mind = load(mindId);
+      mind.batchDepth += 1;
+      try {
+        return run();
+      } finally {
+        mind.batchDepth -= 1;
+        if (mind.batchDepth === 0) flush(mindId, mind);
+      }
     },
 
     /**

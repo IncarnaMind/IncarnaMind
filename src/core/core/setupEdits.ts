@@ -204,8 +204,8 @@ export function setupEdits(ctx: Stage9) {
   /** The schedules last given as changes, by token, for the next to be given as what differs. */
   const givenSchedules = new Map<string, { mindId: string; rows: FigureSchedule["rows"] }>();
   let scheduleTokens = 0;
-  function figureScheduleChangeFor(mindId: string, since: unknown) {
-    const schedule = readFigureSchedule(mindId);
+  async function figureScheduleChangeFor(mindId: string, since: unknown) {
+    const schedule = await readFigureScheduleAsync(mindId);
     // A token this core didn't give, or no longer keeps, gets the whole schedule.
     const given = typeof since === "string" ? givenSchedules.get(since) : undefined;
     const token = String(++scheduleTokens);
@@ -264,23 +264,25 @@ export function setupEdits(ctx: Stage9) {
     if (!may) nothingLeftOut.add(mindId);
     return may;
   };
-  const { gatedAutoTitle, givenFirstLine, readFigureSchedule } = createFigureScheduleReader({
-    mayLeaveOut,
-    hasWallOutside,
-    mayRecheckIn,
-    walledFolderName,
-    documentNames: () => documents.names(),
-    getMind: (id) => checkTargets.mind(id) ?? minds.get(id),
-    readMindScope: (id) =>
-      fileCheckIdOf(id) !== null ? null : content.readSettings(id, mindScopeIn),
-    language: () => settings.get().language,
-    personId: () => settings.get().user.personId,
-    peekBlocks: (id, fn) => checkTargets.peek(id, fn),
-    readBlocks: (id, fn) =>
-      fileCheckIdOf(id) !== null ? checkTargets.peek(id, fn) : content.read(id, fn),
-    versionsFor,
-    scheduleDocuments,
-  });
+  const { gatedAutoTitle, givenFirstLine, readFigureSchedule, readFigureScheduleAsync } =
+    createFigureScheduleReader({
+      mayLeaveOut,
+      hasWallOutside,
+      mayRecheckIn,
+      walledFolderName,
+      documentNames: () => documents.names(),
+      getMind: (id) => checkTargets.mind(id) ?? minds.get(id),
+      readMindScope: (id) =>
+        fileCheckIdOf(id) !== null ? null : content.readSettings(id, mindScopeIn),
+      language: () => settings.get().language,
+      personId: () => settings.get().user.personId,
+      peekBlocks: (id, fn) => checkTargets.peek(id, fn),
+      readBlocks: (id, fn) =>
+        fileCheckIdOf(id) !== null ? checkTargets.peek(id, fn) : content.read(id, fn),
+      isLoadedBlock: (id) => fileCheckIdOf(id) === null && content.isLoaded(id),
+      versionsFor,
+      scheduleDocuments,
+    });
   ctx.bind({ givenFirstLine });
   return {
     agentLibraryLists,

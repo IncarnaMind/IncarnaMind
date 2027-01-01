@@ -36,21 +36,33 @@ const NAMED_SECRET =
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
 
 export function redactSecrets(value: string, secrets: readonly string[] = []): string {
-  let result = value.replace(AUTH_VALUE, "$1[redacted]");
-  const known = secrets.filter((secret) => secret.length >= MIN_SECRET_LENGTH);
-  for (const secret of known.toSorted((a, b) => b.length - a.length)) {
-    result = result.split(secret).join(REDACTED);
+  if (value.length < MIN_SECRET_LENGTH) return value;
+  let result =
+    value.length >= 10 && /bearer|authorization/i.test(value)
+      ? value.replace(AUTH_VALUE, "$1[redacted]")
+      : value;
+  if (secrets.length > 0) {
+    const known = secrets.filter((secret) => secret.length >= MIN_SECRET_LENGTH);
+    for (const secret of known.toSorted((a, b) => b.length - a.length)) {
+      if (result.includes(secret)) result = result.split(secret).join(REDACTED);
+    }
   }
-  return result
-    .replace(PRIVATE_KEY, REDACTED)
-    .replace(URL_CREDENTIAL, "$1[redacted]@")
-    .replace(NAMED_SECRET, (match, label: string) => {
+  if (result.includes("PRIVATE KEY")) result = result.replace(PRIVATE_KEY, REDACTED);
+  if (result.includes("://") && result.includes("@")) {
+    result = result.replace(URL_CREDENTIAL, "$1[redacted]@");
+  }
+  if (result.includes(":") || result.includes("=")) {
+    result = result.replace(NAMED_SECRET, (match, label: string) => {
       const secret = match.slice(label.length);
       const quote = /^(?:[$\\]?["']|\x60)/.exec(secret)?.[0];
       return label + (quote ? quote + REDACTED + quote.replace(/^\$/, "") : REDACTED);
-    })
-    .replace(CREDENTIAL, REDACTED)
-    .replace(SECRET_LIKE, (match) => (UUID.test(match) ? match : REDACTED));
+    });
+  }
+  if (result.length >= 8) result = result.replace(CREDENTIAL, REDACTED);
+  if (result.length >= 24) {
+    result = result.replace(SECRET_LIKE, (match) => (UUID.test(match) ? match : REDACTED));
+  }
+  return result;
 }
 
 /**

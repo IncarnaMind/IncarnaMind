@@ -2,6 +2,7 @@ import { AllSelection, TextSelection, type Transaction } from "@tiptap/pm/state"
 import type { Editor } from "@tiptap/react";
 import {
   type CSSProperties,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -55,7 +56,11 @@ import {
   setClaimRooms,
   shownClaims,
 } from "./claimChecks";
-import { resolveEarlySentence } from "./earlySentencePlace";
+import {
+  earlySentencesTouchChanged,
+  measureEarlyMarks,
+  resolveEarlySentences,
+} from "./earlySentencePlace";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import { claimAtLivePlace } from "./liveClaim";
@@ -77,6 +82,8 @@ import {
 } from "./marginMarks";
 import {
   countDisjointStepRanges,
+  editorContentSize,
+  isInTrailingDraft,
   selectShiftShortcut,
   togglesHiddenSubtreeClass,
 } from "./marginShiftGuard";
@@ -106,30 +113,10 @@ export const INLINE_GAP = 4;
 
 export { endOfSentence, type SentenceBox } from "./marginMarks";
 
-/**
- * The sentences checked before their run marks them (`useEarlyChecks`), where they are in the
- * editor now, but those that have a mark of their own by then.
- */
-function earlySentences(
-  editor: Editor,
-  mindId: string,
-  marked: readonly ShownClaim[],
-): { key: string; from: number; to: number }[] {
-  const { doc } = editor.state;
-  return (useEarlyChecks.getState().byMind[mindId]?.sentences ?? []).flatMap((sentence) => {
-    const resolved = resolveEarlySentence(doc, sentence);
-    if (!resolved) return [];
-    const isMarked = marked.some(
-      ({ sentence: { from, to }, footnote }) =>
-        from < resolved.to && to > resolved.from && footnote?.from === resolved.footnote,
-    );
-    if (isMarked) return [];
-    return [resolved];
-  });
-}
+const REVEAL_ZERO_STYLE = { "--reveal-delay": "0ms" } as CSSProperties;
 
 /** A sentence checked before its run marks it (#1624): the checking mark alone, with no card yet. */
-function EarlyMark({ style }: { style: CSSProperties }) {
+const EarlyMark = memo(function EarlyMark({ top, left }: { top: number; left: number }) {
   const t = useT();
   const label = t("claim.mark.label", { state: t("claim.state.checking") });
   return (
@@ -137,7 +124,7 @@ function EarlyMark({ style }: { style: CSSProperties }) {
       data-testid="claim-mark-early"
       data-check="checking"
       className="margin-check claim-mark"
-      style={{ ...style, pointerEvents: "none" }}
+      style={{ top, left, pointerEvents: "none" }}
       role="img"
       aria-label={label}
       title={label}
@@ -145,7 +132,7 @@ function EarlyMark({ style }: { style: CSSProperties }) {
       <ClaimMarkIcon state="checking" className="margin-check-icon" />
     </span>
   );
-}
+});
 
 /** A mark as measured, before its row places it. */
 interface Measured {
@@ -524,10 +511,10 @@ export function MarginChecks({
     let measuredFolded: boolean | null = null;
     /** The checks' marks as last measured, by key: where each stood. */
     let last = new Map<string, Measured>();
-    /** Last known size of `editor.view.dom`, populated lazily so mount never forces layout (#3943). */
-    let domRect: DOMRect | null = null;
-    /** Size of `editor.view.dom` when `measure` last ran, so height-only resizes compute `deltaY` (#1741). */
-    let lastMeasuredDomRect: DOMRect | null = null;
+    /** Last known size of `editor.view.dom`'s content, populated lazily so mount never forces layout (#3943). */
+    let domSize: { width: number; height: number } | null = null;
+    /** Size of `editor.view.dom`'s content when `measure` last ran, so height-only resizes compute `deltaY` (#1741). */
+    let lastMeasuredDomSize: { width: number; height: number } | null = null;
     let structuralTransactions = 0;
     let structuralMutation = false;
     /** Cached `--check-gap` from `.margin-checks`, reset on mount/resize to avoid per-measure `getComputedStyle` (#3943). */
@@ -557,19 +544,22 @@ export function MarginChecks({
       const folded = foldedNow.current;
       const reread = rereading;
       rereading = false;
-      const prevMeasuredDom = lastMeasuredDomRect;
-      const nextDomRect = editor.view.dom.getBoundingClientRect();
-      domRect = nextDomRect;
+      const prevMeasuredDom = lastMeasuredDomSize;
+      const nextDomSize = editorContentSize(
+        editor.view.dom,
+        editor.view.dom.getBoundingClientRect(),
+      );
+      domSize = nextDomSize;
       const hadStructuralTx = structuralTransactions;
       const hadStructural = hadStructuralTx > 0 || structuralMutation;
       structuralTransactions = 0;
       structuralMutation = false;
-      if (prevMeasuredDom !== null && !samePx(nextDomRect.width, prevMeasuredDom.width)) {
+      if (prevMeasuredDom !== null && !samePx(nextDomSize.width, prevMeasuredDom.width)) {
         all = true;
       }
       const domDeltaY =
-        prevMeasuredDom !== null && samePx(nextDomRect.width, prevMeasuredDom.width)
-          ? nextDomRect.height - prevMeasuredDom.height
+        prevMeasuredDom !== null && samePx(nextDomSize.width, prevMeasuredDom.width)
+          ? nextDomSize.height - prevMeasuredDom.height
           : null;
 
       interface EvaluatedChange {
@@ -715,7 +705,8 @@ export function MarginChecks({
       // A change inside blocks that each keep their size moves only the marks in them, if any:
       // none when they hold no check, and held none before, which the change may have taken.
       // Every other mark stays where it was measured (#3943).
-      const hasEarly = (useEarlyChecks.getState().byMind[mind.id]?.sentences.length ?? 0) > 0;
+      const earlyRaw = useEarlyChecks.getState().byMind[mind.id]?.sentences ?? [];
+      const earlyTouchesChanged = earlySentencesTouchChanged(editor.state.doc, earlyRaw, changed);
       const domHeightKept = (domDeltaY === null || samePx(domDeltaY, 0)) && !hadStructural;
       const inPlace =
         !all &&
@@ -723,12 +714,12 @@ export function MarginChecks({
         domHeightKept &&
         changed.every((entry) => entry.keptHeight);
       if (
-        !hasEarly &&
+        !earlyTouchesChanged &&
         inPlace &&
         !reread &&
         changed.every(({ dom, checked }) => !checked && !boxes.get(dom)?.checked)
       ) {
-        if (prevMeasuredDom === null) lastMeasuredDomRect = nextDomRect;
+        if (prevMeasuredDom === null) lastMeasuredDomSize = nextDomSize;
         return;
       }
 
@@ -795,10 +786,16 @@ export function MarginChecks({
         samePx,
       });
 
+      const sameLayout =
+        !all &&
+        folded === measuredFolded &&
+        prevMeasuredDom !== null &&
+        samePx(nextDomSize.width, prevMeasuredDom.width) &&
+        domHeightKept;
       all = false;
       measuredFolded = folded;
       const keepBoxes = inPlace || deltaShift !== null || heightShift !== null;
-      if (!keepBoxes) boxes = new WeakMap();
+      if (!keepBoxes && !sameLayout) boxes = new WeakMap();
       for (const entry of changed) {
         for (const { dom, box } of entry.updates) boxes.set(dom, box);
       }
@@ -968,27 +965,19 @@ export function MarginChecks({
       }
       // A folded margin keeps room after a sentence only for its own mark's card.
       const marked = measured.flatMap(({ claim }) => claim ?? []);
-      for (const sentence of folded ? [] : earlySentences(editor, mind.id, marked)) {
-        let coords: SentenceBox | null;
-        try {
-          coords = startOfSentence(editor, sentence.from, sentence.to);
-        } catch {
-          continue;
-        }
-        if (!coords) continue;
-        measured.push({
-          key: `early:${sentence.key}`,
-          state: "checking",
-          claim: null,
-          shown: true,
-          selected: false,
-          middle: (coords.top + coords.bottom) / 2 - rect.top,
-          lineTop: coords.top - rect.top,
-          lineBottom: coords.bottom - rect.top,
-          startLeft: coords.at,
-          inlineLeft: null,
-          delay: null,
-        });
+      const earlyList = folded ? [] : resolveEarlySentences(editor.state.doc, earlyRaw, marked);
+      for (const mark of measureEarlyMarks({
+        sentences: earlyList,
+        keepBoxes,
+        heightShift,
+        deltaShift,
+        changed,
+        measuredBefore,
+        rectTop: rect.top,
+        readCoords: (from, to) => startOfSentence(editor, from, to),
+      })) {
+        last.set(mark.key, mark);
+        measured.push(mark);
       }
       // In the margin, marks keep the line their sentence starts on: side by side when it starts
       // on one line, and under the line's first when one would pass the pane's edge. A sentence
@@ -1015,7 +1004,7 @@ export function MarginChecks({
       for (const mark of next)
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;
       applyPositions(next);
-      lastMeasuredDomRect = nextDomRect;
+      lastMeasuredDomSize = nextDomSize;
       setMarks((drawn) => (sameMarkContent(drawn, next) ? drawn : next));
       stopMotion?.();
       stopMotion = afterMotion(() => request());
@@ -1107,18 +1096,18 @@ export function MarginChecks({
     };
     editor.on("transaction", onTransaction);
     const resizes = new ResizeObserver(() => {
-      const next = editor.view.dom.getBoundingClientRect();
-      if (!domRect) {
-        domRect = next;
+      const next = editorContentSize(editor.view.dom, editor.view.dom.getBoundingClientRect());
+      if (!domSize) {
+        domSize = next;
         return;
       }
-      if (!samePx(next.width, domRect.width)) {
-        domRect = next;
+      if (!samePx(next.width, domSize.width)) {
+        domSize = next;
         request();
         return;
       }
-      if (!samePx(next.height, domRect.height)) {
-        domRect = next;
+      if (!samePx(next.height, domSize.height)) {
+        domSize = next;
         if (touched.size === 0) schedule();
       }
     });
@@ -1178,6 +1167,7 @@ export function MarginChecks({
       const seenTargets = new Set<Node>();
       for (const record of records) {
         if (!mayMoveMarks(record) || nonLayoutRootClassChange(record)) continue;
+        if (isInTrailingDraft(record.target)) continue;
         if (togglesHiddenSubtreeClass(record)) {
           request();
           return;
@@ -1210,7 +1200,10 @@ export function MarginChecks({
     document.fonts.addEventListener("loadingdone", onFontsDone);
     if (document.fonts.status !== "loaded") void document.fonts.ready.then(onFontsDone);
     const stopEarly = useEarlyChecks.subscribe((now, before) => {
-      if (now.byMind[mind.id] !== before.byMind[mind.id]) request();
+      if (now.byMind[mind.id] !== before.byMind[mind.id]) {
+        rereading = true;
+        schedule();
+      }
     });
     const stopCards = useChangeCardsLayout.subscribe((now, before) => {
       if (now.byMind[mind.id]?.beside !== before.byMind[mind.id]?.beside) request();
@@ -1504,7 +1497,7 @@ export function MarginChecks({
 
   const markElement = (mark: Mark) => {
     if (mark.claim === null) {
-      return <EarlyMark key={mark.key} style={{ top: mark.top, left: mark.left }} />;
+      return <EarlyMark key={mark.key} top={mark.top} left={mark.left} />;
     }
     const id = mark.key.slice("claim:".length);
     const isOpen = mark.claim.kind !== "chart" && (openId === id || peekingId === id);
@@ -1521,9 +1514,11 @@ export function MarginChecks({
         t={t}
         reveal={mark.delay !== null}
         style={
-          mark.delay !== null
-            ? ({ "--reveal-delay": `${mark.delay}ms` } as CSSProperties)
-            : undefined
+          mark.delay === null
+            ? undefined
+            : mark.delay === 0
+              ? REVEAL_ZERO_STYLE
+              : ({ "--reveal-delay": `${mark.delay}ms` } as CSSProperties)
         }
         inline={mark.inline}
         shown={mark.shown}

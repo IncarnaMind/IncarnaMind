@@ -40,11 +40,15 @@ export function ownerOf(occurrence: FigureOccurrence, owners: readonly Owner[]):
   const inBlock = (blockId: string) => ownersOf(owners).block.get(blockId) ?? [];
   if (occurrence.locator.kind === "chart") return inBlock(occurrence.locator.blockId)[0] ?? null;
   const { from, to } = occurrence.locator;
-  return (
-    inBlock(from.blockId)
-      .filter((owner) => owner.sentences.from < to.offset && owner.sentences.to > from.offset)
-      .sort((a, b) => b.check.checkedAt.localeCompare(a.check.checkedAt))[0] ?? null
-  );
+  let best: Owner | null = null;
+  for (const owner of inBlock(from.blockId)) {
+    if (owner.sentences.from < to.offset && owner.sentences.to > from.offset) {
+      if (best === null || owner.check.checkedAt.localeCompare(best.check.checkedAt) > 0) {
+        best = owner;
+      }
+    }
+  }
+  return best;
 }
 
 // A verified document's table row is one claim, marked on its first cell and holding the figures

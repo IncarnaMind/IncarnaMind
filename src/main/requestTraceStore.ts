@@ -27,9 +27,18 @@ function traceData(data: unknown, secrets?: readonly string[]) {
     }
     if (typeof value === "string") return redactSecrets(value, secrets);
     if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-    return Object.fromEntries(
-      Object.entries(value).map(([name, field]) => [redactSecrets(name, secrets), field]),
-    );
+    let renamed = false;
+    const entries = Object.entries(value);
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (!entry) continue;
+      const safe = redactSecrets(entry[0], secrets);
+      if (safe !== entry[0]) {
+        renamed = true;
+        entries[i] = [safe, entry[1]];
+      }
+    }
+    return renamed ? Object.fromEntries(entries) : value;
   });
 }
 

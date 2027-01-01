@@ -658,7 +658,7 @@ export interface AnswerDocuments {
     contentHash: string,
     from: number | null,
     to: number | null,
-  ): PageText[];
+  ): readonly PageText[];
   /** A live Document's date, shown with its Passages (see `documentDate` in ../documents); null if none is known. */
   documentDate(documentId: string): DocumentDate | null;
   /** Who's who in a Transcript (#138), so its lines read by the names the User gave; null for none. */
@@ -1889,7 +1889,7 @@ interface Accepted {
 
 /** A record as `take` read it: accepted, with its Passage's Units; or why not. */
 type Taken =
-  | { ok: true; record: Accepted; source: CitationSource; passageUnits: PageText[] }
+  | { ok: true; record: Accepted; source: CitationSource; passageUnits: readonly PageText[] }
   | { ok: false; rejected: RejectedRecord; problem: string };
 
 /** A quote that isn't for a marker: where an input of a calculated figure reads its number (./calculations). */
@@ -1906,7 +1906,7 @@ export interface Quoted {
   /** Its Citation, "checking". */
   citation: Citation;
   /** The stored text of the Units it cites, of the version it quotes. */
-  units: PageText[];
+  units: readonly PageText[];
   /** The Citation check, with the Document as it is now. */
   check(): CheckResult;
 }
