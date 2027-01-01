@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { DataFromNewerVersionError } from "../../src/core/errors";
 import { migrate, openDatabase } from "../../src/core/storage";
-import { assertLibraryThere, restoreLibraryCopy } from "../../src/main/libraryAside";
+import { assertLibraryThere, libraryLoss, restoreLibraryCopy } from "../../src/main/libraryAside";
 import { libraryCopyPath, makeLibraryCopy, newestGoodCopy } from "../../src/main/libraryCopyFiles";
 import { libraryDialog } from "../../src/main/startupError";
 import { formatShortDateTime } from "../../src/shared/dates";
@@ -242,6 +242,20 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
       } finally {
         newer.close();
       }
+    }
+    if (mode === 0 || mode === 2) {
+      let failure: unknown;
+      try {
+        const attempted = startCore(made.dataDir);
+        try {
+          await getBackReading(attempted);
+        } finally {
+          await attempted.close();
+        }
+      } catch (error) {
+        failure = error;
+      }
+      expect(libraryLoss(failure)).toBe("damaged");
     }
     const broken = mode === 3 || mode === 4 ? null : await readFile(database);
     if (mode === 1 || mode === 3 || mode === 4)

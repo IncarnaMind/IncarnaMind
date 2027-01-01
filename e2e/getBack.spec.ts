@@ -79,11 +79,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await openAll(window);
       const head = window.getByTestId("deleted-heading");
       if ((await head.getAttribute("aria-expanded")) === "false") await pointAndClick(window, head);
-      const row = window
-        .getByTestId("deleted-item")
-        .filter({
-          has: window.getByTestId("deleted-name").getByText("Tides folder", { exact: true }),
-        });
+      const row = window.getByTestId("deleted-item").filter({
+        has: window.getByTestId("deleted-name").filter({ hasText: /^Tides folder$/ }),
+      });
       await pointAndClick(window, row.getByTestId("deleted-restore"));
       await openFolderInAll(window, "Tides folder");
       await pointAndClick(window, allItem(window, "Tides note").getByTestId("all-open"));
