@@ -19,7 +19,8 @@ export const useJustAdded = create<JustAdded>(() => ({
 }));
 
 useUndo.subscribe(({ line }, before) => {
-  const added = line === before.line ? undefined : line?.change?.addedDocuments;
+  const added =
+    line === before.line || !line?.change || line.restored ? undefined : line.change.addedDocuments;
   if (!added) return;
   const { ids: earlier, adds } = useJustAdded.getState();
   const ids = new Set([...earlier, ...added]);

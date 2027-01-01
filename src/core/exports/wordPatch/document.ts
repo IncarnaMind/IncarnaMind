@@ -1418,10 +1418,15 @@ export class DocumentPatch {
     const basePending = { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
     const curPending = { ...curRowPending, ...nodePendings(cell, this.input.reading) };
     const pushDown =
-      (stripped?.del && curPending.deleted) || (stripped?.ins && curPending.inserted)
+      (stripped?.del && (curPending.deleted || isWordChange(basePending.deleted))) ||
+      (stripped?.ins && (curPending.inserted || isWordChange(basePending.inserted)))
         ? {
-            del: Boolean(stripped?.del && curPending.deleted),
-            ins: Boolean(stripped?.ins && curPending.inserted),
+            del: Boolean(
+              stripped?.del && (curPending.deleted || isWordChange(basePending.deleted)),
+            ),
+            ins: Boolean(
+              stripped?.ins && (curPending.inserted || isWordChange(basePending.inserted)),
+            ),
           }
         : null;
     const inCells = (counterpart: Counterpart) => {
