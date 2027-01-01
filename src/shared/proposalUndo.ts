@@ -8,6 +8,7 @@ import {
 import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
 import { layoutGrid } from "./tableRows";
+import { finishColumnUndo, recordColumnRemovals } from "./tableUndoColumn";
 
 type StackItem = Y.UndoManager["undoStack"][number];
 
@@ -237,14 +238,24 @@ function separateConflictingProposalMarks(
 export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   const undo = manager.undo.bind(manager);
   const redo = manager.redo.bind(manager);
-  const run = <T>(stack: readonly StackItem[], action: () => T): T => {
+  const run = (
+    stack: readonly StackItem[],
+    isUndo: boolean,
+    action: () => StackItem | null,
+  ): StackItem | null => {
     const previous = manager.ignoreRemoteMapChanges;
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
+    const prevRedoTop = isUndo ? manager.redoStack.at(-1) : undefined;
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
+    const columnPlans = new Map<
+      Y.XmlElement,
+      Parameters<typeof recordColumnRemovals>[1] extends Map<Y.XmlElement, infer V> ? V : never
+    >();
     const onAfter = (tr: Y.Transaction) => {
+      if (isUndo && tr.origin === manager) recordColumnRemovals(tr, columnPlans);
       for (const target of tr.changed.keys()) {
         if (target instanceof Y.XmlText) {
           const spans = restoredSpansOf(target, tr.beforeState);
@@ -264,16 +275,19 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       }
     };
     manager.doc.on("afterTransaction", onAfter);
+    let applied: StackItem | null = null;
     try {
-      return action();
+      applied = action();
+      return applied;
     } finally {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
+      finishColumnUndo(manager.doc, manager, isUndo, applied, prevRedoTop, columnPlans);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };
-  manager.undo = () => run(manager.undoStack, undo);
-  manager.redo = () => run(manager.redoStack, redo);
+  manager.undo = () => run(manager.undoStack, true, undo);
+  manager.redo = () => run(manager.redoStack, false, redo);
   return manager;
 }

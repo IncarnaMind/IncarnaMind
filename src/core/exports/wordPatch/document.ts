@@ -322,7 +322,12 @@ export class DocumentPatch {
   }
 
   /** An element as the User's deletion, without what can't be in the file twice; "" when their edits aren't tracked. */
-  private removedCopy(element: XmlElement, sources: readonly string[], moved: boolean): string {
+  private removedCopy(
+    element: XmlElement,
+    sources: readonly string[],
+    moved: boolean,
+    extra: readonly Splice[] = [],
+  ): string {
     const user = this.input.review.user("delete");
     if (!user) return "";
     const start = startOf(element);
@@ -341,6 +346,10 @@ export class DocumentPatch {
       const last = splices.at(-1);
       if (last && from < last.to) continue;
       splices.push({ from, to, text: "" });
+    }
+    for (const splice of extra) {
+      if (!splices.some((each) => splice.from < each.to && each.from < splice.to))
+        splices.push(splice);
     }
     let copy = applySplices(sliceOf(this.text, element), splices);
     // What moved is written again where it is now, with its paragraphs' ids: those must stay unique.
@@ -1357,56 +1366,30 @@ export class DocumentPatch {
       const tr = this.input.base.origins.get(baseRow);
       return tr ? [{ tr, node: baseRow }] : [];
     });
-    let removedTo = 0;
-    /** The document's rows before `until` that the Mind no longer has, as the User's deletions. */
-    const removedRows = (until: number) => {
-      let removed = "";
-      for (; removedTo < until; removedTo++) {
-        const { tr, node } = baseRows[removedTo] as { tr: XmlElement; node: NodeJSON };
-        if (used.has(tr)) continue;
-        const sources = (node.content ?? []).flatMap((cell) =>
-          counterpartsOf(cell.content ?? [], this.baseKey).flatMap((inner) =>
-            this.sourcesIn(inner),
-          ),
-        );
-        removed += this.removedCopy(tr, sources, false);
-      }
-      return removed;
-    };
     const userInsert = this.input.review.user("insert");
-    const userDelete = this.input.review.user("delete");
-    const {
-      added: addedCols,
-      base: baseCols,
-      resolved,
-    } = tableChanges.rebuiltColumnTracking(
-      layout.rows,
-      rowOrigins,
-      baseRows,
-      rows,
-      nodeOf,
-      originOf,
-    );
-    const removedCols = userDelete
-      ? tableChanges.removedBaseColumns(
-          baseRows,
-          rows,
-          rowOrigins,
-          originOf,
-          this.input.base.origins,
-          baseWidths,
-          columnWidths[0] ?? 1440,
-          layout.columns,
-        )
-      : [];
-    const removeCell = (tc: XmlElement, node: NodeJSON) =>
-      this.removedCopy(
-        tc,
-        counterpartsOf(node.content ?? [], this.baseKey).flatMap((inner) => this.sourcesIn(inner)),
-        false,
-      );
-    const deletedAt = (tr: XmlElement | null, at: number) =>
-      tableChanges.deletedColumnsAt(removedCols, tr, at, userDelete, this.input.ids, removeCell);
+    const cellSources = (node: NodeJSON) =>
+      counterpartsOf(node.content ?? [], this.baseKey).flatMap((inner) => this.sourcesIn(inner));
+    const { addedCols, baseCols, resolved, removedCols, removedRows, deletedAt } =
+      tableChanges.rebuiltTableTracking({
+        text,
+        baseRows,
+        used,
+        layoutRows: layout.rows,
+        rowOrigins,
+        rows,
+        nodeOf,
+        originOf,
+        origins: this.input.base.origins,
+        baseWidths,
+        columnWidths,
+        columns: layout.columns,
+        reading: this.input.reading,
+        review: this.input.review,
+        ids: this.input.ids,
+        removeRow: (tr, node, extra) =>
+          this.removedCopy(tr, (node.content ?? []).flatMap(cellSources), false, extra),
+        removeCell: (tc, node) => this.removedCopy(tc, cellSources(node), false),
+      });
 
     let xml =
       openTag(text, element) +
@@ -1458,6 +1441,7 @@ export class DocumentPatch {
           userAddedCol: userInsert !== null && addedCols.has(col),
           baseCol: baseCols.get(col),
           resolvedCells: resolved.cells,
+          resolvedCols: resolved.resolvedCols,
         };
         if (!slot.cell || slot.continued) {
           const contNode = slot.cell ? nodeOf.get(slot.cell) : undefined;
