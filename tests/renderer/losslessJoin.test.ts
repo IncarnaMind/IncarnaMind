@@ -4,6 +4,7 @@ import { updateYFragment } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
+import { DISCARDABLE_BLOCK_MARKS } from "../../src/renderer/src/editor/blockKindLoss";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
 import { boundEditorTo, typeText } from "../helpers/editor";
@@ -795,6 +796,52 @@ describe("joining Blocks with incompatible content", () => {
       );
       expect(press(editor, "Backspace"), destination.name).toBe(true);
       expect(editor.getJSON(), destination.name).toEqual(before);
+    }
+  });
+
+  test("every inline atom that code cannot hold stays in its paragraph", () => {
+    const code = schema.nodes.codeBlock;
+    if (!code) throw new Error("The code Block type is missing.");
+    const atoms = Object.values(schema.nodes).filter(
+      (type) =>
+        type.isInline &&
+        type.isAtom &&
+        !type.isText &&
+        type !== schema.linebreakReplacement &&
+        !code.contentMatch.matchType(type),
+    );
+    expect(atoms.length).toBeGreaterThan(0);
+    for (const type of atoms) {
+      const atom = type.createAndFill();
+      if (!atom) throw new Error(`Cannot create ${type.name}.`);
+      const editor = note(atom.toJSON());
+      const before = editor.getJSON();
+      const boundary = editor.state.doc.child(0).nodeSize;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
+      );
+      expect(press(editor, "Backspace"), type.name).toBe(true);
+      expect(editor.getJSON(), type.name).toEqual(before);
+    }
+  });
+
+  test("every non-formatting mark that code cannot hold stays in its paragraph", () => {
+    const code = schema.nodes.codeBlock;
+    if (!code) throw new Error("The code Block type is missing.");
+    const marks = Object.values(schema.marks).filter(
+      (type) => !code.allowsMarkType(type) && !DISCARDABLE_BLOCK_MARKS.has(type.name),
+    );
+    expect(marks.length).toBeGreaterThan(0);
+    for (const type of marks) {
+      const mark = type.create();
+      const editor = note({ type: "text", text: "protected", marks: [mark.toJSON()] });
+      const before = editor.getJSON();
+      const boundary = editor.state.doc.child(0).nodeSize;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
+      );
+      expect(press(editor, "Backspace"), type.name).toBe(true);
+      expect(editor.getJSON(), type.name).toEqual(before);
     }
   });
 });
