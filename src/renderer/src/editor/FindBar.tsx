@@ -109,6 +109,7 @@ export function FindBar({ editor, onClose }: { editor: Editor; onClose(): void }
         matchCase,
         wholeWord: wholeWordOn,
         exact: withReplace,
+        skipDeletes: withReplace,
       });
     }
   }, [editor, query, matchCase, wholeWordOn, withReplace]);

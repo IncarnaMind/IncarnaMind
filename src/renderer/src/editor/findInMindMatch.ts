@@ -20,6 +20,8 @@ export interface FindOptions {
   wordStart?: boolean;
   /** Skip unaccepted proposed insertions, matching Note search's accepted text. */
   skipProposed?: boolean;
+  /** Skip pending Proposal deletions (`PROPOSAL_DELETE_MARK` and removed Blocks); set when Replace is open. */
+  skipDeletes?: boolean;
   /** Match as typed (accents, width and traditional/simplified count); set when Replace is open. */
   exact?: boolean;
   /** Search inside inline footnotes (default true; false for spelling correction). */

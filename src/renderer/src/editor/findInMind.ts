@@ -2,7 +2,7 @@ import { type Editor, Extension } from "@tiptap/core";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { type FindMatch, type FindOptions, findMatches, footnoteAt } from "./findInMindMatch";
-import { replaceMatches } from "./findInMindReplace";
+import { pendingDeleteRanges, replaceMatches } from "./findInMindReplace";
 import { focusNow, openFootnote } from "./footnoteSchema";
 import { myNotesHidden, myNotesToggled } from "./myNotes";
 import { openTabAt } from "./noteTabs";
@@ -12,9 +12,10 @@ import { keepMenuClosed } from "./selectionDismissal";
 
 export { type FindMatch, type FindOptions, findMatches, replaceMatches };
 
-const hiddenForFind = (state: EditorState) => [
+const hiddenForFind = (state: EditorState, skipDeletes = false) => [
   ...myNotesHidden(state),
   ...hiddenProposalRanges(state),
+  ...(skipDeletes ? pendingDeleteRanges(state.doc) : []),
 ];
 
 export interface FindState {
@@ -42,8 +43,8 @@ export function replaceAllInMind(
   const matches = findMatches(
     editor.state.doc,
     query,
-    { ...options, exact: true },
-    hiddenForFind(editor.state),
+    { ...options, exact: true, skipDeletes: true },
+    hiddenForFind(editor.state, true),
   );
   return replaceMatches(editor, matches, replacement);
 }
@@ -67,8 +68,8 @@ export function replaceCurrentInMind(
   const matches = findMatches(
     editor.state.doc,
     query,
-    { ...options, exact: true },
-    hiddenForFind(editor.state),
+    { ...options, exact: true, skipDeletes: true },
+    hiddenForFind(editor.state, true),
   );
   const next = matches.findIndex((each) => each.from >= match.from + replacement.length);
   editor.view.dispatch(editor.state.tr.setMeta(KEY, { at: next === -1 ? 0 : next }));
@@ -119,7 +120,6 @@ export const FindInMind = Extension.create({
           init: () => ({ query: "", options: {}, matches: [], current: -1, marked: null }),
           apply(tr, state, _old, editorState) {
             const meta = tr.getMeta(KEY) as FindMeta | undefined;
-            const hidden = hiddenForFind(editorState);
             if (meta && "clear" in meta) {
               return { query: "", options: {}, matches: [], current: -1, marked: null };
             }
@@ -128,7 +128,12 @@ export const FindInMind = Extension.create({
             }
             if (meta && "query" in meta) {
               const options = meta.options ?? state.options;
-              const matches = findMatches(tr.doc, meta.query, options, hidden);
+              const matches = findMatches(
+                tr.doc,
+                meta.query,
+                options,
+                hiddenForFind(editorState, options.skipDeletes),
+              );
               return {
                 query: meta.query,
                 options,
@@ -165,7 +170,12 @@ export const FindInMind = Extension.create({
               return clearMark ? { ...state, marked: null } : state;
             }
             const kept = state.matches[state.current];
-            const matches = findMatches(tr.doc, state.query, state.options, hidden);
+            const matches = findMatches(
+              tr.doc,
+              state.query,
+              state.options,
+              hiddenForFind(editorState, state.options.skipDeletes),
+            );
             const from = kept ? tr.mapping.map(kept.from) : -1;
             return {
               query: state.query,
