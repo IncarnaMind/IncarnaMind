@@ -35,8 +35,12 @@ function cutAt($cursor: ResolvedPos, side: "before" | "after"): ResolvedPos | nu
   if ($cursor.parent.type.spec.isolating) return null;
   for (let depth = $cursor.depth - 1; depth >= 0; depth--) {
     const parent = $cursor.node(depth);
-    if (side === "before" ? $cursor.index(depth) > 0 : $cursor.indexAfter(depth) < parent.childCount)
-      return $cursor.doc.resolve(side === "before" ? $cursor.before(depth + 1) : $cursor.after(depth + 1));
+    if (
+      side === "before" ? $cursor.index(depth) > 0 : $cursor.indexAfter(depth) < parent.childCount
+    )
+      return $cursor.doc.resolve(
+        side === "before" ? $cursor.before(depth + 1) : $cursor.after(depth + 1),
+      );
     if (parent.type.spec.isolating) break;
   }
   return null;
@@ -88,18 +92,32 @@ function losesAtJoin(doc: ProseMirrorNode, before: Line, after: Line, siblings: 
   const left = proposalAt(doc, before.pos);
   const right = proposalAt(doc, after.pos);
   const same = sameProposal(left, right);
-  if (blockLossesAs(after.node, before.node.type).some(
-    (loss) => !(same && loss.kind === "attribute" && loss.name === PROPOSAL_ATTRIBUTE),
-  )) return true;
+  if (
+    blockLossesAs(after.node, before.node.type).some(
+      (loss) => !(same && loss.kind === "attribute" && loss.name === PROPOSAL_ATTRIBUTE),
+    )
+  )
+    return true;
   if (same || (!left && !right)) return false;
   if (left) return true;
-  return !right || right.kind !== "insert" || !siblings || !carriesInsert(after.node, before.node, right);
+  return right?.kind !== "insert" || !siblings || !carriesInsert(after.node, before.node, right);
 }
 
-function joinsLines(view: EditorView, side: "before" | "after", before: Line, after: Line): boolean {
+function joinsLines(
+  view: EditorView,
+  side: "before" | "after",
+  before: Line,
+  after: Line,
+): boolean {
   let transaction: Transaction | undefined;
   const join = side === "before" ? joinBackward : joinForward;
-  join(view.state, (tr) => { transaction = tr; }, view);
+  join(
+    view.state,
+    (tr) => {
+      transaction = tr;
+    },
+    view,
+  );
   if (!transaction?.docChanged) return false;
   const inside = (line: Line) => line.pos + 1 + Math.floor(line.node.content.size / 2);
   const left = transaction.doc.resolve(transaction.mapping.map(inside(before)));
@@ -113,8 +131,12 @@ function collapsed(view: EditorView, side: "before" | "after"): boolean {
   const selection = view.state.selection;
   if (!(selection instanceof TextSelection) || !selection.empty) return false;
   const $cursor = selection.$cursor;
-  if (!$cursor || !$cursor.parent.isTextblock) return false;
-  if (side === "before" ? $cursor.parentOffset !== 0 : $cursor.parentOffset !== $cursor.parent.content.size)
+  if (!$cursor?.parent.isTextblock) return false;
+  if (
+    side === "before"
+      ? $cursor.parentOffset !== 0
+      : $cursor.parentOffset !== $cursor.parent.content.size
+  )
     return false;
   const cut = cutAt($cursor, side);
   if (!cut?.nodeBefore || !cut.nodeAfter) return false;
@@ -124,17 +146,24 @@ function collapsed(view: EditorView, side: "before" | "after"): boolean {
   const siblings = cut.nodeBefore.isTextblock && cut.nodeAfter.isTextblock;
   if (!losesAtJoin(view.state.doc, before, after, siblings)) return false;
   // The list keymap cuts the following line into its last item before joining it.
-  const followsList = side === "before" && cut.nodeBefore.type.isInGroup("list") && cut.nodeAfter.isTextblock;
+  const followsList =
+    side === "before" && cut.nodeBefore.type.isInGroup("list") && cut.nodeAfter.isTextblock;
   if (!followsList && !joinsLines(view, side, before, after)) return false;
   const at = side === "before" ? before.pos + 1 + before.node.content.size : after.pos + 1;
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)).scrollIntoView());
+  view.dispatch(
+    view.state.tr.setSelection(TextSelection.create(view.state.doc, at)).scrollIntoView(),
+  );
   return true;
 }
 
 function selected(view: EditorView): boolean {
   const { state } = view;
   const selection = state.selection;
-  if (!(selection instanceof TextSelection) || selection instanceof VisibleTextSelection || selection.empty)
+  if (
+    !(selection instanceof TextSelection) ||
+    selection instanceof VisibleTextSelection ||
+    selection.empty
+  )
     return false;
   const { $from, $to } = selection;
   if (!$from.parent.isTextblock || !$to.parent.isTextblock || $from.sameParent($to)) return false;
@@ -150,7 +179,12 @@ function selected(view: EditorView): boolean {
       const $at = state.doc.resolve(pos);
       const index = $at.index();
       const role = node.type.spec.tableRole;
-      if (role !== "cell" && role !== "header_cell" && role !== "row" && $at.parent.canReplace(index, index + 1)) {
+      if (
+        role !== "cell" &&
+        role !== "header_cell" &&
+        role !== "row" &&
+        $at.parent.canReplace(index, index + 1)
+      ) {
         middle.push({ from: pos, to: pos + node.nodeSize });
         return false;
       }
@@ -168,8 +202,14 @@ function selected(view: EditorView): boolean {
   if (lines !== 2 || unsupported) return false;
   const depth = $from.depth - 1;
   const siblings = $from.depth === $to.depth && $from.node(depth) === $to.node(depth);
-  const before: Line = { node: $from.parent.copy($from.parent.content.cut(0, $from.parentOffset)), pos: $from.before() };
-  const after: Line = { node: $to.parent.copy($to.parent.content.cut($to.parentOffset)), pos: $to.before() };
+  const before: Line = {
+    node: $from.parent.copy($from.parent.content.cut(0, $from.parentOffset)),
+    pos: $from.before(),
+  };
+  const after: Line = {
+    node: $to.parent.copy($to.parent.content.cut($to.parentOffset)),
+    pos: $to.before(),
+  };
   if (!losesAtJoin(state.doc, before, after, siblings)) return false;
   const undo = yUndoPluginKey.getState(state)?.undoManager;
   undo?.stopCapturing();
@@ -177,7 +217,9 @@ function selected(view: EditorView): boolean {
   for (const range of middle.reverse()) tr.delete(range.from, range.to);
   tr.delete(tr.mapping.map($to.start()), tr.mapping.map($to.pos));
   tr.delete(tr.mapping.map($from.pos), tr.mapping.map($from.end()));
-  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map($from.pos))).scrollIntoView());
+  view.dispatch(
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map($from.pos))).scrollIntoView(),
+  );
   undo?.stopCapturing();
   return true;
 }
@@ -187,16 +229,18 @@ export const LosslessJoin = Extension.create({
   priority: 1024,
   addProseMirrorPlugins() {
     const { editor } = this;
-    return [new Plugin({
-      key: new PluginKey("losslessJoin"),
-      props: {
-        handleKeyDown(view, event) {
-          if (!editor.isEditable || view.composing || event.isComposing || event.keyCode === 229)
-            return false;
-          const side = deletingSide(event, isMacOS());
-          return side === null ? false : selected(view) || collapsed(view, side);
+    return [
+      new Plugin({
+        key: new PluginKey("losslessJoin"),
+        props: {
+          handleKeyDown(view, event) {
+            if (!editor.isEditable || view.composing || event.isComposing || event.keyCode === 229)
+              return false;
+            const side = deletingSide(event, isMacOS());
+            return side === null ? false : selected(view) || collapsed(view, side);
+          },
         },
-      },
-    })];
+      }),
+    ];
   },
 });

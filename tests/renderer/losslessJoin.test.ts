@@ -46,13 +46,23 @@ function nestedNote(context: "list" | "cell") {
   ];
   return noteWithBlocks(
     context === "list"
-      ? [{ type: "bulletList", content: [{ type: "listItem", content: [
-          { type: "paragraph", content: [text("List")] },
-          ...pair,
-        ] }] }]
-      : [{ type: "table", content: [{ type: "tableRow", content: [
-          { type: "tableCell", content: pair },
-        ] }] }],
+      ? [
+          {
+            type: "bulletList",
+            content: [
+              {
+                type: "listItem",
+                content: [{ type: "paragraph", content: [text("List")] }, ...pair],
+              },
+            ],
+          },
+        ]
+      : [
+          {
+            type: "table",
+            content: [{ type: "tableRow", content: [{ type: "tableCell", content: pair }] }],
+          },
+        ],
   );
 }
 
@@ -83,29 +93,51 @@ describe("joining Blocks with incompatible content", () => {
     { type: "documentChip", attrs: { documentId: "doc", name: "A file" } },
     { type: "footnote", content: [text("A note")] },
     { type: "image", attrs: { src: "data:image/png;base64,AA==", alt: "Picture" } },
-    { type: "text", text: "harbour", marks: [{ type: "link", attrs: { href: "https://example.com" } }] },
-    { type: "text", text: "https://example.com/a", marks: [{ type: "link", attrs: { href: "https://example.com/A" } }] },
-    { type: "text", text: "https://example.com/a", marks: [{ type: "link", attrs: { href: "https://example.com/a/" } }] },
+    {
+      type: "text",
+      text: "harbour",
+      marks: [{ type: "link", attrs: { href: "https://example.com" } }],
+    },
+    {
+      type: "text",
+      text: "https://example.com/a",
+      marks: [{ type: "link", attrs: { href: "https://example.com/A" } }],
+    },
+    {
+      type: "text",
+      text: "https://example.com/a",
+      marks: [{ type: "link", attrs: { href: "https://example.com/a/" } }],
+    },
     ...["comment", "proposalInsert", "proposalDelete"].map((type) => ({
       type: "text",
       text: "marked",
       marks: [{ type, attrs: { id: "one" } }],
     })),
   ];
-  const modifiers = [{}, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }];
+  const modifiers = [
+    {},
+    { ctrlKey: true },
+    { altKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+  ];
   for (const piece of pieces)
     for (const key of ["Backspace", "Delete"] as const)
       for (const modifier of modifiers)
         test(`${key} ${JSON.stringify(modifier)} keeps ${piece.type} ${piece.marks?.[0]?.type ?? ""} ${piece.marks?.[0]?.attrs?.href ?? ""}`, () => {
-      const editor = note(piece);
-      const before = editor.getJSON();
-      const boundary = editor.state.doc.child(0).nodeSize;
-      const at = key === "Backspace" ? boundary + 1 : boundary - 1;
-      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
-      expect(press(editor, key, modifier)).toBe(true);
-      expect(editor.getJSON()).toEqual(before);
-      expect(editor.state.selection.from).toBe(key === "Backspace" ? boundary - 1 : boundary + 1);
-    });
+          const editor = note(piece);
+          const before = editor.getJSON();
+          const boundary = editor.state.doc.child(0).nodeSize;
+          const at = key === "Backspace" ? boundary + 1 : boundary - 1;
+          editor.view.dispatch(
+            editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)),
+          );
+          expect(press(editor, key, modifier)).toBe(true);
+          expect(editor.getJSON()).toEqual(before);
+          expect(editor.state.selection.from).toBe(
+            key === "Backspace" ? boundary - 1 : boundary + 1,
+          );
+        });
 
   for (const context of ["list", "cell"] as const)
     for (const key of ["Backspace", "Delete"] as const)
@@ -118,7 +150,9 @@ describe("joining Blocks with incompatible content", () => {
             at = pos + 1 + (key === "Backspace" ? 0 : node.content.size);
         });
         expect(at).toBeGreaterThan(0);
-        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+        editor.view.dispatch(
+          editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)),
+        );
         expect(press(editor, key)).toBe(true);
         expect(editor.getJSON()).toEqual(before);
       });
@@ -126,18 +160,31 @@ describe("joining Blocks with incompatible content", () => {
   test("a selection across a picture and into a formula removes only the selected content", () => {
     const editor = noteWithBlocks([
       { type: "codeBlock", attrs: { id: "before" }, content: [text("before")] },
-      { type: "picture", attrs: { id: "picture", src: "data:image/png;base64,AA==", alt: "Picture" } },
-      { type: "paragraph", attrs: { id: "after" }, content: [text("after "), formula, text(" end")] },
+      {
+        type: "picture",
+        attrs: { id: "picture", src: "data:image/png;base64,AA==", alt: "Picture" },
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "after" },
+        content: [text("after "), formula, text(" end")],
+      },
     ]);
     const before = editor.getJSON();
     let end = -1;
-    editor.state.doc.descendants((node, pos) => { if (node.attrs.id === "after") end = pos + 4; });
+    editor.state.doc.descendants((node, pos) => {
+      if (node.attrs.id === "after") end = pos + 4;
+    });
     expect(end).toBeGreaterThan(0);
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, end)));
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, end)),
+    );
     expect(press(editor, "Backspace")).toBe(true);
     expect(editor.state.doc.childCount).toBe(2);
     expect(editor.state.doc.child(0).textContent).toBe("bef");
-    expect(editor.state.doc.child(1).toJSON().content).toContainEqual(schema.nodeFromJSON(formula).toJSON());
+    expect(editor.state.doc.child(1).toJSON().content).toContainEqual(
+      schema.nodeFromJSON(formula).toJSON(),
+    );
     editor.commands.undo();
     expect(editor.getJSON()).toEqual(before);
   });
@@ -150,7 +197,9 @@ describe("joining Blocks with incompatible content", () => {
     typeText(editor, "x");
     const typed = editor.getJSON();
     const afterStart = editor.state.doc.child(0).nodeSize + 1;
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, afterStart)));
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, afterStart)),
+    );
     expect(press(editor, "Backspace")).toBe(true);
     expect(editor.getJSON()).toEqual(typed);
     editor.commands.undo();
@@ -159,21 +208,21 @@ describe("joining Blocks with incompatible content", () => {
 
   for (const generated of [false, true])
     test(`a waiting ${generated ? "AI-written " : ""}Block change is not discarded by a join into code`, () => {
-    const editor = noteWithBlocks([
-      { type: "codeBlock", attrs: { id: "before" }, content: [text("before")] },
-      {
-        type: "paragraph",
-        attrs: { id: "after", proposal: { id: "change", request: "request", kind: "insert" } },
-        content: [{ ...text("waiting"), ...(generated && { marks: [{ type: "generated" }] }) }],
-      },
-    ]);
-    const before = editor.getJSON();
-    const boundary = editor.state.doc.child(0).nodeSize;
-    editor.view.dispatch(
-      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
-    );
-    expect(press(editor, "Backspace")).toBe(true);
-    expect(editor.getJSON()).toEqual(before);
+      const editor = noteWithBlocks([
+        { type: "codeBlock", attrs: { id: "before" }, content: [text("before")] },
+        {
+          type: "paragraph",
+          attrs: { id: "after", proposal: { id: "change", request: "request", kind: "insert" } },
+          content: [{ ...text("waiting"), ...(generated && { marks: [{ type: "generated" }] }) }],
+        },
+      ]);
+      const before = editor.getJSON();
+      const boundary = editor.state.doc.child(0).nodeSize;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
+      );
+      expect(press(editor, "Backspace")).toBe(true);
+      expect(editor.getJSON()).toEqual(before);
     });
 
   for (const kind of ["insert", "delete"] as const)
@@ -184,31 +233,65 @@ describe("joining Blocks with incompatible content", () => {
             const pending: JSONContent = {
               type: "paragraph",
               attrs: { id: "pending", proposal: { id: "change", request: "request", kind } },
-              content: [{ ...text("WAITING"), ...(kind === "insert" && { marks: [{ type: "generated" }] }) }],
+              content: [
+                {
+                  ...text("WAITING"),
+                  ...(kind === "insert" && { marks: [{ type: "generated" }] }),
+                },
+              ],
             };
-            const ordinary: JSONContent = neighbour === "list"
-              ? { type: "bulletList", content: [{ type: "listItem", content: [
-                  { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
-                ] }] }
-              : { type: neighbour, attrs: { id: "ordinary", ...(neighbour === "heading" && { level: 2 }) }, content: [text("ORDINARY")] };
+            const ordinary: JSONContent =
+              neighbour === "list"
+                ? {
+                    type: "bulletList",
+                    content: [
+                      {
+                        type: "listItem",
+                        content: [
+                          {
+                            type: "paragraph",
+                            attrs: { id: "ordinary" },
+                            content: [text("ORDINARY")],
+                          },
+                        ],
+                      },
+                    ],
+                  }
+                : {
+                    type: neighbour,
+                    attrs: { id: "ordinary", ...(neighbour === "heading" && { level: 2 }) },
+                    content: [text("ORDINARY")],
+                  };
             const editor = noteWithBlocks(pendingFirst ? [pending, ordinary] : [ordinary, pending]);
-            const target = key === "Backspace"
-              ? pendingFirst ? "ordinary" : "pending"
-              : pendingFirst ? "pending" : "ordinary";
+            const target =
+              key === "Backspace"
+                ? pendingFirst
+                  ? "ordinary"
+                  : "pending"
+                : pendingFirst
+                  ? "pending"
+                  : "ordinary";
             let at = -1;
             editor.state.doc.descendants((node, pos) => {
               if (node.attrs.id === target)
                 at = pos + 1 + (key === "Backspace" ? 0 : node.content.size);
             });
             expect(at).toBeGreaterThan(0);
-            editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+            editor.view.dispatch(
+              editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)),
+            );
             expect(press(editor, key)).toBe(true);
             const characters: { char: string; waiting: boolean }[] = [];
             editor.state.doc.descendants((node, _pos, parent) => {
               if (!node.isText || !node.text) return;
               const proposal = parent?.attrs.proposal as { id?: string; kind?: string } | null;
-              const waiting = (proposal?.id === "change" && proposal.kind === kind) ||
-                node.marks.some((mark) => mark.type.name === (kind === "insert" ? "proposalInsert" : "proposalDelete") && mark.attrs.id === "change");
+              const waiting =
+                (proposal?.id === "change" && proposal.kind === kind) ||
+                node.marks.some(
+                  (mark) =>
+                    mark.type.name === (kind === "insert" ? "proposalInsert" : "proposalDelete") &&
+                    mark.attrs.id === "change",
+                );
               for (const char of node.text) characters.push({ char, waiting });
             });
             const contents = characters.map((item) => item.char).join("");
@@ -216,8 +299,16 @@ describe("joining Blocks with incompatible content", () => {
             const ordinaryAt = contents.indexOf("ORDINARY");
             expect(pendingAt).toBeGreaterThanOrEqual(0);
             expect(ordinaryAt).toBeGreaterThanOrEqual(0);
-            expect(characters.slice(pendingAt, pendingAt + "WAITING".length).every((item) => item.waiting)).toBe(true);
-            expect(characters.slice(ordinaryAt, ordinaryAt + "ORDINARY".length).every((item) => !item.waiting)).toBe(true);
+            expect(
+              characters
+                .slice(pendingAt, pendingAt + "WAITING".length)
+                .every((item) => item.waiting),
+            ).toBe(true);
+            expect(
+              characters
+                .slice(ordinaryAt, ordinaryAt + "ORDINARY".length)
+                .every((item) => !item.waiting),
+            ).toBe(true);
           });
 
   for (const pendingFirst of [false, true])
@@ -228,15 +319,17 @@ describe("joining Blocks with incompatible content", () => {
         content: [text("WAITING")],
       };
       const ordinary: JSONContent = {
-        type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")],
+        type: "paragraph",
+        attrs: { id: "ordinary" },
+        content: [text("ORDINARY")],
       };
       const editor = noteWithBlocks(pendingFirst ? [pending, ordinary] : [ordinary, pending], true);
       const before = editor.getJSON();
       const first = editor.state.doc.child(0);
       const boundary = first.nodeSize;
-      editor.view.dispatch(editor.state.tr.setSelection(
-        TextSelection.create(editor.state.doc, 4, boundary + 4),
-      ));
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, boundary + 4)),
+      );
       expect(press(editor, "Backspace")).toBe(true);
       expect(editor.state.doc.childCount).toBe(2);
       expect(editor.state.doc.child(0).textContent).toBe(pendingFirst ? "WAI" : "ORD");
@@ -251,15 +344,29 @@ describe("joining Blocks with incompatible content", () => {
     });
 
   test("a selection across a picture between a pending deletion and ordinary words keeps the remainder", () => {
-    const editor = noteWithBlocks([
-      { type: "paragraph", attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } }, content: [text("WAITING")] },
-      { type: "picture", attrs: { id: "picture", src: "data:image/png;base64,AA==", alt: "Picture" } },
-      { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
-    ], true);
+    const editor = noteWithBlocks(
+      [
+        {
+          type: "paragraph",
+          attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+          content: [text("WAITING")],
+        },
+        {
+          type: "picture",
+          attrs: { id: "picture", src: "data:image/png;base64,AA==", alt: "Picture" },
+        },
+        { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
+      ],
+      true,
+    );
     const before = editor.getJSON();
     let to = -1;
-    editor.state.doc.descendants((node, pos) => { if (node.attrs.id === "ordinary") to = pos + 4; });
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, to)));
+    editor.state.doc.descendants((node, pos) => {
+      if (node.attrs.id === "ordinary") to = pos + 4;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, to)),
+    );
     expect(press(editor, "Backspace")).toBe(true);
     expect(editor.state.doc.childCount).toBe(2);
     expect(editor.state.doc.child(0).textContent).toBe("WAI");
@@ -273,19 +380,86 @@ describe("joining Blocks with incompatible content", () => {
     expect(editor.state.doc.textContent).toContain("INARY");
   });
 
+  test("selecting all of a waiting deletion does not put the unselected words into it", () => {
+    const editor = noteWithBlocks(
+      [
+        {
+          type: "paragraph",
+          attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+          content: [text("WAITING")],
+        },
+        { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
+      ],
+      true,
+    );
+    const boundary = editor.state.doc.child(0).nodeSize;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, boundary + 4)),
+    );
+    expect(press(editor, "Backspace")).toBe(true);
+    expect(editor.state.doc.textContent).toContain("INARY");
+    resolveInEditor(editor, new Set(["change"]), "accept");
+    expect(editor.state.doc.textContent).toContain("INARY");
+  });
+
   test("a selection across several Blocks removes the selected Blocks and keeps both remainders", () => {
-    const editor = noteWithBlocks([
-      { type: "paragraph", attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } }, content: [text("WAITING")] },
-      { type: "heading", attrs: { id: "heading", level: 2 }, content: [text("Selected heading")] },
-      { type: "bulletList", attrs: { id: "list" }, content: [{ type: "listItem", content: [{ type: "paragraph", attrs: { id: "list-line" }, content: [text("Selected list")] }] }] },
-      { type: "table", attrs: { id: "table" }, content: [{ type: "tableRow", content: [{ type: "tableCell", content: [{ type: "paragraph", attrs: { id: "cell" }, content: [text("Selected cell")] }] }] }] },
-      { type: "picture", attrs: { id: "picture", src: "data:image/png;base64,AA==", alt: "Picture" } },
-      { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
-    ], true);
+    const editor = noteWithBlocks(
+      [
+        {
+          type: "paragraph",
+          attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+          content: [text("WAITING")],
+        },
+        {
+          type: "heading",
+          attrs: { id: "heading", level: 2 },
+          content: [text("Selected heading")],
+        },
+        {
+          type: "bulletList",
+          attrs: { id: "list" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                { type: "paragraph", attrs: { id: "list-line" }, content: [text("Selected list")] },
+              ],
+            },
+          ],
+        },
+        {
+          type: "table",
+          attrs: { id: "table" },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "paragraph", attrs: { id: "cell" }, content: [text("Selected cell")] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "picture",
+          attrs: { id: "picture", src: "data:image/png;base64,AA==", alt: "Picture" },
+        },
+        { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
+      ],
+      true,
+    );
     const before = editor.getJSON();
     let to = -1;
-    editor.state.doc.descendants((node, pos) => { if (node.attrs.id === "ordinary") to = pos + 4; });
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, to)));
+    editor.state.doc.descendants((node, pos) => {
+      if (node.attrs.id === "ordinary") to = pos + 4;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, to)),
+    );
     expect(press(editor, "Backspace")).toBe(true);
     expect(editor.state.doc.childCount).toBe(2);
     expect(editor.state.doc.child(0).textContent).toBe("WAI");
@@ -306,9 +480,18 @@ describe("joining Blocks with incompatible content", () => {
         attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
         content: [text("WAITING")],
       };
-      const list: JSONContent = { type: "bulletList", attrs: { id: "list" }, content: [{ type: "listItem", content: [
-        { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
-      ] }] };
+      const list: JSONContent = {
+        type: "bulletList",
+        attrs: { id: "list" },
+        content: [
+          {
+            type: "listItem",
+            content: [
+              { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
+            ],
+          },
+        ],
+      };
       const editor = noteWithBlocks(pendingFirst ? [pending, list] : [list, pending], true);
       const before = editor.getJSON();
       let from = -1;
@@ -319,10 +502,14 @@ describe("joining Blocks with incompatible content", () => {
       });
       expect(from).toBeGreaterThan(0);
       expect(to).toBeGreaterThan(from);
-      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)));
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
+      );
       expect(press(editor, "Backspace")).toBe(true);
       const lines: string[] = [];
-      editor.state.doc.descendants((node) => { if (node.isTextblock) lines.push(node.textContent); });
+      editor.state.doc.descendants((node) => {
+        if (node.isTextblock) lines.push(node.textContent);
+      });
       expect(lines).toEqual(pendingFirst ? ["WAI", "INARY"] : ["ORD", "TING"]);
       const after = editor.getJSON();
       editor.commands.undo();
@@ -356,12 +543,16 @@ describe("joining Blocks with incompatible content", () => {
       {
         type: "paragraph",
         attrs: { id: "after", proposal: { id: "outer", request: "outer-request", kind: "insert" } },
-        content: [{
-          type: "text", text: "AI words", marks: [
-            { type: "generated" },
-            { type: "proposalDelete", attrs: { id: "inner", request: "inner-request" } },
-          ],
-        }],
+        content: [
+          {
+            type: "text",
+            text: "AI words",
+            marks: [
+              { type: "generated" },
+              { type: "proposalDelete", attrs: { id: "inner", request: "inner-request" } },
+            ],
+          },
+        ],
       },
     ]);
     const before = editor.getJSON();
@@ -379,28 +570,42 @@ describe("joining Blocks with incompatible content", () => {
         for (const outcome of ["accept", "reject"] as const)
           test(`${outcome} after ${key} beside a waiting ${kind} keeps the User's words`, () => {
             const ordinary: JSONContent = {
-              type: "paragraph", attrs: { id: "ordinary" }, content: [text("User words")],
+              type: "paragraph",
+              attrs: { id: "ordinary" },
+              content: [text("User words")],
             };
             const pending: JSONContent = {
               type: "paragraph",
               attrs: { id: "pending", proposal: { id: "change", request: "request", kind } },
-              content: [{
-                type: "text",
-                text: "Waiting words",
-                ...(kind === "insert" && { marks: [{ type: "generated" }] }),
-              }],
+              content: [
+                {
+                  type: "text",
+                  text: "Waiting words",
+                  ...(kind === "insert" && { marks: [{ type: "generated" }] }),
+                },
+              ],
             };
-            const editor = noteWithBlocks(pendingFirst ? [pending, ordinary] : [ordinary, pending], true);
-            const target = key === "Backspace"
-              ? pendingFirst ? "ordinary" : "pending"
-              : pendingFirst ? "pending" : "ordinary";
+            const editor = noteWithBlocks(
+              pendingFirst ? [pending, ordinary] : [ordinary, pending],
+              true,
+            );
+            const target =
+              key === "Backspace"
+                ? pendingFirst
+                  ? "ordinary"
+                  : "pending"
+                : pendingFirst
+                  ? "pending"
+                  : "ordinary";
             let at = -1;
             editor.state.doc.descendants((node, pos) => {
               if (node.attrs.id === target)
                 at = pos + 1 + (key === "Backspace" ? 0 : node.content.size);
             });
             expect(at).toBeGreaterThan(0);
-            editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+            editor.view.dispatch(
+              editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)),
+            );
             expect(press(editor, key)).toBe(true);
             expect(resolveInEditor(editor, new Set(["change"]), outcome)).toHaveLength(1);
             expect(editor.state.doc.textContent).toContain("User words");
@@ -410,19 +615,21 @@ describe("joining Blocks with incompatible content", () => {
 
   for (const piece of pieces)
     test(`deleting a selection across Blocks keeps unselected ${piece.type} ${piece.marks?.[0]?.type ?? ""} ${piece.marks?.[0]?.attrs?.href ?? ""}`, () => {
-    const editor = note(piece);
-    const before = editor.getJSON();
-    const boundary = editor.state.doc.child(0).nodeSize;
-    editor.view.dispatch(
-      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, boundary + 3)),
-    );
-    expect(press(editor, "Backspace")).toBe(true);
-    expect(editor.state.doc.childCount).toBe(2);
-    expect(editor.state.doc.child(0).textContent).toBe("bef");
-    expect(editor.state.doc.child(1).toJSON().content).toContainEqual(schema.nodeFromJSON(piece).toJSON());
-    editor.commands.undo();
-    expect(editor.getJSON()).toEqual(before);
-  });
+      const editor = note(piece);
+      const before = editor.getJSON();
+      const boundary = editor.state.doc.child(0).nodeSize;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4, boundary + 3)),
+      );
+      expect(press(editor, "Backspace")).toBe(true);
+      expect(editor.state.doc.childCount).toBe(2);
+      expect(editor.state.doc.child(0).textContent).toBe("bef");
+      expect(editor.state.doc.child(1).toJSON().content).toContainEqual(
+        schema.nodeFromJSON(piece).toJSON(),
+      );
+      editor.commands.undo();
+      expect(editor.getJSON()).toEqual(before);
+    });
 
   test("a line break becomes a newline when the destination holds one", () => {
     const editor = note({ type: "hardBreak" });
@@ -471,7 +678,11 @@ describe("joining Blocks with incompatible content", () => {
 
   test("a link whose words are its address can join into code", () => {
     const url = "https://example.com";
-    const editor = note({ type: "text", text: url, marks: [{ type: "link", attrs: { href: url } }] });
+    const editor = note({
+      type: "text",
+      text: url,
+      marks: [{ type: "link", attrs: { href: url } }],
+    });
     const boundary = editor.state.doc.child(0).nodeSize;
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
@@ -512,7 +723,8 @@ describe("joining Blocks with incompatible content", () => {
     const formulaType = schema.nodes.inlineMath;
     if (!formulaType) throw new Error("The formula type is missing.");
     const narrower = Object.values(schema.nodes).filter(
-      (type) => type.isTextblock && !type.spec.isolating && !type.contentMatch.matchType(formulaType),
+      (type) =>
+        type.isTextblock && !type.spec.isolating && !type.contentMatch.matchType(formulaType),
     );
     expect(narrower.length).toBeGreaterThan(0);
     for (const destination of narrower) {
