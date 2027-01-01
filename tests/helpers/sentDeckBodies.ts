@@ -73,6 +73,14 @@ export function boxAt(xml: string, place: Place): string {
     .join("");
 }
 
+/** How a place's text is fitted into its box. */
+export function fitAt(xml: string, place: Place): string {
+  if (place.cell) return "";
+  return bodiesAt(parseXml(xml), place)
+    .map((body) => slice(xml, child(body, "bodyPr")))
+    .join("");
+}
+
 /** The lines of each copy of a place's text. */
 export function linesAt(xml: string, place: Place): Line[][] {
   return bodiesAt(parseXml(xml), place).map((body) =>

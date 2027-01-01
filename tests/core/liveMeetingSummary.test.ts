@@ -148,7 +148,7 @@ test("a ready draft is returned by Stop while the last confirmed decision is sti
  * A call whose summary quotes both lines, stopped while the Library's reading of the file Stop
  * saved is held until `release`: the Transcript as last read lacks the last line.
  */
-async function heldAtStop() {
+async function heldAtStop(from: "Stop" | "the last line" = "Stop") {
   const held = { on: false, waiting: [] as (() => void)[] };
   const stat: StatIdentity = async (path) => {
     if (held.on && path.endsWith(".vtt")) {
@@ -174,6 +174,7 @@ async function heldAtStop() {
   try {
     push(2500);
     await vi.waitFor(async () => expect((await summary())?.text).toBe("Launch on Monday."));
+    if (from === "the last line") held.on = true;
     push(2000);
     await until(core, meeting.id, (m) => m.lines >= 2);
     // The summary has its last lines before the Library takes in the file Stop saved.
@@ -223,6 +224,24 @@ test.each(["Stop", "a restart"] as const)(
     }
   },
 );
+
+// protects=the original speech under a summary item, opened while a restart still finishes the Transcript, shows every line it quotes; fails_when=it is looked up in the Transcript as last read, which lacks the last line
+test("an item's original speech waits for the last lines while a restart finishes the Transcript", async () => {
+  const { release, dir, core, adapters, meeting, quoted } = await heldAtStop("the last line");
+  const closed = core.close();
+  const next = startCore(dir, { ...adapters, linkedFolders: {} });
+  try {
+    expect((await next.listMeetings())[0]?.transcript?.state).toBe("finishing");
+    expect(await quoted(next.getMeetingSummaryItemSources(meeting.id, 1))).toEqual([
+      monday,
+      friday,
+    ]);
+  } finally {
+    release();
+    await closed;
+    next.close();
+  }
+});
 
 // protects=the original speech opened while the Library is still busy shows within a few seconds, from the Transcript as last read, and in full once the file Stop saved is read (#1741); fails_when=it waits for that reading as long as it takes
 test("an item's original speech shows what the Library last read while the saved file waits, then all of it once read (#1741)", async () => {

@@ -356,5 +356,23 @@ describe("refusal walk problem watch", () => {
         userRefused: [{ method: "resumeMeeting" }],
       }),
     ).toBe(false);
+
+    const couldNotCheck = [
+      {
+        where: "checks-problem",
+        text: "没能核对 · 重试",
+        fullText: "没能核对 · 重试",
+        fresh: false,
+      },
+    ];
+    const checkAgain = (after: typeof couldNotCheck) =>
+      refusedStepSpoke({
+        before: after,
+        after,
+        stepKey: "checks-added-check button",
+        userRefused: [{ method: "holdMindCheck" }],
+      });
+    expect(checkAgain(couldNotCheck)).toBe(true);
+    expect(checkAgain([])).toBe(false);
   });
 });
