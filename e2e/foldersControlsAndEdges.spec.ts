@@ -243,13 +243,15 @@ test("Folders and Linked folders unhappy presses: nothing selected, twice quickl
       await expect(editArchive).toHaveCount(0);
     }
 
-    // Window 1 selects "Budget note" in All; Window 2 deletes it; Window 1 presses Delete in the selection bar.
+    // Window 1 selects "Budget note" and "Invoice" in All; Window 2 deletes "Budget note".
     await openAll(window);
     const clearLine = window.getByTestId("all-folder-clear");
     if (await clearLine.isVisible()) await clearLine.click();
-    await pointAndClick(window, allItem(window, "Budget note").getByTestId("all-open"), {
-      modifiers: ["ControlOrMeta"],
-    });
+    for (const name of ["Budget note", "Invoice"]) {
+      await pointAndClick(window, allItem(window, name).getByTestId("all-open"), {
+        modifiers: ["ControlOrMeta"],
+      });
+    }
     await expect(window.getByTestId("all-selection")).toBeVisible();
 
     await openAll(second);
