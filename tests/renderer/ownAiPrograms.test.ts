@@ -469,4 +469,218 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
     await act(async () => failedBtn?.click());
     expect(failedRefresh).toHaveBeenCalledTimes(1);
   });
+
+  // protects=desktop apps installed without a CLI (such as ChatGPT desktop alongside Claude Code) stay in the Connect list with found apps first, Available to install holds only uninstalled programs, and search finds Connect for every unconnected client in both lists; fails_when=an installed desktop app is hidden in Available to install or search finds no Connect button
+  test("Settings › AI list and search across nothing installed, one program, program + desktop app, and desktop app only", async () => {
+    const emptySettings: AgentSettings = {
+      enabled: false,
+      paused: null,
+      pairings: [],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: [],
+      tickedOnly: [],
+    };
+    const mk = (
+      id: AgentClient["id"],
+      name: string,
+      opts: Partial<AgentClient> = {},
+    ): AgentClient => ({
+      id,
+      name,
+      otherNames: opts.otherNames ?? [],
+      chat: opts.chat ?? false,
+      installed: opts.installed ?? false,
+      setup: opts.setup ?? "file",
+      skillPath: null,
+      installUrl: opts.installUrl ?? "https://example.com/install",
+      ...opts,
+    });
+    const base = (
+      overrides: Partial<Record<AgentClient["id"], Partial<AgentClient>>>,
+    ): AgentClient[] => [
+      mk("claude-code", "Claude Code", {
+        noteConversation: true,
+        noteConversationReady: false,
+        ...overrides["claude-code"],
+      }),
+      mk("codex", "ChatGPT", {
+        otherNames: ["Codex", "OpenAI"],
+        chat: true,
+        noteConversation: true,
+        noteConversationReady: false,
+        ...overrides.codex,
+      }),
+      mk("antigravity", "Antigravity", {
+        noteConversation: true,
+        noteConversationReady: false,
+        ...overrides.antigravity,
+      }),
+      mk("opencode", "OpenCode", {
+        setup: "command",
+        noteConversation: true,
+        noteConversationReady: false,
+        ...overrides.opencode,
+      }),
+      mk("claude-desktop", "Claude", {
+        chat: true,
+        setup: "bundle",
+        ...overrides["claude-desktop"],
+      }),
+      mk("cursor", "Cursor", { setup: "link", ...overrides.cursor }),
+      mk("other", "Other agent", { setup: "manual" }),
+    ];
+    // Sort found first as listAgentClients does.
+    const sorted = (list: AgentClient[]) => [
+      ...list.filter((c) => c.installed),
+      ...list.filter((c) => !c.installed),
+    ];
+
+    const mount = async (clients: AgentClient[]) => {
+      useAppStore.setState({
+        chatReadiness: { ready: false, reason: "no-provider" },
+        connectorsOn: false,
+        settings: { language: "en", user: {}, device: {} },
+      } as never);
+      const container = page.createElement("div", {});
+      page.body.append(container);
+      const root = createRoot(container);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          createElement(YourAiSection, {
+            settings: emptySettings,
+            failed: false,
+            clients,
+            clientsFailed: false,
+            switchShown: false,
+            setSettings: () => undefined,
+            retry: () => undefined,
+          }),
+        );
+      });
+      const el = container as unknown as HTMLElement;
+      const setQuery = async (query: string) => {
+        const unfold = el.querySelector('[data-testid="agents-connect-another"]') as
+          | (Element & { click(): void })
+          | null;
+        if (unfold) await act(async () => unfold.click());
+        const input = el.querySelector(
+          '[data-testid="agents-list-search"]',
+        ) as HTMLInputElement | null;
+        expect(input).not.toBeNull();
+        const setValue = Object.getOwnPropertyDescriptor(
+          view.HTMLInputElement.prototype,
+          "value",
+        )?.set;
+        await act(async () => {
+          if (input) {
+            if (setValue) setValue.call(input, query);
+            else input.value = query;
+            const reactPropsKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"));
+            const props = reactPropsKey
+              ? (
+                  input as unknown as Record<
+                    string,
+                    { onChange?: (e: { target: HTMLInputElement }) => void }
+                  >
+                )[reactPropsKey]
+              : undefined;
+            if (props?.onChange) props.onChange({ target: input });
+            else input.dispatchEvent(new view.Event("input", { bubbles: true }));
+          }
+        });
+      };
+      const idsOf = (selector: string) =>
+        [...el.querySelectorAll(selector)].map((node) => node.getAttribute("data-client"));
+      const connectFor = (id: string) =>
+        el.querySelector(`[data-client="${id}"] [data-testid="agent-connect"]`);
+      return { el, setQuery, idsOf, connectFor };
+    };
+
+    // 1. Nothing installed: every client in Connect list, no Available to install; search finds Connect.
+    {
+      const none = await mount(sorted(base({})));
+      expect(none.idsOf('[data-testid="agent-program"]')).toEqual([]);
+      expect(none.idsOf('[data-testid="agent-program-missing"]')).toEqual([]);
+      expect(none.idsOf('[data-testid="agent-client"]')).toContain("codex");
+      expect(none.connectFor("codex")).not.toBeNull();
+      await none.setQuery("ChatGPT");
+      expect(none.connectFor("codex")).not.toBeNull();
+      expect(none.connectFor("opencode")).toBeNull();
+      await none.setQuery("OpenCode");
+      expect(none.connectFor("opencode")).not.toBeNull();
+      expect(none.connectFor("codex")).toBeNull();
+    }
+
+    // 2. One CLI program only (Claude Code): folded Connect another agent…, Available to install has uninstalled CLIs with Connect; search finds Connect in both lists.
+    {
+      const oneCli = await mount(
+        sorted(base({ "claude-code": { installed: true, noteConversationReady: true } })),
+      );
+      expect(oneCli.idsOf('[data-testid="agent-program"]')).toEqual(["claude-code"]);
+      expect(oneCli.idsOf('[data-testid="agent-program-missing"]')).toEqual([
+        "codex",
+        "antigravity",
+        "opencode",
+      ]);
+      expect(oneCli.el.querySelector('[data-testid="agents-connect-another"]')).not.toBeNull();
+      expect(oneCli.connectFor("codex")).not.toBeNull();
+      await oneCli.setQuery("ChatGPT");
+      expect(oneCli.connectFor("codex")).not.toBeNull();
+      expect(oneCli.connectFor("cursor")).toBeNull();
+      await oneCli.setQuery("Cursor");
+      expect(oneCli.connectFor("cursor")).not.toBeNull();
+      expect(oneCli.connectFor("codex")).toBeNull();
+      await oneCli.setQuery("OpenCode");
+      expect(oneCli.connectFor("opencode")).not.toBeNull();
+      expect(oneCli.connectFor("cursor")).toBeNull();
+    }
+
+    // 3. One CLI program (Claude Code) + one desktop app (ChatGPT desktop without Codex CLI, plus Antigravity IDE without CLI):
+    //    ChatGPT & Antigravity stay in Connect list (found first!), NOT in Available to install; search finds Connect in both lists.
+    {
+      const mixed = await mount(
+        sorted(
+          base({
+            "claude-code": { installed: true, noteConversationReady: true },
+            codex: { installed: true, noteConversationReady: false },
+            antigravity: { installed: true, noteConversationReady: false },
+          }),
+        ),
+      );
+      expect(mixed.idsOf('[data-testid="agent-program"]')).toEqual(["claude-code"]);
+      expect(mixed.idsOf('[data-testid="agent-program-missing"]')).toEqual(["opencode"]);
+      const connectIds = mixed.idsOf('[data-testid="agent-client"]');
+      expect(connectIds[0]).toBe("codex");
+      expect(connectIds).toContain("antigravity");
+      expect(mixed.connectFor("codex")).not.toBeNull();
+      expect(mixed.connectFor("antigravity")).not.toBeNull();
+      expect(mixed.connectFor("opencode")).not.toBeNull();
+      await mixed.setQuery("ChatGPT");
+      expect(mixed.connectFor("codex")).not.toBeNull();
+      expect(mixed.connectFor("opencode")).toBeNull();
+      await mixed.setQuery("OpenCode");
+      expect(mixed.connectFor("opencode")).not.toBeNull();
+      expect(mixed.connectFor("codex")).toBeNull();
+    }
+
+    // 4. Desktop app only (ChatGPT desktop installed, no CLI): Connect list open, ChatGPT first, no Available to install; search finds Connect.
+    {
+      const desktopOnly = await mount(
+        sorted(base({ codex: { installed: true, noteConversationReady: false } })),
+      );
+      expect(desktopOnly.idsOf('[data-testid="agent-program"]')).toEqual([]);
+      expect(desktopOnly.idsOf('[data-testid="agent-program-missing"]')).toEqual([]);
+      expect(desktopOnly.idsOf('[data-testid="agent-client"]')[0]).toBe("codex");
+      expect(desktopOnly.connectFor("codex")).not.toBeNull();
+      await desktopOnly.setQuery("ChatGPT");
+      expect(desktopOnly.connectFor("codex")).not.toBeNull();
+      expect(desktopOnly.connectFor("opencode")).toBeNull();
+      await desktopOnly.setQuery("Cursor");
+      expect(desktopOnly.connectFor("cursor")).not.toBeNull();
+    }
+  });
 });

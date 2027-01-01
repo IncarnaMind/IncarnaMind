@@ -86,16 +86,36 @@ export function YourAiSection({
   const connected = settings?.pairings ?? NO_PAIRINGS;
   const repair = useAgentsNeedingRepair(connected);
   const hasClaudeCodePairing = connected.some((each) => each.client === "claude-code");
+  const inUse = new Set(connected.map((pairing) => pairing.client));
+  const installUnderWay = installState.kind !== "idle";
+  const showInstallRow =
+    !hasClaudeCodePairing &&
+    installAvailability?.supported === true &&
+    (!installAvailability.cliAgentPresent ||
+      (installUnderWay && installState.kind !== "signed-in"));
   const foundPrograms = (clients ?? []).filter(
     (c) => c.id !== "custom-acp" && c.noteConversation === true && c.noteConversationReady === true,
+  );
+  const foundProgramIds = new Set<string>(foundPrograms.map((client) => client.id));
+  const hasInstalledToConnect = (clients ?? []).some(
+    (c) =>
+      c.id !== "custom-acp" &&
+      c.id !== "other" &&
+      c.installed &&
+      !inUse.has(c.id) &&
+      !foundProgramIds.has(c.id) &&
+      !(showInstallRow && c.id === "claude-code"),
   );
   // Keep Your AI folded to a single row when a chat model is already set up and nothing is connected.
   const showPrograms =
     (foundPrograms.length > 0 || Boolean(settings?.customAcpCommand) || clients !== null) &&
     (noModel || connected.length > 0 || addingAnother);
   const secretState = useSecretStorage("", showPrograms);
-  // Open while nothing at all is set up (and no local CLI programs were found); otherwise one row unfolds it.
-  const listed = (connected.length === 0 && foundPrograms.length === 0 && noModel) || addingAnother;
+  // Open while nothing is connected (unless only local CLI programs were found, with no installed
+  // desktop/IDE app waiting to connect); otherwise one row unfolds it.
+  const listed =
+    (connected.length === 0 && noModel && (foundPrograms.length === 0 || hasInstalledToConnect)) ||
+    addingAnother;
 
   const openClaudeCodeConnect = useCallback(() => {
     const claudeCode = clients?.find((each) => each.id === "claude-code");
@@ -154,14 +174,6 @@ export function YourAiSection({
     if (client.id === "claude-code") void resetClaudeCodeInstall();
   };
 
-  // Once it is installed the programs found are listed: the sign-in it waits for stays above them.
-  const installUnderWay = installState.kind !== "idle";
-  const showInstallRow =
-    !hasClaudeCodePairing &&
-    installAvailability?.supported === true &&
-    (!installAvailability.cliAgentPresent ||
-      (installUnderWay && installState.kind !== "signed-in"));
-
   const installRow = showInstallRow && (installUnderWay || showClient("claude-code")) && (
     <ClaudeCodeInstallRow
       pairings={connected}
@@ -195,14 +207,13 @@ export function YourAiSection({
     />
   );
 
-  const inUse = new Set(connected.map((pairing) => pairing.client));
   const tickedOnly = new Set(settings.tickedOnly ?? []);
-  const foundProgramIds = new Set<string>(foundPrograms.map((client) => client.id));
   const missingPrograms = (clients ?? []).filter(
     (c) =>
       c.id !== "custom-acp" &&
       c.noteConversation === true &&
       c.noteConversationReady !== true &&
+      !c.installed &&
       !inUse.has(c.id) &&
       !(showInstallRow && c.id === "claude-code"),
   );
@@ -355,6 +366,10 @@ export function YourAiSection({
               onRefresh={() => (refreshClients ?? retry)()}
               onSettingsChange={setSettings}
               onSetUpExternal={(client) => {
+                connection.clearProblem();
+                setConnecting(client);
+              }}
+              onConnectMissing={(client) => {
                 connection.clearProblem();
                 setConnecting(client);
               }}

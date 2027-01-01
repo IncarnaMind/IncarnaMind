@@ -8,14 +8,16 @@ Guides with the exact commands and settings, in English and Chinese: [Claude Cod
 
 ## Before you start
 
-1. Open IncarnaMind, then **Settings → AI**. **Your AI** comes first. If its list of agents is folded, because a model or another agent is set up already, open it with **Connect an agent…** or **Connect another agent…**.
-2. Find your agent in the list (agents on this computer come first; type a name to find any other) and click **Connect**.
-3. Choose what it may read, then click **Allow and connect**. **All my Documents and notes, and what I add later** is chosen already: the agent reads every Folder, and what is in no Folder, your Notes there included, as they are at the moment of each call, so a Folder, Document or Note you add later is shared too. A Folder that keeps its work inside it is never part of that: it is shared only on its own, under **Choose Folders**, and the dialog says so when you have one. A folder you link is a Folder like any other, read under all unless you have it keep its work inside it. The app's own examples are not shared: an agent reads an example's note and its own Documents only once you ask it something in that example or press Check there with it, as [privacy](privacy.md) says. With no Folder yet, there is nothing else to choose, and the dialog says it in words.
+1. Open IncarnaMind, then **Settings → AI**. **Your AI** comes first.
+   - Ask in a Note (detected command-line programs): under **On this computer**, turn on the switch for your program (Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, Kimi Code or Goose). No settings file is written.
+   - Also use IncarnaMind from that program itself: once its switch is on, expand **Also use IncarnaMind from Claude Code itself** (with that program's name) and click **Set up in Claude Code…**.
+   - Desktop and IDE apps (ChatGPT for the desktop app, Claude, Cursor, VS Code, Cline, WorkBuddy, or any program not listed under **On this computer**): click **Connect** (if the list is folded, open it with **Connect an agent…** or **Connect another agent…**; type a name to find any other).
+2. Choose what it may read, then click **Allow and connect** (or **Connect anyway** if the app wasn't found on this computer). **All my Documents and notes, and what I add later** is chosen already: the agent reads every Folder, and what is in no Folder, your Notes there included, as they are at the moment of each call, so a Folder, Document or Note you add later is shared too. A Folder that keeps its work inside it is never part of that: it is shared only on its own, under **Choose Folders**, and the dialog says so when you have one. A folder you link is a Folder like any other, read under all unless you have it keep its work inside it. The app's own examples are not shared: an agent reads an example's note and its own Documents only once you ask it something in that example or press Check there with it, as [privacy](privacy.md) says. With no Folder yet, there is nothing else to choose, and the dialog says it in words.
 
    With **Choose Folders**, you tick the folders instead. A folder you choose shares the Folders inside it too, with their Documents, Notes and meetings: the list shows them ticked with it, and unticking it gives them back their own choice. A Folder that keeps its work inside it is shared only on its own, and nothing behind its wall comes with a folder outside it. It can't read anything else, and with no folder chosen it reads nothing. **Not in a Folder** is a choice too: it shares the Documents that are in no Folder at the moment of each call, so one added later is shared and one you put in a Folder is no longer. Your Notes are shared with their Folder, and a Meeting with its Note: its Transcript goes where the Note goes. An agent that may write and has Not in a Folder writes its Notes and Canvases there and reaches those it wrote, never your other Notes in no Folder, nor the Meetings among them. With all, it also writes its Notes in no Folder unless it names one of its Folders, and a Canvas in no Folder is still only its own.
 
    You change it later under **Folders…** next to the connection in Settings → AI, in the same two choices. Going from all to **Choose Folders** starts with the folders all reaches then ticked, so only what comes later stops being shared. A connection made before this choice existed keeps the folders it had: nothing widens until you choose all.
-4. Follow the one step for your agent below.
+3. Follow the one step for your agent below.
 
 Keep IncarnaMind open while you use your agent: the agent talks to it.
 
@@ -62,12 +64,12 @@ IncarnaMind keeps the file Claude installs until Claude has connected, so there 
 <a id="claude-code"></a>
 ### Claude Code
 
-Click **Connect**: IncarnaMind adds itself to Claude Code's settings file, `~/.claude.json`, and shows first what it adds (under **Details**). Everything else in that file stays as it is, and a copy of the file as it was is kept beside it until you disconnect. Start a new Claude Code session; `/mcp` lists IncarnaMind. If IncarnaMind can't read or change the file, it leaves it alone and copies the line to run in a terminal instead.
+Turn on the **Claude Code** switch under **On this computer** to ask in Notes. To also use IncarnaMind from Claude Code itself, expand **Also use IncarnaMind from Claude Code itself** and click **Set up in Claude Code…** (if Claude Code isn't installed yet, click **Install** and **Refresh**): IncarnaMind adds itself to `~/.claude.json`, shows first what it adds (under **Details**), keeps everything else intact with a backup until you disconnect, and installs its Skill. Start a new Claude Code session; `/mcp` lists IncarnaMind. If the file can't be read or changed, IncarnaMind leaves it alone and copies the terminal line instead.
 
 <a id="codex"></a>
-### ChatGPT (desktop app and Codex)
+### ChatGPT (desktop app) and Codex (command-line program)
 
-One setting serves both. Click **Connect**: IncarnaMind adds itself to Codex's settings file (`~/.codex/config.toml`), and shows you first what it adds. Start a new Codex session. The ChatGPT desktop app shares this configuration ([docs](https://learn.chatgpt.com/docs/extend/mcp)); ChatGPT on the web takes only servers on the internet, so it can't reach IncarnaMind. Right after connecting, **Undo** takes the change back.
+One setting (`~/.codex/config.toml`) serves both. With the Codex program installed, turn on Codex under **On this computer** to ask in Notes, and expand **Also use IncarnaMind from Codex itself** → **Set up in Codex…** to add `~/.codex/config.toml`. With only the ChatGPT desktop app (or without Codex installed), click **ChatGPT → Connect**. Start a new session. ChatGPT on the web takes only internet servers and can't reach IncarnaMind. Right after connecting, **Undo** takes the change back.
 
 <a id="cursor"></a>
 ### Cursor
