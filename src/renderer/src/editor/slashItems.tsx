@@ -180,7 +180,12 @@ export const noteSlashItems: readonly SlashItem[] = [
       const codeBlock = editor.schema.nodes.codeBlock;
       if (
         codeBlock &&
-        rangeLossesAs(editor.state.doc, range.from, range.to, codeBlock).length > 0
+        rangeLossesAs(
+          editor.state.tr.delete(range.from, range.to).doc,
+          range.from,
+          range.from,
+          codeBlock,
+        ).length > 0
       ) {
         editor.chain().deleteRange(range).run();
         focusNow(editor);

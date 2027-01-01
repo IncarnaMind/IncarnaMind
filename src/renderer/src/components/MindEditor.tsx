@@ -137,7 +137,7 @@ import { holdShownPage } from "../shownPages";
 import { useAppStore } from "../store";
 import { type NotePlace, placeIn, rememberPlace } from "../tabCopies";
 import { acquireTabEditor, attachEditorHost, holdMountedTabEditor } from "../tabEditors";
-import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
+import { focusTab, resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
 import { onceStill } from "../tabPlaces";
 import { useWalls } from "../turnWall";
 import { useUndo } from "../undo";
@@ -415,9 +415,9 @@ function useTabPlaceKept(
       }
     }
     const stopFocus = takeContentFocus(tabId, () => {
-      if (!editor.isDestroyed && meetingNoteViewFor(tabId, mindId) !== "transcript") {
-        editor.view.focus();
-      }
+      if (editor.isDestroyed) return;
+      if (meetingNoteViewFor(tabId, mindId) !== "transcript") editor.view.focus();
+      else focusTab(tabId, { onlyIfLost: true });
     });
     let left: CursorAtLeaving | null = null;
     const leaving = () => {

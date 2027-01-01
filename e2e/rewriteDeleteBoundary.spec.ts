@@ -615,7 +615,20 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
         [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
         [GENERATED_MARK]: {},
       });
-      p1.insert(0, [tBefore, cite, tAfter]);
+      const newCite = new Y.XmlElement(CITATION_NODE);
+      newCite.setAttribute("passageId", `passage-${docInfo?.id ?? ""}`);
+      newCite.setAttribute("documentId", docInfo?.id ?? "");
+      newCite.setAttribute("documentName", docInfo?.name ?? "Harbour.txt");
+      newCite.setAttribute("contentHash", docInfo?.contentHash ?? "");
+      newCite.setAttribute("location", {
+        kind: "text",
+        offset: 0,
+        length: 38,
+      } as unknown as string);
+      newCite.setAttribute("quote", "Harbour quote from the north quay log.");
+      newCite.setAttribute("check", "found");
+      setProposal(newCite, blockProposal(ref, "insert", ""));
+      p1.insert(0, [tBefore, cite, tAfter, newCite]);
       c.insert(0, [p1, plainParagraph("p2", "Target: ")]);
     });
     await openFromAllByKey(window, `mind:${cutId}`);
@@ -623,7 +636,7 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
     await expect(cutEditor.locator("p.change-rewritten")).toBeVisible();
     await expect(cutEditor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
 
-    // Select all of paragraph 1 and Cut -> visible NEW words go, hidden OLD + Citation stay, clipboard gets accepted text + Citation.
+    // Select all of paragraph 1 and Cut -> visible NEW words + added Citation go, hidden OLD + old Citation stay.
     await pointAndClick(window, cutEditor.locator("p.change-rewritten"));
     await expect(cutEditor).toBeFocused();
     await cutEditor.evaluate((dom) => {
@@ -645,7 +658,7 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
     await window.keyboard.press("ControlOrMeta+x");
     await expect.poll(async () => (await readDoc(window)).text).toBe("OLD cited \nTarget: ");
 
-    // Paste at end of paragraph 2 -> Citation arrives in paragraph 2!
+    // Paste at end of paragraph 2 -> visible NEW words and added Citation arrive, with no hidden OLD words.
     const targetEnd = await cutEditor.evaluate((dom) => {
       const ed = (dom as unknown as { editor?: { state: { doc: { content: { size: number } } } } })
         .editor;
@@ -654,7 +667,8 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
     await focusAtDocPos(window, targetEnd);
     await window.keyboard.press("ControlOrMeta+v");
     await expect(cutEditor.locator("p").nth(1).getByTestId("citation")).toHaveCount(1);
-    await expect(cutEditor.locator("p").nth(1)).toContainText("Target: OLD cited");
+    await expect(cutEditor.locator("p").nth(1)).toContainText("Target: NEW visible words.");
+    await expect(cutEditor.locator("p").nth(1)).not.toContainText("OLD cited");
 
     // 1 Undo removes paste; another Undo restores the cut rewritten paragraph; Refuse restores original.
     await window.keyboard.press("ControlOrMeta+z");

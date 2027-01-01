@@ -158,10 +158,51 @@ export function takeContentFocus(tabId: string, focus: () => void): () => void {
   };
 }
 
+/** Moves focus into a Mind tab's editor after `openMind` opens it in front, without stealing focus if already shown. */
+export function focusOpenedMind(
+  before: WindowLayout | null,
+  after: WindowLayout | null,
+  mindId: string,
+): void {
+  if (!after) return;
+  const tab = activeTabOf(focusedGroupOf(after));
+  if (tab?.item.kind !== "mind" || tab.item.mindId !== mindId) return;
+  const prev = before ? activeTabOf(focusedGroupOf(before)) : null;
+  const alreadyShowing = prev?.item.kind === "mind" && prev.item.mindId === mindId;
+  const lost =
+    typeof document !== "undefined" &&
+    (document.activeElement === null || document.activeElement === document.body);
+  if (!alreadyShowing || lost) focusTabContent(tab.id);
+}
+
+/** Captures focus recovery when a `layout.changed` push removes an active tab (e.g. deleting a Note). */
+export function prepareVanishedTabFocus(
+  previous: WindowLayout | null,
+  next: WindowLayout,
+): ((after: WindowLayout) => void) | null {
+  if (!previous) return null;
+  const live = new Set(next.groups.flatMap((group) => group.tabs.map((tab) => tab.id)));
+  const gone = previous.groups
+    .map((group) => group.activeTabId)
+    .find((id): id is string => id !== null && !live.has(id));
+  return gone ? returnFocusAfterTabClose(gone, previous, { recoverFromBody: true }) : null;
+}
+
+function groupFallbackTarget(group: WindowLayout["groups"][number]): HTMLElement | null {
+  if (group.activeTabId) {
+    return document.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(group.activeTabId)}"]`);
+  }
+  const pane = document.querySelector<HTMLElement>(
+    `[data-testid="tab-group"][data-group-id="${CSS.escape(group.id)}"]`,
+  );
+  return pane?.querySelector<HTMLElement>('[data-testid="new-tab"]') ?? null;
+}
+
 /** Captures a closing tab's focus before its layout change removes the focused element (#1309). */
 export function returnFocusAfterTabClose(
   tabId: string,
   before: WindowLayout | null,
+  { recoverFromBody = false }: { recoverFromBody?: boolean } = {},
 ): (after: WindowLayout) => void {
   pending?.stop();
   const remembered = returnTargets.get(tabId) ?? null;
@@ -174,10 +215,11 @@ export function returnFocusAfterTabClose(
   const inPage =
     group?.activeTabId === tabId &&
     origin?.closest<HTMLElement>("[data-group-body]")?.dataset.groupBody === group.id;
+  const lost = recoverFromBody && (origin === null || origin === document.body);
   const inEditor = inPage && origin?.closest('[data-testid="mind-editor"]') !== null;
   const returnToEditor = inEditor || (remembered?.inEditor === true && (onTab || inPage));
   return (after) => {
-    if (!group || (!onTab && !inPage)) return;
+    if (!group || (!onTab && !inPage && !lost)) return;
     const next =
       (!groupsMerged() && after.groups.find((each) => each.id === group.id)) ||
       focusedGroupOf(after);
@@ -238,26 +280,10 @@ export function returnFocusAfterTabClose(
           const matched = document.querySelector<HTMLElement>(remembered.selector);
           if (matched) return matched;
         }
-        const pane = document.querySelector<HTMLElement>(
-          `[data-testid="tab-group"][data-group-id="${CSS.escape(next.id)}"]`,
-        );
-        return (
-          (next.activeTabId
-            ? document.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(next.activeTabId)}"]`)
-            : pane?.querySelector<HTMLElement>('[data-testid="new-tab"]')) ?? null
-        );
+        return groupFallbackTarget(next);
       }, document.body);
       return;
     }
-    focusOnceDrawn(() => {
-      const pane = document.querySelector<HTMLElement>(
-        `[data-testid="tab-group"][data-group-id="${CSS.escape(next.id)}"]`,
-      );
-      return (
-        (next.activeTabId
-          ? document.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(next.activeTabId)}"]`)
-          : pane?.querySelector<HTMLElement>('[data-testid="new-tab"]')) ?? null
-      );
-    }, document.body);
+    focusOnceDrawn(() => groupFallbackTarget(next), document.body);
   };
 }

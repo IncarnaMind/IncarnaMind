@@ -244,3 +244,27 @@ test("a Chinese input method composing over a selection doesn't fire the menu's 
   }
   await app.close();
 });
+
+test("Escape closes the selection menu even after focus moved to another control", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await editor.click();
+    await window.keyboard.type("Spring tides are strongest at new moon");
+    const menu = window.getByTestId("selection-menu");
+    await shiftSelectBack(window, "new moon".length);
+    await expect(menu).toBeVisible();
+
+    // If focus moves outside the editor while the selection menu is still shown, Escape closes it.
+    await window.evaluate(() => {
+      const other = document.querySelector<HTMLElement>('[data-testid="note-ask-input"]');
+      other?.focus();
+    });
+    await window.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});

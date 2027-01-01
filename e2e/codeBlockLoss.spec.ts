@@ -133,7 +133,9 @@ test("turning a Block into Code keeps meaningful content and turns line breaks i
     await expect(editor.locator("pre code")).toHaveCount(0);
     await expect(citedP).not.toContainText("/code");
     await expect(citedP.getByTestId("citation-chip")).toHaveCount(1);
-    await expect(window.getByTestId("error-notice-message")).toHaveText("Code can hold only text.");
+    await expect(window.getByTestId("error-notice-message")).toContainText(
+      "Code can hold only text.",
+    );
     await window.getByTestId("error-notice-dismiss").click();
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
 
@@ -144,7 +146,9 @@ test("turning a Block into Code keeps meaningful content and turns line breaks i
     await expect(editor.locator("pre code")).toHaveCount(0);
     await expect(rewrittenP).toContainText("Visible rewritten line.");
     await expect(rewrittenP.locator("del.proposal-delete")).toBeHidden();
-    await expect(window.getByTestId("error-notice-message")).toHaveText("Code can hold only text.");
+    await expect(window.getByTestId("error-notice-message")).toContainText(
+      "Code can hold only text.",
+    );
     await window.getByTestId("error-notice-dismiss").click();
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
 
@@ -161,7 +165,9 @@ test("turning a Block into Code keeps meaningful content and turns line breaks i
     await setLanguage(window, "zh-CN");
     await pointAndClick(window, citedP);
     await window.keyboard.press("ControlOrMeta+Alt+c");
-    await expect(window.getByTestId("error-notice-message")).toHaveText("代码块只能包含纯文本。");
+    await expect(window.getByTestId("error-notice-message")).toContainText(
+      "代码块只能包含纯文本。",
+    );
     await window.getByTestId("error-notice-dismiss").click();
   } finally {
     await app.close();

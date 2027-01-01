@@ -725,3 +725,59 @@ test("Find stays in its Note's corner as a file opened beside it slides the side
     await app.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`the Find bar stays inside a 900x640 window with the sidebar open, including at 150% (${language})`, async () => {
+    const { app, window, editor } = await startMind(language, 900);
+    try {
+      await setWindowSize(app, window, 900, 640);
+      await window.keyboard.type("Spring tides rise along the harbour.");
+      await motionSettled(window);
+
+      await pointAndClick(window, editor);
+      await window.keyboard.press("ControlOrMeta+f");
+      const bar = window.getByTestId("find-bar");
+      await expect(bar).toBeVisible();
+      await window.getByTestId("find-field").fill("tide");
+
+      const checkFits = async () => {
+        const viewportWidth = await window.evaluate(() => globalThis.innerWidth);
+        for (const testId of [
+          "find-field",
+          "find-match-case",
+          "find-whole-word",
+          "find-previous",
+          "find-next",
+          "find-close",
+        ]) {
+          const box = await window.getByTestId(testId).boundingBox();
+          expect(box, `${testId} should be visible`).not.toBeNull();
+          if (!box) continue;
+          expect(box.x, `${testId} left edge`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, `${testId} right edge`).toBeLessThanOrEqual(viewportWidth + 1);
+        }
+      };
+
+      await checkFits();
+      await window.getByTestId("find-match-case").click();
+      await expect(window.getByTestId("find-match-case")).toHaveAttribute("aria-pressed", "true");
+
+      const browserWindow = await app.browserWindow(window);
+      await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1.5));
+      await motionSettled(window);
+      await checkFits();
+      if (language === "en") {
+        await window.screenshot({
+          path: test.info().outputPath("note-find-bar-narrow-150-en.png"),
+        });
+        await screenshot(window, "note-find-bar-narrow-150-en");
+      }
+      await window.getByTestId("find-whole-word").click();
+      await expect(window.getByTestId("find-whole-word")).toHaveAttribute("aria-pressed", "true");
+      await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1));
+      await expect(editor).toBeVisible();
+    } finally {
+      await app.close();
+    }
+  });
+}

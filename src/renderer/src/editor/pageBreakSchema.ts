@@ -3,7 +3,21 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { FOOTNOTE_NODE, PAGE_BREAK_NODE, QUESTION_BLOCK } from "../../../core/api";
 import { focusNow } from "./footnoteSchema";
+import { hiddenProposalRanges } from "./proposalRewrites";
 import { asOwnUndoStep } from "./selectionCommands";
+
+function atVisualStart(state: EditorState, pos: number): boolean {
+  const $pos = state.doc.resolve(pos);
+  if ($pos.parentOffset === 0) return true;
+  let covered = $pos.start();
+  for (const h of hiddenProposalRanges(state)) {
+    if (h.kind !== "inline" || h.to <= covered) continue;
+    if (h.from > covered) return false;
+    covered = h.to;
+    if (covered >= pos) return true;
+  }
+  return covered >= pos;
+}
 
 /** ⌘↵ (Ctrl+Enter), as in Word: the note binds it itself (`PageBreak`). */
 export const PAGE_BREAK_KEYS = "CmdOrCtrl+Enter";
@@ -49,9 +63,10 @@ export function insertPageBreak(editor: Editor): boolean {
   const paragraph = editor.schema.nodes.paragraph;
   if (at === null || !type || !paragraph) return false;
   const { $from } = editor.state.selection;
+  const visualStart = atVisualStart(editor.state, at);
   const done = asOwnUndoStep(editor, () =>
     editor.commands.command(({ tr }) => {
-      if ($from.parentOffset === 0) {
+      if (visualStart) {
         const line = paragraph.create(null, type.create());
         tr.insert($from.before(), line);
         tr.setSelection(TextSelection.near(tr.doc.resolve(at + line.nodeSize)));

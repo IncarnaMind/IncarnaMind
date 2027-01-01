@@ -2,6 +2,7 @@ import { type Editor, findChildren, InputRule, isNodeActive } from "@tiptap/core
 import { CodeBlock } from "@tiptap/extension-code-block";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Transform } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { InvalidInputError } from "../../../core/errors";
 import { useNotices } from "../notices";
@@ -209,8 +210,10 @@ export const LazyCodeBlock = CodeBlock.extend({
           find: rule.find,
           undoable: rule.undoable,
           handler: (props) => {
+            const delTo = Math.min(props.range.to, props.state.doc.content.size);
+            const afterDelete = new Transform(props.state.doc).delete(props.range.from, delTo).doc;
             if (
-              rangeLossesAs(props.state.doc, props.range.from, props.range.to, this.type).length > 0
+              rangeLossesAs(afterDelete, props.range.from, props.range.from, this.type).length > 0
             ) {
               return null;
             }

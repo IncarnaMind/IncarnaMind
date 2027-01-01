@@ -563,5 +563,35 @@ describe("blockLossesAs and turning a Block into Code", () => {
         { kind: "mark", name: "link" },
       ]);
     }
+    // Typing ``` or /code with the inclusive link mark extending onto the command still converts an address-only link.
+    {
+      const url = "https://example.com/report";
+      const { editor: slashEd } = makeEditor((blocks) => {
+        const p = new Y.XmlElement("paragraph");
+        const t = new Y.XmlText();
+        t.insert(0, `/code${url}`, { link: { href: url } });
+        p.insert(0, [t]);
+        blocks.push([p]);
+      });
+      const item = noteSlashItems.find((i) => i.id === "code");
+      item?.run(slashEd, { from: 1, to: 6 });
+      expect(slashEd.state.doc.child(0).type.name).toBe("codeBlock");
+      expect(slashEd.state.doc.child(0).textContent).toBe(url);
+      expect(useNotices.getState().errors).toEqual([]);
+      slashEd.destroy();
+
+      const { editor: fenceEd } = makeEditor((blocks) => {
+        const p = new Y.XmlElement("paragraph");
+        const t = new Y.XmlText();
+        t.insert(0, url, { link: { href: url } });
+        p.insert(0, [t]);
+        blocks.push([p]);
+      });
+      expect(runCodeInputRule(fenceEd, "``` ")).toBe(true);
+      expect(fenceEd.state.doc.child(0).type.name).toBe("codeBlock");
+      expect(fenceEd.state.doc.child(0).textContent).toBe(url);
+      expect(useNotices.getState().errors).toEqual([]);
+      fenceEd.destroy();
+    }
   });
 });

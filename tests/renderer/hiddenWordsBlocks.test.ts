@@ -282,9 +282,9 @@ describe("hidden Proposal block operations, moves, copies, Find & Replace, and b
     }
   });
 
-  // protects=copying a rewritten paragraph keeps ProposalReview's acceptedSlice rule (never outputting OLD+NEW together) and leaves the original pending, while copying an applying change strips hidden deletions; fails_when=copy leaks hidden words beside new text
-  it("Copy keeps today's acceptedSlice rule for pending changes and strips hidden deletions for applying changes", () => {
-    // 1. Pending rewritten paragraph: copies as the text it would replace (never OLD+NEW together), original stays pending.
+  // protects=copying a rewritten paragraph copies the shown added words (never OLD+NEW together) and leaves the original pending, while copying an applying change also strips hidden deletions; fails_when=copy leaks hidden words beside new text
+  it("Copy copies shown text for pending and applying changes and keeps parent wrappers only when selected", () => {
+    // 1. Pending rewritten paragraph: copies visible NEW text without proposal marks, original stays pending.
     {
       const { editor } = openFixture(two);
       const b = blockAt(editor, 1);
@@ -306,7 +306,7 @@ describe("hidden Proposal block operations, moves, copies, Find & Replace, and b
           .setMeta("uiEvent", "paste"),
       );
       expect(show(editor)).toBe(
-        "Before line | [-OLD words here-][+NEW text there+] | After lineOLD words here",
+        "Before line | [-OLD words here-][+NEW text there+] | After lineNEW text there",
       );
       expect(proposalsIn(editor.state.doc)).toHaveLength(1);
     }
@@ -734,5 +734,92 @@ describe("hidden Proposal block operations, moves, copies, Find & Replace, and b
     // Move right into HIDDEN (pos = 4) -> snaps to 9 (after HIDDEN)
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4)));
     expect(editor.state.selection.from).toBe(9);
+  });
+
+  // protects=dragging a TextSelection that spans hidden Proposal text moves only the visible words to the destination while keeping the hidden original and its change intact; fails_when=filterTransaction rejects the drop so dragging does nothing
+  it("dragging a selection spanning hidden words moves visible text and keeps the hidden original intact", () => {
+    for (const applying of [true, false]) {
+      const { editor } = openFixture(
+        (b) =>
+          b.insert(0, [
+            applying
+              ? makeParagraph("p1", [
+                  { text: "ab" },
+                  { text: "OLD", kind: "delete" },
+                  { text: "NEW", kind: "insert" },
+                  { text: "cd" },
+                ])
+              : makeParagraph("p1", [
+                  { text: "OLD", kind: "delete" },
+                  { text: "NEW tail", kind: "insert" },
+                ]),
+            makeParagraph("p2", [{ text: "Target." }]),
+          ]),
+        { applying },
+      );
+      const b0 = blockAt(editor, 0);
+      const b1 = blockAt(editor, 1);
+      // Select across the hidden "OLD" range and part of the visible text.
+      const selFrom = applying ? b0.pos + 2 : b0.pos + 1;
+      const selTo = applying ? b0.pos + 1 + "abOLDNEW".length : b0.pos + 1 + "OLDNEW".length;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, selFrom, selTo)),
+      );
+      const rawSlice = editor.state.selection.content();
+      const targetPos = b1.pos + b1.size - 1;
+      const dropView = Object.assign(Object.create(editor.view), {
+        get state() {
+          return editor.state;
+        },
+        focus: () => {},
+        posAtCoords: () => ({ pos: targetPos }),
+        dispatch: (tr: typeof editor.state.tr) => editor.view.dispatch(tr),
+      });
+      const fakeEvent = { clientX: 10, clientY: 10 } as DragEvent;
+      const handled = editor.state.plugins.some((p) =>
+        p.props.handleDrop?.call(p, dropView, fakeEvent, rawSlice, true),
+      );
+      expect(handled).toBe(true);
+      if (applying) {
+        expect(show(editor)).toBe("a[-OLD-]cd | Target.b[+NEW+]");
+      } else {
+        expect(show(editor)).toBe("[-OLD-][+ tail+] | Target.[+NEW+]");
+        resolveInEditor(editor, "all", "reject");
+        expect(show(editor)).toBe("OLD | Target.");
+      }
+      if (applying) expect(proposalsIn(editor.state.doc)).toHaveLength(1);
+    }
+  });
+
+  // protects=copying a paragraph selected as a NodeSelection inside a blockquote copies only that paragraph without wrapping it in the unselected blockquote; fails_when=copied slice includes a blockquote ancestor
+  it("copying a NodeSelection of one paragraph inside a blockquote does not include the blockquote", () => {
+    for (const applying of [true, false]) {
+      const { editor } = openFixture(
+        (b) => {
+          const quote = new Y.XmlElement("blockquote");
+          quote.setAttribute(BLOCK_ID_ATTRIBUTE, "bq-1");
+          quote.insert(0, [
+            makeParagraph("q1", [
+              { text: "OLD quoted", kind: "delete" },
+              { text: "NEW quoted", kind: "insert" },
+            ]),
+            makeParagraph("q2", [{ text: "Second quoted." }]),
+          ]);
+          b.insert(0, [quote]);
+        },
+        { applying },
+      );
+      // Position 1 is the first paragraph inside the blockquote at pos 0.
+      editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 1)));
+      let copied = editor.state.selection.content();
+      for (const p of editor.state.plugins) {
+        if (p.props.transformCopied) copied = p.props.transformCopied.call(p, copied, editor.view);
+      }
+      expect(copied.openStart).toBe(0);
+      expect(copied.openEnd).toBe(0);
+      expect(copied.content.childCount).toBe(1);
+      expect(copied.content.firstChild?.type.name).toBe("paragraph");
+      expect(copied.content.firstChild?.textContent).toBe("NEW quoted");
+    }
   });
 });

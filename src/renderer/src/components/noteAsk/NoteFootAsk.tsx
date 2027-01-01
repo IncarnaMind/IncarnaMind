@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { asksOutsideNote } from "../../../../core/agents/clientDefinitions";
 import {
   type AgentPairing,
@@ -44,6 +45,26 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
     (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
   );
   const folders = useAppStore((state) => state.library?.groups);
+  const questionHere = useAppStore((state) => state.questionToStart?.mindId === mindId);
+  const keepRoom =
+    !example &&
+    (connected === null ||
+      (connected.length > 0 &&
+        agents === null &&
+        folders !== undefined &&
+        !anyReachesFolder(connected, folderId, folders)));
+  const footShown =
+    pill !== null || (!keepRoom && connected !== null && !(example && noAiFor(connected)) && noAi);
+  useEffect(() => {
+    if (!questionHere || !footShown) return;
+    const lost =
+      typeof document === "undefined" ||
+      document.activeElement === null ||
+      document.activeElement === document.body;
+    useAppStore.setState(
+      lost ? { bodyToFocus: mindId, questionToStart: null } : { questionToStart: null },
+    );
+  }, [questionHere, footShown, mindId]);
   if (pill) {
     const first = pill.agents[0];
     const elsewhere = first !== undefined && asksOutsideNote(first.client);
@@ -60,13 +81,6 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   }
   // Keep one line of room while the "no AI" line's read is still in flight so the foot above it
   // (such as a Meeting's control) never shifts under a pointer (#1741).
-  const keepRoom =
-    !example &&
-    (connected === null ||
-      (connected.length > 0 &&
-        agents === null &&
-        folders !== undefined &&
-        !anyReachesFolder(connected, folderId, folders)));
   if (keepRoom) {
     return (
       <div aria-hidden="true" className="mind-measure note-foot-ask">
