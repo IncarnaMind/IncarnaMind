@@ -6,6 +6,7 @@ import {
   PluginKey,
   TextSelection,
 } from "@tiptap/pm/state";
+import { CellSelection, deleteTable, selectedRect } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { pendingAtSelection } from "./proposalReview";
@@ -115,7 +116,23 @@ export const SelectContentBlock = Extension.create({
               return false;
             if (isProposalRejectShortcut(view.state, event, isMacOS())) return false;
             const side = deletingSide(event, isMacOS());
-            return side === null ? false : selectBeside(view, side, editor.isInitialized);
+            if (side === null) return false;
+            if (view.state.selection instanceof CellSelection) {
+              const rect = selectedRect(view.state);
+              if (
+                rect.left === 0 &&
+                rect.top === 0 &&
+                rect.right === rect.map.width &&
+                rect.bottom === rect.map.height
+              ) {
+                const undo = yUndoPluginKey.getState(view.state)?.undoManager;
+                undo?.stopCapturing();
+                const removed = deleteTable(view.state, view.dispatch);
+                undo?.stopCapturing();
+                return removed;
+              }
+            }
+            return selectBeside(view, side, editor.isInitialized);
           },
         },
       }),

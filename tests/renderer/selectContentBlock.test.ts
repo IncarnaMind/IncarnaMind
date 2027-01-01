@@ -1,5 +1,6 @@
 import { type Extensions, getSchema, isMacOS, type JSONContent } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import { updateYFragment } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
@@ -127,6 +128,79 @@ function press(
 }
 
 describe("a content Block next to a paragraph", () => {
+  test("leaves a partial cell selection to the table's existing handler", () => {
+    const table: JSONContent = {
+      type: "table",
+      attrs: { id: "target" },
+      content: [
+        {
+          type: "tableRow",
+          content: ["A", "B"].map((text) => ({
+            type: "tableCell",
+            content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+          })),
+        },
+      ],
+    };
+    const editor = noteWith(table, "body", "before", "Kept text.");
+    let first = -1;
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.name === "tableCell" && first < 0) first = at;
+    });
+    expect(first).toBeGreaterThanOrEqual(0);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(CellSelection.create(editor.state.doc, first)),
+    );
+    const before = editor.getJSON();
+    const plugin = selectContentBlockKey.get(editor.state);
+    if (!plugin?.props.handleKeyDown) throw new Error("The key handler is missing.");
+    const event = { key: "Backspace", altKey: true } as KeyboardEvent;
+    expect(plugin.props.handleKeyDown.call(plugin, editor.view, event)).toBe(false);
+    expect(editor.getJSON()).toEqual(before);
+  });
+  for (const merged of [false, true])
+    for (const context of ["body", "list", "cell"] as const)
+      for (const side of ["before", "after"] as const)
+        for (const mods of modifiers)
+          test(`deletes a selected ${merged ? "merged" : "regular"} table in ${context} ${side} with ${JSON.stringify(mods)}`, () => {
+            const cell = (words: string, colspan = 1): JSONContent => ({
+              type: "tableCell",
+              attrs: { colspan },
+              content: [{ type: "paragraph", content: [{ type: "text", text: words }] }],
+            });
+            const table: JSONContent = {
+              type: "table",
+              attrs: { id: "target" },
+              content: [
+                { type: "tableRow", content: merged ? [cell("A", 2)] : [cell("A"), cell("B")] },
+                { type: "tableRow", content: [cell("C"), cell("D")] },
+              ],
+            };
+            const editor = noteWith(table, context, side, "Kept text.");
+            const before = editor.getJSON();
+            const cells: number[] = [];
+            editor.state.doc.descendants((node, at) => {
+              if (node.type.name !== "table" || node.attrs.id !== "target") return true;
+              node.descendants((child, offset) => {
+                if (child.type.name === "tableCell") {
+                  cells.push(at + 1 + offset);
+                  return false;
+                }
+                return true;
+              });
+              return false;
+            });
+            const first = cells[0];
+            const last = cells.at(-1);
+            if (first === undefined || last === undefined) throw new Error("No table cells.");
+            editor.view.dispatch(
+              editor.state.tr.setSelection(CellSelection.create(editor.state.doc, first, last)),
+            );
+            expect(press(editor, side === "before" ? "Backspace" : "Delete", mods)).toBe(true);
+            expect(JSON.stringify(editor.getJSON())).not.toContain('"id":"target"');
+            expect(editor.commands.undo()).toBe(true);
+            expect(editor.getJSON()).toEqual(before);
+          });
   for (const candidate of atoms)
     for (const kind of ["insert", "delete"] as const)
       test(`leaves Reject to the current ${kind} ${candidate.type} change`, () => {
