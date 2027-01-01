@@ -38,7 +38,12 @@ import {
   seedCitedNoteFromOutside,
   writeOwnAiScenario,
 } from "../ownAiStandIn";
-import { onlyAdds, settleOffscreenBeforeQuit } from "./walkNotes";
+import {
+  changedNoteIds,
+  offscreenChangesNeedingSettle,
+  onlyAdds,
+  settleOffscreenBeforeQuit,
+} from "./walkNotes";
 
 /** Reply kinds the seeded random walk's scripted AI can return (#5311). */
 export const WALK_AI_REPLY_KINDS = [
@@ -810,55 +815,28 @@ export async function savedNotes(
   );
 }
 
-/** Reads stored Notes whose Yjs state digest changed since `knownDigests`, or whose id is forced. */
-async function readChangedSavedNotes(
+/** SHA-256 digests of stored Yjs state bytes for live Notes not in `skipIds`, hashed in the page. */
+async function noteStateDigests(
   window: Page,
-  knownDigests: ReadonlyMap<string, string>,
-  options: {
-    onlyIds?: readonly string[];
-    forceIds?: readonly string[];
-    skipIds?: readonly string[];
-  } = {},
-): Promise<{
-  liveIds: readonly string[];
-  words: Record<string, string>;
-  digests: Record<string, string>;
-}> {
-  const { liveIds, changed } = await window.evaluate(
-    async ({ known, only, force, skip }) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const skipSet = new Set(skip);
-      const forceSet = new Set(force);
-      const allIds = only ?? (await core.listMinds()).map((each) => each.id);
-      const ids = allIds.filter((id) => !skipSet.has(id));
-      if (ids.length === 0) return { liveIds: allIds, changed: [] as [string, string, number[]][] };
-      const contents = await core.readMindContents(ids);
-      const out: [string, string, number[]][] = [];
-      for (const { mindId, state } of contents) {
-        const raw = await crypto.subtle.digest("SHA-256", state.slice());
-        const digest = Array.from(new Uint8Array(raw), (byte) =>
-          byte.toString(16).padStart(2, "0"),
-        ).join("");
-        if (forceSet.has(mindId) || known[mindId] !== digest) {
-          out.push([mindId, digest, Array.from(state)]);
-        }
-      }
-      return { liveIds: allIds, changed: out };
-    },
-    {
-      known: Object.fromEntries(knownDigests),
-      only: options.onlyIds ?? null,
-      force: options.forceIds ?? [],
-      skip: options.skipIds ?? [],
-    },
-  );
-  const words: Record<string, string> = {};
-  const digests: Record<string, string> = {};
-  for (const [id, digest, state] of changed) {
-    digests[id] = digest;
-    words[id] = wordsOfState(Uint8Array.from(state));
-  }
-  return { liveIds, words, digests };
+  skipIds: readonly string[] = [],
+): Promise<{ liveIds: string[]; digests: [string, string][] }> {
+  return window.evaluate(async (skip) => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const skipSet = new Set(skip);
+    const liveIds = (await core.listMinds()).map((each) => each.id);
+    const ids = liveIds.filter((id) => !skipSet.has(id));
+    if (ids.length === 0) return { liveIds, digests: [] as [string, string][] };
+    const contents = await core.readMindContents(ids);
+    const digests: [string, string][] = [];
+    for (const { mindId, state } of contents) {
+      const raw = await crypto.subtle.digest("SHA-256", state.slice());
+      const digest = Array.from(new Uint8Array(raw), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      digests.push([mindId, digest]);
+    }
+    return { liveIds, digests };
+  }, skipIds);
 }
 
 /** Whether `after` is `before` with `typed` put in at one place. */
@@ -1207,8 +1185,9 @@ export class Walk {
     this.listen(window);
     this.logRead = this.log().length;
     const verifyStarted = Date.now();
-    const { words: saved, digests } = await readChangedSavedNotes(window, new Map());
-    this.mindStateDigest = new Map(Object.entries(digests));
+    const { liveIds, digests } = await noteStateDigests(window);
+    const saved = await savedNotes(window, liveIds);
+    this.mindStateDigest = new Map(digests);
     for (const [id, said] of Object.entries(saved)) {
       const kept = this.words.get(id);
       if (kept !== undefined && kept !== said)
@@ -1596,24 +1575,18 @@ export class Walk {
         this.mindStateDigest.delete(id);
       }
     }
-    const forceIds = Object.keys(before?.notes ?? {}).filter((id) => !shownIds.has(id));
-    const {
-      liveIds,
-      words: initialSaved,
-      digests,
-    } = await readChangedSavedNotes(page, this.mindStateDigest, {
-      forceIds,
-      skipIds: [...shownIds],
-    });
+    const forceIds = new Set(Object.keys(before?.notes ?? {}).filter((id) => !shownIds.has(id)));
+    const { liveIds, digests } = await noteStateDigests(page, [...shownIds]);
     const liveSet = new Set(liveIds);
     for (const id of this.mindStateDigest.keys()) {
       if (!liveSet.has(id)) this.mindStateDigest.delete(id);
     }
-    const toCheck = Object.keys(initialSaved);
+    const digestMap = new Map(digests);
+    const toCheck = changedNoteIds(digests, this.mindStateDigest, forceIds);
     if (toCheck.length === 0) return;
-    let saved = initialSaved;
+    let saved = await savedNotes(page, toCheck);
     for (const id of toCheck) {
-      const digest = digests[id];
+      const digest = digestMap.get(id);
       if (digest !== undefined) this.mindStateDigest.set(id, digest);
       const kept = this.words.get(id);
       if (saved[id] === undefined) continue;
@@ -1626,12 +1599,8 @@ export class Walk {
       ) {
         for (let at = 0; at < 4 && saved[id] !== kept; at += 1) {
           await page.waitForTimeout(500);
-          const reread = await readChangedSavedNotes(page, new Map(), {
-            onlyIds: [id],
-            forceIds: [id],
-          });
-          if (reread.digests[id] !== undefined) this.mindStateDigest.set(id, reread.digests[id]);
-          saved = { ...saved, ...reread.words };
+          saved = { ...saved, ...(await savedNotes(page, [id])) };
+          this.mindStateDigest.delete(id);
         }
         // A meeting's notes may be written into it once it is off the screen: more words, none lost.
         if (saved[id] !== undefined && !saved[id].includes(kept))
@@ -2493,16 +2462,33 @@ export class Walk {
     }
     const page = this.windows()[0];
     if (page) {
-      const all = await savedNotes(page);
+      let all = await savedNotes(page);
       const settling =
         Boolean(this.last?.aiWorks || this.last?.working.length) ||
         (Boolean(this.steps.at(-2)?.hurries) &&
           this.lately(/undo|redo|put-back|proposal|change-|write-notes|agent-notes/));
+      let stoodStill = false;
+      if (settling && offscreenChangesNeedingSettle(all, shownIds, this.words).length > 0) {
+        for (let at = 0; at < 6; at += 1) {
+          await page.waitForTimeout(500);
+          const next = await savedNotes(page);
+          const keys = new Set([...Object.keys(all), ...Object.keys(next)]);
+          const same = [...keys].every(
+            (id) => shownIds.has(id) || (all[id] ?? "") === (next[id] ?? ""),
+          );
+          all = next;
+          if (same) {
+            stoodStill = true;
+            break;
+          }
+        }
+      }
       for (const { kept, said } of settleOffscreenBeforeQuit({
         stored: all,
         shownIds,
         words: this.words,
         settling,
+        stoodStill,
       })) {
         this.found({
           kind: "a Note's words changed off the screen before quit",

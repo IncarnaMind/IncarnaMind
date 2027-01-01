@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
-  digestStoredState,
-  findChangedNoteStates,
+  changedNoteIds,
+  offscreenChangesNeedingSettle,
   settleOffscreenBeforeQuit,
 } from "../../e2e/stress/walkNotes";
 import type { Core } from "../../src/core";
@@ -23,6 +23,11 @@ async function writeNoteWords(core: Core, mindId: string, text: string): Promise
     blocks.insert(0, [paragraph]);
   });
   await core.applyMindUpdate(mindId, Y.encodeStateAsUpdate(doc, before));
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const raw = await crypto.subtle.digest("SHA-256", bytes.slice());
+  return Array.from(new Uint8Array(raw), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function readNoteWords(state: Uint8Array): string {
@@ -59,9 +64,7 @@ describe("walk off-screen Note comparison", () => {
     const afterUndoSnap = (await core.readMindContents([note.id]))[0];
     if (!afterUndoMeta || !afterUndoSnap) throw new Error("Expected initial Note snapshot");
 
-    const knownDigests = new Map<string, string>([
-      [note.id, await digestStoredState(afterUndoSnap.state)],
-    ]);
+    const knownDigests = new Map<string, string>([[note.id, await sha256Hex(afterUndoSnap.state)]]);
 
     clockMs += 300;
     expect(300).toBeLessThan(EDIT_TOUCH_INTERVAL_MS);
@@ -71,16 +74,14 @@ describe("walk off-screen Note comparison", () => {
     const afterRedoMeta = (await core.listMinds()).find((each) => each.id === note.id);
     expect(afterRedoMeta?.updatedAt).toBe(afterUndoMeta.updatedAt);
 
-    const afterRedoSnaps = await core.readMindContents([note.id]);
-    const changed = await findChangedNoteStates(afterRedoSnaps, knownDigests);
-    expect(changed).toHaveLength(1);
-    const first = changed[0];
-    if (!first) throw new Error("Expected stored Note change");
-    expect(first.mindId).toBe(note.id);
-    expect(readNoteWords(first.state)).toBe(redoText);
+    const afterRedoSnap = (await core.readMindContents([note.id]))[0];
+    if (!afterRedoSnap) throw new Error("Expected post-redo Note snapshot");
+    const redoDigest = await sha256Hex(afterRedoSnap.state);
+    expect(changedNoteIds([[note.id, redoDigest]], knownDigests)).toEqual([note.id]);
+    expect(readNoteWords(afterRedoSnap.state)).toBe(redoText);
 
-    knownDigests.set(note.id, first.digest);
-    expect(await findChangedNoteStates(afterRedoSnaps, knownDigests)).toHaveLength(0);
+    knownDigests.set(note.id, redoDigest);
+    expect(changedNoteIds([[note.id, redoDigest]], knownDigests)).toEqual([]);
   });
 
   it("settles unexpected off-screen changes before quit instead of blaming the restart", () => {
@@ -89,15 +90,21 @@ describe("walk off-screen Note comparison", () => {
       ["added", "Meeting started."],
       ["changed", "The north quay needs new lights before winter."],
     ]);
+    const stored = {
+      shown: "different on screen",
+      added: "Meeting started. Action items follow.",
+      changed: "Suggested rewrite 11-3: revised berth order.",
+    };
+    const shownIds = new Set(["shown"]);
+
+    expect(offscreenChangesNeedingSettle(stored, shownIds, words)).toEqual(["changed"]);
+
     const mismatches = settleOffscreenBeforeQuit({
-      stored: {
-        shown: "different on screen",
-        added: "Meeting started. Action items follow.",
-        changed: "Suggested rewrite 11-3: revised berth order.",
-      },
-      shownIds: new Set(["shown"]),
+      stored,
+      shownIds,
       words,
       settling: false,
+      stoodStill: false,
     });
 
     expect(mismatches).toEqual([
@@ -112,16 +119,44 @@ describe("walk off-screen Note comparison", () => {
     expect(words.get("shown")).toBe("on screen words");
   });
 
-  it("accepts in-flight settling right before quit without flagging a pre-quit fault", () => {
-    const words = new Map<string, string>([["n1", "old text before hurried redo"]]);
-    const mismatches = settleOffscreenBeforeQuit({
-      stored: { n1: "new text after hurried redo" },
-      shownIds: new Set(),
-      words,
-      settling: true,
-    });
+  it("accepts in-flight settling only once stored words stand still, and still flags a wiped Note", () => {
+    const stillMoving = new Map<string, string>([["n1", "old text before hurried redo"]]);
+    expect(
+      settleOffscreenBeforeQuit({
+        stored: { n1: "new text after hurried redo" },
+        shownIds: new Set(),
+        words: stillMoving,
+        settling: true,
+        stoodStill: false,
+      }),
+    ).toEqual([
+      {
+        mindId: "n1",
+        kept: "old text before hurried redo",
+        said: "new text after hurried redo",
+      },
+    ]);
 
-    expect(mismatches).toEqual([]);
-    expect(words.get("n1")).toBe("new text after hurried redo");
+    const settled = new Map<string, string>([
+      ["n1", "old text before hurried redo"],
+      ["wiped", "The north quay needs new lights before winter."],
+    ]);
+    expect(
+      settleOffscreenBeforeQuit({
+        stored: { n1: "new text after hurried redo", wiped: "" },
+        shownIds: new Set(),
+        words: settled,
+        settling: true,
+        stoodStill: true,
+      }),
+    ).toEqual([
+      {
+        mindId: "wiped",
+        kept: "The north quay needs new lights before winter.",
+        said: "",
+      },
+    ]);
+    expect(settled.get("n1")).toBe("new text after hurried redo");
+    expect(settled.get("wiped")).toBe("");
   });
 });
