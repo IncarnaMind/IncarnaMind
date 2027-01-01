@@ -111,7 +111,7 @@ async function processName(pid: number): Promise<string | null> {
   }
 }
 
-async function openFiles(
+export async function openFiles(
   pid: number,
 ): Promise<{ count: number | null; names: string[]; handles?: number }> {
   if (process.platform === "linux") {
@@ -137,16 +137,29 @@ async function openFiles(
     }
     return { count: names.length, names: names.sort() };
   }
-  const { stdout } = await command("powershell.exe", [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    `(Get-Process -Id ${pid} -ErrorAction Stop).HandleCount`,
-  ]);
-  if (!stdout.trim()) throw new Error(`No handle count for ${pid}.`);
-  const handles = Number(stdout.trim());
-  if (!Number.isSafeInteger(handles)) throw new Error(`No handle count for ${pid}.`);
-  return { count: null, names: [], handles };
+  const { stdout } = await command(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      join(process.cwd(), "e2e", "stress", "windowsFiles.ps1"),
+      String(pid),
+    ],
+    { timeout: 30_000 },
+  );
+  const result = JSON.parse(stdout) as { count?: unknown; names?: unknown; handles?: unknown };
+  if (
+    typeof result.count !== "number" ||
+    !Number.isSafeInteger(result.count) ||
+    !Array.isArray(result.names) ||
+    !result.names.every((name: unknown) => typeof name === "string") ||
+    result.count !== result.names.length ||
+    typeof result.handles !== "number" ||
+    !Number.isSafeInteger(result.handles)
+  )
+    throw new Error(`Open files could not be measured for ${pid}.`);
+  return { count: result.count, names: result.names, handles: result.handles };
 }
 
 const bytesAt = async (file: string) =>

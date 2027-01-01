@@ -1,4 +1,4 @@
-import { appendFile, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, open, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type Page, test } from "@playwright/test";
@@ -29,6 +29,7 @@ import {
   heapRetainers,
   measureDay,
   minuteIdle,
+  openFiles,
   takeHeap,
   trend,
 } from "./longDayMeasure";
@@ -158,6 +159,17 @@ test("a long day of work and hidden idle", async () => {
   const linked = await createWorktreeTempDir("long-day-linked");
   const output = await createWorktreeTempDir("long-day-output");
   const scenario = await createWorktreeTempDir("long-day-scenario");
+  if (process.platform === "win32") {
+    const probe = join(sources, "open-file-probe.tmp");
+    await writeFile(probe, "probe");
+    const held = await open(probe, "r");
+    try {
+      expect((await openFiles(process.pid)).names).toContain("open-file-probe.tmp");
+    } finally {
+      await held.close();
+    }
+    expect((await openFiles(process.pid)).names).not.toContain("open-file-probe.tmp");
+  }
   const offline = join(scenario, "offline");
   const files = [
     "Harbour guide.pdf",

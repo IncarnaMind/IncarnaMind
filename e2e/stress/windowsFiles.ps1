@@ -1,0 +1,124 @@
+param([Parameter(Mandatory = $true)][int]$TargetPid)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class LongDayOpenFiles
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Entry
+    {
+        public IntPtr Handle;
+        public uint Flags, ObjectType;
+        public long CaptureTime;
+        public uint Attributes, GrantedAccess, HandleCount, PointerCount, PagedPoolCharge, NonPagedPoolCharge;
+        public long CreationTime;
+        public ushort TypeNameLength;
+        public IntPtr TypeName;
+        public ushort ObjectNameLength;
+        public IntPtr ObjectName;
+        public ulong Data0, Data1, Data2, Data3, Data4, Data5;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInfo
+    {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime, LastAccessTime, LastWriteTime;
+        public uint VolumeSerialNumber, FileSizeHigh, FileSizeLow, NumberOfLinks, FileIndexHigh, FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target, out IntPtr copy, uint access, bool inherit, uint options);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint GetFileType(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(IntPtr handle, out FileInfo info);
+    [DllImport("kernel32.dll")]
+    private static extern uint PssCaptureSnapshot(IntPtr process, uint flags, uint contextFlags, out IntPtr snapshot);
+    [DllImport("kernel32.dll")]
+    private static extern uint PssFreeSnapshot(IntPtr process, IntPtr snapshot);
+    [DllImport("kernel32.dll")]
+    private static extern uint PssWalkMarkerCreate(IntPtr allocator, out IntPtr marker);
+    [DllImport("kernel32.dll")]
+    private static extern uint PssWalkMarkerFree(IntPtr marker);
+    [DllImport("kernel32.dll")]
+    private static extern uint PssWalkSnapshot(IntPtr snapshot, uint informationClass, IntPtr marker, out Entry entry, uint length);
+
+    private static void Check(uint code, string action)
+    {
+        if (code != 0) throw new Win32Exception((int)code, action);
+    }
+
+    public static string[] Read(int processId)
+    {
+        IntPtr process = OpenProcess(0x1440, false, processId);
+        if (process == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcess");
+        IntPtr snapshot = IntPtr.Zero, marker = IntPtr.Zero;
+        try
+        {
+            Check(PssCaptureSnapshot(process, 0x0c, 0, out snapshot), "PssCaptureSnapshot");
+            Check(PssWalkMarkerCreate(IntPtr.Zero, out marker), "PssWalkMarkerCreate");
+            var names = new List<string>();
+            while (true)
+            {
+                Entry entry;
+                uint code = PssWalkSnapshot(snapshot, 2, marker, out entry, (uint)Marshal.SizeOf(typeof(Entry)));
+                if (code == 259) break;
+                Check(code, "PssWalkSnapshot");
+                if (entry.TypeName == IntPtr.Zero) throw new InvalidOperationException("A handle has no type name.");
+                string type = Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
+                if (!String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
+                IntPtr copy;
+                if (!DuplicateHandle(process, entry.Handle, GetCurrentProcess(), out copy, 0, false, 2))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 6) continue;
+                    throw new Win32Exception(error, "DuplicateHandle");
+                }
+                try
+                {
+                    uint fileType = GetFileType(copy);
+                    if (fileType == 0 && Marshal.GetLastWin32Error() != 0)
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileType");
+                    if (fileType != 1) continue;
+                    FileInfo info;
+                    if (!GetFileInformationByHandle(copy, out info))
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileInformationByHandle");
+                    if ((info.Attributes & 0x10) != 0) continue;
+                    string name = entry.ObjectName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.ObjectName, entry.ObjectNameLength / 2);
+                    names.Add(name.Length == 0 ? "<unnamed>" : Path.GetFileName(name));
+                }
+                finally { CloseHandle(copy); }
+            }
+            names.Sort(StringComparer.Ordinal);
+            return names.ToArray();
+        }
+        finally
+        {
+            try { if (marker != IntPtr.Zero) Check(PssWalkMarkerFree(marker), "PssWalkMarkerFree"); }
+            finally
+            {
+                try { if (snapshot != IntPtr.Zero) Check(PssFreeSnapshot(GetCurrentProcess(), snapshot), "PssFreeSnapshot"); }
+                finally { CloseHandle(process); }
+            }
+        }
+    }
+}
+'@
+
+$names = @([LongDayOpenFiles]::Read($TargetPid))
+$target = Get-Process -Id $TargetPid -ErrorAction Stop
+@{ count = $names.Count; names = $names; handles = $target.HandleCount } | ConvertTo-Json -Compress
