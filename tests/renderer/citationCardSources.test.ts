@@ -21,6 +21,7 @@ const schema = getSchema(noteExtensions());
 let mounted: ReturnType<typeof mountViewerDom> | null = null;
 
 afterEach(async () => {
+  vi.useRealTimers();
   await mounted?.unmount();
   mounted = null;
   vi.unstubAllGlobals();
@@ -113,6 +114,7 @@ async function openCard(params: {
 test("CitationCard shows the right badge and source for every source kind (#1381)", async () => {
   const hash = "hash-v1";
   const noteDate = "2026-12-21T10:00:00.000Z";
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T10:00:00.000Z") });
 
   // 1. User's own Note whose heading matches its name (en and zh-CN): keeps citation-source.
   const ownNoteEn = await openCard({
