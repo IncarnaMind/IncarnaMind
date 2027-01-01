@@ -213,7 +213,7 @@ export function BlockHandle({
   const t = useT();
   const hovered = useRef<{ node: ProseMirrorNode; pos: number } | null>(null);
   /** Where the pointer is, so a list's handle stands by the item under it, not the list's first. */
-  const pointer = useRef({ x: 0, y: 0 });
+  const pointer = useRef({ x: 0, y: 0, pressed: false });
   /**
    * The Block the menu is for: the one under the handle, until it opens, then the one asked about.
    * Empty until the pointer first comes to a Block, when the handle is not showing yet, but is
@@ -269,10 +269,13 @@ export function BlockHandle({
 
   useEffect(() => {
     const track = (event: PointerEvent) => {
-      pointer.current = { x: event.clientX, y: event.clientY };
+      pointer.current = { x: event.clientX, y: event.clientY, pressed: event.buttons !== 0 };
     };
-    window.addEventListener("pointermove", track, true);
-    return () => window.removeEventListener("pointermove", track, true);
+    const events = ["pointermove", "pointerdown", "pointerup"] as const;
+    for (const name of events) window.addEventListener(name, track, true);
+    return () => {
+      for (const name of events) window.removeEventListener(name, track, true);
+    };
   }, []);
 
   // While the menu is open, the handle stays on its Block.
@@ -312,7 +315,9 @@ export function BlockHandle({
         const handle = inside.current?.parentElement;
         if (!node && handle) {
           handle.style.top = "0px";
+          // Moving the focus while the handle is pressed would stop the browser's drag.
           if (
+            !pointer.current.pressed &&
             handle.contains(document.activeElement) &&
             !editor.isDestroyed &&
             editor.view.dom.checkVisibility()
