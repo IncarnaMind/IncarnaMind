@@ -218,18 +218,25 @@ test("Folders and Linked folders unhappy presses: nothing selected, twice quickl
       .click();
     await expect(sidebarFolder(second, "Archive")).toHaveCount(0);
 
-    await pointAndClick(window, editArchive.getByRole("button", { name: "Save" }));
-    // Either the form explains why it couldn't save in place or closes because the folder is gone, never silently recreating it.
-    await expect
-      .poll(async () => {
-        const alertShown = await editArchive
-          .getByRole("alert")
-          .isVisible()
-          .catch(() => false);
-        const closed = (await editArchive.count()) === 0;
-        return alertShown || closed;
-      })
-      .toBe(true);
+    // Window 1 either closed the open FolderForm once Archive was deleted, or refuses Save in place without recreating it.
+    if (await editArchive.isVisible()) {
+      await editArchive
+        .getByRole("button", { name: "Save" })
+        .click()
+        .catch(() => undefined);
+      await expect
+        .poll(async () => {
+          const alertShown = await editArchive
+            .getByRole("alert")
+            .isVisible()
+            .catch(() => false);
+          const closed = (await editArchive.count()) === 0;
+          return alertShown || closed;
+        })
+        .toBe(true);
+    } else {
+      await expect(editArchive).toHaveCount(0);
+    }
     expect(await folderRecord(window, "Archive")).toBeNull();
     if (await editArchive.isVisible()) {
       await pointAndClick(window, editArchive.getByRole("button", { name: "Cancel" }));

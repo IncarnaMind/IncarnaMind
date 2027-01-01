@@ -164,7 +164,7 @@ test("Versions unhappy presses: Put back twice quickly, while checking, and afte
     await setWindowSize(app, window, 1280, 800);
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
-    await chooseCloudChatModel(window);
+    await chooseCloudChatModel(window, { cap: false });
     const mindId = await makeNoteWithVersions(window);
     const beforeCount = await versionCountOf(window, mindId);
 
@@ -199,6 +199,7 @@ test("Versions unhappy presses: Put back twice quickly, while checking, and afte
     await addDocuments(window, [factPath]);
     await holdModel(app, "hold", true);
     await pointAndClick(window, noteCheck(window));
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 15_000 });
     await expect.poll(() => modelHeld(app), { timeout: 15_000 }).toBe(true);
 
     await runFromPalette(window, translate("en", "versions.command"));
