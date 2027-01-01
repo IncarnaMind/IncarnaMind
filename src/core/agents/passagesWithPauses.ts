@@ -32,15 +32,31 @@ const isUserTyping = (now: number): boolean =>
 /** Whether the User typed in a Note within the last `TYPING_WINDOW_MS`. */
 export const isUserTypingNow = (): boolean => isUserTyping(Date.now());
 
-const pauseForTurn = (now: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, isUserTyping(now) ? TYPING_PAUSE_MS : 0));
+const yieldMacrotask = (): Promise<void> =>
+  typeof MessageChannel === "function"
+    ? new Promise<void>((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          port1.close();
+          port2.close();
+          resolve();
+        };
+        port2.postMessage(undefined);
+      })
+    : new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** Yields one cooperative turn, pausing longer while the User is actively typing. */
-export const yieldCheckTurn = async (): Promise<void> => {
-  await pauseForTurn(Date.now());
+const pauseForTurn = async (now: number): Promise<void> => {
+  if (isUserTyping(now)) {
+    await new Promise<void>((resolve) => setTimeout(resolve, TYPING_PAUSE_MS));
+  } else {
+    await yieldMacrotask();
+  }
   sliceBusyMs = 0;
   turnEpoch += 1;
 };
+
+/** Yields one cooperative turn, pausing longer while the User is actively typing. */
+export const yieldCheckTurn = (): Promise<void> => pauseForTurn(Date.now());
 
 /** Warms per-block caches cooperatively before running a `checkTask` call in a cooperative turn. */
 export async function runCheckTaskTurn<T>(
@@ -61,28 +77,31 @@ export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
   const limit = isUserTyping(now) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
   if (now - turnStarted < limit) return turnStarted;
   await pauseForTurn(now);
-  sliceBusyMs = 0;
-  turnEpoch += 1;
   return Date.now();
 }
 
 /**
  * Serializes synchronous main-thread Check steps across parallel workers and inserts a pause
  * whenever continuous Check work has held the event loop past the current slice budget (shorter
- * slices and a quiet pause while the User is actively typing, full speed otherwise). Only runs
- * synchronous work so async I/O (such as embeddings) never holds the turn queue. Uses `Date.now()`
- * so fake-timer unit tests never stall.
+ * slices and a quiet pause while the User is actively typing, macrotask yield at the idle budget
+ * otherwise). Only runs synchronous work so async I/O (such as embeddings) never holds the turn
+ * queue. Uses `Date.now()` so fake-timer unit tests never stall.
  */
 export async function inCheckTurn<T>(work: () => T): Promise<T> {
   const now = Date.now();
-  // Fast path when the User is not typing and no typing turn is queued: run immediately so idle
-  // checks run at full speed without inserting a timer pause between landing marks and drawing.
-  if (checkQueueDepth === 0 && !isUserTyping(now)) {
-    sliceBusyMs = 0;
-    lastWorkEndedAt = now;
-    return work();
-  }
   if (now - lastWorkEndedAt >= IDLE_GAP_MS) sliceBusyMs = 0;
+  const limit = isUserTyping(now) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
+  // Fast path when no other turn is waiting and the current slice budget still has room.
+  if (checkQueueDepth === 0 && !isUserTyping(now) && sliceBusyMs < limit) {
+    const start = Date.now();
+    try {
+      return work();
+    } finally {
+      const end = Date.now();
+      sliceBusyMs += Math.max(0, end - start);
+      lastWorkEndedAt = end;
+    }
+  }
   checkQueueDepth += 1;
   const prev = checkTail;
   let release = () => {};
@@ -98,10 +117,10 @@ export async function inCheckTurn<T>(work: () => T): Promise<T> {
     const beforeLimit = isUserTyping(before) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
     if (sliceBusyMs >= beforeLimit) {
       await pauseForTurn(before);
-      waited = true;
-      sliceBusyMs = 0;
+      waited = false;
+    } else if (waited) {
+      turnEpoch += 1;
     }
-    if (waited) turnEpoch += 1;
     const start = Date.now();
     const result = work();
     const after = Date.now();
@@ -110,8 +129,6 @@ export async function inCheckTurn<T>(work: () => T): Promise<T> {
     if (isUserTyping(after) && sliceBusyMs >= TYPING_TURN_YIELD_MS) {
       deferredRelease = true;
       void pauseForTurn(after).finally(() => {
-        sliceBusyMs = 0;
-        turnEpoch += 1;
         checkQueueDepth -= 1;
         release();
       });

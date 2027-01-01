@@ -288,7 +288,7 @@ export async function runTypingDuringCheckStress(dirs: {
 
     // Hosted macOS VMs step their virtual display at 30 Hz (stress.yml); Linux enforces the strict 50/200 ms bar.
     const medianLimitMs = process.platform === "linux" ? 50 : 75;
-    const maxLimitMs = process.platform === "linux" ? 200 : 350;
+    const maxLimitMs = process.platform === "linux" ? 200 : 280;
     for (const [label, stats] of [
       ["during Check (same Note)", duringCheckSame],
       ["during Check (other Note)", duringCheckOther],

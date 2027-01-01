@@ -6806,8 +6806,9 @@ export function createAgentAccess(
           const landed: Judged<LandedCheck> =
             held && !holder
               ? { ok: false, reason: "unknown-task" }
-              : await inCheckTurn(() =>
-                  deps.landJudged(
+              : await inCheckTurn(() => {
+                  notStopped(hears);
+                  return deps.landJudged(
                     mind.id,
                     inScope,
                     pairing.name,
@@ -6829,8 +6830,8 @@ export function createAgentAccess(
                     only?.narrow ?? narrowCheck.narrowOf(grant),
                     grant?.reportedModel?.() ?? null,
                     allDocumentsOfGrant(grant),
-                  ),
-                );
+                  );
+                });
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
           if (!landed.ok) {
@@ -7326,7 +7327,8 @@ export function createAgentAccess(
             !drawReadOnly &&
             share &&
             task === heldTasks.get(mind.id) &&
-            (!isConversation || !asksFirst)
+            (!isConversation || !asksFirst) &&
+            !(grant?.kind === "check" && grant.stopped?.())
           ) {
             if (isConversation) conversationHeld.delete(mind.id);
             if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
@@ -7389,8 +7391,9 @@ export function createAgentAccess(
                   : undefined,
               );
             } catch (error) {
-              if (error instanceof StoppedCall) throw error;
-              if (error instanceof MindReadOnlyError) {
+              if (error instanceof StoppedCall) {
+                if (grant?.kind !== "check" || marked === 0) throw error;
+              } else if (error instanceof MindReadOnlyError) {
                 drawError = readOnlyMessage(error);
                 drawReadOnly = true;
               } else if (error instanceof AgentRefusedError) {
@@ -7539,7 +7542,9 @@ export function createAgentAccess(
                     : "agents.check.countedUnseen.other",
                   { count: unseen },
                 );
-          notStopped(hears);
+          // Marks already landed for a background check must not turn into a refusal if another
+          // worker stops the check (e.g. disk full) while the next batch is being drawn.
+          if (grant?.kind !== "check" || marked === 0) notStopped(hears);
           const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
           const shown = page?.kind === "page" ? page : null;
           // Rules drawn for sentences that all turned out too long, or left to the next call, were
