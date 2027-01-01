@@ -75,6 +75,32 @@ async function timed(work: () => Promise<void>) {
   return Math.round(performance.now() - start);
 }
 
+function shiftClock() {
+  const realDate = Date;
+  (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate = realDate;
+  globalThis.Date = new Proxy(realDate, {
+    construct(target, args) {
+      return Reflect.construct(target, args.length ? args : [realDate.now() + 86_400_000]);
+    },
+    apply() {
+      return new realDate(realDate.now() + 86_400_000).toString();
+    },
+    get(target, property, receiver) {
+      if (property === "now") return () => realDate.now() + 86_400_000;
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  return { now: Date.now(), constructed: Number(new Date()) };
+}
+
+function restoreClock() {
+  const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
+  if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
+  globalThis.Date = saved.longDayRealDate;
+  delete saved.longDayRealDate;
+  return Date.now();
+}
+
 const median = (values: readonly number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
@@ -392,10 +418,6 @@ test("a long day of work and hidden idle", async () => {
             await writeFile(offline, "offline");
             await window.context().setOffline(true);
             await expect.poll(() => window.evaluate(() => navigator.onLine)).toBe(false);
-            await window.evaluate(() => {
-              (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
-                Date;
-            });
             const timer = await window.evaluate(() => {
               const probe = { ticks: 0 };
               (globalThis as unknown as { longDayTimerProbe: typeof probe }).longDayTimerProbe =
@@ -404,32 +426,13 @@ test("a long day of work and hidden idle", async () => {
                 probe.ticks += 1;
               }, 20);
             });
-            const mainTime = await app.evaluate(() => {
-              const realDate = Date;
-              (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
-                realDate;
-              globalThis.Date = new Proxy(realDate, {
-                construct(target, args) {
-                  return Reflect.construct(
-                    target,
-                    args.length ? args : [realDate.now() + 86_400_000],
-                  );
-                },
-                apply() {
-                  return new realDate(realDate.now() + 86_400_000).toString();
-                },
-                get(target, property, receiver) {
-                  if (property === "now") return () => realDate.now() + 86_400_000;
-                  return Reflect.get(target, property, receiver);
-                },
-              });
-              return { now: Date.now(), constructed: Number(new Date()) };
-            });
+            const mainTime = await app.evaluate(shiftClock);
             expect(Math.abs(mainTime.now - Date.now() - 86_400_000)).toBeLessThan(60_000);
             expect(Math.abs(mainTime.constructed - mainTime.now)).toBeLessThan(1000);
             const nextDay = Date.now() + 86_400_000;
-            await window.clock.setFixedTime(new Date(nextDay));
-            expect(await window.evaluate(() => Date.now())).toBe(nextDay);
+            const windowTime = await window.evaluate(shiftClock);
+            expect(Math.abs(windowTime.now - nextDay)).toBeLessThan(1000);
+            expect(Math.abs(windowTime.constructed - windowTime.now)).toBeLessThan(1000);
             const stoppedAt = await window.evaluate((id) => {
               window.clearInterval(id);
               return (globalThis as unknown as { longDayTimerProbe: { ticks: number } })
@@ -443,6 +446,10 @@ test("a long day of work and hidden idle", async () => {
                     .longDayTimerProbe.ticks,
               ),
             ).toBe(stoppedAt);
+            await window.evaluate(() => {
+              delete (globalThis as unknown as { longDayTimerProbe?: { ticks: number } })
+                .longDayTimerProbe;
+            });
             await delay(1000);
             await expect(window.getByTestId("note-ask-stop")).toBeVisible();
             await window.context().setOffline(false);
@@ -451,20 +458,9 @@ test("a long day of work and hidden idle", async () => {
             expect(await app.evaluate(({ powerMonitor }) => powerMonitor.emit("resume"))).toBe(
               true,
             );
-            const restoredMainTime = await app.evaluate(() => {
-              const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
-              if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
-              globalThis.Date = saved.longDayRealDate;
-              delete saved.longDayRealDate;
-              return Date.now();
-            });
+            const restoredMainTime = await app.evaluate(restoreClock);
             expect(Math.abs(restoredMainTime - Date.now())).toBeLessThan(60_000);
-            await window.evaluate(() => {
-              const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
-              if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
-              globalThis.Date = saved.longDayRealDate;
-              delete saved.longDayRealDate;
-            });
+            await window.evaluate(restoreClock);
             expect(Math.abs((await window.evaluate(() => Date.now())) - Date.now())).toBeLessThan(
               60_000,
             );
