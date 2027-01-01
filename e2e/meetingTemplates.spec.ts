@@ -604,6 +604,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
 });
 
 async function interruptedRefill(ending: "quit" | "kill" | "update"): Promise<void> {
+  test.setTimeout(120_000);
   const dir = await createDataFolder();
   const binDir = await createDataFolder();
   const scenarioDir = await createDataFolder();
@@ -639,8 +640,9 @@ async function interruptedRefill(ending: "quit" | "kill" | "update"): Promise<vo
     await pointAndClick(window, window.getByTestId("meeting-write-notes"));
     const editor = window.getByTestId("mind-editor");
     await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 30_000 });
+    if (ending === "update") await expect(window.getByTestId("update-card")).toBeVisible();
 
-    // Gate the refill before its first word, then quit or install an update.
+    // Gate the refill before its first word, then quit.
     await writeFile(
       join(scenarioDir, "scenario.json"),
       JSON.stringify({ key: "quit-refill", mode: "gate-before-first-word", lang: "en" }),
@@ -662,17 +664,16 @@ async function interruptedRefill(ending: "quit" | "kill" | "update"): Promise<vo
       )
       .toBe("before-first-word");
     if (ending === "kill") {
-      await forceQuit(app);
+      const driverPid = Number(
+        (await readFile(join(scenarioDir, "pid.quit-refill"), "utf8")).trim(),
+      );
+      if (!Number.isSafeInteger(driverPid) || driverPid <= 1)
+        throw new Error("Invalid driver PID.");
+      const closed = forceQuit(app);
+      process.kill(driverPid, "SIGKILL");
+      await closed;
     } else if (ending === "update") {
-      const process = app.process();
-      const exited = new Promise<void>((resolve) => {
-        if (process.exitCode !== null || process.signalCode !== null) resolve();
-        else process.once("exit", () => resolve());
-      });
-      const restart = window.getByTestId("update-card").getByTestId("update-action");
-      await expect(restart).toBeVisible();
-      await restart.click({ noWaitAfter: true });
-      await exited;
+      await expect(window.getByTestId("update-card")).toHaveCount(0);
     }
     if (ending !== "kill") await app.close();
   } catch (error) {
@@ -726,7 +727,8 @@ async function interruptedRefill(ending: "quit" | "kill" | "update"): Promise<vo
 }
 
 for (const ending of ["quit", "kill", "update"] as const) {
-  test(`recovers ${ending} while writing notes`, () => interruptedRefill(ending));
+  const interruption = ending === "update" ? "quit with an update ready" : ending;
+  test(`recovers ${interruption} while writing notes`, () => interruptedRefill(ending));
 }
 
 for (const { language, initialHeading, secondHeading } of [

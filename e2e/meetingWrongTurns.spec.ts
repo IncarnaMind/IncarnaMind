@@ -50,6 +50,11 @@ test("a microphone lost during recording explains the problem and clears when it
     await dismissChatSetup(window);
     const control = await recordMeeting(window);
     const sheet = await openMeetingSheet(window);
+    await app.evaluate(() => {
+      const fake = (globalThis as { incarnamindFakeAudio?: FakeCapture }).incarnamindFakeAudio;
+      if (!fake) throw new Error("The fake capture is missing.");
+      fake.changeDevice(30_000);
+    });
     for (const [state, key] of [
       ["ended", "meetings.line.microphoneEnded"],
       ["unavailable", "meetings.line.microphoneUnavailable"],
@@ -68,6 +73,7 @@ test("a microphone lost during recording explains the problem and clears when it
     await app.evaluate(() => {
       const fake = (globalThis as { incarnamindFakeAudio?: FakeCapture }).incarnamindFakeAudio;
       if (!fake) throw new Error("The fake capture is missing.");
+      fake.changeDevice(0);
       fake.report("microphone", "recording");
     });
     await expect(sheet.getByTestId("meeting-line-microphone")).toHaveCount(0);

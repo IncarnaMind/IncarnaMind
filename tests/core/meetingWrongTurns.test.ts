@@ -39,8 +39,8 @@ test.each(["ended", "unavailable", "denied"] as const)(
       const { cues } = readVtt(readFileSync(transcript.savedPath, "utf8"));
       expect(audioPartsOf(dataDir, meeting.id)).toContain("microphone@0+6");
       expect(audioPartsOf(dataDir, meeting.id)).toContain("microphone@10+6");
-      expect(cues.some((cue) => cue.startMs < 6000)).toBe(true);
-      expect(cues.some((cue) => cue.startMs >= 10_000)).toBe(true);
+      expect(cues.some((cue) => cue.speaker === "Me" && cue.startMs < 6000)).toBe(true);
+      expect(cues.some((cue) => cue.speaker === "Me" && cue.startMs >= 10_000)).toBe(true);
       expect((await meetingNow(core, meeting.id)).audio.kept).toBe(true);
     } finally {
       await core.close();
