@@ -87,6 +87,7 @@ export function collectHiddenProposalRanges(
       out.push({ from: block.pos, to: block.pos + node.nodeSize, kind: "block" });
     }
   }
+  const seenApplying = new Set<string>();
   for (const proposal of proposals) {
     if (!applying.has(proposal.request)) continue;
     if (proposal.block === "delete") {
@@ -97,7 +98,11 @@ export function collectHiddenProposalRanges(
     }
     doc.nodesBetween(proposal.from, proposal.to, (node, pos) => {
       if (!node.isTextblock) return true;
-      pushInlineDeletes(node, pos + 1, out, proposal.request);
+      const key = `${proposal.request}:${pos}`;
+      if (!seenApplying.has(key)) {
+        seenApplying.add(key);
+        pushInlineDeletes(node, pos + 1, out, proposal.request);
+      }
       return false;
     });
   }
@@ -263,6 +268,6 @@ export function visibleDeleteRange(
     const prev = segs.findLast((s) => s.index < visIdx);
     return [prev ? prev.index : Math.max(0, visIdx - 1), visIdx];
   }
-  const next = segs.find((s) => s.index >= visIdx);
+  const next = segs.find((s) => s.index + s.segment.length > visIdx);
   return [visIdx, next ? next.index + next.segment.length : Math.min(text.length, visIdx + 1)];
 }

@@ -186,7 +186,8 @@ export function enterAtHidden(view: EditorView, hidden: readonly HiddenProposalR
   const splitAt = tr.mapping.map(
     inline.find((h) => h.from <= selection.from && h.to > selection.from)?.to ?? selection.from,
   );
-  tr.split(splitAt).setMeta(HIDDEN_EDIT_META, true);
+  tr.split(splitAt);
+  tr.setSelection(TextSelection.near(tr.doc.resolve(splitAt + 2))).setMeta(HIDDEN_EDIT_META, true);
   view.dispatch(tr.scrollIntoView());
   return true;
 }

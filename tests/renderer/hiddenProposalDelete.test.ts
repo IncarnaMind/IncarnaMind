@@ -9,6 +9,7 @@
  * Every case verifies: visible text, hidden text kept intact, Accept, Refuse, and 1 Undo back to start.
  */
 import type { Editor } from "@tiptap/core";
+import { Fragment, Slice } from "@tiptap/pm/model";
 import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
@@ -22,6 +23,8 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
+import { findMatches } from "../../src/renderer/src/editor/findInMindMatch";
+import { replaceMatches } from "../../src/renderer/src/editor/findInMindReplace";
 import {
   ProposalReview,
   proposalReviewKey,
@@ -1149,6 +1152,138 @@ describe("hidden Proposal zero-width editing table", () => {
         editor.state.tr.delete(p2.pos - 1, p2.start + "Old original words.".length),
       );
       expect(allText(editor)).toBe(before);
+    });
+
+    // protects=Enter over a single-paragraph selection overlapping hidden original collapses caret into the new paragraph so typing after Enter never removes hidden original; fails_when=selection stays non-empty after split
+    it("Enter over a single-paragraph selection collapses caret into the new paragraph before typing", () => {
+      const { editor } = openFixture(buildRewrittenEn);
+      const p2 = findBlock(editor, 1);
+      setPos(editor, p2.start, p2.end);
+      pressKey(editor, "Enter");
+      expect(editor.state.selection.empty).toBe(true);
+      typeText(editor, "X");
+      expect(allText(editor)).toBe("First line.\nOld original words.\nX\nLast line.");
+      resolveInEditor(editor, "all", "reject");
+      expect(allText(editor)).toBe("First line.\nOld original words.\nX\nLast line.");
+    });
+
+    // protects=Find & Replace (replaceMatches) still works across paragraphs containing collapsed rewritten originals while preserving the hidden original verbatim; fails_when=filterTransaction rejects content-preserving whole-block rebuilds
+    it("permits Find & Replace (replaceMatches) that preserves the hidden original verbatim", () => {
+      const { editor } = openFixture((blocks) => {
+        blocks.insert(0, [
+          makeParagraph("p1", [{ text: "NEW in plain line." }]),
+          makeParagraph("p2", [
+            { text: "Old original.", kind: "delete" },
+            { text: "NEW in rewritten line.", kind: "insert" },
+          ]),
+        ]);
+      });
+      const matches = findMatches(editor.state.doc, "NEW", { matchCase: true });
+      const count = replaceMatches(editor, matches, "UPDATED");
+      expect(count).toBe(2);
+      expect(allText(editor)).toBe(
+        "UPDATED in plain line.\nOld original.UPDATED in rewritten line.",
+      );
+      resolveInEditor(editor, "all", "reject");
+      expect(allText(editor)).toContain("Old original.");
+    });
+
+    // protects=multi-step transactions that insert before a hidden stretch then try to delete inside it are caught using per-step mapped ranges; fails_when=stale doc[0] offsets let a multi-step transaction delete hidden text
+    it("rejects multi-step transactions that shift offsets before deleting hidden text", () => {
+      const { editor } = openFixture(buildRewrittenEn);
+      const p2 = findBlock(editor, 1);
+      const before = allText(editor);
+      const tr = editor.state.tr.insertText("SHIFT_TEN_", 1);
+      const shiftedHiddenStart = p2.start + "SHIFT_TEN_".length;
+      tr.delete(shiftedHiddenStart, shiftedHiddenStart + 5);
+      editor.view.dispatch(tr);
+      expect(allText(editor)).toBe(before);
+    });
+
+    // protects=Select All + Backspace succeeds when a hidden deleted block sits at the very start or very end of the Note, and 1 Undo brings it back; fails_when=edge containment check blocks Select All + Delete
+    it("allows Select All + Backspace when a hidden deleted block is at the start or end of the Note", () => {
+      for (const edge of ["start", "end"] as const) {
+        const { editor } = openFixture(
+          (blocks) => {
+            const hidden = makeParagraph("rem", [{ text: "Hidden edge block." }], {
+              kind: "delete",
+              id: "b-edge",
+            });
+            const plain = makeParagraph("p1", [{ text: "Visible line." }]);
+            blocks.insert(0, edge === "start" ? [hidden, plain] : [plain, hidden]);
+          },
+          { applying: true },
+        );
+        const startAll = allText(editor);
+        setPos(editor, 1, editor.state.doc.content.size - 1);
+        pressKey(editor, "Backspace");
+        expect(allText(editor), edge).toBe("");
+        undoOnce(editor);
+        expect(allText(editor), `${edge} undo`).toBe(startAll);
+      }
+    });
+
+    // protects=forward Delete when hidden text separates a base char from a combining accent deletes only the combining mark and keeps the next visible character; fails_when=grapheme lookup skips the containing grapheme and deletes the next character too
+    it("preserves the following visible character when forward-deleting a combining mark after hidden text", () => {
+      const { editor } = openFixture(
+        (blocks) => {
+          blocks.insert(0, [
+            makeParagraph("p1", [
+              { text: "a" },
+              { text: "X", kind: "delete" },
+              { text: "\u0301b", kind: "insert" },
+            ]),
+          ]);
+        },
+        { applying: true },
+      );
+      const p1 = findBlock(editor, 0);
+      setPos(editor, p1.start + 1);
+      pressKey(editor, "Delete");
+      expect(visibleText(editor)).toBe("ab");
+      expect(hiddenTextParts(editor)).toEqual(["X"]);
+    });
+
+    // protects=clipboard cut and paste over a single-paragraph selection overlapping a hidden original act only on visible text while keeping the hidden original; fails_when=paste is rejected or cut deletes hidden text
+    it("handles clipboard cut and paste over a single-paragraph selection overlapping hidden text", () => {
+      // Cut
+      {
+        const { editor } = openFixture(buildRewrittenEn);
+        const p2 = findBlock(editor, 1);
+        setPos(editor, p2.start, p2.end);
+        let copied = "";
+        let prevented = false;
+        const cutEvent = {
+          clipboardData: {
+            setData: (_type: string, value: string) => {
+              copied = value;
+            },
+          },
+          preventDefault: () => {
+            prevented = true;
+          },
+        } as unknown as ClipboardEvent;
+        const handled = editor.state.plugins.some((p) =>
+          p.props.handleDOMEvents?.cut?.call(p, editor.view, cutEvent),
+        );
+        expect(handled && prevented).toBe(true);
+        expect(copied).toBe("New replacement words.");
+        expect(allText(editor)).toBe("First line.\nOld original words.\nLast line.");
+      }
+      // Paste
+      {
+        const { editor } = openFixture(buildRewrittenEn);
+        const p2 = findBlock(editor, 1);
+        setPos(editor, p2.start, p2.end);
+        const slice = new Slice(Fragment.from(editor.state.schema.text("Pasted words.")), 0, 0);
+        const handled = editor.state.plugins.some((p) =>
+          p.props.handlePaste?.call(p, editor.view, {} as ClipboardEvent, slice),
+        );
+        expect(handled).toBe(true);
+        expect(allText(editor)).toBe("First line.\nOld original words.Pasted words.\nLast line.");
+        resolveInEditor(editor, "all", "reject");
+        expect(allText(editor)).toBe("First line.\nOld original words.Pasted words.\nLast line.");
+      }
     });
   });
 });
