@@ -5,7 +5,8 @@
  * mutations, plus reverse checks inside own walls and open Documents.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import type { Pictures, SystemCalendarEvent } from "../../src/core/adapters";
 import {
@@ -18,15 +19,23 @@ import {
 } from "../../src/core/api";
 import { createFakeSystemCalendar } from "../../src/core/calendars/fakeSystem";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { createScrubber } from "../../src/main/crashScrubber";
+import { createFileLogger, createLogFile } from "../../src/main/log";
 import { setMindScope } from "../../src/shared/mindScope";
 import { NO_SCOPE } from "../../src/shared/searchScope";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "./agents";
 import { isCheckRun, sentenceOf, unsupportedReply } from "./checks";
 import { shownPassages, transcriptCitations } from "./citations";
 import { type Agent, makeRunner } from "./conversationFiles";
-import { createTempDataFolder, manualClock } from "./core";
+import { createTempDataFolder, manualClock, NO_MODEL_FILES } from "./core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "./documents";
+import {
+  auditLogAndProblemReport,
+  createSecretPictureRecognizer,
+  runConversationFilesWallAudit,
+} from "./keptInsideConversationFiles";
 import {
   findSecretHit,
   type LeakFinding,
@@ -180,11 +189,22 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     theirLines,
   });
 
-  const { core, dataDir } = await startAgentsCore(
+  const dataDir = await createTempDataFolder();
+  const logsDir = join(dataDir, "logs");
+  const scrubber = createScrubber({ homeDir: dataDir, dataDir });
+  const fileLogger = createFileLogger({ file: createLogFile({ directory: logsDir }), scrubber });
+  const canvasFiles = createCanvasFiles(join(dataDir, "Canvases"));
+  const pictureRecognizer = createSecretPictureRecognizer(seed);
+
+  const { core } = await startAgentsCore(
     model,
     {
       ownAi,
       conversationFilesStore: store,
+      canvasFiles,
+      log: fileLogger,
+      textRecognizer: pictureRecognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
       printer,
       pictures,
       audioCapture: capture,
@@ -194,7 +214,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
       transcriptionKeyFetch: async () => new Response(null, { status: 200 }),
       now: clock.now,
     },
-    { modelSetUp: true },
+    { dataDir, modelSetUp: true },
   );
 
   let directAgent: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
@@ -471,6 +491,22 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     };
 
     const initialOutside = world.notes.get("noteOpen") as TrackedNote;
+    await runConversationFilesWallAudit({
+      seed,
+      core,
+      world,
+      pairing,
+      sourcesDir,
+      conversationsDir,
+      events,
+      modelPayloads,
+      setConversationAction: (action) => {
+        conversationAction = action;
+      },
+      seenInConversation: ctx.seenInConversation,
+      leaks,
+      reverseFaults,
+    });
     await runWaysOut(ctx, "initial", initialOutside, { full: true, includeReverse: true });
     const plainOpen = world.notes.get("notePlainOpen") as TrackedNote;
     await runWaysOut(ctx, "initial-plain-open", plainOpen, { full: true, includeReverse: false });
@@ -640,9 +676,11 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
         (world.notes.get("noteOpen") as TrackedNote);
       await runWaysOut(ctx, label, targetNote, { full: i === 2 });
     }
+    await auditLogAndProblemReport({ seed, logsDir, scrubber, world, leaks });
     return { seed, nested: world.nested, steps, leaks, reverseFaults };
   } finally {
     await directAgent?.close();
     core.close();
+    await rm(conversationsDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

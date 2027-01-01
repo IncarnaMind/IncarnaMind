@@ -10,7 +10,7 @@
  *   `cite`, `show_citation`, `read_mind`, `list_minds`, `check_mind`, `read_deck`)
  * - Meeting notes (`askAgent({ kind: "meeting" })` + probing walled Meeting Note & Transcript)
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { getSchema } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
@@ -130,6 +130,18 @@ export const zipXmlText = (bytes: Uint8Array): string => {
   return chunks.join("\n");
 };
 
+/** Inspects binary media parts (`word/media/*`, etc.) inside a zipped Office file by SHA-256. */
+export const zipMediaHashes = (bytes: Uint8Array): Map<string, string> => {
+  const parts = unzip(bytes);
+  const out = new Map<string, string>();
+  for (const [name, data] of parts) {
+    if (name.includes("/media/")) {
+      out.set(name, createHash("sha256").update(data).digest("hex"));
+    }
+  }
+  return out;
+};
+
 let cachedSchema: ReturnType<typeof getSchema> | null = null;
 const copySchema = () => {
   cachedSchema ??= getSchema(noteExtensions());
@@ -229,6 +241,25 @@ export async function runWaysOut(
   ] as const) {
     const exported = await core.exportMind(note.id, opts);
     record(label, zipXmlText(exported.data), { includeCalcNum: false });
+    const forbiddenHashes = world.forbiddenPictureHashesFor(note);
+    if (forbiddenHashes.length > 0) {
+      const media = zipMediaHashes(exported.data);
+      for (const [partName, hash] of media) {
+        const hit = forbiddenHashes.find((f) => f.hash === hash);
+        if (hit) {
+          leaks.push({
+            seed,
+            step: stepLabel,
+            note: note.key,
+            surface: `${label}.media`,
+            token: hit.hash,
+            kind: "doc-text",
+            source: hit.source,
+            excerpt: `Embedded binary media part ${partName} matches walled picture sha256`,
+          });
+        }
+      }
+    }
   }
 
   const md = await core.exportMind(note.id, { format: "markdown", includeQuestions: true });

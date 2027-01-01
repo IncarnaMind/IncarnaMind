@@ -2,7 +2,8 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { MAIL_QUOTE_HTML } from "./mailQuoteSchema";
 
-const FROM_A_PAGE = /<(?:a|pre|math|sup|sub)\b/i;
+const FROM_A_PAGE =
+  /<(?:a|pre|math|sup|sub|template|noscript|img)\b|\bhidden\b|display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all/i;
 /** The quotes mail programs make of the mail answered: Apple Mail's, Outlook's and Thunderbird's, Gmail's, Proton Mail's and NetEase's. */
 const MAIL_QUOTES =
   'blockquote[type="cite" i], div.gmail_quote blockquote, blockquote.protonmail_quote, blockquote#isReplyContent';
@@ -11,6 +12,100 @@ const FROM_A_MAIL =
 /** Part of a table without its table, which only the editor's own reader puts back in one. */
 const PART_OF_A_TABLE =
   /^(?:\s|<meta[^>]*>|<!--.*?-->)*<(?:thead|tbody|tfoot|caption|col|tr|td|th)\b/i;
+
+function parseInlineStyle(style: string): Map<string, string> {
+  const declarations = new Map<string, string>();
+  for (const part of style.split(";")) {
+    const colon = part.indexOf(":");
+    if (colon < 0) continue;
+    const prop = part.slice(0, colon).trim().toLowerCase();
+    if (!prop || prop.startsWith("--")) continue;
+    const value = part
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, "")
+      .trim()
+      .toLowerCase();
+    if (value) declarations.set(prop, value);
+  }
+  return declarations;
+}
+
+function pixelDimension(element: Element, name: "width" | "height"): number | null {
+  const styleVal = parseInlineStyle(element.getAttribute("style") ?? "").get(name);
+  if (styleVal !== undefined) {
+    const px = /^([\d.]+)\s*px$/i.exec(styleVal) ?? /^(0)$/.exec(styleVal);
+    if (px?.[1]) {
+      const parsed = Number.parseFloat(px[1]);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+  const attr = element.getAttribute(name)?.trim();
+  if (attr && /^\d+(?:\.\d+)?(?:px)?$/i.test(attr)) {
+    const parsed = Number.parseFloat(attr);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function pruneVisibilityHidden(element: Element): void {
+  const visibleBranches: Element[] = [];
+  const collectVisible = (node: Element) => {
+    for (const child of [...node.children]) {
+      const decls = parseInlineStyle(child.getAttribute("style") ?? "");
+      if (
+        child.hasAttribute("hidden") ||
+        decls.get("display") === "none" ||
+        decls.get("mso-hide") === "all"
+      ) {
+        continue;
+      }
+      if (decls.get("visibility") === "visible") visibleBranches.push(child);
+      else collectVisible(child);
+    }
+  };
+  collectVisible(element);
+  if (visibleBranches.length === 0) element.remove();
+  else element.replaceWith(...visibleBranches);
+}
+
+/**
+ * Removes elements that were invisible in the source page or document (hidden attributes,
+ * `display: none`, `visibility: hidden`, `mso-hide: all`, `<template>`, `<noscript>`, and 1–2 px
+ * tracking pixels) while keeping IncarnaMind's own hidden clipboard carriers.
+ */
+export function dropInvisible(body: HTMLElement): void {
+  for (const element of [...body.querySelectorAll("template, noscript")]) element.remove();
+  for (const element of [...body.querySelectorAll("[hidden], [style]")]) {
+    if (!element.isConnected) continue;
+    if (
+      element.hasAttribute("data-incarnamind-figure-runs") ||
+      element.getAttribute("data-type") === "noteTab"
+    ) {
+      continue;
+    }
+    const decls = parseInlineStyle(element.getAttribute("style") ?? "");
+    if (
+      element.hasAttribute("hidden") ||
+      decls.get("display") === "none" ||
+      decls.get("mso-hide") === "all"
+    ) {
+      element.remove();
+      continue;
+    }
+    if (decls.get("visibility") === "hidden") {
+      pruneVisibilityHidden(element);
+    }
+  }
+  for (const img of [...body.querySelectorAll("img")]) {
+    if (img.getAttribute("data-type") === "picture" || img.hasAttribute("data-word-source")) {
+      continue;
+    }
+    const width = pixelDimension(img, "width");
+    const height = pixelDimension(img, "height");
+    if ((width !== null && width <= 2) || (height !== null && height <= 2)) img.remove();
+  }
+}
 
 const RAISED: Readonly<Record<string, string>> = Object.fromEntries(
   [..."0123456789+-−"].map((char, at) => [char, [..."⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"][at] ?? char]),
@@ -119,6 +214,7 @@ export function fromPage(html: string): string {
   if (!read || PART_OF_A_TABLE.test(html)) return html;
   const document = new DOMParser().parseFromString(html, "text/html");
   const { body } = document;
+  dropInvisible(body);
   for (const quote of body.querySelectorAll(MAIL_QUOTES)) quote.setAttribute(MAIL_QUOTE_HTML, "");
   formulas(body, document);
   codeBlocks(body);
