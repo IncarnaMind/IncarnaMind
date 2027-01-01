@@ -2,6 +2,7 @@ import type { ProposalSummary } from "../../shared/changeSummary";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { AgentProposed, AgentToldCitations } from "./access";
 import type { ChangedElsewhere } from "./noteWriteVersion";
+import { formatStayedInPlace } from "./stayedInPlace";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -105,6 +106,7 @@ export function buildProposeResultBody(params: {
     beforeLastParagraph: string | null;
     placedAfterAccepted: string | null;
     elsewhere: ChangedElsewhere;
+    stayed?: readonly string[];
     now: { version: string; paragraphs: readonly { blockId: string; name: string }[] };
     uncited: readonly { blockId: string; sentence: string }[];
   };
@@ -145,6 +147,7 @@ export function buildProposeResultBody(params: {
           mindId: params.mindId,
         })
       : undefined;
+  const stayed = formatStayedInPlace(written.stayed, params.clipFn, t);
   return params.tell(
     (told, refused) => ({
       ...(removed !== "" && { removed }),
@@ -164,6 +167,7 @@ export function buildProposeResultBody(params: {
       lastParagraph,
       ...(wroteNames !== undefined && { wrote: wroteNames }),
       ...(placed !== undefined && { placed }),
+      ...(stayed !== undefined && { stayed }),
       ...(params.outline !== undefined && { outline: params.outline }),
       ...(params.outlineLeft !== undefined && { outlineLeft: params.outlineLeft }),
       ...told,

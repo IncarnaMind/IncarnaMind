@@ -47,9 +47,9 @@ export type AgentWallContext = WallWording & { gate: WallGate };
 export interface InlineNodeShown {
   /** Text emitted in `namedNote` (with emphasis escapes applied for plain-text nodes). */
   text: string;
-  /** True for pictures and withheld chips, which a rewrite never removes when omitted. */
+  /** True for pictures, Word atoms, and withheld chips, which a rewrite never removes when omitted. */
   keep: boolean;
-  kind: "chip" | "withheld-chip" | "image" | "floating-picture";
+  kind: "chip" | "withheld-chip" | "image" | "floating-picture" | "word-atom";
 }
 
 /**
@@ -81,11 +81,14 @@ export function inlineNodeShown(
   }
   if (node.nodeName === WORD_ATOM_NODE) {
     const atom = readWordAtom(node.getAttributes() as Record<string, unknown>);
-    if (atom.kind !== "picture") return null;
     const text = wordAtomText(atom);
     return text === ""
       ? null
-      : { text: raw ? text : escapeEmphasis(text), keep: true, kind: "floating-picture" };
+      : {
+          text: raw ? text : escapeEmphasis(text),
+          keep: true,
+          kind: atom.kind === "picture" ? "floating-picture" : "word-atom",
+        };
   }
   return null;
 }

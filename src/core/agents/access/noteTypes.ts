@@ -132,6 +132,8 @@ export interface AgentProposed extends AgentToldCitations {
   elsewhere?: string;
   /** Once, when a Block this agent's last write removed came back for the User's typing (#4632). */
   kept?: string;
+  /** When kept pieces the AI left out stayed in the Note, naming them once and that only the User can delete them. */
+  stayed?: string;
 }
 
 export interface AgentCreateInput {

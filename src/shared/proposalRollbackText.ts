@@ -189,3 +189,44 @@ export function pruneStagedText(
   if (text.length > 0) clearProposalMarks(text, wanted, readRef);
   return { kept: text.length > 0, deletedAny: deletions.length > 0 };
 }
+
+/**
+ * Starts recording a staged write to `doc`: what it returns, called after the write, gives the
+ * clock ranges the write made, which its rollback removes (`resolveProposals`).
+ */
+export function recordStaging(doc: Y.Doc | null): () => StagedClockRanges | undefined {
+  if (!doc) return () => undefined;
+  const vectorOf = () => Y.decodeStateVector(Y.encodeStateVector(doc));
+  const before = vectorOf();
+  return () => diffStateVectors(before, vectorOf());
+}
+
+export const isInsertedProposal = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && (value as { kind?: unknown }).kind === "insert";
+
+export const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
+  "paragraph",
+  "heading",
+  "listItem",
+  "taskItem",
+  "bulletList",
+  "orderedList",
+  "taskList",
+  "blockquote",
+  "codeBlock",
+  "table",
+  "tableRow",
+  "tableCell",
+  "tableHeader",
+  "hardBreak",
+]);
+
+/** List items, the most deeply nested first: each lifts out of its parent before that one does. */
+export function deepestFirst(items: Iterable<Y.XmlElement>): Y.XmlElement[] {
+  const depth = (element: Y.XmlElement) => {
+    let count = 0;
+    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) count++;
+    return count;
+  };
+  return [...items].sort((a, b) => depth(b) - depth(a));
+}

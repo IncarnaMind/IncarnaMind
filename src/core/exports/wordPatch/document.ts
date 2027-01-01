@@ -940,9 +940,12 @@ export class DocumentPatch {
       if (duplicated !== null) return duplicated;
     }
     // What changes still waiting do to it as a whole is the counterpart's, tracked once.
-    const blocks = this.input
+    let blocks = this.input
       .blocksOf(counterpart.node)
       .map((block): Block => ({ ...block, inserted: undefined, deleted: undefined }));
+    for (let d = 0; d < (counterpart.quoteDepth ?? 0); d++) {
+      blocks = [{ kind: "quote", content: blocks }];
+    }
     const typed = counterpart.pending.inserted?.keepsTyped;
     return this.newXml(this.input.writer.render(blocks, typed), scope);
   }
@@ -960,6 +963,7 @@ export class DocumentPatch {
       this.forced.has(based.element) ||
       !sameList(counterpart.list, based.counterpart.list) ||
       counterpart.inListText !== based.counterpart.inListText ||
+      (counterpart.quoteDepth ?? 0) !== (based.counterpart.quoteDepth ?? 0) ||
       this.sectionMoved(counterpart, based)
     );
   }
@@ -1158,6 +1162,16 @@ export class DocumentPatch {
       properties = Properties.paragraph(reference ? reference.pPr : "");
       formatBefore = reference?.format ?? {};
       rPr = reference?.rPr ?? "";
+    }
+    const quoteDepth = counterpart.quoteDepth ?? 0;
+    const baseQuoteDepth = based?.counterpart.quoteDepth ?? 0;
+    const quoteDelta = INDENT * (quoteDepth - (based ? baseQuoteDepth : 0));
+    if (quoteDelta !== 0) {
+      if (!based && quoteDepth > 0 && level === null && !counterpart.list) {
+        properties.set("w:pStyle", `<w:pStyle w:val="${escapeXml(styles.id("quote"))}"/>`);
+      }
+      const listBase = counterpart.list ? INDENT * (counterpart.list.level + 1) : 0;
+      shiftLeftIndent(properties, quoteDelta, listBase);
     }
     const format = formatOf(counterpart.node);
     writeFormat(
@@ -1683,4 +1697,27 @@ function textBlocks(node: NodeJSON): Block[] {
       kind: "paragraph",
       content: [{ kind: "text", text: line, marks: { ...PLAIN } }],
     }));
+}
+
+/** Shifts `w:ind/@w:left` by `delta` twips while preserving other attributes and paired tags. */
+function shiftLeftIndent(properties: Properties, delta: number, defaultLeft = 0): void {
+  const existing = properties.get("w:ind");
+  const hasLeft = existing !== null && /\bw:left="-?\d+"/.test(existing);
+  const current =
+    hasLeft && existing !== null
+      ? Number(/\bw:left="(-?\d+)"/.exec(existing)?.[1] ?? 0)
+      : defaultLeft;
+  const next = Math.max(0, current + delta);
+  if (!existing) {
+    if (next > 0) properties.set("w:ind", `<w:ind w:left="${next}"/>`);
+    return;
+  }
+  const updated =
+    next > 0
+      ? hasLeft
+        ? existing.replace(/\bw:left="-?\d+"/, `w:left="${next}"`)
+        : existing.replace(/^<w:ind\b([^>]*?)(\/?>)/, `<w:ind$1 w:left="${next}"$2`)
+      : existing.replace(/\s*\bw:left="-?\d+"/, "");
+  if (/^<w:ind\s*(?:\/>|><\/w:ind>)$/.test(updated)) properties.remove("w:ind");
+  else properties.set("w:ind", updated);
 }

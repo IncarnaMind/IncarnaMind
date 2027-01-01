@@ -49,7 +49,14 @@ import {
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
-import { inlineNodeKey, prepareRewriteTokens, splitHunksAroundKept } from "../agents/inlineKeep";
+import {
+  alignBlockInline,
+  alignTableInline,
+  inlineNodeKey,
+  prepareRewriteTokens,
+  splitHunksAroundKept,
+} from "../agents/inlineKeep";
+import { collectOmittedKept, unplacedKeptTokens } from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   emphasisOf,
@@ -65,12 +72,14 @@ import {
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
+  COMMENT_MARK,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
   type LeftOutPart,
   MIND_CONTENT_FIELD,
   MISSING_NUMBER_NODE,
+  PAGE_BREAK_NODE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -79,6 +88,7 @@ import {
   SUBSCRIPT_MARK,
   SUPERSCRIPT_MARK,
   type TextPlace,
+  WORD_ATOM_NODE,
 } from "../api";
 import { MOST_OF_IT, mapsOnto } from "../edits/applies";
 import {
@@ -424,7 +434,8 @@ export function readSelection(
       marks++;
       return { key: keyOf.missing(), shown: missingNumber };
     }
-    return inlineNodeKey(node, keyOf.node(name, index), inlineText);
+    const shown = inlineNodeKey(node, keyOf.node(name, index), inlineText);
+    return name === WORD_ATOM_NODE || name === PAGE_BREAK_NODE ? { ...shown, keep: true } : shown;
   };
   for (const [index, { element }] of chosen.entries()) {
     const size = sizeOf(element);
@@ -1608,6 +1619,8 @@ export interface Written {
   aside?: string[];
   /** The text names no paragraph, writes over none and takes none out: what it would add is only `aside`. */
   onlyAside?: true;
+  /** Words the AI read for kept inline pieces it left out that stayed in the Note. */
+  stayed?: string[];
   /**
    * What it wrote changed a Citation, footnote or figure that was there, or added one its text
    * doesn't place (#2424): the change is refused.
@@ -1637,13 +1650,25 @@ function marksFrom(token: OldToken | undefined): Attributes {
   return plain;
 }
 
-/** The marks of the text next to where words are added: no link or code, which they aren't part of. */
+/** The marks of the text next to where words are added: no link or code, and no check or comment at its edge. */
 function besideMarks(segment: Segment, at: number): Attributes {
-  const near =
-    [...segment.tokens].reverse().find((token) => token.text !== undefined && token.to <= at) ??
-    segment.tokens.find((token) => token.text !== undefined && token.from >= at);
-  const { link: _link, code: _code, ...marks } = marksFrom(near);
-  return marks;
+  const before = [...segment.tokens]
+    .reverse()
+    .find((token) => token.text !== undefined && token.to <= at);
+  const after = segment.tokens.find((token) => token.text !== undefined && token.from >= at);
+  const { link: _link, code: _code, ...raw } = marksFrom(before ?? after);
+  return Object.fromEntries(
+    Object.entries(raw).filter(([key]) => {
+      const kind = keyedMarkOf(key);
+      if (kind !== CLAIM_CHECK_MARK && kind !== COMMENT_MARK) return true;
+      return Boolean(
+        before?.attributes &&
+          key in before.attributes &&
+          after?.attributes &&
+          key in after.attributes,
+      );
+    }),
+  );
 }
 
 /** Marks `from`..`to` of a Block's text as removed by the Proposal. */
@@ -1871,6 +1896,7 @@ function textBlockOf(
   newId: () => string,
   type = "paragraph",
   attrs: Attributes = {},
+  ref?: ProposalRef,
 ): Y.XmlElement {
   const block = createElement({ type, attrs });
   const children: (Y.XmlElement | Y.XmlText)[] = [];
@@ -1885,7 +1911,11 @@ function textBlockOf(
   for (const token of tokens) {
     if (token.node) {
       flush();
-      children.push(elementOf(token.node, newId));
+      children.push(
+        token.node.name === FOOTNOTE_NODE && ref
+          ? nodeElement(token.node, ref, newId)
+          : elementOf(token.node, newId),
+      );
       continue;
     }
     const marks = asAiText(token.marks ?? {});
@@ -1904,9 +1934,15 @@ function paragraphOf(
   ref: ProposalRef,
   newId: () => string,
 ): Y.XmlElement {
-  return textBlockOf(tokens, newId, "paragraph", {
-    [PROPOSAL_ATTRIBUTE]: { ...refOf(ref), kind: "insert" } satisfies ProposalAttribute,
-  });
+  return textBlockOf(
+    tokens,
+    newId,
+    "paragraph",
+    {
+      [PROPOSAL_ATTRIBUTE]: { ...refOf(ref), kind: "insert" } satisfies ProposalAttribute,
+    },
+    ref,
+  );
 }
 
 /** The element a removed paragraph takes with it: the list item, list or quote that holds only it. */
@@ -1995,7 +2031,7 @@ function addTable(
             type: index === 0 ? "tableHeader" : "tableCell",
             attrs: { colspan: 1, rowspan: 1, ...(align && { align }) },
           });
-          cell.insert(0, [textBlockOf(tokens, newId)]);
+          cell.insert(0, [textBlockOf(tokens, newId, "paragraph", {}, ref)]);
           return cell;
         }),
       );
@@ -2035,6 +2071,7 @@ function addBlock(
     newId,
     heading ? "heading" : "paragraph",
     heading ? { level: Number(kind.slice("heading:".length)) } : {},
+    ref,
   );
   const list = listOf(kind);
   const item = place.element.parent;
@@ -2150,8 +2187,16 @@ function writeHunks(
   next: (target: string) => ProposalRef,
   newId: () => string,
   notes: CitationNotes,
+  stayed?: string[],
 ): void {
   const { tokens, looked } = prepareRewriteTokens(segment.tokens, written, wordsIn);
+  if (stayed) {
+    collectOmittedKept(
+      segment.tokens,
+      new Set(tokens.filter((t) => t.node).map((t) => t.key)),
+      stayed,
+    );
+  }
   const steps = diffSteps(
     segment.tokens.map((token) =>
       looked ? lookedKey(token.key, token.text, lookOf(token.attributes)) : token.key,
@@ -2749,14 +2794,14 @@ export function createRewriteStream(
   const citingBefore = blocks && splitCiting(blocks, request);
   /** The text may leave paragraphs out, which stay: where a new one stands may say nothing of which it is (#2333). */
   const keeps = onLeftOut === "keep";
-  const wordsIn = segments.map((segment) => new Set(wordsOf(segment.tokens)));
+  const segmentWords = segments.map((segment) => new Set(wordsOf(segment.tokens)));
   /** Each paragraph's words that none of the selection's others has. */
   const ownWords = new Map(
     segments.map((segment, index) => [
       segment,
       new Set(
-        [...(wordsIn[index] ?? [])].filter((word) =>
-          wordsIn.every((words, other) => other === index || !words.has(word)),
+        [...(segmentWords[index] ?? [])].filter((word) =>
+          segmentWords.every((words, other) => other === index || !words.has(word)),
         ),
       ),
     ]),
@@ -3020,7 +3065,7 @@ export function createRewriteStream(
     notes.characters.written += lengthOf(paragraph.tokens);
     removeUpTo(index, true);
     writtenOver.set(segment, newCharsOf(paragraph.tokens));
-    writeHunks(segment, paragraph.tokens, next, newId, notes);
+    writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
     place = { element: segment.element, kind: segment.kind, side: "after" };
     at = index + 1;
     pairedSoFar++;
@@ -3035,6 +3080,9 @@ export function createRewriteStream(
     return true;
   };
 
+  const stayed: string[] = [];
+  const placedInTable = new Set<string>();
+
   const addNew = (paragraph: NewParagraph) => {
     if (setAside(paragraph)) return;
     if (!place) return;
@@ -3045,15 +3093,23 @@ export function createRewriteStream(
     notes.characters.added += lengthOf(paragraph.tokens);
     notes.characters.written += lengthOf(paragraph.tokens);
     if (paragraph.table) {
+      const table =
+        oneForOne && at === 0 && segments[0]
+          ? alignTableInline(segments[0].tokens, paragraph.table, wordsIn, placedInTable)
+          : paragraph.table;
       place = {
-        element: addTable(place, paragraph.table, next(""), newId),
+        element: addTable(place, table, next(""), newId),
         kind: "table",
         side: "after",
       };
       return;
     }
     const kind = paragraph.kind ?? kindByLikeness(segments, paragraph);
-    const added = addBlock(place, kind, paragraph.tokens, next(""), newId);
+    const tokens =
+      oneForOne && at === 0 && segments[0]
+        ? alignBlockInline(segments[0].tokens, paragraph.tokens, wordsIn, placedInTable)
+        : paragraph.tokens;
+    const added = addBlock(place, kind, tokens, next(""), newId);
     place = { element: added, kind, side: "after" };
   };
 
@@ -3308,7 +3364,7 @@ export function createRewriteStream(
       addNotes(notesWritten, paragraph.notes);
       notes.characters.written += lengthOf(paragraph.tokens);
       const before = proposals.length;
-      writeHunks(segment, paragraph.tokens, next, newId, notes);
+      writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
       // Named with its words as they were, it is left as it is, and a quote may still take it out.
       if (proposals.length === before) unchangedNamed.add(segment);
       else writtenOver.set(segment, newCharsOf(paragraph.tokens));
@@ -3665,7 +3721,7 @@ export function createRewriteStream(
           }
           addNotes(notesWritten, paragraph.notes);
           notes.characters.written += lengthOf(paragraph.tokens);
-          writeHunks(segment, paragraph.tokens, next, newId, notes);
+          writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
           place = { element: segment.element, kind: segment.kind, side: "after" };
           at += 1;
         }
@@ -3687,7 +3743,18 @@ export function createRewriteStream(
           );
         } else {
           writeHeld(segments.length);
+          const replacedByBlock = oneForOne && placedAny && at === 0 ? segments[0] : undefined;
           removeUpTo(segments.length);
+          if (replacedByBlock && place) {
+            const keptNodes = unplacedKeptTokens(replacedByBlock.tokens, placedInTable, stayed);
+            if (keptNodes.length > 0) {
+              place = {
+                element: addBlock(place, "paragraph", keptNodes, next(""), newId),
+                kind: "paragraph",
+                side: "after",
+              };
+            }
+          }
         }
         settleLeftOut();
         // A task that adds nothing, whose every line is talk, writes nothing.
@@ -3745,6 +3812,7 @@ export function createRewriteStream(
         ...(droppedTypedTag && { droppedTypedTag: true }),
         ...(aside.length > 0 && { aside: [...aside] }),
         ...(onlyAside && { onlyAside: true }),
+        ...(stayed.length > 0 && { stayed: [...stayed] }),
         notes: { ...notesWritten },
       };
     },

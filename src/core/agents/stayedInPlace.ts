@@ -1,0 +1,85 @@
+/**
+ * Tracks and formats kept inline pieces (inline/floating pictures, visible Word atoms, page
+ * breaks, withheld Document chips) that stayed in the Note when an AI's rewrite left them out.
+ */
+import type { MessageKey, MessageParams } from "../../shared/i18n";
+import { PAGE_BREAK_NODE, WORD_ATOM_NODE } from "../api";
+
+export const PAGE_BREAK_STAYED = "\u0000pageBreak";
+
+const stripJoiner = (text: string) => text.replaceAll("[\u2060", "[");
+
+/** Words the AI read for an omitted `keep` piece that stayed, or null for invisible Word markers. */
+export function stayedLabelOf(token: {
+  keep?: true;
+  inlineShown?: string;
+  node?: { name: string; attributes?: Record<string, unknown> };
+}): string | null {
+  if (!token.keep || !token.node) return null;
+  if (
+    token.node.name === PAGE_BREAK_NODE ||
+    (token.node.name === WORD_ATOM_NODE && token.node.attributes?.kind === "pageBreak")
+  ) {
+    return PAGE_BREAK_STAYED;
+  }
+  return token.inlineShown ? stripJoiner(token.inlineShown) : null;
+}
+
+/** Records labels of kept pieces in `oldTokens` whose keys are not in `matchedKeys`. */
+export function collectOmittedKept(
+  oldTokens: readonly {
+    key: string;
+    keep?: true;
+    inlineShown?: string;
+    node?: { name: string; attributes?: Record<string, unknown> };
+  }[],
+  matchedKeys: ReadonlySet<string>,
+  into: string[],
+): void {
+  for (const token of oldTokens) {
+    if (matchedKeys.has(token.key)) continue;
+    const label = stayedLabelOf(token);
+    if (label !== null) into.push(label);
+  }
+}
+
+/** Returns kept inline nodes from `oldTokens` not in `matchedKeys`, recording their `stayed` labels. */
+export function unplacedKeptTokens<
+  TNode extends { name: string; attributes?: Record<string, unknown> },
+>(
+  oldTokens: readonly { key: string; keep?: true; inlineShown?: string; node?: TNode }[],
+  matchedKeys: ReadonlySet<string>,
+  stayed: string[],
+): { key: string; node: TNode }[] {
+  const kept: { key: string; node: TNode }[] = [];
+  for (const token of oldTokens) {
+    if (!token.keep || !token.node || matchedKeys.has(token.key)) continue;
+    kept.push({ key: token.key, node: token.node });
+    const label = stayedLabelOf(token);
+    if (label !== null) stayed.push(label);
+  }
+  return kept;
+}
+
+/** Formats the short `stayed` field for `propose_changes` when omitted kept pieces stayed. */
+export function formatStayedInPlace(
+  rawStayed: readonly string[] | undefined,
+  clipFn: (value: string, max: number) => string,
+  t: (key: MessageKey, params?: MessageParams) => string,
+): string | undefined {
+  if (!rawStayed || rawStayed.length === 0) return undefined;
+  const items = [
+    ...new Set(
+      rawStayed.map((raw) =>
+        raw === PAGE_BREAK_STAYED
+          ? t("wordAtom.kind.pageBreak")
+          : clipFn(raw.replace(/\s+/g, " ").trim(), 80),
+      ),
+    ),
+  ];
+  if (items.length === 0) return undefined;
+  return t(
+    items.length === 1 ? "agents.propose.stayedInPlace.one" : "agents.propose.stayedInPlace.other",
+    { items: items.join(t("agents.propose.namesJoin")) },
+  );
+}

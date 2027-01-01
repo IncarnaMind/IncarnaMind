@@ -218,6 +218,8 @@ export const messages = {
     "笔记中有 1 句现在没有核对结果：结束前用 check_mind_yourself 核对，它只给出这一句。",
   "agents.propose.keptMoved":
     "{handle} 属于它所在的那一句话。请把它留在那句话的文字里，再重新发送修改。",
+  "agents.propose.stayedInPlace.one": "仍留在笔记中（{items}）：只有用户才能删除。",
+  "agents.propose.stayedInPlace.other": "仍留在笔记中（{items}）：只有用户才能删除。",
   "agents.propose.unplaced":
     "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [:…] 或 [cite:…]。",
   "agents.propose.unreadName":

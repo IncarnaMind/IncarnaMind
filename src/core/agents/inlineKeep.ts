@@ -121,8 +121,20 @@ export function alignInlineNodes<T extends InlineNewToken>(
 ): T[] {
   if (!oldTokens.some((token) => token.inlineShown !== undefined)) return [...written];
 
-  const wordsOf = (raw: string) =>
-    tokenize(emphasisOf(raw)?.plain ?? withoutEmphasisEscapes(raw)).map(plainSpaces);
+  const wordsOf = (raw: string): string[] => {
+    const lines = raw.split(/\r?\n/);
+    const out: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (i > 0) out.push("\u0000b");
+      const line = lines[i] ?? "";
+      if (line !== "") {
+        out.push(
+          ...tokenize(emphasisOf(line)?.plain ?? withoutEmphasisEscapes(line)).map(plainSpaces),
+        );
+      }
+    }
+    return out;
+  };
   const patterns: { words: string[]; canon: string }[] = [];
   const seenPattern = new Set<string>();
   const addPattern = (raw: string, canon: string) => {
@@ -143,6 +155,9 @@ export function alignInlineNodes<T extends InlineNewToken>(
     const words = wordsOf(token.inlineShown);
     const canon = `\u0000inline:${words.join("\u0001")}`;
     addPattern(token.inlineShown, canon);
+    if (/[\r\n]/.test(token.inlineShown)) {
+      addPattern(token.inlineShown.replace(/\r?\n+/g, " "), canon);
+    }
     const legacy = legacyPictureOf(token.inlineShown);
     if (legacy !== null) addPattern(legacy, canon);
     oldKeys.push(words.length > 0 ? canon : token.key);
@@ -280,4 +295,44 @@ export function splitHunksAroundKept(
   };
   for (const hunk of hunks) split(hunk);
   return out;
+}
+
+/**
+ * Aligns echoed inline nodes from a replaced paragraph into one replacement block's tokens,
+ * recording placed keys so omitted kept nodes are not duplicated after a table.
+ */
+export function alignBlockInline<T extends InlineNewToken>(
+  oldTokens: readonly InlineOldToken[],
+  tokens: readonly T[],
+  tokenize: (text: string) => string[],
+  placed: Set<string>,
+): T[] {
+  if (!oldTokens.some((token) => token.inlineShown !== undefined)) return [...tokens];
+  const available = oldTokens.filter((token) => !placed.has(token.key));
+  const aligned = alignInlineNodes(available, tokens, tokenize);
+  for (const token of aligned) {
+    if (token.node && oldTokens.some((each) => each.key === token.key)) {
+      placed.add(token.key);
+    }
+  }
+  return aligned;
+}
+
+/**
+ * Aligns echoed inline nodes from a replaced paragraph into each cell of a replacement table,
+ * recording placed keys so omitted kept nodes are only appended once after the table.
+ */
+export function alignTableInline<T extends InlineNewToken, Table extends { rows: T[][][] }>(
+  oldTokens: readonly InlineOldToken[],
+  table: Table,
+  tokenize: (text: string) => string[],
+  placed: Set<string>,
+): Table {
+  if (!oldTokens.some((token) => token.inlineShown !== undefined)) return table;
+  return {
+    ...table,
+    rows: table.rows.map((row) =>
+      row.map((cell) => alignBlockInline(oldTokens, cell, tokenize, placed)),
+    ),
+  };
 }

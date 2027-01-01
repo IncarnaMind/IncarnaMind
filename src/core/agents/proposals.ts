@@ -176,6 +176,7 @@ import {
   unemittedComparisonEntries,
 } from "./namedReadRich";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
+import { holdReplacedInlineImages, restoreReplacedInline } from "./replaceInlineKeep";
 import {
   hasOwnProposals,
   matchesOwnProposal,
@@ -1625,11 +1626,18 @@ export function newBlocks(
   options: Pick<ProposeOptions, "cited" | "notFound" | "visuals" | "userName" | "userNameOptions">,
   before: NodeJSON | null = null,
   keeps?: Keeps,
-): { nodes: NodeJSON[]; cited: Attributes[]; refused: VisualRefused[]; kept: Kept } {
+): {
+  nodes: NodeJSON[];
+  cited: Attributes[];
+  refused: VisualRefused[];
+  kept: Kept;
+  stayed: string[];
+} {
   const handles: {
     citation?: Attributes;
     footnote?: Y.XmlElement;
     figure?: Y.XmlElement;
+    inline?: NodeJSON;
     back: boolean;
   }[] = [];
   const keep = (handle: string): string | null => {
@@ -1687,7 +1695,7 @@ export function newBlocks(
     const each = tokens[Number(index)];
     if (each) each.back += 1;
   };
-  const markdown = withTokens(
+  const rawMarkdown = withTokens(
     openTabs(unescapeOpening(withoutName(written))),
     (part) =>
       holdHandles(
@@ -1698,6 +1706,14 @@ export function newBlocks(
       ),
     hold,
   );
+  const heldInline =
+    keeps?.replace && keeps.selection.segments
+      ? holdReplacedInlineImages(rawMarkdown, keeps.selection.segments, (inline) => {
+          handles.push({ inline, back: false });
+          return heldKept(handles.length - 1);
+        })
+      : { markdown: rawMarkdown, heldKeys: new Set<string>() };
+  const markdown = heldInline.markdown;
   const asWritten = (text: string) =>
     text.replace(HELD_TOKEN, (_, n: string) => `[cite:${tokens[Number(n)]?.token ?? ""}]`);
   const withPictures = options.visuals ? holdPictures(markdown) : { text: markdown, pictures: [] };
@@ -1754,9 +1770,11 @@ export function newBlocks(
     // A footnote its own paragraph's rewrite takes out carries that removal; a copy kept elsewhere
     // doesn't.
     const node = each.footnote ?? each.figure;
-    const put: NodeJSON = node
-      ? withoutProposal(nodeOf(node))
-      : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
+    const put: NodeJSON = each.inline
+      ? each.inline
+      : node
+        ? withoutProposal(nodeOf(node))
+        : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
     const restored = keeps?.copies ? withIdsOf(put, keeps.copies) : put;
     if (restored.type === CITATION_NODE) keptCitations.add(restored);
     return { before, put: restored };
@@ -1785,10 +1803,15 @@ export function newBlocks(
     handles.some((each) => !each.back) ||
     kept.search(HOLDING_KEPT) >= 0;
   if (lost) throw new ChangeRefused("agents.propose.lost", name);
+  const restored =
+    keeps?.replace && keeps.selection.segments
+      ? restoreReplacedInline(placeTabs(nodes), keeps.selection.segments, heldInline.heldKeys)
+      : { nodes: placeTabs(nodes), stayed: [] };
   return {
-    nodes: placeTabs(nodes),
+    nodes: restored.nodes,
     cited,
     refused,
+    stayed: restored.stayed,
     kept: {
       citations: handles.flatMap((each) => (each.citation ? [each.citation] : [])),
       footnotes: handles.flatMap((each) => (each.footnote ? [each.footnote] : [])),
@@ -1867,6 +1890,19 @@ function pastAdded(siblings: readonly unknown[], at: number, own?: OwnProposals)
  * New top-level Blocks, each a Proposal of `request` that adds it. A tab's start, which the User
  * never sees in the text, is one Proposal with the Block after it (#3414).
  */
+/** Tags copied footnotes inside an inserted Block with its Proposal so Reject drops them without touching User-authored footnotes. */
+function markCopiedFootnotes(node: NodeJSON, proposal: ProposalAttribute): NodeJSON {
+  const content = node.content?.map((child) => markCopiedFootnotes(child, proposal));
+  if (node.type === FOOTNOTE_NODE) {
+    return {
+      ...node,
+      attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal },
+      ...(content && { content }),
+    };
+  }
+  return content ? { ...node, content } : node;
+}
+
 function proposedBlocks(nodes: readonly NodeJSON[], options: ProposeOptions): Y.XmlElement[] {
   const holds = (index: number) =>
     nodes[index]?.type === NOTE_TAB_NODE &&
@@ -1879,7 +1915,8 @@ function proposedBlocks(nodes: readonly NodeJSON[], options: ProposeOptions): Y.
   );
   return nodes.map((node, index) => {
     const proposal = proposals[index] ?? proposals[index + 1];
-    return createElement({ ...node, attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal } });
+    const marked = proposal ? markCopiedFootnotes(node, proposal) : node;
+    return createElement({ ...marked, attrs: { ...marked.attrs, [PROPOSAL_ATTRIBUTE]: proposal } });
   });
 }
 
@@ -1974,20 +2011,28 @@ export function proposeNamed(
     made,
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
-  const outcome = change.write((copy) =>
-    withoutStaleCites(
+  let unchangedStayed: string[] = [];
+  const outcome = change.write((copy) => {
+    const wrote = writeNamed(copy, note, changes, options);
+    if (wrote.value.stayed?.length) unchangedStayed = wrote.value.stayed;
+    return withoutStaleCites(
       copy,
-      checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, (reason) => {
+      checkedUpdateCitation(copy, wrote, options, (reason) => {
         throw new ChangeRefused(reason, "");
       }),
       options,
-    ),
-  );
+    );
+  });
   switch (outcome.kind) {
     case "written":
       return outcome.value;
     case "unchanged":
-      return { waiting: 0, uncited: [], refused: [] };
+      return {
+        waiting: 0,
+        uncited: [],
+        refused: [],
+        ...(unchangedStayed.length > 0 && { stayed: unchangedStayed }),
+      };
     case "changed":
       throw new Error(
         `An outside agent's request ${options.request} would change the User's text.`,
@@ -2086,7 +2131,8 @@ interface Kept {
  * added after it may keep by handle, and the handles kept so far, each kept once.
  */
 interface Keeps {
-  selection: Pick<Selection, "citations" | "footnotes" | "figures">;
+  selection: Pick<Selection, "citations" | "footnotes" | "figures"> &
+    Partial<Pick<Selection, "segments">>;
   named: Set<string>;
   /**
    * Ids for what is kept, when it is kept in what is added after the paragraph: that is decided
@@ -2096,6 +2142,8 @@ interface Keeps {
   copies?: () => string;
   /** A handle it can't keep is refused, never words: a table's, which names one thing once (#3958). */
   strict?: boolean;
+  /** True when the new Blocks replace the paragraph whole (`holdsOtherBlocks`), keeping its inline nodes and comments. */
+  replace?: boolean;
 }
 
 const withoutProposal = (node: NodeJSON): NodeJSON => ({
@@ -2503,6 +2551,7 @@ function writeChanges(
     value: { waiting: 0, uncited: [], refused: [] },
     ...report,
   });
+  const stayed: string[] = [];
   for (const { selection, name, text, fresh, kept } of rewrites) {
     const written = proposeRewrite(selection, text, options.request, options.newId, fresh, {
       oneForOne: true,
@@ -2513,6 +2562,7 @@ function writeChanges(
     for (const attributes of written.droppedRepeats ?? []) {
       tally(placed, citationKey(attributes), -1);
     }
+    if (written.stayed) stayed.push(...written.stayed);
   }
 
   // Drawn once the rewrites are written: a chart is drawn from its table as these changes leave it.
@@ -2542,12 +2592,13 @@ function writeChanges(
     const stillLeftOut = isLeftOut(element) ? { [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false } : {};
     parent.insert(
       parent.toArray().indexOf(element) + 1,
-      nodes.map((node) =>
-        createElement({
-          ...node,
-          attrs: { ...node.attrs, ...stillLeftOut, [PROPOSAL_ATTRIBUTE]: added },
-        }),
-      ),
+      nodes.map((node) => {
+        const marked = markCopiedFootnotes(node, added);
+        return createElement({
+          ...marked,
+          attrs: { ...marked.attrs, ...stillLeftOut, [PROPOSAL_ATTRIBUTE]: added },
+        });
+      }),
     );
   };
   for (const { element, name, text, keeps } of replaces) {
@@ -2558,13 +2609,14 @@ function writeChanges(
       name,
       options,
       tableAbove(above instanceof Y.XmlElement ? above : null),
-      keeps,
+      keeps ? { ...keeps, replace: true } : undefined,
     );
     const [left] = made.refused;
     if (left) throw new ChangeRefused("agents.propose.visualKept", name, left);
     citedAnew.push(...made.cited);
     if (keeps) tallyKept(placed, element, options.request, made.kept);
     else tallyCiting(placed, element, options.request, -1);
+    if (made.stayed.length > 0) stayed.push(...made.stayed);
     replaceWhole(element, made.nodes);
   }
   for (const { target, nodes } of rebuiltFrom(boxed, (name) => {
@@ -2702,7 +2754,12 @@ function writeChanges(
   const waiting = waitingChanges(blocks, (each) => each.request === options.request);
   return {
     changed: waiting > 0,
-    value: { waiting, uncited: uncitedOf(blocks, options.request), refused: leftOut },
+    value: {
+      waiting,
+      uncited: uncitedOf(blocks, options.request),
+      refused: leftOut,
+      ...(stayed.length > 0 && { stayed }),
+    },
   };
 }
 
@@ -4034,4 +4091,5 @@ interface Written {
   waiting: number;
   uncited: UncitedSentence[];
   refused: VisualRefused[];
+  stayed?: string[];
 }

@@ -11,108 +11,25 @@ import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
 import { withoutInertBrackets } from "../../../shared/inertBrackets";
 import { markValueOf } from "../../../shared/markKeys";
 import type { TableColumnState } from "../../../shared/omittedColumns";
-import { readTextColor, readTextFont, readTextSize } from "../../../shared/paragraphFormat";
 import { readProposalAttribute, readProposalRef, TABLE_PARTS } from "../../../shared/proposals";
 import { readWordAtom } from "../../../shared/wordFiles";
 import { marksOfRun } from "../../answers/blocks";
-import { childTableState, tableNodeAttrs } from "../wordTableChanges";
-import { type ListPlace, listPlaceOf } from "./lists";
-
-export type { ListPlace };
-
 import {
   ANSWER_BLOCK,
-  COMMENT_MARK,
+  CALCULATED_FIGURE_NODE,
   GENERATED_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
-  SUBSCRIPT_MARK,
-  SUPERSCRIPT_MARK,
-  TEXT_COLOR_MARK,
-  TEXT_FONT_MARK,
-  TEXT_SIZE_MARK,
+  WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
 } from "../../api";
 import { type Pendings, pendingOf, type ReviewReading } from "../../mindText";
+import { childTableState, tableNodeAttrs } from "../wordTableChanges";
+import { type ListPlace, listPlaceOf } from "./lists";
 
-/** The formatting of text the export writes: the editor's marks, and its link. */
-export interface TextMarks {
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  strike: boolean;
-  highlight: boolean;
-  code: boolean;
-  link: string | null;
-  color: string | null;
-  font: string | null;
-  size: number | null;
-  vertical: "superscript" | "subscript" | null;
-  /** The comments the text is on (#328), by the records' ids; not a format, so a change to them rewrites no run. */
-  comments: readonly string[];
-}
-
-export const NO_MARKS: TextMarks = {
-  bold: false,
-  italic: false,
-  underline: false,
-  strike: false,
-  highlight: false,
-  code: false,
-  link: null,
-  color: null,
-  font: null,
-  size: null,
-  vertical: null,
-  comments: [],
-};
-
-export function marksOf(marks: readonly MarkJSON[] | undefined): TextMarks {
-  const has = (type: string) => marks?.some((mark) => mark.type === type) ?? false;
-  const attribute = (type: string, name: string) =>
-    marks?.find((mark) => mark.type === type)?.attrs?.[name];
-  const link = attribute("link", "href");
-  return {
-    bold: has("bold"),
-    italic: has("italic"),
-    underline: has("underline"),
-    strike: has("strike"),
-    highlight: has("highlight"),
-    code: has("code"),
-    link: typeof link === "string" && link !== "" ? link : null,
-    color: readTextColor(attribute(TEXT_COLOR_MARK, "color")),
-    font: readTextFont(attribute(TEXT_FONT_MARK, "family")),
-    size: readTextSize(attribute(TEXT_SIZE_MARK, "size")),
-    vertical: has(SUPERSCRIPT_MARK) ? "superscript" : has(SUBSCRIPT_MARK) ? "subscript" : null,
-    comments: (marks ?? []).flatMap((mark) => {
-      const id = mark.type === COMMENT_MARK ? mark.attrs?.id : null;
-      return typeof id === "string" && id !== "" ? [id] : [];
-    }),
-  };
-}
-
-export const sameMarks = (a: TextMarks, b: TextMarks): boolean =>
-  a.bold === b.bold &&
-  a.italic === b.italic &&
-  a.underline === b.underline &&
-  a.strike === b.strike &&
-  a.highlight === b.highlight &&
-  a.code === b.code &&
-  a.link === b.link &&
-  a.color === b.color &&
-  a.font === b.font &&
-  a.size === b.size &&
-  a.vertical === b.vertical;
-
-/** Text's marks with the file's colour, font, size and raise where they have none. */
-export const withFileFormat = (marks: TextMarks, file: TextMarks): TextMarks => ({
-  ...marks,
-  color: marks.color ?? file.color,
-  font: marks.font ?? file.font,
-  size: marks.size ?? file.size,
-  vertical: marks.vertical ?? file.vertical,
-});
+export { marksOf, NO_MARKS, sameMarks, type TextMarks, withFileFormat } from "./marks";
+export type { ListPlace };
 
 /** What changes still waiting do to a node as a whole: its `proposal` attribute. */
 export function nodePendings(node: NodeJSON, review: ReviewReading | undefined): Pendings {
@@ -262,6 +179,8 @@ export interface Counterpart {
   list: ListPlace | null;
   /** An item's later paragraph: it stands at the item's text, not as an item of its own (#2334). */
   inListText: boolean;
+  /** Nesting depth inside `blockquote` containers (0 outside quotations). */
+  quoteDepth?: number;
   /** What changes still waiting do to it as a whole, or to what holds it (#107). */
   pending: Pendings;
   /** It is in an Answer from before AI text was marked, which is the AI's as a whole. */
@@ -273,6 +192,7 @@ interface Within {
   review?: ReviewReading;
   pending: Pendings;
   wholeAi: boolean;
+  quoteDepth?: number;
 }
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
@@ -333,6 +253,15 @@ function collect(
         { ...inner, wholeAi: inner.wholeAi || older },
         inListText,
       );
+    } else if (node.type === "blockquote" && blockquoteCarriesWord(node, keyOf)) {
+      collect(
+        node.content ?? [],
+        keyOf,
+        list,
+        into,
+        { ...inner, quoteDepth: (inner.quoteDepth ?? 0) + 1 },
+        inListText,
+      );
     } else if (node.type === WORD_BLOCK_NODE) {
       if (isFurniture(node)) continue;
       const source = readWordAtom(node.attrs ?? {}).source;
@@ -358,10 +287,26 @@ function collect(
         key: kind === "other" && node.type !== "blockMath" ? null : key,
         list,
         inListText: inListText && node.type === "paragraph",
+        ...(inner.quoteDepth ? { quoteDepth: inner.quoteDepth } : {}),
         pending: inner.pending,
         wholeAi: inner.wholeAi,
       });
     }
   }
   return into;
+}
+
+/** True when a quotation carries imported Word blocks/atoms and no calculated figure that needs native note styling. */
+function blockquoteCarriesWord(node: NodeJSON, keyOf: (node: NodeJSON) => string | null): boolean {
+  let hasWord = false;
+  let hasCalc = false;
+  const scan = (each: NodeJSON) => {
+    if (each.type === CALCULATED_FIGURE_NODE) hasCalc = true;
+    if (each.type === WORD_ATOM_NODE || each.type === WORD_BLOCK_NODE || keyOf(each) !== null) {
+      hasWord = true;
+    }
+    for (const child of each.content ?? []) scan(child);
+  };
+  for (const child of node.content ?? []) scan(child);
+  return hasWord && !hasCalc;
 }
