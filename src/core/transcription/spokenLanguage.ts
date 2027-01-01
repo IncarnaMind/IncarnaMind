@@ -101,6 +101,11 @@ export function shareAWord(one: string, other: string): boolean {
   return [...wordsOf(one)].some((word) => words.has(word));
 }
 
+export function sharedWordCount(one: string, other: string): number {
+  const words = wordsOf(other);
+  return [...wordsOf(one)].filter((word) => words.has(word)).length;
+}
+
 /**
  * English words Chinese speech says on their own, and abbreviations said letter by letter ("KPI",
  * "PPT", "k p i"): a Chinese call's short reading in them alone was said, not the model's slip.

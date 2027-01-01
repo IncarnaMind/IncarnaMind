@@ -109,7 +109,7 @@ function tokensOf(text: string): string[] {
 }
 
 /** Milliseconds of active speech (`rms >= ACTIVE_SPEECH_RMS`) in `[fromMs, toMs]` of `samples`. */
-function activeSpeechMs(samples: Float32Array, fromMs: number, toMs: number): number {
+export function activeSpeechMs(samples: Float32Array, fromMs: number, toMs: number): number {
   const step = Math.round((ENERGY_WINDOW_MS * MEETING_SAMPLE_RATE) / 1000);
   const start = Math.max(0, Math.floor((fromMs * MEETING_SAMPLE_RATE) / 1000));
   const end = Math.min(samples.length, Math.ceil((toMs * MEETING_SAMPLE_RATE) / 1000));
