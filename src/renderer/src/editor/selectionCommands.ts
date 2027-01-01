@@ -4,6 +4,9 @@ import { TextSelection } from "@tiptap/pm/state";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import {
   NOTE_BLOCK_TYPES,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
   SUBSCRIPT_MARK,
   SUPERSCRIPT_MARK,
   TEXT_COLOR_MARK,
@@ -11,6 +14,8 @@ import {
   TEXT_SIZE_MARK,
 } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
+import { readProposalAttribute } from "../../../shared/proposals";
+import { touchesPendingDeletion } from "./findInMindReplace";
 import { focusNow } from "./footnoteSchema";
 import { turnBlocks } from "./turnBlocks";
 
@@ -20,6 +25,8 @@ export interface TurnInto {
   label: MessageKey;
   /** Whether the selection already is this. */
   active(editor: Editor): boolean;
+  /** Whether this target is unavailable for the current selection. */
+  disabled?(editor: Editor): boolean;
   run(editor: Editor): boolean;
 }
 
@@ -54,9 +61,40 @@ const BLOCK_KINDS: readonly TurnInto[] = [
     id: "table",
     label: "editor.slash.table",
     active: (editor) => editor.isActive("table"),
+    disabled: (editor) => !canTurnIntoTable(editor),
     run: (editor) => turnIntoTable(editor),
   },
 ];
+
+function rangeHasProposal(doc: ProseMirrorNode, from: number, to: number): boolean {
+  let found = false;
+  doc.nodesBetween(from, to, (node) => {
+    if (found) return false;
+    if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])) {
+      found = true;
+      return false;
+    }
+    if (
+      node.isText &&
+      node.marks.some(
+        (mark) =>
+          mark.type.name === PROPOSAL_DELETE_MARK || mark.type.name === PROPOSAL_INSERT_MARK,
+      )
+    ) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+function canTurnIntoTable(editor: Editor): boolean {
+  const { doc, selection } = editor.state;
+  const { $from, $to } = selection;
+  if ($from.depth === 0 || $to.depth === 0) return false;
+  return !rangeHasProposal(doc, $from.before(1), $to.after(1));
+}
 
 /** A line's inline content split into cells at its tabs, its marks and Citations kept. */
 function cellsOf(line: Fragment): Fragment[] {
@@ -79,6 +117,7 @@ function cellsOf(line: Fragment): Fragment[] {
  * first line is one is the User's call, as in Word's Convert Text to Table.
  */
 function turnIntoTable(editor: Editor): boolean {
+  if (!canTurnIntoTable(editor)) return false;
   const { doc, schema, selection } = editor.state;
   const { $from, $to } = selection;
   if ($from.depth === 0 || $to.depth === 0) return false;
@@ -153,16 +192,23 @@ export function inOneTextblock(editor: Editor): boolean {
   return $from.sameParent($to) && $from.parent.isTextblock;
 }
 
+/** Whether the selection can become an inline formula: one line, touching no pending deletions. */
+export function canSelectionToMath(editor: Editor): boolean {
+  if (!inOneTextblock(editor)) return false;
+  const { doc, selection } = editor.state;
+  return !touchesPendingDeletion(doc, selection.from, selection.to);
+}
+
 /** The selected text replaced by an inline formula written in it; where the formula is, for its LaTeX field to open at, or null. */
 export function selectionToMath(editor: Editor): number | null {
-  if (!inOneTextblock(editor)) return null;
+  if (!canSelectionToMath(editor)) return null;
   const { from, to } = editor.state.selection;
   const latex = editor.state.doc.textBetween(from, to);
   const inserted = editor.commands.insertContentAt(
     { from, to },
     { type: "inlineMath", attrs: { latex } },
   );
-  return inserted ? from : null;
+  return inserted && editor.state.doc.nodeAt(from)?.type.name === "inlineMath" ? from : null;
 }
 
 /** Marks that only style text appearance; every semantic mark (checks, comments, proposals, Word runs) stays intact. */

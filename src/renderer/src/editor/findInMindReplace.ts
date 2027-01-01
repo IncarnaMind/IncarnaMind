@@ -1,11 +1,62 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { FOOTNOTE_NODE, PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../../../core/api";
+import {
+  FOOTNOTE_NODE,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+} from "../../../core/api";
+import { readProposalAttribute } from "../../../shared/proposals";
 import { type FindMatch, isSearchable } from "./findInMindMatch";
 import { hiddenProposalRanges } from "./proposalRewrites";
 
 const isProposalMark = (name: string) =>
   name === PROPOSAL_INSERT_MARK || name === PROPOSAL_DELETE_MARK;
+
+const isPendingDeleteNode = (node: ProseMirrorNode) =>
+  readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "delete";
+
+const isPendingDeleteText = (node: ProseMirrorNode) =>
+  node.isText && node.marks.some((mark) => mark.type.name === PROPOSAL_DELETE_MARK);
+
+/** Ranges of every pending deletion in `doc` (struck words and removed Blocks, rows, or cells). */
+export function pendingDeleteRanges(doc: ProseMirrorNode): { from: number; to: number }[] {
+  const ranges: { from: number; to: number }[] = [];
+  doc.descendants((node, pos) => {
+    if (isPendingDeleteNode(node)) {
+      ranges.push({ from: pos, to: pos + node.nodeSize });
+      return false;
+    }
+    if (isPendingDeleteText(node)) {
+      ranges.push({ from: pos, to: pos + node.nodeSize });
+      return false;
+    }
+    return true;
+  });
+  return ranges;
+}
+
+/** Whether `[from, to)` touches a pending Proposal deletion (inline mark or enclosing removed node). */
+export function touchesPendingDeletion(doc: ProseMirrorNode, from: number, to: number): boolean {
+  if (from < 0 || to < from || to > doc.content.size) return false;
+  const $from = doc.resolve(from);
+  for (let depth = $from.depth; depth >= 1; depth--) {
+    if (isPendingDeleteNode($from.node(depth))) return true;
+  }
+  if (from === to) {
+    return $from.marks().some((mark) => mark.type.name === PROPOSAL_DELETE_MARK);
+  }
+  let found = false;
+  doc.nodesBetween(from, to, (node) => {
+    if (found) return false;
+    if (isPendingDeleteNode(node) || isPendingDeleteText(node)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
 
 const withoutProposalMarks = (node: ProseMirrorNode) =>
   node.marks.filter((mark) => !isProposalMark(mark.type.name));
@@ -118,7 +169,8 @@ export function replaceMatches(
     .filter(
       (match) =>
         isPureTextSpan(state.doc, match.from, match.to) &&
-        !hidden.some((h) => match.from < h.to && match.to > h.from),
+        !hidden.some((h) => match.from < h.to && match.to > h.from) &&
+        !touchesPendingDeletion(state.doc, match.from, match.to),
     )
     .sort((a, b) => a.from - b.from || a.to - b.to);
   if (ordered.length === 0) return 0;
