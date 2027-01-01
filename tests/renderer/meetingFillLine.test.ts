@@ -395,7 +395,7 @@ describe("meeting notes with omitted items", () => {
       const line = await show(meeting);
       expect(line?.textContent).toBe(text);
       expect(line?.getAttribute("role")).toBe("alert");
-      expect(line?.getAttribute("title")).toBe("provider diagnostic");
+      expect(line?.getAttribute("title")).toBeNull();
       expect(container.querySelector('[data-testid="meeting-fill-undo"]')).toBeNull();
       await click("meeting-fill-transcript");
       expect(actions.showMeetingNoteView.mock.calls).toEqual([
@@ -545,7 +545,7 @@ describe("meeting notes that weren't filled in", () => {
         );
         const line = await show(meeting);
         expect(line?.textContent).toBe(text);
-        expect(line?.getAttribute("title")).toBe("provider diagnostic");
+        expect(line?.getAttribute("title")).toBeNull();
         const buttons = [...(line?.querySelectorAll("button") ?? [])].map((each) =>
           each.getAttribute("data-testid"),
         );
@@ -1133,7 +1133,7 @@ describe.each(["en", "zh-CN"] as const)("existing fill behavior in %s", (languag
       const line = await show(meeting);
       expect(line?.textContent).toBe(language === "en" ? en : zh);
       expect(line?.getAttribute("role")).toBe("alert");
-      expect(line?.getAttribute("title")).toBe(kind === "model" ? "provider diagnostic" : null);
+      expect(line?.getAttribute("title")).toBeNull();
       expect(line?.querySelectorAll("button")).toHaveLength(1);
       await click("meeting-fill-again");
       expect(actions.fillNotes.mock.calls).toEqual([[meeting.id]]);
