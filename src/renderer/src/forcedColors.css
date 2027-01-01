@@ -43,14 +43,36 @@
     }
   }
 
+  [role="progressbar"] {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+
+    & > * {
+      background-color: Highlight;
+    }
+  }
+
+  .note-check-dot::before {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
   .tab[aria-selected="true"] .tab-inner,
   .tab-slot[data-selected] .tab-tail,
   .viewer-sheet-tab[aria-selected="true"],
+  [role="tab"]:not(.tab)[aria-selected="true"],
   [role="option"][aria-selected="true"],
+  [role="row"][aria-selected="true"],
+  [role="row"][data-selected],
+  [role="gridcell"][aria-selected="true"],
+  [role="treeitem"][aria-selected="true"],
+  button[aria-pressed="true"],
   [aria-current="page"],
   label:has(> input[type="radio"].sr-only:checked) {
     forced-color-adjust: none;
     background-color: Highlight;
+    border-color: Highlight;
 
     &,
     & * {
