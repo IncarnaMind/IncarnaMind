@@ -5,10 +5,11 @@ import type { Editor } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { createElement, nodeOf } from "../src/core/answers/blocks";
-import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
+import { type CoreBridge, MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../src/core/api";
+import { blockProposal } from "../src/core/proposals/write";
 import { buildPdf } from "../tests/helpers/pdf";
 import { paragraph, wordFile } from "../tests/helpers/word";
-import { addDocuments, expectReadyDocuments, frontMind } from "./app";
+import { addDocuments, expectReadyDocuments, frontMind, mindNode } from "./app";
 import { keyFixture } from "./editorKeyFixture";
 
 export async function stateOf(window: Page, id: string): Promise<Y.Doc> {
@@ -92,7 +93,11 @@ export async function reset(
     .toEqual(editorBefore);
 }
 
-export async function seedKeyNote(window: Page, sources: string): Promise<string> {
+export async function seedKeyNote(
+  window: Page,
+  sources: string,
+  compositionPieces = false,
+): Promise<string> {
   const pdf = join(sources, "Tides.pdf");
   const word = join(sources, "Kept.docx");
   const quote = "The tide is 3.";
@@ -134,6 +139,37 @@ export async function seedKeyNote(window: Page, sources: string): Promise<string
   const vector = Y.encodeStateVector(doc);
   const fixture = new Y.Doc();
   fixture.getXmlFragment(MIND_CONTENT_FIELD).push(keyFixture(created.citation, created.documentId));
+  if (compositionPieces) {
+    const figureLine = fixture
+      .getXmlFragment(MIND_CONTENT_FIELD)
+      .toArray()
+      .find((node) => node instanceof Y.XmlElement && node.getAttribute("id") === "figure");
+    if (!(figureLine instanceof Y.XmlElement)) throw new Error("The figure line is missing.");
+    const figure = figureLine
+      .toArray()
+      .find((node) => node instanceof Y.XmlElement && node.nodeName === "calculatedFigure");
+    if (!(figure instanceof Y.XmlElement)) throw new Error("The figure is missing.");
+    const pendingFigure = figure.clone();
+    pendingFigure.setAttribute("id", "figure-pending");
+    fixture.getXmlFragment(MIND_CONTENT_FIELD).push([
+      mindNode("blockMath", { id: "math-block", latex: "a+b" }),
+      mindNode("tableOfContents", { id: "contents" }),
+      mindNode(
+        "paragraph",
+        {
+          id: "figure-pending-line",
+          [PROPOSAL_ATTRIBUTE]: blockProposal(
+            { id: "figure-pending-change", request: "request-figure" },
+            "insert",
+            "",
+          ),
+        },
+        ["Pending figure ", pendingFigure, " after."],
+      ),
+      mindNode("paragraph", { id: "tail-one" }, ["Tail one."]),
+      mindNode("paragraph", { id: "tail-two" }, ["Tail two."]),
+    ]);
+  }
   const blocks = fixture
     .getXmlFragment(MIND_CONTENT_FIELD)
     .toArray()
@@ -141,6 +177,13 @@ export async function seedKeyNote(window: Page, sources: string): Promise<string
       if (!(node instanceof Y.XmlElement)) throw new Error("A fixture Block is not an element.");
       return createElement(nodeOf(node));
     });
+  if (compositionPieces)
+    doc.getXmlFragment(MIND_CONTENT_FIELD).insert(
+      0,
+      Array.from({ length: 5 }, (_, index) =>
+        mindNode("paragraph", { id: `guard-${index}` }, [`Guard ${index}.`]),
+      ),
+    );
   doc.getXmlFragment(MIND_CONTENT_FIELD).push(blocks);
   fixture.destroy();
   const update = Array.from(Y.encodeStateAsUpdate(doc, vector));

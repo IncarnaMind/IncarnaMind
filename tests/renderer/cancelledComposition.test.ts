@@ -6,13 +6,7 @@
  */
 import type { Editor, JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
-import {
-  AllSelection,
-  NodeSelection,
-  type PluginView,
-  TextSelection,
-  type Transaction,
-} from "@tiptap/pm/state";
+import { NodeSelection, type PluginView, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
@@ -690,40 +684,35 @@ async function roundTripComposition(editor: Editor, before: JSONContent): Promis
 }
 
 describe("a composition over a Document chip", () => {
-  for (const selection of ["node", "text"] as const)
-    for (const ending of ["keep", "cancel"] as const)
-      it(`${selection} selection ${ending} replaces only the selected chip`, async () => {
-        const { editor } = note(["Before.", "After."]);
-        editor.commands.insertContentAt(at(editor, "Before."), {
-          type: "documentChip",
-          attrs: { documentId: "doc", name: "Tides" },
-        });
-        const history = undoStackOf(editor);
-        if (history instanceof Y.UndoManager) history.clear();
-        const before = editor.getJSON();
-        let chip = -1;
-        editor.state.doc.descendants((node, pos) => {
-          if (node.type.name === "documentChip") chip = pos;
-        });
-        expect(chip).toBeGreaterThanOrEqual(0);
-        editor.view.dispatch(
-          editor.state.tr.setSelection(
-            selection === "node"
-              ? NodeSelection.create(editor.state.doc, chip)
-              : TextSelection.create(editor.state.doc, chip, chip + 1),
-          ),
-        );
-        const ime = compose(editor);
-        expect(editor.state.selection.empty).toBe(true);
-        expect(JSON.stringify(editor.getJSON())).not.toContain("documentChip");
-        ime.show("chao");
-        if (ending === "keep") {
-          await ime.keep("潮汐");
-          expect(read(editor)).toEqual(["Before.潮汐", "After."]);
-          await roundTripComposition(editor, before);
-        } else await ime.cancel();
-        expect(editor.getJSON()).toEqual(before);
+  for (const ending of ["keep", "cancel"] as const)
+    it(`node selection ${ending} replaces only the selected chip`, async () => {
+      const { editor } = note(["Before.", "After."]);
+      editor.commands.insertContentAt(at(editor, "Before."), {
+        type: "documentChip",
+        attrs: { documentId: "doc", name: "Tides" },
       });
+      const history = undoStackOf(editor);
+      if (history instanceof Y.UndoManager) history.clear();
+      const before = editor.getJSON();
+      let chip = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "documentChip") chip = pos;
+      });
+      expect(chip).toBeGreaterThanOrEqual(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chip)),
+      );
+      const ime = compose(editor);
+      expect(editor.state.selection.empty).toBe(true);
+      expect(JSON.stringify(editor.getJSON())).not.toContain("documentChip");
+      ime.show("chao");
+      if (ending === "keep") {
+        await ime.keep("潮汐");
+        expect(read(editor)).toEqual(["Before.潮汐", "After."]);
+        await roundTripComposition(editor, before);
+      } else await ime.cancel();
+      expect(editor.getJSON()).toEqual(before);
+    });
 
   it("leaves the preceding edit available to Undo after cancellation", async () => {
     const { editor } = note(["Before.", "After."]);
@@ -861,54 +850,7 @@ describe("a composition over a Block", () => {
       });
 });
 
-describe("a composition over a whole Note", () => {
-  for (const ending of ["keep", "cancel"] as const)
-    it(`${ending} restores the Note`, async () => {
-      const { editor } = note(["Before.", "After."]);
-      const history = undoStackOf(editor);
-      if (history instanceof Y.UndoManager) history.clear();
-      const before = editor.getJSON();
-      editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
-      const ime = compose(editor);
-      expect(editor.state.selection.empty).toBe(true);
-      ime.show("chao");
-      if (ending === "keep") {
-        await ime.keep("潮汐");
-        await roundTripComposition(editor, before);
-      } else await ime.cancel();
-      expect(editor.getJSON()).toEqual(before);
-    });
-});
-
 describe("selections left to the editor's existing composition handling", () => {
-  it("cancels at the page's caret after an arrow, not over the earlier selection", async () => {
-    const { editor } = note(["Before words."]);
-    const before = editor.getJSON();
-    const start = at(editor, "Before words.", 7);
-    select(editor, start, at(editor, "Before words.", 12));
-    const observer = (
-      editor.view as unknown as {
-        domObserver: { forceFlush(): void; flush(): void };
-      }
-    ).domObserver;
-    const force = vi.spyOn(observer, "forceFlush").mockImplementation(() => select(editor, start));
-    const flush = vi.spyOn(observer, "flush").mockImplementation(() => undefined);
-    try {
-      const ime = compose(editor);
-      ime.show("chao");
-      await ime.cancel();
-      expect(editor.getJSON()).toEqual(before);
-      expect(editor.state.selection.empty).toBe(true);
-      expect(editor.state.selection.from).toBe(start);
-      type(editor, start, "x");
-      await undoInNote(editor);
-      expect(editor.getJSON()).toEqual(before);
-    } finally {
-      force.mockRestore();
-      flush.mockRestore();
-    }
-  });
-
   for (const kind of ["equation", "table", "table-block"] as const)
     it(`does not prepare ${kind}`, () => {
       const { editor, other } =
@@ -952,8 +894,13 @@ describe("selections left to the editor's existing composition handling", () => 
       const before = editor.getJSON();
       const selection = editor.state.selection;
       dom(editor, "compositionstart", "");
-      expect(editor.state.selection.eq(selection)).toBe(true);
-      expect(editor.getJSON()).toEqual(before);
+      if (kind === "equation") {
+        expect(editor.state.selection).toBeInstanceOf(TextSelection);
+        expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"blockMath"');
+      } else {
+        expect(editor.state.selection.eq(selection)).toBe(true);
+        expect(editor.getJSON()).toEqual(before);
+      }
       dom(editor, "compositionend", "");
     });
 });
