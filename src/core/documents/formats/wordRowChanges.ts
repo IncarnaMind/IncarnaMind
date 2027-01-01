@@ -10,6 +10,10 @@ import {
 } from "../../api";
 import { child, type XmlElement } from "./xml";
 
+/** Normalized Word revision author: empty or whitespace-only attributes compare equal to missing (`null`). */
+export const wordAuthor = (value: string | null | undefined): string | null =>
+  value?.trim() || null;
+
 const JSON_READING: TargetReading<NodeJSON> = {
   text: (node) => (node.type === "text" ? (node.text ?? "") : null),
   name: (node) => node.type,

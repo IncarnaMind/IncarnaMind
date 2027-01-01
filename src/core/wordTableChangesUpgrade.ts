@@ -35,6 +35,7 @@ import {
   type WordChangeRequest,
 } from "./api";
 import type { WordStructure } from "./documents/formats/docxImport";
+import { wordAuthor } from "./documents/formats/wordRowChanges";
 
 type AttrElement = Y.XmlElement<Record<string, object | number | string | null>>;
 
@@ -139,7 +140,7 @@ function stripAbsorbedInlineMarks(
   const absorbed = (request: string) => {
     if (opposite.has(request) || structureChanges.has(request)) return false;
     const made = proposalRequestOf(doc, request);
-    return made?.source === "word-change" && made.author === author;
+    return made?.source === "word-change" && wordAuthor(made.author) === wordAuthor(author);
   };
 
   const strip = (el: Y.XmlElement) => {
@@ -230,7 +231,7 @@ export function upgradeWordTableChanges(
       if (target.getAttribute(PROPOSAL_ATTRIBUTE)) return;
       const made = record(attr.request);
       if (wasDecided(attr.id)) return;
-      stripAbsorbedInlineMarks(doc, target, attr.kind, made?.author ?? null, structure.changes);
+      stripAbsorbedInlineMarks(doc, target, attr.kind, wordAuthor(made?.author), structure.changes);
       setProposalAttr(target, attr);
       touched = true;
     };

@@ -82,6 +82,22 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
   const headings: { text: string; bookmark: string }[] = [];
   let chart: number[] | null = null;
   let pictures = 0;
+  let hasAuthorless = false;
+  const authorAttr = (who: string | null) => (who === null ? "" : `w:author="${who}" `);
+  const pickWordAuthor = (): string | null => {
+    const r = next();
+    if (r < 0.25) {
+      hasAuthorless = true;
+      return "";
+    }
+    if (r < 0.45) {
+      hasAuthorless = true;
+      return null;
+    }
+    return pick(words.people);
+  };
+  const delRun = (who: string | null, val: string) =>
+    `<w:del w:id="${id()}" ${authorAttr(who)}${DATE}><w:r><w:delText xml:space="preserve">${val}</w:delText></w:r></w:del>`;
 
   const text = (inside = sentence()) => (next() < 0.4 ? cut(inside, rng) : run(inside));
   const comment = (parent: string | null) => {
@@ -99,8 +115,13 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
   const start = (own: number) => `<w:commentRangeStart w:id="${own}"/>`;
   const end = (own: number) =>
     `<w:commentRangeEnd w:id="${own}"/><w:r><w:commentReference w:id="${own}"/></w:r>`;
-  const wholeChange = (kind: "ins" | "del") =>
-    `<w:p><w:pPr><w:rPr><w:${kind} w:id="${id()}" w:author="${pick(words.people)}" ${DATE}/></w:rPr></w:pPr>${tracked(kind, id(), pick(words.people), sentence())}</w:p>`;
+  const wholeChange = (kind: "ins" | "del") => {
+    if (!options?.legacyParts && kind === "del") {
+      const who = pick(words.people);
+      return `<w:p><w:pPr><w:rPr><w:del w:id="${id()}" w:author="${who}" ${DATE}/></w:rPr></w:pPr>${tracked("del", id(), who, `${sentence()} ${figure()}`)}</w:p>`;
+    }
+    return `<w:p><w:pPr><w:rPr><w:${kind} w:id="${id()}" w:author="${pick(words.people)}" ${DATE}/></w:rPr></w:pPr>${tracked(kind, id(), pick(words.people), sentence())}</w:p>`;
+  };
 
   const parts: Record<string, () => string> = {
     plain: () => paragraph(text()),
@@ -216,8 +237,8 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
       ? {}
       : {
           tableRemovedRow: () => {
-            const who = pick(words.people);
-            const other = words.people.find((each) => each !== who) ?? who;
+            const who = pickWordAuthor();
+            const other = words.people.find((each) => each !== who) ?? words.people[0] ?? "Bob";
             const cell = (inside: string, tcPr = "") =>
               `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(inside)}</w:tc>`;
             const row = (cells: string, trPr = "") => `<w:tr>${trPr}${cells}</w:tr>`;
@@ -225,10 +246,10 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
             const delBody = next() < 0.5;
             const nestedOther = other !== who && next() < 0.5;
             const delCell = (val: string, bold = false) =>
-              delBody ? tracked("del", id(), who, val) : run(val, bold ? { b: true } : {});
+              delBody ? delRun(who, val) : run(val, bold ? { b: true } : {});
             const thirdCell = nestedOther
               ? `${delCell(`${pick(words.subjects)} `)}${tracked("del", id(), other, `${pick(words.subjects)} ${figure()}`)}`
-              : delCell(figure(), true);
+              : delCell(`${figure()} ${figure()}`, true);
             return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
               row(
                 cell(run(pick(words.headings))) +
@@ -244,7 +265,7 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
                 cell(vmerge ? "" : delCell(pick(words.subjects)), vmerge ? "<w:vMerge/>" : "") +
                   cell(delCell(pick(words.subjects))) +
                   cell(thirdCell),
-                `<w:trPr><w:del w:id="${id()}" w:author="${who}" ${DATE}/></w:trPr>`,
+                `<w:trPr><w:del w:id="${id()}" ${authorAttr(who)}${DATE}/></w:trPr>`,
               ),
               row(
                 cell(vmerge ? "" : run(pick(words.subjects)), vmerge ? "<w:vMerge/>" : "") +
@@ -292,19 +313,16 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
             ].join("")}</w:tbl>`;
           },
           tableWholeRemoved: () => {
-            const who = pick(words.people);
+            const who = pickWordAuthor();
             const cell = (inside: string) =>
               `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr>${paragraph(inside)}</w:tc>`;
             const row = (cells: string) =>
-              `<w:tr><w:trPr><w:del w:id="${id()}" w:author="${who}" ${DATE}/></w:trPr>${cells}</w:tr>`;
+              `<w:tr><w:trPr><w:del w:id="${id()}" ${authorAttr(who)}${DATE}/></w:trPr>${cells}</w:tr>`;
             return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
+              row(cell(delRun(who, pick(words.headings))) + cell(delRun(who, figure()))),
               row(
-                cell(tracked("del", id(), who, pick(words.headings))) +
-                  cell(tracked("del", id(), who, figure())),
-              ),
-              row(
-                cell(tracked("del", id(), who, pick(words.subjects))) +
-                  cell(tracked("del", id(), who, figure())),
+                cell(delRun(who, pick(words.subjects))) +
+                  cell(delRun(who, `${figure()} ${figure()}`)),
               ),
             ].join("")}</w:tbl>`;
           },
@@ -422,5 +440,11 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
             .replace("</Types>", TYPES(extended.length > 0, chartValues !== null))
         : data,
   }));
-  return { bytes: buildZip(typed), language, people: words.people, sentence, figure };
+  return {
+    bytes: buildZip(typed),
+    language,
+    people: hasAuthorless ? [...words.people, ""] : words.people,
+    sentence,
+    figure,
+  };
 }

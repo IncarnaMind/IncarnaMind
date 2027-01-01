@@ -1,4 +1,5 @@
 import type { NodeJSON } from "../../../shared/blockJson";
+import { wordAuthor } from "../../documents/formats/wordRowChanges";
 import { child, type XmlElement } from "../../documents/formats/xml";
 import { isWordChange, type TableCell } from "../../mindText";
 import {
@@ -89,7 +90,8 @@ export function pendingDeletedColumns(input: {
         }
         const prev = byCol.get(col);
         if (prev === undefined) byCol.set(col, del);
-        else if (prev !== null && (!del || prev.author !== del.author)) byCol.set(col, null);
+        else if (prev !== null && (!del || wordAuthor(prev.author) !== wordAuthor(del.author)))
+          byCol.set(col, null);
       }
       col += span;
     }
@@ -114,7 +116,10 @@ export function spanChangeFor(
   }
   if (deleted.length === 0 || deleted.length >= colspan) return null;
   const first = deleted[0] as { c: number; tracking: Tracking };
-  if (deleted.some((each) => each.tracking.author !== first.tracking.author)) return null;
+  if (
+    deleted.some((each) => wordAuthor(each.tracking.author) !== wordAuthor(first.tracking.author))
+  )
+    return null;
   const delSet = new Set(deleted.map((each) => each.c));
   let keptWidth = 0;
   let fullWidth = 0;

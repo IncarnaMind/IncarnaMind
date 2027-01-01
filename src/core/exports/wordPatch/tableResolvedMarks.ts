@@ -1,4 +1,5 @@
 import type { NodeJSON } from "../../../shared/blockJson";
+import { wordAuthor } from "../../documents/formats/wordRowChanges";
 import { child, type XmlElement } from "../../documents/formats/xml";
 import { type TableCell, tableLayout } from "../../mindText";
 import { endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
@@ -56,7 +57,8 @@ export interface TableResolvedFlags {
 const matchesResolvedAuthor = (
   mark: XmlElement | undefined,
   flag: { author: string | null } | undefined,
-): boolean => Boolean(flag && mark && (mark.attrs["w:author"] || null) === flag.author);
+): boolean =>
+  Boolean(flag && mark && wordAuthor(mark.attrs["w:author"]) === wordAuthor(flag.author));
 
 export function resolvedTableMarks(
   entries: readonly {

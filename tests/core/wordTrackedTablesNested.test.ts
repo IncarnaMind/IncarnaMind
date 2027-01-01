@@ -160,9 +160,128 @@ describe("other authors' changes nested inside Word tracked table parts", () => 
       expect(pendingProposals(client.blocks)).toHaveLength(0);
       const { data } = await core.exportMind(mindId, { format: "docx" });
       const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
-      expect(acceptedParagraphs(xml)).toEqual(["Item", "Cost", "Rope", "30"]);
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual(["Item", "Cost", "Rope", "30"]);
     } finally {
       core.close();
     }
   });
+
+  test("refusing an inner deletion inside a waiting deleted row keeps the words struck under the row", async () => {
+    const body = tbl(2, [
+      `<w:tr>${cell(paragraph(run("Item")))}${cell(paragraph(run("Cost")))}</w:tr>`,
+      `<w:tr><w:trPr><w:del w:id="20" ${DANA}/></w:trPr>${cell(paragraph(run("Cable")))}${cell(
+        paragraph(
+          tracked("del", 21, "Dana Kim", "450 ") + tracked("del", 22, "Bob Ray", "plus delivery"),
+        ),
+      )}</w:tr>`,
+      `<w:tr>${cell(paragraph(run("Rope")))}${cell(paragraph(run("30")))}</w:tr>`,
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      const [dana, bob] = pendingProposals(client.blocks);
+      expect(dana).toBeDefined();
+      expect(bob).toBeDefined();
+
+      // Refuse Bob's inner deletion while Dana's enclosing deleted row still waits.
+      await resolveChanges(client, "reject", (id) => id === bob?.id);
+      expect(pendingProposals(client.blocks).map((ref) => ref.id)).toEqual([dana?.id]);
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual(["Item", "Cost", "Rope", "30"]);
+      expect(rejectedParagraphs(xml)).toContain("450 plus delivery");
+    } finally {
+      core.close();
+    }
+  });
+});
+
+describe("authorless tracked tables and partial deletion of struck text", () => {
+  const authorAttrs = (author: string | null) =>
+    `${author === null ? "" : `w:author="${author}" `}w:date="2026-10-02T09:00:00Z"`;
+
+  for (const author of ["Dana", "", null] as const) {
+    for (const shape of ["table", "row"] as const) {
+      test(`pressing Keep on a removed ${shape} with author=${JSON.stringify(author)} strips row deletion marks`, async () => {
+        const inner = (id: number, text: string) =>
+          paragraph(
+            `<w:del w:id="${id}" ${authorAttrs(author)}><w:r><w:delText>${text}</w:delText></w:r></w:del>`,
+          );
+        const delRow = (id: number, a: string, b: string) =>
+          `<w:tr><w:trPr><w:del w:id="${id}" ${authorAttrs(author)}/></w:trPr>${cell(inner(id + 1, a))}${cell(inner(id + 2, b))}</w:tr>`;
+        const rows = [
+          shape === "row"
+            ? `<w:tr>${cell(paragraph(run("H")))}${cell(paragraph(run("V")))}</w:tr>`
+            : delRow(40, "H", "V"),
+          delRow(50, "Cable", "450"),
+        ];
+        const { core, mindId, client } = await openWordBody(
+          paragraph(run("Start")) + tbl(2, rows) + paragraph(run("End")),
+        );
+        try {
+          await resolveChanges(client, "reject");
+          expect(pendingProposals(client.blocks)).toHaveLength(0);
+          const { data } = await core.exportMind(mindId, { format: "docx" });
+          const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+          expect(xml).not.toContain("<w:del");
+          expect(acceptedParagraphs(xml)).toEqual(["Start", "H", "V", "Cable", "450", "End"]);
+          expect(rejectedParagraphs(xml)).toEqual(["Start", "H", "V", "Cable", "450", "End"]);
+        } finally {
+          core.close();
+        }
+      });
+    }
+  }
+
+  const words = "12,345 67,890 23,456";
+  const partialShapes: Record<string, { body: string; accepted: string[] }> = {
+    paragraph: {
+      body: `<w:p><w:pPr><w:rPr><w:del w:id="9" ${DANA}/></w:rPr></w:pPr>${tracked("del", 10, "Dana Kim", words)}</w:p>${paragraph(run("End"))}`,
+      accepted: ["End"],
+    },
+    row: {
+      body: tbl(1, [
+        `<w:tr>${cell(paragraph(run("Top")))}</w:tr>`,
+        `<w:tr><w:trPr><w:del w:id="9" ${DANA}/></w:trPr>${cell(paragraph(tracked("del", 10, "Dana Kim", words)))}</w:tr>`,
+        `<w:tr>${cell(paragraph(run("End")))}</w:tr>`,
+      ]),
+      accepted: ["Top", "End"],
+    },
+    table: {
+      body:
+        paragraph(run("Top")) +
+        tbl(1, [
+          `<w:tr><w:trPr><w:del w:id="8" ${DANA}/></w:trPr>${cell(paragraph(tracked("del", 9, "Dana Kim", "Header")))}</w:tr>`,
+          `<w:tr><w:trPr><w:del w:id="10" ${DANA}/></w:trPr>${cell(paragraph(tracked("del", 11, "Dana Kim", words)))}</w:tr>`,
+        ]) +
+        paragraph(run("End")),
+      accepted: ["Top", "End"],
+    },
+  };
+
+  for (const [shape, { body, accepted }] of Object.entries(partialShapes)) {
+    for (const trackChanges of [false, true]) {
+      test(`deleting part of struck words in a ${shape} (trackChanges=${trackChanges}) keeps the remaining text struck under Dana`, async () => {
+        const { core, mindId, client } = await openWordBody(body);
+        try {
+          const text = allTexts(client.blocks).find((each) => each.toString().includes("12,345"));
+          expect(text).toBeDefined();
+          client.doc.transact(() => text?.delete(6, (text?.length ?? 0) - 6), "editor");
+          await client.settled();
+
+          expect(pendingProposals(client.blocks)).toHaveLength(1);
+          const { data } = await core.exportMind(mindId, {
+            format: "docx",
+            ...(trackChanges && { trackChanges: true }),
+          });
+          const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+          expect(acceptedParagraphs(xml).filter(Boolean)).toEqual(accepted);
+          expect(rejectedParagraphs(xml)).toContain("12,345");
+          expect(xml).not.toMatch(/<w:ins\b[^>]*>[\s\S]*?12,345[\s\S]*?<\/w:ins>/);
+        } finally {
+          core.close();
+        }
+      });
+    }
+  }
 });

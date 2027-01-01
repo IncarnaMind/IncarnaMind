@@ -1,5 +1,6 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { pxToTwips } from "../../../shared/lengthUnits";
+import { wordAuthor } from "../../documents/formats/wordRowChanges";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
 import {
   isWordChange,
@@ -170,7 +171,9 @@ export function baseColumnTracking(
             if (prev === undefined) base.set(c, track);
             else if (
               prev !== null &&
-              (!track || prev.tag !== track.tag || prev.tracking.author !== track.tracking.author)
+              (!track ||
+                prev.tag !== track.tag ||
+                wordAuthor(prev.tracking.author) !== wordAuthor(track.tracking.author))
             )
               base.set(c, null);
           }

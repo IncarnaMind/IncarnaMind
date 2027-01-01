@@ -100,8 +100,25 @@ export function withWordChanges(
       return changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token)));
     }
   }
+  const ownWaiting = new Set<string>();
+  for (const token of tokens) {
+    if (isWordChange(token.pending.inserted)) ownWaiting.add(token.pending.inserted.id);
+    if (isWordChange(token.pending.deleted)) ownWaiting.add(token.pending.deleted.id);
+  }
+  const outer = {
+    ...(inserted && { inserted }),
+    ...(deleted && { deleted }),
+  };
+  const alignBase = baseList.map((token) => {
+    const innerIns = isWordChange(token.pending.inserted) ? token.pending.inserted : undefined;
+    const innerDel = isWordChange(token.pending.deleted) ? token.pending.deleted : undefined;
+    const resolvedInner =
+      (innerIns !== undefined && innerIns.id !== inserted?.id && !ownWaiting.has(innerIns.id)) ||
+      (innerDel !== undefined && innerDel.id !== deleted?.id && !ownWaiting.has(innerDel.id));
+    return resolvedInner ? { ...token, pending: outer } : token;
+  });
   const typed = new Set(
-    alignTokens(baseList, tokens).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
+    alignTokens(alignBase, changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
   );
   return changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token));
 }

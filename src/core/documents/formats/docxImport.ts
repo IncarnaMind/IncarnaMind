@@ -102,7 +102,7 @@ import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
 import { HIDDEN_KEPT, type KeptWhole, opensControl } from "./wordControls";
 import { holdsOnlyWords } from "./wordHidden";
-import { absorbTableChanges, nodeTargetText } from "./wordRowChanges";
+import { absorbTableChanges, nodeTargetText, wordAuthor } from "./wordRowChanges";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -655,7 +655,7 @@ function noteNumberingOf(
 /** Who made a change, and when, as the file says. */
 const changeRequestOf = (element: XmlElement): WordChangeRequest => ({
   source: "word-change",
-  author: element.attrs["w:author"]?.trim() || null,
+  author: wordAuthor(element.attrs["w:author"]),
   date: element.attrs["w:date"] || null,
 });
 
@@ -1081,7 +1081,7 @@ class Reader {
       markRPr && elements(markRPr).find((each) => each.name === "w:ins" || each.name === "w:del");
     if (!mark || inCell) return;
     const kind = mark.name === "w:ins" ? "insert" : "delete";
-    const author = mark.attrs["w:author"]?.trim() || null;
+    const author = wordAuthor(mark.attrs["w:author"]);
     const content = node.content ?? [];
     const changed = (each: NodeJSON) => {
       const ref =
@@ -1611,7 +1611,7 @@ class Reader {
         readableChange(element) &&
         !this.keepsHiddenIn(element)
       ) {
-        const author = element.attrs["w:author"]?.trim() || null;
+        const author = wordAuthor(element.attrs["w:author"]);
         const joined = element.name === "w:ins" && deleted?.author === author ? deleted.ref : null;
         const ref = this.trackedChange(element, this.withComments(marks), out, joined);
         deleted = element.name === "w:del" ? { ref, author } : null;

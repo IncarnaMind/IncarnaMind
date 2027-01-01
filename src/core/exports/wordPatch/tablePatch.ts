@@ -1,4 +1,5 @@
 import type { NodeJSON } from "../../../shared/blockJson";
+import { wordAuthor } from "../../documents/formats/wordRowChanges";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
 import { isWordChange, type Pendings, type ReviewReading } from "../../mindText";
 import {
@@ -206,11 +207,11 @@ function tableResolvedFlags(counterpart: Counterpart, based: Counterpart): Table
   return {
     ...(isWordChange(baseTable.deleted) &&
       curTable.deleted?.id !== baseTable.deleted.id && {
-        del: { author: baseTable.deleted.by ?? null },
+        del: { author: wordAuthor(baseTable.deleted.by) },
       }),
     ...(isWordChange(baseTable.inserted) &&
       curTable.inserted?.id !== baseTable.inserted.id && {
-        ins: { author: baseTable.inserted.by ?? null },
+        ins: { author: wordAuthor(baseTable.inserted.by) },
       }),
   };
 }
