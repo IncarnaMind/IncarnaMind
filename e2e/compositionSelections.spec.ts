@@ -5,7 +5,7 @@ import type { Editor } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
-import { MIND_CONTENT_FIELD } from "../src/core/api";
+import { GENERATED_MARK, MIND_CONTENT_FIELD } from "../src/core/api";
 import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
 import { openFromAllByKey } from "./all";
 import {
@@ -19,6 +19,7 @@ import {
   mindNode,
   removeDataFolder,
   setLanguage,
+  slideSelect,
 } from "./app";
 import { makeNote, PICTURE } from "./stress/walkEngine";
 
@@ -374,3 +375,58 @@ for (const language of ["en", "zh-CN"] as const)
         for (const folder of [data, home, sources]) await removeDataFolder(folder);
       }
     });
+
+for (const language of ["en", "zh-CN"] as const)
+  for (const kind of ["word", "picture", "chart"] as const)
+    for (const direction of ["ArrowLeft", "ArrowRight"] as const)
+      test(`composing after ${direction} leaves the formerly selected ${kind} intact (${language})`, async () => {
+        const data = await createDataFolder();
+        const home = await realpath(await createDataFolder());
+        const { app, window } = await launchApp(data, { home });
+        try {
+          await dismissChatSetup(window);
+          await setLanguage(window, language);
+          const words = new Y.XmlText();
+          words.insert(0, "This is a scripted Answer to the question.", { [GENERATED_MARK]: {} });
+          const blocks = kind === "word"
+            ? [mindNode("paragraph", { id: "line" }, [words])]
+            : [
+                mindNode("paragraph", { id: "before" }, ["Before words."]),
+                ...target(kind, ""),
+                mindNode("paragraph", { id: "after" }, ["After words."]),
+              ];
+          const id = await makeNote(window, "Arrow input", blocks);
+          await openFromAllByKey(window, `mind:${id}`);
+          const editor = frontMind(window).getByTestId("mind-editor");
+          const selectTarget = async () => {
+            if (kind === "word") await slideSelect(window, editor.locator('p[data-id="line"]'), "Answer");
+            else if (kind === "picture") {
+              await editor.getByTestId("mind-picture").click();
+              await expect.poll(() => editor.evaluate((dom) => {
+                const selection = (dom as unknown as { editor: Editor }).editor.state.selection;
+                return "node" in selection
+                  ? (selection.node as { type: { name: string } }).type.name
+                  : null;
+              })).toBe("picture");
+            } else await select(window, "chart");
+          };
+          const before = await savedAsShown(window, id);
+          await selectTarget();
+          await window.keyboard.press(direction);
+          await window.keyboard.type("Z");
+          const letter = await savedAsShown(window, id);
+          await window.keyboard.press("ControlOrMeta+z");
+          await expect.poll(() => saved(window, id)).toEqual(before);
+          await selectTarget();
+          await window.keyboard.press(direction);
+          await compose(window, "潮汐");
+          const composed = await savedAsShown(window, id);
+          expect(comparable(composed)).toEqual(comparable(letter, true));
+          await window.keyboard.press("ControlOrMeta+z");
+          await expect.poll(() => saved(window, id)).toEqual(before);
+        } finally {
+          await app.close();
+          await removeDataFolder(data);
+          await removeDataFolder(home);
+        }
+      });
