@@ -51,12 +51,7 @@ export async function measureScaling(
       const actualZoom = await browserWindow.evaluate((win) => win.webContents.getZoomFactor());
       if (Math.abs(actualZoom - zoom) > 0.01)
         throw new Error(`App zoom reached ${actualZoom}, expected ${zoom}.`);
-      await window.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      );
+      await window.waitForTimeout(200);
       const result = await window.evaluate((screenName) => {
         const viewport = { width: innerWidth, height: innerHeight, deviceScale: devicePixelRatio };
         const selector =
