@@ -176,6 +176,8 @@ function fillingModel(
     failing = () => false,
     error = { status: 500, message: "The model is overloaded." },
     held,
+    pauseAfter = 0,
+    reached,
     seen,
     generate,
   }: {
@@ -183,6 +185,8 @@ function fillingModel(
     /** What a failing fill request gets back. */
     error?: { status: number; message: string };
     held?: Promise<void>;
+    pauseAfter?: number;
+    reached?: () => void;
     seen?: (call: ModelCall) => void;
     generate?: (call: GenerateCall) => GeneratedReply;
   } = {},
@@ -197,7 +201,7 @@ function fillingModel(
       const citations = transcriptCitations(call, shown, quotes);
       if (citations) return citations;
       const text = typeof reply === "string" ? reply : reply(call.prompt);
-      return { text, ...(held && { pause: { after: 0, until: held } }) };
+      return { text, ...(held && { pause: { after: pauseAfter, until: held, reached } }) };
     },
     { ...(generate && { generate }) },
   );
@@ -2542,6 +2546,46 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     expect(requests).toBe(2);
     expect(shown(client).filter((line) => line.includes("45 dollars a seat"))).toHaveLength(1);
     core.close();
+  });
+
+  test("stopping a partially streamed reply and asking again writes the result once", async () => {
+    let release = () => {};
+    let reached = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const partial = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let requests = 0;
+    const { core, meeting, client } = await recorded(
+      fillingModel(
+        PRICING_REPLY,
+        { 1: MY_LINES[0] as string },
+        {},
+        {
+          held,
+          pauseAfter: 30,
+          reached,
+          seen: (call) => {
+            if (fillRun(call)) requests++;
+          },
+        },
+      ),
+      NOTES,
+    );
+    try {
+      await partial;
+      await core.stopMeetingNotes(meeting.id);
+      await core.fillMeetingNotes(meeting.id);
+      release();
+      expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
+      expect(requests).toBe(2);
+      expect(shown(client).filter((line) => line.includes("45 dollars a seat"))).toHaveLength(1);
+    } finally {
+      release();
+      core.close();
+    }
   });
 
   test("a restored meeting still waiting on its transcript honors a newly chosen AI", async () => {
