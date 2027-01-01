@@ -407,11 +407,17 @@ export async function runConversationFilesWallAudit(
   input.setConversationAction(null);
 
   // Record pre-move open names in seenInConversation (matching #4392 manifest path reservation).
-  const seenOpen = input.seenInConversation.get(noteOpen.id) ?? new Set<string>();
-  input.seenInConversation.set(noteOpen.id, seenOpen);
-  for (const preName of [picMovedStem, movedHandedName, movedWordName, movedNoteTitle]) {
-    seenOpen.add(preName);
-  }
+  const recordOpenDocsSeen = (noteId: string, extra: readonly string[] = []) => {
+    const seen = input.seenInConversation.get(noteId) ?? new Set<string>();
+    input.seenInConversation.set(noteId, seen);
+    for (const doc of world.docs.values()) {
+      if (!doc.deleted && world.wallOfFolder(doc.folderId) === null) {
+        seen.add(doc.name.replace(/\.[^.]+$/, ""));
+      }
+    }
+    for (const preName of extra) seen.add(preName);
+  };
+  recordOpenDocsSeen(noteOpen.id, [picMovedStem, movedHandedName, movedWordName, movedNoteTitle]);
 
   const nonManifestOf = (files: ReadonlyMap<string, string>) =>
     [...files.entries()]
@@ -582,6 +588,7 @@ export async function runConversationFilesWallAudit(
   });
   if (unfiledStart.kind === "started" || unfiledStart.kind === "sent") {
     unfiledConvId = (await waitTurnEnded(core, unfiledStart, events)).conversationId;
+    recordOpenDocsSeen(noteUnfiled.id);
   }
   input.setConversationAction(null);
 

@@ -14,7 +14,6 @@ import {
   dismissChatSetup,
   expectHomeInFront,
   expectReadyDocuments,
-  fromConversationMenu,
   frontMind,
   interceptOpenDialog,
   launchApp,
@@ -414,47 +413,84 @@ for (const language of ["en", "zh-CN"] as const) {
           )
           .toBe("stopped");
 
-        const column = window.getByTestId("note-column");
-        if (!(await column.isVisible())) {
-          const group = window.locator('[data-testid="tab-group"][data-focused]');
-          await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-          await fromConversationMenu(window, group, "conversation-move-left");
-        }
-        const savedCards = column.getByTestId("note-column-saved");
-        const canvasCard = column
-          .locator('[data-testid="note-column-made"][data-canvas-id]')
-          .first();
-        await expect(savedCards).toHaveCount(2, { timeout: 15_000 });
-        await expect(canvasCard).toBeVisible();
-
-        // Open EVERY file from the conversation: Word file, Handed deck, and Canvas.
-        const returnToNoteTab = async () => {
-          const noteTab = window.locator(`[role="tab"][data-item-key="mind:${mindId}"]`).first();
+        // Helper: focus the Note and return whichever conversation surface (docked column or
+        // pull-up panel) shows its reply cards.
+        const showConversationCards = async () => {
+          const noteTab = window.locator(`[role="tab"][data-mind-id="${mindId}"]`).first();
           if ((await noteTab.count()) > 0) {
             await pointAndClick(window, noteTab);
           } else {
             await openFromAllByKey(window, `mind:${mindId}`);
           }
           await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+          const col = window.getByTestId("note-column");
+          if (await col.isVisible()) return col;
+          const noteGroup = window
+            .locator('[data-testid="tab-group"]')
+            .filter({ has: window.locator(`article[data-mind-id="${mindId}"]`) })
+            .first();
+          const panel = noteGroup.getByTestId("note-ask-panel");
+          if (!(await panel.isVisible())) {
+            await pointAndClick(window, noteGroup.getByTestId("note-ask-handle-toggle"));
+            await expect(panel).toBeVisible({ timeout: 15_000 });
+          }
+          return panel;
         };
 
-        // 1) Open first saved file card (Word or Handed deck)
-        await pointAndClick(window, savedCards.nth(0).getByTestId("note-column-saved-open"));
-        await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 20_000 });
+        const cardsHost = await showConversationCards();
+        await expect(cardsHost.getByTestId("note-column-saved")).toHaveCount(2, {
+          timeout: 15_000,
+        });
+        await expect(
+          cardsHost.locator('[data-testid="note-column-made"][data-canvas-id]').first(),
+        ).toBeVisible();
 
-        // 2) Open second saved file card (the other of Word / Handed deck)
-        await returnToNoteTab();
-        await pointAndClick(window, savedCards.nth(1).getByTestId("note-column-saved-open"));
-        await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 20_000 });
+        // 1) Open Handed deck (v2) from the conversation
+        const deckHost = await showConversationCards();
+        const deckCard = deckHost
+          .locator('[data-testid="note-column-saved"][data-artifact-kind="file"]')
+          .first();
+        await pointAndClick(window, deckCard.getByTestId("note-column-saved-open"));
+        await expect(
+          window.getByTestId("viewer").filter({ hasText: "412 boats" }).first(),
+        ).toBeVisible({ timeout: 20_000 });
+        const deckDocId = await window
+          .locator('[role="tab"][data-kind="document"][aria-selected="true"]')
+          .first()
+          .getAttribute("data-document-id");
 
-        // 3) Open Canvas card
-        await returnToNoteTab();
+        // 2) Open Word file from the conversation (card body opens its tab in IncarnaMind)
+        const wordHost = await showConversationCards();
+        const wordCard = wordHost
+          .locator('[data-testid="note-column-saved"][data-artifact-kind="word"]')
+          .first();
+        await pointAndClick(window, wordCard.getByTestId("note-column-saved-main"));
+        await expect
+          .poll(
+            () =>
+              window
+                .locator('[role="tab"][data-kind="document"][aria-selected="true"]')
+                .first()
+                .getAttribute("data-document-id"),
+            { timeout: 20_000 },
+          )
+          .not.toBe(deckDocId);
+        await expect(window.getByTestId("viewer").first()).toBeVisible({ timeout: 20_000 });
+
+        // 3) Open Canvas from the conversation
+        const canvasHost = await showConversationCards();
+        const canvasCard = canvasHost
+          .locator('[data-testid="note-column-made"][data-canvas-id]')
+          .first();
         await pointAndClick(window, canvasCard.getByTestId("note-column-made-open"));
-        await expect(window.locator("webview").first()).toBeVisible({ timeout: 20_000 });
+        await expect(window.getByTestId("canvas-view").first()).toBeVisible({ timeout: 20_000 });
 
         // 4) Open the standalone PNG picture Document from All
         await openFromAllByKey(window, `document:${pngDocId}`);
-        await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 20_000 });
+        await expect(
+          window.locator(`[role="tab"][data-document-id="${pngDocId}"][aria-selected="true"]`),
+        ).toBeVisible({ timeout: 20_000 });
+        await expect(window.getByTestId("viewer").first()).toBeVisible({ timeout: 20_000 });
       } finally {
         await app.close();
       }
