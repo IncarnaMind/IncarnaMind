@@ -2,6 +2,7 @@ import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { Citation, CoreBridge } from "../src/core/api";
+import { createFakeCalendars } from "../tests/helpers/fakeCalendars";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openFromAllByKey } from "./all";
 import {
@@ -18,7 +19,7 @@ import {
   takeKeyLatency,
 } from "./app";
 import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiScenario } from "./ownAiStandIn";
-import { launch, type Places, savedNotes } from "./stress/walkEngine";
+import { calendarsOf, launch, type Places, savedNotes } from "./stress/walkEngine";
 import { makeLargeLibrary } from "./stress/walkLargeLibrary";
 import { citationsOf, documentsSettled } from "./upgrade/cited";
 import { writeCorpus } from "./upgrade/corpus";
@@ -507,6 +508,7 @@ test("measure restart split on large Library (Linux)", async () => {
   test.setTimeout(360_000);
   const out = await realpath(await createDataFolder());
   const linked = await realpath(await createDataFolder());
+  const fakeCalendars = await createFakeCalendars(calendarsOf());
   const places: Places = {
     data: dataDir,
     sources,
@@ -514,7 +516,7 @@ test("measure restart split on large Library (Linux)", async () => {
     bin,
     script: scenarioDir,
     out,
-    calendars: "http://127.0.0.1:1/",
+    calendars: fakeCalendars.origin,
   };
   try {
     const counts = await makeLargeLibrary(places, linked, "en");
@@ -553,6 +555,7 @@ test("measure restart split on large Library (Linux)", async () => {
     }
     console.log("MEASURE Step 5 restart splits:", JSON.stringify(splits));
   } finally {
+    await fakeCalendars.close();
     await removeDataFolder(out);
     await removeDataFolder(linked);
   }
