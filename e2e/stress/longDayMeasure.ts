@@ -111,6 +111,20 @@ async function processName(pid: number): Promise<string | null> {
   }
 }
 
+export function macOpenFiles(stdout: string): string[] {
+  const names: string[] = [];
+  let descriptor = false;
+  let regular = false;
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("f")) {
+      descriptor = /^f\d+$/.test(line);
+      regular = false;
+    } else if (line.startsWith("t")) regular = descriptor && line === "tREG";
+    else if (regular && line.startsWith("n")) names.push(basename(line.slice(1)));
+  }
+  return names.sort();
+}
+
 export async function openFiles(
   pid: number,
 ): Promise<{ count: number | null; names: string[]; handles?: number; unresolved?: string[] }> {
@@ -128,14 +142,9 @@ export async function openFiles(
     return { count: names.length, names: names.sort() };
   }
   if (process.platform === "darwin") {
-    const { stdout } = await command("lsof", ["-a", "-p", String(pid), "-Ftn"]);
-    const names: string[] = [];
-    let regular = false;
-    for (const line of stdout.split("\n")) {
-      if (line.startsWith("t")) regular = line === "tREG";
-      else if (regular && line.startsWith("n")) names.push(basename(line.slice(1)));
-    }
-    return { count: names.length, names: names.sort() };
+    const { stdout } = await command("lsof", ["-a", "-p", String(pid), "-Fftn"]);
+    const names = macOpenFiles(stdout);
+    return { count: names.length, names };
   }
   const { stdout } = await command(
     "powershell.exe",
