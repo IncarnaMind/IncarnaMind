@@ -126,6 +126,47 @@ function buildRewrites(
 export const hiddenProposalRanges = (state: EditorState): readonly HiddenProposalRange[] =>
   proposalRewritesKey.getState(state)?.hidden ?? [];
 
+/** Plain text in `[from, to)` with hidden Proposal stretches excluded. */
+export function visibleTextBetween(
+  state: EditorState,
+  from: number,
+  to: number,
+  blockSeparator?: string,
+): string {
+  const { doc } = state;
+  const start = Math.max(0, from);
+  const end = Math.min(doc.content.size, to);
+  if (end <= start) return "";
+  const hidden = hiddenProposalRanges(state).filter((h) => h.from < end && h.to > start);
+  if (hidden.length === 0) return doc.textBetween(start, end, blockSeparator);
+  const parts: { text: string; from: number; to: number }[] = [];
+  let cursor = start;
+  const push = (a: number, b: number) => {
+    if (b <= a) return;
+    const text = doc.textBetween(a, b, blockSeparator);
+    if (text !== "") parts.push({ text, from: a, to: b });
+  };
+  for (const h of hidden) {
+    push(cursor, Math.min(h.from, end));
+    cursor = Math.max(cursor, h.to);
+  }
+  push(cursor, end);
+  if (parts.length <= 1 || !blockSeparator) return parts.map((p) => p.text).join("");
+  let out = parts[0]?.text ?? "";
+  for (let i = 1; i < parts.length; i++) {
+    const prev = parts[i - 1];
+    const next = parts[i];
+    if (!prev || !next) continue;
+    const $prevEnd = doc.resolve(prev.to - 1);
+    const sameBlock =
+      $prevEnd.parent.isTextblock &&
+      next.from < $prevEnd.end() &&
+      $prevEnd.sameParent(doc.resolve(next.from));
+    out += (sameBlock ? "" : blockSeparator) + next.text;
+  }
+  return out;
+}
+
 const HiddenProposalEdit = Extension.create({
   name: "hiddenProposalEdit",
   priority: 1050,

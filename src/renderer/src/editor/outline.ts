@@ -3,6 +3,7 @@ import type { EditorState } from "@tiptap/pm/state";
 import { TextSelection } from "@tiptap/pm/state";
 import { myNotesHidden } from "./myNotes";
 import { tabHiddenRanges } from "./noteTabs";
+import { hiddenProposalRanges, visibleTextBetween } from "./proposalRewrites";
 
 export interface Heading {
   /** Where the heading starts in the document. */
@@ -25,11 +26,14 @@ export function shownHeadings(state: EditorState): Heading[] {
 }
 
 function headingsIn(state: EditorState, shownOnly: boolean): Heading[] {
-  const hidden = shownOnly ? [...myNotesHidden(state), ...tabHiddenRanges(state)] : [];
+  const hiddenBlocks = hiddenProposalRanges(state).filter((range) => range.kind === "block");
+  const hidden = shownOnly
+    ? [...myNotesHidden(state), ...tabHiddenRanges(state), ...hiddenBlocks]
+    : hiddenBlocks;
   const headings: Heading[] = [];
   state.doc.descendants((node, pos) => {
     if (node.type.name !== "heading") return !node.isTextblock;
-    const text = node.textContent.trim();
+    const text = visibleTextBetween(state, pos + 1, pos + node.nodeSize - 1).trim();
     const shown = !hidden.some((range) => pos >= range.from && pos < range.to);
     if (text !== "" && shown) headings.push({ pos, level: Number(node.attrs.level) || 1, text });
     return false;

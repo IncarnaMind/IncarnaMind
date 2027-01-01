@@ -12,6 +12,7 @@ import {
 } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { focusNow } from "./footnoteSchema";
+import { turnBlocks } from "./turnBlocks";
 
 /** What the selection menu's "Text ›" turns the selected Blocks into. */
 export interface TurnInto {
@@ -22,35 +23,32 @@ export interface TurnInto {
   run(editor: Editor): boolean;
 }
 
-/** Lifts the selection out of lists and quotes first, so a list item turned into a heading isn't nested. */
-const fresh = (editor: Editor) => editor.chain().focus().clearNodes();
-
 const BLOCK_KINDS: readonly TurnInto[] = [
   ...([1, 2, 3] as const).map(
     (level): TurnInto => ({
       id: `heading-${level}`,
       label: `editor.slash.heading${level}`,
       active: (editor) => editor.isActive("heading", { level }),
-      run: (editor) => fresh(editor).setHeading({ level }).run(),
+      run: (editor) => turnBlocks(editor, (chain) => chain.setHeading({ level })),
     }),
   ),
   {
     id: "bullet-list",
     label: "editor.turnInto.bulletList",
     active: (editor) => editor.isActive("bulletList"),
-    run: (editor) => fresh(editor).toggleBulletList().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.toggleBulletList()),
   },
   {
     id: "ordered-list",
     label: "editor.turnInto.orderedList",
     active: (editor) => editor.isActive("orderedList"),
-    run: (editor) => fresh(editor).toggleOrderedList().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.toggleOrderedList()),
   },
   {
     id: "quote",
     label: "editor.turnInto.quote",
     active: (editor) => editor.isActive("blockquote"),
-    run: (editor) => fresh(editor).setBlockquote().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.setBlockquote()),
   },
   {
     id: "table",
@@ -119,7 +117,7 @@ const TEXT: TurnInto = {
   id: "text",
   label: "editor.slash.text",
   active: (editor) => !BLOCK_KINDS.some((kind) => kind.active(editor)),
-  run: (editor) => fresh(editor).run(),
+  run: (editor) => turnBlocks(editor),
 };
 
 export const TURN_INTO: readonly TurnInto[] = [TEXT, ...BLOCK_KINDS];

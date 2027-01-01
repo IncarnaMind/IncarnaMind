@@ -18,12 +18,13 @@ import {
   setFindQuery,
   stepFind,
 } from "./findInMind";
+import { visibleTextBetween } from "./proposalRewrites";
 
 /** The words selected in one line, to start the search with. */
 function selectedWords(editor: Editor): string {
   const { from, to, empty, $from } = editor.state.selection;
   if (empty || !$from.sameParent(editor.state.selection.$to)) return "";
-  const text = editor.state.doc.textBetween(from, to);
+  const text = visibleTextBetween(editor.state, from, to);
   return text.length <= 100 ? text : "";
 }
 
