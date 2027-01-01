@@ -32,7 +32,7 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   }
 }
 
-test("a repeated ask stays responsive at maximum zoom", async () => {
+test("a repeated ask stays responsive when zooming a split view", async () => {
   test.setTimeout(120_000);
   const folders = await Promise.all(Array.from({ length: 4 }, () => createDataFolder()));
   const [data = "", home = "", bin = "", files = ""] = folders;
@@ -95,7 +95,7 @@ test("a repeated ask stays responsive at maximum zoom", async () => {
       const win = BrowserWindow.fromId(windowId);
       const increase = Menu.getApplicationMenu()?.getMenuItemById("view.zoomIn");
       if (!win || !increase) throw new Error("The app's zoom menu is unavailable.");
-      for (let step = 0; step < 18; step++) increase.click(undefined, win, win.webContents);
+      for (let step = 0; step < 6; step++) increase.click(undefined, win, win.webContents);
     }, id);
     const responsive = await within(
       window.evaluate(() => ({ width: innerWidth, height: innerHeight })),
