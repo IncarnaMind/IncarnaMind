@@ -49,6 +49,7 @@ import { CitationNumbers } from "./citationNumbers";
 import { CitedWords } from "./citedWords";
 import { ClaimChecks } from "./claimChecks";
 import { commentDecorations } from "./commentSchema";
+import { CompositionStartSelection } from "./compositionStartSelection";
 import { CopyCitations } from "./copyCitations";
 import { DocumentChipView } from "./DocumentChipView";
 import { DocumentChipKeys } from "./documentChipKeys";
@@ -324,6 +325,7 @@ export function createMindEditor({
         ...(history && { yUndoOptions: { undoManager: history } }),
       }),
       NoteUndoKeys,
+      CompositionStartSelection,
       NoteTabs.configure({ mindId }),
       MyNotes,
       MyNotesHistory.configure({
