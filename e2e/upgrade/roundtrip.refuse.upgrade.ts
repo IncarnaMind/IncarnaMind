@@ -107,7 +107,11 @@ test("earlier release reopens the roundtrip folder after main wrote to it (works
   // folder directly. It must open cleanly with zero page errors and lose nothing main wrote.
   const errors: string[] = [];
   const agents = await standIns(join(base, "bin-back"));
-  const { app, window } = await launchApp(dirs.data, { home: dirs.home, ...agents.launch });
+  const { app, window } = await launchApp(dirs.data, {
+    home: dirs.home,
+    agentApps: [join(base, "bin-back")],
+    ...agents.launch,
+  });
   window.on("pageerror", (error) => errors.push(`pageerror: ${error.stack ?? error.message}`));
   window.on("crash", () => errors.push("renderer crashed"));
   try {

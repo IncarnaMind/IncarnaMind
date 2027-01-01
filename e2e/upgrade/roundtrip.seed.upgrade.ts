@@ -36,7 +36,7 @@ import {
   writeOwnAiCheckConfig,
   writeOwnAiScenario,
 } from "../ownAiStandIn";
-import { askedInNote, openNote, setUpCodex, standIns } from "./agents";
+import { askedInNote, openNote, standIns } from "./agents";
 import { manifestPath, profileDirs, SNAPSHOTS, UPGRADE_ROOT, viaCore } from "./layout";
 import { noteUpdate, readNote } from "./notes";
 import { copyTree } from "./restore";
@@ -140,6 +140,7 @@ test("roundtrip seed from earlier release (waiting changes, Word edit, half chec
     home: dirs.home,
     ownAi: claudeShim,
     ownCodex: fakeStandIns.launch.ownCodex,
+    agentApps: [bin, join(base, "bin-codex")],
     extraEnv: {
       ...fakeStandIns.launch.extraEnv,
       INCARNAMIND_STRESS_SCENARIO_DIR: scenario,
@@ -465,7 +466,13 @@ test("roundtrip seed from earlier release (waiting changes, Word edit, half chec
 
     // Switch to zh-CN for the Codex conversation, then switch Codex OFF.
     await setLanguage(window, "zh-CN");
-    const codexPairingId = await setUpCodex(window);
+    await viaCore(window, (core) => core.setOwnAiProgram("codex", true), null);
+    const codexPairingId = await viaCore(
+      window,
+      async (core) => (await core.getAgents()).pairings.find((p) => p.client === "codex")?.id ?? "",
+      null,
+    );
+    expect(codexPairingId).not.toBe("");
     const codexMindTitle = "Codex 中文往返笔记";
     const codexMindId = await viaCore(
       window,

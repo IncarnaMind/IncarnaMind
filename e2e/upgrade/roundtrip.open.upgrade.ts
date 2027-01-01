@@ -106,6 +106,7 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
     home: dirs.home,
     ownAi: claudeShim,
     ownCodex: fakeStandIns.launch.ownCodex,
+    agentApps: [binNow, join(base, "bin-codex-now")],
     extraEnv: {
       ...fakeStandIns.launch.extraEnv,
       INCARNAMIND_STRESS_SCENARIO_DIR: scenario,
@@ -206,8 +207,7 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
     );
 
     for (const idx of indicesToExercise) {
-      const card = cards.nth(idx);
-      await pointAndClick(window, card);
+      await pointAndClick(window, cards.nth(idx).getByTestId("change-card-summary"));
       await expect(bar.getByTestId("change-accept")).toBeVisible({ timeout: 10_000 });
       await expect(bar.getByTestId("change-reject")).toBeVisible({ timeout: 10_000 });
 
@@ -219,7 +219,7 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
       await expect(cards).toHaveCount(initialCardCount, { timeout: 10_000 });
 
       // Reject -> count drops by 1 -> Undo -> count returns to initialCardCount.
-      await pointAndClick(window, cards.nth(idx));
+      await pointAndClick(window, cards.nth(idx).getByTestId("change-card-summary"));
       await expect(bar.getByTestId("change-reject")).toBeVisible({ timeout: 10_000 });
       await pointAndClick(window, bar.getByTestId("change-reject"));
       await expect(cards).toHaveCount(initialCardCount - 1, { timeout: 10_000 });
@@ -229,10 +229,10 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
     }
 
     // Now permanently Accept the first change and Reject the next, leaving the rest waiting!
-    await pointAndClick(window, cards.nth(0));
+    await pointAndClick(window, cards.nth(0).getByTestId("change-card-summary"));
     await pointAndClick(window, bar.getByTestId("change-accept"));
     await expect(cards).toHaveCount(initialCardCount - 1, { timeout: 10_000 });
-    await pointAndClick(window, cards.nth(0));
+    await pointAndClick(window, cards.nth(0).getByTestId("change-card-summary"));
     await pointAndClick(window, bar.getByTestId("change-reject"));
     await expect(cards).toHaveCount(initialCardCount - 2, { timeout: 10_000 });
 
