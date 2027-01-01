@@ -1,7 +1,7 @@
 import { fingerprintOfBlocks } from "../../shared/mindState";
 import { confirmCheckQuote } from "../answers/checks/confirmQuote";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
-import { judgedNowSliced } from "../answers/checks/judgedNowAsync";
+import { judgedNowSliced, waitForTypingPause } from "../answers/checks/judgedNowAsync";
 import { judgedNow } from "../answers/checks/standing";
 import { InvalidInputError, isRecord } from "../errors";
 import { inFlow } from "../timing/flows";
@@ -166,6 +166,7 @@ export function apiChecks(
           if (sliced !== null) {
             return { mindId, basis: live.basis, lines: Object.fromEntries(sliced) };
           }
+          await waitForTypingPause();
         }
       }
       return checkTargets.peek(mindId, (fragment) => ({

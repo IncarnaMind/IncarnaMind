@@ -12,7 +12,7 @@ import { figureSchedule } from "../../figureSchedule";
 import { leavesOut } from "../../leftOut";
 import { firstLineOf } from "../../mindText";
 import { figuresInMind } from "./figureOccurrences";
-import { judgedNowSliced } from "./judgedNowAsync";
+import { judgedNowSliced, waitForTypingPause } from "./judgedNowAsync";
 
 const LABEL_ONLY_PUNCTUATION = /[\s,.;:·•—–\-/|()[\]{}…，。；：、（）【】]+/gu;
 
@@ -196,6 +196,7 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
         Boolean(deps.isLoadedBlock?.(mindId)),
       );
       if (judged !== null) break;
+      await waitForTypingPause();
     }
     return deps.readBlocks(mind.id, (blocks) =>
       run(mind, blocks, scope, undefined, judged ? { basis, title, judged } : undefined),
