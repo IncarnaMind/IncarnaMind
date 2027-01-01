@@ -281,7 +281,7 @@ export function conversationFilesPromptOf(
           "Change those words and nothing else unless asked for more.",
         ]),
     ...(quote === "" && empty
-      ? ["This note is empty."]
+      ? ["This note is empty (no version needed)."]
       : quote === "" && caret !== ""
         ? [
             `Use the cursor position only if the User's request refers to it. It is in the paragraph beginning “${caret}”.`,

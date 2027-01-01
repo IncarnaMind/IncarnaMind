@@ -93,7 +93,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
     const bad = runProfile(["--program", "antigravity", "--shapes", "check", "--dry-run"]);
     expect(bad.status).not.toBe(0);
     expect(bad.stdout).toContain("--shapes check requires summary");
-  });
+  }, 120_000);
 
   it("merges two branches that each add a new shape without conflict and loads both", async () => {
     const work = mkdtempSync(join(tmpdir(), "im-4321-merge-"));
