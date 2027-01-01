@@ -686,7 +686,8 @@ export function createDocuments(options: DocumentsOptions) {
     return toDocuments(
       db.all<DocumentRow>(
         `SELECT ${COLUMNS} FROM documents
-         WHERE ${where}
+         WHERE ${where} AND (status IN ('failed', 'no-text', 'queued', 'extracting')
+           OR failure_reason IS NOT NULL OR unread_parts IS NOT NULL)
          ORDER BY created_at DESC, rowid DESC`,
         params,
       ),
