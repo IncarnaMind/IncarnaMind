@@ -20,6 +20,17 @@ export function trend(values: readonly number[]): "too-few" | "rising" | "level"
   return "varies";
 }
 
+export function exceededLimits(
+  values: Readonly<Record<string, number | null>>,
+  limits: Readonly<Record<string, number>>,
+): string[] {
+  return Object.entries(limits).flatMap(([name, limit]) => {
+    const value = values[name];
+    if (typeof value !== "number" || !Number.isFinite(value)) return [`${name}: not measured`];
+    return value > limit ? [`${name}: ${value} exceeds ${limit}`] : [];
+  });
+}
+
 async function childrenOf(pid: number): Promise<number[]> {
   try {
     const { stdout } =
@@ -220,9 +231,9 @@ export async function minuteIdle(app: ElectronApplication, window: Page) {
   return { elapsedMs: Math.round(performance.now() - started), samples };
 }
 
-export async function measureDay(app: ElectronApplication, cdp: CDPSession, data: string) {
+export async function forceGc(app: ElectronApplication, cdp: CDPSession) {
   await cdp.send("HeapProfiler.collectGarbage");
-  const main = await app.evaluate(() => {
+  return app.evaluate(() => {
     const v8 = process.getBuiltinModule("node:v8") as typeof import("node:v8") | undefined;
     const vm = process.getBuiltinModule("node:vm") as typeof import("node:vm") | undefined;
     if (!v8 || !vm) throw new Error("The main process cannot force garbage collection.");
@@ -230,6 +241,10 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     (vm.runInNewContext("gc") as () => void)();
     return process.memoryUsage();
   });
+}
+
+export async function measureDay(app: ElectronApplication, cdp: CDPSession, data: string) {
+  const main = await forceGc(app, cdp);
   const { metrics } = (await cdp.send("Performance.getMetrics")) as {
     metrics: Array<{ name: string; value: number }>;
   };

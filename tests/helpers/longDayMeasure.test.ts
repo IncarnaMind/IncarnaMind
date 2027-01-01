@@ -3,7 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
-import { macOpenFiles, openFiles, takeDatabase, trend } from "../../e2e/stress/longDayMeasure";
+import {
+  exceededLimits,
+  macOpenFiles,
+  openFiles,
+  takeDatabase,
+  trend,
+} from "../../e2e/stress/longDayMeasure";
+
+test("weekly limits reject a missing measurement and a reading over its bound", () => {
+  expect(
+    exceededLimits(
+      { heap: 101, listeners: 20, files: null },
+      { heap: 100, listeners: 20, files: 50 },
+    ),
+  ).toEqual(["heap: 101 exceeds 100", "files: not measured"]);
+  expect(exceededLimits({ heap: 100 }, { heap: 100 })).toEqual([]);
+  expect(exceededLimits({}, { files: 50 })).toEqual(["files: not measured"]);
+});
 
 test("a short measurement is not called a trend, and a fluctuating cache is not called a leak", () => {
   expect(trend([1, 2])).toBe("too-few");

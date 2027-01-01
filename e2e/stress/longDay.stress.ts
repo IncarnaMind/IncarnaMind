@@ -25,6 +25,7 @@ import {
 import { askNoteOwnAi, connectOwnAiStandIn, launchWithOwnAi } from "../ownAiStandIn";
 import { setAppearance, startFrameProbe, stopFrameProbe } from "./helpers";
 import {
+  forceGc,
   heapClasses,
   heapRetainers,
   measureDay,
@@ -345,37 +346,19 @@ test("a long day of work and hidden idle", async () => {
       round += 1;
       const outputBefore = (await readdir(output)).sort();
       await startFrameProbe(window);
-      const noteOpenTimes = [];
-      for (let i = 0; i < 3; i += 1) {
-        await restoreTabs(window, before.tabIds);
-        noteOpenTimes.push(
-          await timed(async () => {
-            await openFromAllByKey(window, `mind:${second}`);
-            await expect(frontMind(window)).toHaveAttribute("data-mind-id", second);
-          }),
-        );
-      }
-      const noteOpenMs = median(noteOpenTimes);
+      await openFromAllByKey(window, `mind:${second}`);
       await openFromAllByKey(window, `mind:${first}`);
       await pointAndClick(
         window,
         window.getByTestId("mind-editor").first().getByTestId("citation-chip"),
       );
       await expect(window.getByTestId("viewer-title")).toHaveText("Harbour guide");
-      const pdfOpenTimes: number[] = [];
       for (const name of files) {
         const document = documents.find((each) => each.path.endsWith(name));
         if (!document) throw new Error(`Missing ${name}`);
-        for (let i = 0; i < (document.id === pdf.id ? 3 : 1); i += 1) {
-          if (document.id === pdf.id) await restoreTabs(window, before.tabIds);
-          const elapsed = await timed(async () => {
-            await openFromAllByKey(window, `document:${document.id}`);
-            await expect(window.getByTestId("viewer").last()).toBeVisible();
-          });
-          if (document.id === pdf.id) pdfOpenTimes.push(elapsed);
-        }
+        await openFromAllByKey(window, `document:${document.id}`);
+        await expect(window.getByTestId("viewer").last()).toBeVisible();
       }
-      const pdfOpenMs = median(pdfOpenTimes);
       const activeTab = window.locator(
         '[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]',
       );
@@ -385,39 +368,11 @@ test("a long day of work and hidden idle", async () => {
       await activeTab.focus();
       await window.keyboard.press("ControlOrMeta+w");
       await expect(window.locator(`[data-tab-id="${closingTab}"]`)).toHaveCount(0);
-      const searchTimes = [];
-      for (let i = 0; i < 3; i += 1) {
-        await window.keyboard.press("ControlOrMeta+k");
-        const search = window.getByTestId("palette-search");
-        await expect(search).toBeFocused();
-        searchTimes.push(
-          await timed(async () => {
-            await search.fill("Harbour");
-            await expect(
-              window.getByTestId("palette-item").filter({ hasText: "Harbour reference" }).first(),
-            ).toBeVisible();
-          }),
-        );
-        await window.keyboard.press("Escape");
-      }
-      const searchMs = median(searchTimes);
       await newMind(window);
       const tempId = await frontMind(window).getAttribute("data-mind-id");
       if (!tempId) throw new Error("The new Note has no id.");
       const tempEditor = frontMind(window).getByTestId("mind-editor");
-      const keyTimes = [];
-      for (const character of QUOTE.slice(0, 3)) {
-        keyTimes.push(
-          await timed(async () => {
-            await window.keyboard.type(character);
-            await window.evaluate(
-              () => new Promise<void>((done) => requestAnimationFrame(() => done())),
-            );
-          }),
-        );
-      }
-      const keyMs = median(keyTimes);
-      await window.keyboard.type(QUOTE.slice(3));
+      await window.keyboard.type(QUOTE);
       await expect(tempEditor).toContainText(QUOTE);
       await window.keyboard.press("Enter");
       await window.keyboard.type("The berth is clear for the tide.");
@@ -572,14 +527,8 @@ test("a long day of work and hidden idle", async () => {
           { timeout: 60_000 },
         )
         .toContain(updated);
-      await openAll(window);
-      await fromAllItemMenu(window, allItemByKey(window, `mind:${tempId}`), "mind.delete");
-      await window.evaluate(async (mindId) => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await core.deletePermanently([{ kind: "mind", id: mindId }]);
-      }, tempId);
       await restoreTabs(window, before.tabIds);
-      expect(await reading(window)).toEqual(before);
+      expect((await reading(window)).tabIds).toEqual(before.tabIds);
       expect(failures).toEqual([]);
       const frame = await stopFrameProbe(window);
       const native = await app.browserWindow(window);
@@ -589,6 +538,73 @@ test("a long day of work and hidden idle", async () => {
       const idle = await minuteIdle(app, window);
       await delay(Math.max(0, IDLE_MS - (performance.now() - hiddenAt)));
       const hiddenMs = Math.round(performance.now() - hiddenAt);
+      await native.evaluate((target) => {
+        target.show();
+        target.focus();
+      });
+      await forceGc(app, cdp);
+      const noteOpenTimes: number[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        await restoreTabs(window, before.tabIds);
+        noteOpenTimes.push(
+          await timed(async () => {
+            await openFromAllByKey(window, `mind:${second}`);
+            await expect(frontMind(window)).toHaveAttribute("data-mind-id", second);
+            await expect(frontMind(window).getByTestId("mind-editor")).toBeVisible();
+          }),
+        );
+      }
+      const pdfOpenTimes: number[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        await restoreTabs(window, before.tabIds);
+        pdfOpenTimes.push(
+          await timed(async () => {
+            await openFromAllByKey(window, `document:${pdf.id}`);
+            await expect(
+              window.getByTestId("viewer").last().locator('[data-page-number="1"]'),
+            ).toHaveAttribute("data-drawn", "true", { timeout: 30_000 });
+          }),
+        );
+      }
+      const searchTimes: number[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        await window.keyboard.press("ControlOrMeta+k");
+        const search = window.getByTestId("palette-search");
+        await expect(search).toBeFocused();
+        searchTimes.push(
+          await timed(async () => {
+            await search.fill("Harbour");
+            await expect(
+              window.getByTestId("palette-item").filter({ hasText: "Harbour reference" }).first(),
+            ).toBeVisible();
+          }),
+        );
+        await window.keyboard.press("Escape");
+      }
+      await openFromAllByKey(window, `mind:${tempId}`);
+      await expect(frontMind(window)).toHaveAttribute("data-mind-id", tempId);
+      await pointAndClick(window, frontMind(window).getByTestId("mind-editor"));
+      await window.keyboard.press("ControlOrMeta+End");
+      const keyTimes: number[] = [];
+      for (const character of "tide".slice(0, 3)) {
+        keyTimes.push(
+          await timed(async () => {
+            await window.keyboard.type(character);
+            await window.evaluate(
+              () => new Promise<void>((done) => requestAnimationFrame(() => done())),
+            );
+          }),
+        );
+      }
+      await openAll(window);
+      await fromAllItemMenu(window, allItemByKey(window, `mind:${tempId}`), "mind.delete");
+      await window.evaluate(async (mindId) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await core.deletePermanently([{ kind: "mind", id: mindId }]);
+      }, tempId);
+      await restoreTabs(window, before.tabIds);
+      expect(await reading(window)).toEqual(before);
+      expect(failures).toEqual([]);
       const memory = await measureDay(app, cdp, data);
       const measured: Round = {
         round,
@@ -597,10 +613,10 @@ test("a long day of work and hidden idle", async () => {
         idle,
         memory,
         frame,
-        noteOpenMs,
-        pdfOpenMs,
-        searchMs,
-        keyMs,
+        noteOpenMs: median(noteOpenTimes),
+        pdfOpenMs: median(pdfOpenTimes),
+        searchMs: median(searchTimes),
+        keyMs: median(keyTimes),
       };
       rows.push(measured);
       await writeFile(join(OUTPUT, "rounds.json"), JSON.stringify(rows, null, 2));
@@ -647,10 +663,6 @@ test("a long day of work and hidden idle", async () => {
         );
         await writeFile(join(OUTPUT, "heap-holders.json"), JSON.stringify(holders, null, 2));
       }
-      await native.evaluate((target) => {
-        target.show();
-        target.focus();
-      });
     } while (!done);
     expect(round).toBeGreaterThanOrEqual(MINUTES >= 40 ? 3 : 1);
     await cdp.detach();
