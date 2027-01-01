@@ -84,12 +84,14 @@ export async function measureScaling(
           let parent = element.parentElement;
           while (parent) {
             const style = getComputedStyle(parent);
-            if (
-              ["auto", "scroll", "hidden", "clip"].includes(style.overflowX) ||
-              ["auto", "scroll", "hidden", "clip"].includes(style.overflowY)
-            ) {
+            const clipsX = ["auto", "scroll", "hidden", "clip"].includes(style.overflowX);
+            const clipsY = ["auto", "scroll", "hidden", "clip"].includes(style.overflowY);
+            if (clipsX || clipsY) {
               const p = parent.getBoundingClientRect();
-              if (r.right <= p.left || r.left >= p.right || r.bottom <= p.top || r.top >= p.bottom)
+              if (
+                (clipsX && (r.right <= p.left || r.left >= p.right)) ||
+                (clipsY && (r.bottom <= p.top || r.top >= p.bottom))
+              )
                 return false;
             }
             parent = parent.parentElement;
@@ -161,17 +163,34 @@ export async function measureScaling(
             style.visibility === "hidden"
           )
             return [];
-          if (style.textOverflow === "ellipsis" || element.closest("[title], [aria-label]"))
-            return [];
-          if (
-            !["hidden", "clip"].includes(style.overflowX) &&
-            !["hidden", "clip"].includes(style.overflowY)
-          )
-            return [];
-          return element.scrollWidth > element.clientWidth + 1 ||
-            element.scrollHeight > element.clientHeight + 1
-            ? [{ label: label(element), box: rect(element) }]
-            : [];
+          const words = (element.textContent ?? "").trim().replace(/\s+/g, " ");
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const textBoxes = [...range.getClientRects()];
+          let cut = false;
+          let canScrollX = false;
+          let canScrollY = false;
+          for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
+            const appearance = getComputedStyle(parent);
+            const title = parent.getAttribute("title") ?? parent.getAttribute("aria-label") ?? "";
+            if (appearance.textOverflow === "ellipsis" || (words && title.includes(words)))
+              return [];
+            const bounds = parent.getBoundingClientRect();
+            const clipsX = !canScrollX && ["hidden", "clip"].includes(appearance.overflowX);
+            const clipsY = !canScrollY && ["hidden", "clip"].includes(appearance.overflowY);
+            cut ||= textBoxes.some(
+              (text) =>
+                (clipsX && (text.left < bounds.left - 1 || text.right > bounds.right + 1)) ||
+                (clipsY && (text.top < bounds.top - 1 || text.bottom > bounds.bottom + 1)),
+            );
+            canScrollX ||=
+              ["auto", "scroll"].includes(appearance.overflowX) &&
+              parent.scrollWidth > parent.clientWidth;
+            canScrollY ||=
+              ["auto", "scroll"].includes(appearance.overflowY) &&
+              parent.scrollHeight > parent.clientHeight;
+          }
+          return cut ? [{ label: label(element), box: rect(element) }] : [];
         });
         const focus =
           document.activeElement instanceof HTMLElement && document.activeElement !== document.body
