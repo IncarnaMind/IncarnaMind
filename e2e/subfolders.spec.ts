@@ -136,6 +136,7 @@ for (const [language, width] of [
           has: window.getByTestId("move-to-option-label").getByText(name, { exact: true }),
         });
       // The tree indents each Folder a level, and filtering keeps its parent's name beside it.
+      await motionSettled(window);
       const [parentLabel, childLabel] = await Promise.all([
         optionNamed(thesis).getByTestId("move-to-option-label").boundingBox(),
         optionNamed(chapter).getByTestId("move-to-option-label").boundingBox(),
@@ -143,7 +144,6 @@ for (const [language, width] of [
       expect(parentLabel).not.toBeNull();
       expect(childLabel).not.toBeNull();
       expect((childLabel?.x ?? 0) - (parentLabel?.x ?? 0)).toBeCloseTo(16, 0);
-      await motionSettled(window);
       await screenshot(window, `subfolders-${language}-${width}-move-to`);
       await picker.getByTestId("move-to-search").fill(language === "en" ? "Chapter" : "第二");
       if (language === "en") {
