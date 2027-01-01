@@ -171,7 +171,7 @@ export const ProposalAttributes = Extension.create({
             return holdsInsertBlock(state.doc.content);
           },
         },
-        // Enter at the end of a Block the assistant proposes makes an empty one that would carry
+        // Enter at an edge of a Block the assistant proposes makes an empty one that would carry
         // its Proposal: it is the User's, as words typed beside a Proposal are (#202). AI text
         // moved out of a pending Block carries its Proposal mark so rollback drops it cleanly (#4392).
         appendTransaction(transactions, before, state) {
