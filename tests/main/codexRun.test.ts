@@ -665,10 +665,16 @@ describe("a check run on the User's own Codex (#3639)", () => {
       new AbortController().signal,
     );
     const lastReport = new AbortController();
-    const job = run(lastReport.signal, undefined, {}, trace);
-    await vi.waitFor(async () => expect(existsSync(join(bin, "pids"))).toBe(true), {
-      timeout: 15_000,
-    });
+    let began = false;
+    const job = run(
+      lastReport.signal,
+      () => {
+        began = true;
+      },
+      {},
+      trace,
+    );
+    await vi.waitFor(() => expect(began).toBe(true), { timeout: 15_000 });
     lastReport.abort(LAST_REPORT_IN);
     await expect(job).rejects.toThrow();
     trace.close("landed");

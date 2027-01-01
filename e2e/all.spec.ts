@@ -21,6 +21,7 @@ import {
 } from "./all";
 import {
   addDocuments,
+  capture,
   checkNote,
   coreOf,
   createDataFolder,
@@ -942,5 +943,117 @@ test("an item opened from All shows its version list from the tab strip chip (#4
     await expect(popover.getByTestId("version-row")).toHaveCount(2);
   } finally {
     await app.close();
+  }
+});
+
+test("narrow All list hides Last opened first while keeping Check and at least 120px for Name, including while reading scanned pages", async () => {
+  test.setTimeout(120_000);
+  const narrowDir = await createDataFolder();
+  const pdfPath = join(sources, "Harbour long quarterly report 2026.pdf");
+  await writeFile(pdfPath, buildPdf([{ lines: ["Harbour quarterly overview for 2026."] }]));
+
+  const seed = await launchApp(narrowDir, { home });
+  let pdfId = "";
+  let pdfHash = "";
+  try {
+    await dismissChatSetup(seed.window);
+    await addDocuments(seed.window, [pdfPath]);
+    await (await coreOf(seed.window)).evaluate(async (core) => {
+      const folder = await core.createLibraryGroup({ name: "Operations", description: "" });
+      await core.createMind({
+        title: "Harbour berth allocation and maintenance schedule 2026",
+        headed: true,
+        folderId: folder.id,
+      });
+    });
+    const docs = await (await coreOf(seed.window)).evaluate((core) => core.listDocuments());
+    pdfId = docs[0]?.id ?? "";
+  } finally {
+    await seed.app.close();
+  }
+
+  const db = openDatabase(join(narrowDir, "incarnamind.db"));
+  try {
+    const row = db.get<{ content_hash: string }>(
+      "SELECT content_hash FROM documents WHERE id = ?",
+      [pdfId],
+    );
+    pdfHash = row?.content_hash ?? "";
+    const now = new Date().toISOString();
+    for (let page = 2; page <= 121; page++) {
+      db.run(
+        `INSERT INTO document_pages (id, document_id, content_hash, page, text, label, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '', '{"pending":true}', ?, ?)`,
+        [randomUUID(), pdfId, pdfHash, page, now, now],
+      );
+    }
+  } finally {
+    db.close();
+  }
+
+  const { app, window } = await launchApp(narrowDir, { home, holdReading: true });
+  try {
+    await dismissChatSetup(window);
+    await openAll(window);
+    await showAllAs(window, "list");
+
+    const pdfRow = allItem(window, "Harbour long quarterly report 2026");
+    await expect(pdfRow.getByTestId("document-status")).toBeVisible({ timeout: 15_000 });
+
+    // At 640x460 with sidebar open, Last opened hides in header and rows, Check stays, Name keeps >= 120px.
+    await setWindowSize(app, window, 640, 460);
+    await expect(window.getByTestId("sidebar")).toBeVisible();
+    await expect(pdfRow.getByTestId("all-opened")).toBeHidden();
+    await expect(pdfRow.getByTestId("document-status")).toBeVisible();
+    await capture(window, "all-narrow-list-after");
+
+    const narrowMetrics = await window.evaluate(() => {
+      const headerCells = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="all-items"] [aria-hidden="true"] > span',
+        ),
+      ];
+      const openedHeader = headerCells.find((each) => each.textContent?.trim() === "Last opened");
+      const openedHeaderVisible =
+        openedHeader != null && getComputedStyle(openedHeader).display !== "none";
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="all-row"]')];
+      const names = rows.map(
+        (row) =>
+          row
+            .querySelector<HTMLElement>('[data-testid="all-open"]')
+            ?.parentElement?.getBoundingClientRect().width ?? 0,
+      );
+      const statusOverflow = rows.some((row) => {
+        const cell = row.querySelector<HTMLElement>('[data-testid="all-check-cell"]');
+        const status = row.querySelector<HTMLElement>('[data-testid="document-status"]');
+        if (!cell || !status) return false;
+        return status.getBoundingClientRect().right > cell.getBoundingClientRect().right + 1;
+      });
+      return { openedHeaderVisible, minNameWidth: Math.min(...names), statusOverflow };
+    });
+    expect(narrowMetrics.openedHeaderVisible).toBe(false);
+    expect(narrowMetrics.minNameWidth).toBeGreaterThanOrEqual(119);
+    expect(narrowMetrics.statusOverflow).toBe(false);
+
+    // At 1024x700 and wider, Last opened and Folder stay visible as before.
+    await setWindowSize(app, window, 1024, 700);
+    await expect(pdfRow.getByTestId("all-opened")).toBeVisible();
+    const wideHeaderVisible = await window.evaluate(() => {
+      const headerCells = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="all-items"] [aria-hidden="true"] > span',
+        ),
+      ];
+      const openedHeader = headerCells.find((each) => each.textContent?.trim() === "Last opened");
+      const folderHeader = headerCells.find((each) => each.textContent?.trim() === "Folder");
+      return {
+        opened: openedHeader != null && getComputedStyle(openedHeader).display !== "none",
+        folder: folderHeader != null && getComputedStyle(folderHeader).display !== "none",
+      };
+    });
+    expect(wideHeaderVisible).toEqual({ opened: true, folder: true });
+  } finally {
+    await app.close();
+    await removeDataFolder(narrowDir);
   }
 });

@@ -1,7 +1,11 @@
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import {
+  clearClosingMenu,
+  focusPageFallback,
   giveFocusBack,
+  noteClosingMenu,
   type Remembered,
+  registerMenuOpener,
   rememberFocus,
 } from "../../src/renderer/src/components/useFocusReturn";
 
@@ -11,6 +15,9 @@ class FakeElement {
   focused = 0;
   holds = new Set<unknown>();
   hidden = new Set<string>();
+  menuParent: FakeElement | null = null;
+  closedPopover = false;
+  queryList: FakeElement[] = [];
 
   contains(node: unknown): boolean {
     return this.holds.has(node);
@@ -18,6 +25,16 @@ class FakeElement {
 
   hasAttribute(name: string): boolean {
     return this.hidden.has(name);
+  }
+
+  closest(selector: string): FakeElement | null {
+    if (selector === '[role="menu"]') return this.menuParent;
+    if (selector.includes("popover") && this.closedPopover) return this;
+    return null;
+  }
+
+  querySelectorAll(): FakeElement[] {
+    return this.queryList;
   }
 
   focus(): void {
@@ -38,7 +55,30 @@ class FakeField extends FakeElement {
   }
 }
 
-const page = { activeElement: null as unknown, body: new FakeElement() };
+class FakeSvgElement {
+  isConnected = true;
+  focused = 0;
+  hidden = new Set<string>();
+
+  hasAttribute(name: string): boolean {
+    return this.hidden.has(name);
+  }
+
+  closest(): null {
+    return null;
+  }
+
+  focus(): void {
+    this.focused += 1;
+    page.activeElement = this;
+  }
+}
+
+const page = {
+  activeElement: null as unknown,
+  body: new FakeElement(),
+  querySelector: (_selector: string): FakeElement | null => null,
+};
 
 /** The node a fake stands in for, which it isn't. */
 const node = <T>(fake: FakeElement): T => fake as unknown as T;
@@ -53,6 +93,7 @@ beforeAll(() => {
   Object.assign(globalThis, {
     document: page,
     HTMLElement: FakeElement,
+    SVGElement: FakeSvgElement,
     HTMLInputElement: FakeField,
     HTMLTextAreaElement: FakeField,
   });
@@ -60,6 +101,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   page.activeElement = page.body;
+  page.body.queryList = [];
+  page.querySelector = () => null;
+  clearClosingMenu();
 });
 
 test("focus goes back where it was, with the caret it had", () => {
@@ -180,4 +224,68 @@ test("something that takes no caret is only given the focus", () => {
 test("what has the focus is nothing to remember when it isn't an element of the page", () => {
   page.activeElement = { name: "not an element" };
   expect(rememberFocus()).toBeNull();
+});
+
+test("an overlay opened from a menu or submenu remembers the control that opened the menu", () => {
+  const plusButton = new FakeElement();
+  const menu = new FakeElement();
+  menu.menuParent = menu;
+  const moreItem = new FakeElement();
+  moreItem.menuParent = menu;
+  const submenu = new FakeElement();
+  submenu.menuParent = submenu;
+  const webPageItem = new FakeElement();
+  webPageItem.menuParent = submenu;
+
+  registerMenuOpener(node<HTMLElement>(menu), () => node<HTMLElement>(plusButton));
+  registerMenuOpener(node<HTMLElement>(submenu), () => node<HTMLElement>(moreItem));
+
+  // Direct focus inside submenu resolves up through More to the + button.
+  page.activeElement = webPageItem;
+  expect(rememberFocus()?.element).toBe(plusButton);
+
+  // Menu closed by code right before the dialog opens (focus fell to body): still resolves to +.
+  noteClosingMenu(node<HTMLElement>(submenu));
+  page.activeElement = page.body;
+  expect(rememberFocus()?.element).toBe(plusButton);
+  // Consumed once remembered so later overlays don't inherit a stale menu opener.
+  expect(rememberFocus()?.element).toBe(page.body);
+});
+
+test("focusPageFallback picks a visible control outside the overlay and skips hidden or closed-popover nodes", () => {
+  const overlay = new FakeElement();
+  const insideOverlay = new FakeElement();
+  overlay.holds.add(insideOverlay);
+  const ariaHidden = new FakeElement();
+  ariaHidden.hidden.add("aria-hidden");
+  const inClosedPopover = new FakeElement();
+  inClosedPopover.closedPopover = true;
+  const visibleControl = new FakeElement();
+
+  const main = new FakeElement();
+  main.queryList = [insideOverlay, ariaHidden, inClosedPopover, visibleControl];
+  page.querySelector = (selector) => (selector === "main" ? main : null);
+
+  expect(focusPageFallback(node<Element>(overlay))).toBe(true);
+  expect(page.activeElement).toBe(visibleControl);
+});
+
+test("a focusable SVG element (such as a chart value rect) is remembered and receives focus back", () => {
+  const rect = new FakeSvgElement();
+  page.activeElement = rect;
+  const where = rememberFocus();
+  expect(where?.element).toBe(rect);
+  expect(where?.caret).toBeNull();
+
+  // After a dialog closes, focus returns to the SVG rect instead of falling back to the page.
+  page.activeElement = page.body;
+  expect(giveFocusBack(where, null)).toBe(true);
+  expect(page.activeElement).toBe(rect);
+  expect(rect.focused).toBe(1);
+
+  // If the browser already placed focus on an SVG element outside the overlay, keep it there.
+  page.activeElement = rect;
+  expect(giveFocusBack(null, null)).toBe(true);
+  expect(page.activeElement).toBe(rect);
+  expect(rect.focused).toBe(1);
 });

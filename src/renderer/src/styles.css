@@ -1060,7 +1060,7 @@
     font-size: var(--text-small);
     font-weight: 400;
     font-variant-numeric: tabular-nums;
-    color: var(--color-ink-meta);
+    color: var(--color-ink-secondary);
   }
   .tab-title {
     flex: 1 1 auto;
@@ -3551,6 +3551,7 @@
     gap: 4px;
     min-width: 0;
     max-width: 100%;
+    overflow: hidden;
     height: 24px;
     padding: 0 4px 0 9px;
     border-radius: 12px;
@@ -3976,8 +3977,13 @@
     &[data-fit-r1="scope-short"] {
       /* Never past what the Note's icon (24px) and the gap leave of the row: then the name's end
          gives way too, and its start stays. */
-      .note-ask-scope-chip {
+      &:has(.note-ask-input-chip) .note-ask-scope-chip {
         max-width: calc(100% - 30px);
+      }
+      &:not([data-fit-r1-trim])
+        .note-ask-input-quote:not(.note-ask-scope-chip):not(.note-ask-input-chip) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-note-min, 0px);
       }
       .note-ask-scope-name {
         flex-shrink: 1000;
@@ -4005,6 +4011,38 @@
       &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
         flex: 0 1 auto;
         min-width: 0;
+      }
+    }
+    &[data-fit-r1-trim="wrap"] {
+      .note-ask-input-about {
+        flex-wrap: wrap;
+        height: auto;
+        row-gap: 4px;
+      }
+      .note-ask-input-quote:not(.note-ask-scope-chip) {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .note-ask-scope-chip:not([data-scope-fixed]),
+      .note-ask-scope-chip[data-scope-fixed] {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .note-ask-scope-name {
+        flex-shrink: 1000;
+        min-width: min(4em, 100%);
+      }
+      [data-scope-kind="all"] .note-ask-scope-name {
+        min-width: min(2em, 100%);
+      }
+      .note-ask-scope-tail,
+      .note-ask-scope-suffix:nth-last-child(1 of .note-ask-scope-suffix) {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
     }
     &[data-fit-r1="scope-short"] .note-ask-scope-noun {

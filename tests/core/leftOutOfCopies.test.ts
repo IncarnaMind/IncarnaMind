@@ -105,6 +105,11 @@ describe.each(LANGUAGES)("A Note's copy as a source ($language)", (words) => {
     const copy = async (documentId: string) => {
       const [document] = await waitForProcessing(core, [documentId]);
       if (!document) throw new Error("No copy.");
+      expect(
+        document.status,
+        `Copy ${document.name} (${document.id}) finished with status=${document.status} ` +
+          `fileStatus=${document.fileStatus} failure=${JSON.stringify(document.failure)}`,
+      ).toBe("ready");
       const { pages } = await core.readDocumentText(documentId);
       return { document, text: pages.map((page) => page.text).join("\n") };
     };
