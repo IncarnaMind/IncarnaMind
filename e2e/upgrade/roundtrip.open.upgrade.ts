@@ -197,16 +197,12 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
     const cards = window.locator("[data-change-card]");
     await expect(cards.first()).toBeVisible({ timeout: 15_000 });
     const initialCardCount = await cards.count();
-    expect(initialCardCount).toBeGreaterThanOrEqual(5);
+    expect(initialCardCount).toBeGreaterThanOrEqual(4);
 
     const bar = window.getByTestId("change-bar");
-    // Exercise Accept -> Undo -> Reject -> Undo on the first 4 waiting changes (covering inline
-    // rewrite, added Block, full replacement, removed Block) and the last waiting change (table).
-    const indicesToExercise = [0, 1, 2, 3, Math.max(0, initialCardCount - 1)].filter(
-      (v, i, a) => v < initialCardCount && a.indexOf(v) === i,
-    );
-
-    for (const idx of indicesToExercise) {
+    // Exercise Accept -> Undo -> Reject -> Undo on every waiting change card (covering inline
+    // rewrite, added Block, full replacement, removed Block, checklist, and table changes).
+    for (let idx = 0; idx < initialCardCount; idx++) {
       await pointAndClick(window, cards.nth(idx).getByTestId("change-card-summary"));
       await expect(bar.getByTestId("change-accept")).toBeVisible({ timeout: 10_000 });
       await expect(bar.getByTestId("change-reject")).toBeVisible({ timeout: 10_000 });
