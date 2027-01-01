@@ -422,7 +422,7 @@ test("a long day of work and hidden idle", async () => {
               const probe = { ticks: 0 };
               (globalThis as unknown as { longDayTimerProbe: typeof probe }).longDayTimerProbe =
                 probe;
-              return window.setInterval(() => {
+              return (globalThis as unknown as Window).setInterval(() => {
                 probe.ticks += 1;
               }, 20);
             });
@@ -434,7 +434,7 @@ test("a long day of work and hidden idle", async () => {
             expect(Math.abs(windowTime.now - nextDay)).toBeLessThan(1000);
             expect(Math.abs(windowTime.constructed - windowTime.now)).toBeLessThan(1000);
             const stoppedAt = await window.evaluate((id) => {
-              window.clearInterval(id);
+              (globalThis as unknown as Window).clearInterval(id);
               return (globalThis as unknown as { longDayTimerProbe: { ticks: number } })
                 .longDayTimerProbe.ticks;
             }, timer);

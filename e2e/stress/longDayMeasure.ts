@@ -264,11 +264,28 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     })),
   );
   const dataBytes = await folderSize(data);
+  const dataParts = Object.fromEntries(
+    await Promise.all(
+      (await readdir(data, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory() || entry.isFile())
+        .map(async (entry) => [
+          entry.name,
+          entry.isDirectory()
+            ? await folderSize(join(data, entry.name))
+            : await bytesAt(join(data, entry.name)),
+        ]),
+    ),
+  );
   const logs = join(data, "logs");
   if (!(await stat(logs)).isDirectory()) throw new Error("The log folder is not a directory.");
   const logBytes = await folderSize(logs);
   const databaseBytes = await bytesAt(join(data, "incarnamind.db"));
-  if (!Number.isFinite(dataBytes) || !Number.isFinite(logBytes) || databaseBytes === 0)
+  if (
+    !Number.isFinite(dataBytes) ||
+    !Number.isFinite(logBytes) ||
+    Object.values(dataParts).some((bytes) => !Number.isFinite(bytes)) ||
+    databaseBytes === 0
+  )
     throw new Error("The data folder, log, or database could not be measured.");
   return {
     main,
@@ -278,6 +295,7 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     dom: { ...dom, elements: elements.result.value },
     heapBytes: performanceMetrics.JSHeapUsedSize ?? null,
     dataBytes,
+    dataParts,
     logBytes,
     databaseBytes,
     walBytes: await bytesAt(join(data, "incarnamind.db-wal")),
