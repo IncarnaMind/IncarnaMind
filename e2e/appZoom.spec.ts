@@ -8,6 +8,8 @@ test("the app stops at level four and brings a larger saved zoom back when the w
   try {
     await dismissChatSetup(window);
     const browserWindow = await app.browserWindow(window);
+    await browserWindow.evaluate((win) => win.setContentSize(1280, 800));
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1280);
     const id = await browserWindow.evaluate((win) => win.id);
     await app.evaluate(({ BrowserWindow, Menu }, windowId) => {
       const win = BrowserWindow.fromId(windowId);
@@ -18,6 +20,8 @@ test("the app stops at level four and brings a larger saved zoom back when the w
     await expect
       .poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel()))
       .toBe(4);
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBeLessThan(620);
+    await window.waitForTimeout(500);
     const picture = await browserWindow.evaluate(async (win) => [
       ...(await win.webContents.capturePage()).toPNG(),
     ]);
