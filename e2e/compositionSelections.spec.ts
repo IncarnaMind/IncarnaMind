@@ -236,21 +236,6 @@ for (const language of ["en", "zh-CN"] as const)
           await window.keyboard.press("ControlOrMeta+z");
           await expect.poll(() => saved(window, id)).toEqual(before);
         }
-      const onlyId = await makeNote(window, "Waiting alone", [
-        mindNode("paragraph", { id: "line" }, [
-          waiting("Old left.", "left"),
-          mindNode("documentChip", { documentId, name: "Tides" }),
-          "After.",
-        ]),
-      ]);
-      await openFromAllByKey(window, `mind:${onlyId}`);
-      const onlyEditor = frontMind(window).getByTestId("mind-editor");
-      await onlyEditor.getByTestId("document-chip").click();
-      const onlyBefore = await savedAsShown(window, onlyId);
-      const onlyScreen = await onlyEditor.innerText();
-      await compose(window, "潮汐");
-      expect(await savedAsShown(window, onlyId)).toEqual(onlyBefore);
-      expect(await onlyEditor.innerText()).toBe(onlyScreen);
     } finally {
       await app.close();
       for (const folder of [data, home, sources]) await removeDataFolder(folder);

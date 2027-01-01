@@ -101,6 +101,16 @@ function writingKey(event: KeyboardEvent): boolean {
   );
 }
 
+function onlyParagraph(state: EditorState, selection: PieceSelection): boolean {
+  if (selection.$from.parent.type.name !== "paragraph") return false;
+  let count = 0;
+  state.doc.descendants((node) => {
+    if (node.isTextblock) count++;
+    return count < 2;
+  });
+  return count === 1;
+}
+
 function textBeside(view: EditorView, at: number, direction: -1 | 1): number | null {
   const { doc } = view.state;
   const from = direction === 1 ? at : 0;
@@ -182,6 +192,13 @@ export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => 
     if (!view.editable || view.composing) return false;
     const selected = selectedPieces(view.state);
     if (!selected) return false;
+    if (
+      direct &&
+      !(selected instanceof NodeSelection && selected.node.isBlock) &&
+      nearWaiting(view.state, selected) &&
+      onlyParagraph(view.state, selected)
+    )
+      return false;
     flushDomObserver(view);
     const { state } = view;
     const selection = selectedPieces(state);
