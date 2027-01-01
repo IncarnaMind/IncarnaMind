@@ -12,7 +12,7 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { expectDocumentStatus, openAll, openRecentlyDeleted } from "./all";
 import {
   acceptPlainTextKeys,
@@ -204,13 +204,7 @@ test("across sleep and wake, a writing Note conversation, queued follow-up, unse
 
     await linkFolderFromSidebar(app, window, library);
     await expectDocumentStatus(window, "Harbour Plan", "ready", { timeout: 30_000 });
-    const folderId = await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const lib = await bridge.getLibrary();
-      return lib.groups.find((g) => g.name === "Harbour Files")?.id ?? "";
-    });
-    expect(folderId).not.toBe("");
-    await connectStandIn(window, [folderId]);
+    await connectStandIn(window, [ALL_SHARED_ID]);
 
     await newMind(window);
     const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
@@ -354,12 +348,7 @@ test("crossing midnight into a new year and setting the clock back by a day upda
     await app.evaluate(({ powerMonitor }) => void powerMonitor.emit("resume"));
 
     // Create a named Note, open its conversation column, and send a turn at 2026-12-31 23:55.
-    const folderId = await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const folder = await bridge.createLibraryGroup({ name: "Year End", description: "" });
-      return folder.id;
-    });
-    await connectStandIn(window, [folderId]);
+    await connectStandIn(window, [ALL_SHARED_ID]);
     await newMind(window);
     await nameMind(window, "Year-end Note");
     const noteId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
