@@ -32,7 +32,12 @@ import {
   registerSubmenuOpener,
   stopMenuCrossing,
 } from "./submenuSlide";
-import { useFocusReturn } from "./useFocusReturn";
+import {
+  clearClosingMenu,
+  noteClosingMenu,
+  registerMenuOpener,
+  useFocusReturn,
+} from "./useFocusReturn";
 import { usePlacedOnResize } from "./usePlacedOnResize";
 
 export { openMenuFromRightClick };
@@ -191,6 +196,7 @@ export function usePopoverMenu({
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const skipExit = useRef(false);
+  const closingByCode = useRef(false);
   const [open, setOpen] = useState(false);
   const [openSeq, setOpenSeq] = useState(0);
   const outer = useRef(around);
@@ -342,6 +348,7 @@ export function usePopoverMenu({
     show,
     close: (options?: { instant?: boolean }) => {
       if (options?.instant) skipExit.current = true;
+      closingByCode.current = true;
       menu.current?.hidePopover();
     },
     buttonProps: {
@@ -359,7 +366,11 @@ export function usePopoverMenu({
       onBeforeToggle: (event: ToggleEvent<HTMLDivElement>) => {
         if (event.newState === "closed") {
           const skip = skipExit.current;
+          const byCode = closingByCode.current;
           skipExit.current = false;
+          closingByCode.current = false;
+          if (returnWanted.current) clearClosingMenu();
+          else if (byCode) noteClosingMenu(menu.current);
           if (!skip && menu.current) exit(menu.current, {});
         }
         // Untouched from the moment it opens, not from a render after: keys can come first.
@@ -368,6 +379,7 @@ export function usePopoverMenu({
           touched.current = quiet.current;
           returnWanted.current = false;
           typed.current = { text: "", at: 0 };
+          if (menu.current) registerMenuOpener(menu.current, () => button.current);
           focusReturn.remember();
           // Opened with the pointer, its first item takes the focus but shows it only once a key
           // is pressed (DESIGN.md, Menus; #3761).
@@ -419,6 +431,7 @@ export function useSubmenu() {
   const item = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const skipExit = useRef(false);
+  const closingByCode = useRef(false);
   const [open, setOpen] = useState(false);
 
   const show = (focus: boolean) => {
@@ -458,7 +471,10 @@ export function useSubmenu() {
 
   return {
     open,
-    close: hide,
+    close: (options?: { instant?: boolean }) => {
+      closingByCode.current = true;
+      hide(options);
+    },
     itemProps: {
       ref: itemRef,
       role: "menuitem" as const,
@@ -497,12 +513,16 @@ export function useSubmenu() {
       onBeforeToggle: (event: ToggleEvent<HTMLDivElement>) => {
         setOpen(event.newState === "open");
         if (event.newState === "open") {
+          if (menu.current) registerMenuOpener(menu.current, () => item.current);
           menu.current?.toggleAttribute("data-pointer-open", wasPointerLast());
           placeBeside();
         } else {
           stopMenuCrossing(item.current?.closest<HTMLElement>('[role="menu"]') ?? null);
           const skip = skipExit.current;
+          const byCode = closingByCode.current;
           skipExit.current = false;
+          closingByCode.current = false;
+          if (byCode) noteClosingMenu(menu.current);
           if (!skip && menu.current) exit(menu.current, {});
         }
       },

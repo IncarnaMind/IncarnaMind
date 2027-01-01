@@ -48,6 +48,8 @@ import {
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
 import { markWindowRole } from "../windowRoles";
+import { onAppZoomChanged } from "../zoom";
+import { createPanelSizer } from "./panelBounds";
 
 /** The panel's width before its page says its size, and its distance from the screen's top right corner. */
 const FIRST_WIDTH = 408;
@@ -86,6 +88,12 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
   let choice: { meetingId: string; shown: boolean } | null = null;
   /** The panel's top right corner where the User left it, for the next one this session. */
   let corner: { right: number; top: number } | null = null;
+  const sizer = createPanelSizer({
+    frontWindow: () => options.appWindows()[0],
+    workAreaOf: (rect) => screen.getDisplayMatching(rect).workArea,
+    cursorWorkArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    margin: MARGIN,
+  });
   const held = new Map<HelpShortcut, string>();
   /**
    * Keys the window binds itself, as the window last said. Over a main window (a Mind, Library or
@@ -265,24 +273,9 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     }
   }
 
-  function place(width: number, height: number): Electron.Rectangle {
-    if (corner) return { x: corner.right - width, y: corner.top, width, height };
-    const [front] = options.appWindows();
-    const display = front
-      ? screen.getDisplayMatching(front.getBounds())
-      : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const area = display.workArea;
-    return {
-      x: area.x + area.width - width - MARGIN,
-      y: area.y + MARGIN,
-      width,
-      height,
-    };
-  }
-
   function open(): void {
     const window = new BrowserWindow({
-      ...place(FIRST_WIDTH, FIRST_HEIGHT),
+      ...sizer.place(FIRST_WIDTH, FIRST_HEIGHT, corner),
       show: false,
       frame: false,
       resizable: false,
@@ -310,6 +303,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     markWindowRole(window, "panel");
     themeWindow(window, "sheet");
     panel = window;
+    sizer.attach(window);
     reported = { folded: false, pinned: false };
     pageReady = false;
     fieldWaiting = null;
@@ -347,9 +341,12 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
       }
       if (panel === window) {
         panel = null;
+        sizer.clear(window);
         tellShown();
       }
     });
+    window.webContents.on("dom-ready", () => sizer.onDomReady(window));
+    window.webContents.on("zoom-changed", () => sizer.onZoomChanged());
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     const page = join(__dirname, "../renderer/meetingPanel.html");
@@ -376,13 +373,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     !!panel && event.sender === panel.webContents;
 
   ipcMain.on(MEETING_PANEL_CHANNELS.size, (event, width: unknown, height: unknown) => {
-    if (!fromPanel(event) || !panel || typeof width !== "number" || typeof height !== "number")
-      return;
-    const size = { width: Math.ceil(width), height: Math.ceil(height) };
-    if (size.width < 1 || size.height < 1) return;
-    const bounds = panel.getBounds();
-    if (bounds.width === size.width && bounds.height === size.height) return;
-    panel.setBounds({ x: bounds.x + bounds.width - size.width, y: bounds.y, ...size });
+    if (fromPanel(event)) sizer.resize(width, height);
   });
   ipcMain.on(MEETING_PANEL_CHANNELS.close, (event) => {
     if (fromPanel(event)) choose(false);
@@ -470,6 +461,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     tellShown();
   });
 
+  onAppZoomChanged((level) => sizer.syncZoom(level));
   app.on("browser-window-focus", () => holdKeys(keysWanted()));
   app.on("browser-window-blur", () => holdKeys(keysWanted()));
 

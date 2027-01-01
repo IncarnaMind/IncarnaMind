@@ -169,7 +169,7 @@ export const AllRow = memo(function AllRow({
         <span
           role="gridcell"
           data-testid="all-opened"
-          className="text-right text-small whitespace-nowrap text-ink-meta"
+          className="text-right text-small whitespace-nowrap text-ink-meta @max-[480px]/all:hidden"
         >
           {when}
         </span>

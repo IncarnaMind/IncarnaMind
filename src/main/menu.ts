@@ -5,6 +5,7 @@ import { MENU_COMMANDS } from "../shared/commands";
 import { type MessageKey, translate } from "../shared/i18n";
 import type { QuitAsker } from "./appEnd";
 import { systemDialogOpen } from "./systemDialogs";
+import { zoomMenuItems } from "./zoom";
 
 interface WindowMenuState {
   sidebarHidden: boolean;
@@ -376,13 +377,11 @@ function buildMenu(): void {
         command("sidebar.toggle", sidebarHidden ? "menu.showSidebar" : "menu.hideSidebar"),
         command("tab.split"),
         { type: "separator" },
-        {
-          role: "resetZoom",
-          label: t("menu.actualSize"),
-          enabled: hasWindow && !pictureViewerOpen,
-        },
-        { role: "zoomIn", label: t("menu.zoomIn"), enabled: hasWindow && !pictureViewerOpen },
-        { role: "zoomOut", label: t("menu.zoomOut"), enabled: hasWindow && !pictureViewerOpen },
+        ...zoomMenuItems(
+          hasWindow && !pictureViewerOpen,
+          [t("menu.actualSize"), t("menu.zoomIn"), t("menu.zoomOut")],
+          front,
+        ),
         { type: "separator" },
         { role: "togglefullscreen", label: t("menu.fullScreen"), enabled: hasWindow },
       ],
