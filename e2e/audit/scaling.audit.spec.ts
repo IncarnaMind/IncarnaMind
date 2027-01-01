@@ -57,7 +57,7 @@ test.afterEach(async () => {
 for (const scale of [1, 1.25, 1.5, 2]) {
   for (const language of ["en", "zh-CN"] as const) {
     test(`display scaling ${scale} ${language}`, async () => {
-      test.setTimeout(900_000);
+      test.setTimeout(300_000);
       const info = test.info();
       const data = await createDataFolder();
       const files = await createDataFolder();
@@ -78,6 +78,7 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
         switches: [`--force-device-scale-factor=${scale}`],
       });
+      let askNote = "";
       try {
         await setWindowSize(app, window, 1280, 800);
         await dismissChatSetup(window);
@@ -204,31 +205,12 @@ for (const scale of [1, 1.25, 1.5, 2]) {
           });
           return folder.id;
         });
-        const askNote = await writeNote(
+        askNote = await writeNote(
           window,
           "Ferry plans",
           [{ text: "The ferry is late most days." }],
           { folderId },
         );
-        await openAll(window);
-        await searchAll(window, "Ferry plans");
-        await openFromAllByKey(window, `mind:${askNote}`);
-        await writeFile(join(bin, "mode"), "ask-twenty");
-        const group = window.locator('[data-testid="tab-group"][data-focused]');
-        const card = window.getByTestId("own-ask-card").filter({ visible: true });
-        await capture("note-conversation-ask", {
-          open: async () => {
-            if (await card.isVisible()) return;
-            await group.getByTestId("note-ask-input").click();
-            await window.keyboard.type("Check the ferry plans");
-            await window.keyboard.press("Enter");
-            await card.waitFor({ state: "visible", timeout: 30_000 });
-          },
-          close: async () => {
-            await card.getByTestId("own-ask-deny").click({ timeout: 2_000 });
-            await card.waitFor({ state: "hidden", timeout: 2_000 });
-          },
-        });
         const control = await recordMeeting(window);
         await expect(control).toHaveAttribute("data-status", "recording");
         await openMeetingSheet(window);
@@ -305,6 +287,45 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         );
       } finally {
         await checked.app.close();
+      }
+      const asked = await launchApp(data, {
+        home,
+        ownAi: programAt(bin, "claude"),
+        extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+        switches: [`--force-device-scale-factor=${scale}`],
+      });
+      try {
+        await dismissChatSetup(asked.window);
+        await setLanguage(asked.window, language);
+        await openAll(asked.window);
+        await searchAll(asked.window, "Ferry plans");
+        await openFromAllByKey(asked.window, `mind:${askNote}`);
+        await writeFile(join(bin, "mode"), "ask-twenty");
+        const group = asked.window.locator('[data-testid="tab-group"][data-focused]');
+        const card = asked.window.getByTestId("own-ask-card").filter({ visible: true });
+        await measureScaling(
+          asked.app,
+          asked.window,
+          info,
+          "note-conversation-ask",
+          scale,
+          language,
+          {
+            open: async () => {
+              if (await card.isVisible()) return;
+              await group.getByTestId("note-ask-input").click();
+              await asked.window.keyboard.type("Check the ferry plans");
+              await asked.window.keyboard.press("Enter");
+              await card.waitFor({ state: "visible", timeout: 30_000 });
+            },
+            close: async () => {
+              await card.getByTestId("own-ask-deny").click({ timeout: 2_000 });
+              await card.waitFor({ state: "hidden", timeout: 2_000 });
+            },
+          },
+        );
+      } finally {
+        await asked.app.close();
       }
     });
   }
