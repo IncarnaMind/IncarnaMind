@@ -63,6 +63,20 @@ function expectPreservedWithEmptyParagraph(
 }
 
 describe("the page selection at composition start", () => {
+  test("leaves direct input on a Note containing only a picture to the editor", () => {
+    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    editor.commands.setContent({
+      type: "doc",
+      content: [{ type: "picture", attrs: { src: "data:image/png;base64,AA==" } }],
+    });
+    const selection = NodeSelection.create(editor.state.doc, 0);
+    editor.view.dispatch(editor.state.tr.setSelection(selection));
+    const before = editor.getJSON();
+    startComposition(editor, editor.view);
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection.eq(selection)).toBe(true);
+  });
+
   for (const place of ["selected", "before", "after", "inside"] as const)
     test(`keeps a picture ${place} a waiting Block`, () => {
       const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);

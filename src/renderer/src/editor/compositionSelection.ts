@@ -194,6 +194,14 @@ export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => 
     if (!selected) return false;
     if (
       direct &&
+      selected instanceof NodeSelection &&
+      selected.node.type.name === "picture" &&
+      view.state.doc.childCount === 1 &&
+      !nearWaiting(view.state, selected)
+    )
+      return false;
+    if (
+      direct &&
       !(selected instanceof NodeSelection && selected.node.isBlock) &&
       nearWaiting(view.state, selected) &&
       onlyParagraph(view.state, selected)
