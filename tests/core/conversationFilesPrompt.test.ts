@@ -66,7 +66,7 @@ function plainPrompt(
 }
 
 describe("short conversation-files request text (#4392)", () => {
-  it("sends exactly the five-line base and the request plus 'This note is empty.' under 1,300 bytes for both English and Chinese", () => {
+  it("sends exactly the five-line base and the request plus 'This note is empty (no version needed).' under 1,300 bytes for both English and Chinese", () => {
     const baseEn = conversationFilesInstructionsOf(LANGUAGE_NAMES.en);
     const baseZh = conversationFilesInstructionsOf(LANGUAGE_NAMES["zh-CN"]);
     expect(baseEn).toBe(baseZh);
@@ -83,7 +83,7 @@ describe("short conversation-files request text (#4392)", () => {
 
     const requestEn = plainPrompt();
     expect(requestEn).toBe(
-      "In their note “Q3 Summary” (mindId: mind-1), the User's request: Summarize the folder.\nThis note is empty.",
+      "In their note “Q3 Summary” (mindId: mind-1), the User's request: Summarize the folder.\nThis note is empty (no version needed).",
     );
     const requestZh = plainPrompt({
       title: "第三季度摘要",
@@ -91,7 +91,7 @@ describe("short conversation-files request text (#4392)", () => {
       language: LANGUAGE_NAMES["zh-CN"],
     });
     expect(requestZh).toBe(
-      "In their note “第三季度摘要” (mindId: mind-1), the User's request: 总结文件夹。\nThis note is empty.",
+      "In their note “第三季度摘要” (mindId: mind-1), the User's request: 总结文件夹。\nThis note is empty (no version needed).",
     );
 
     expect(utf8Bytes(`${baseEn}\n${requestEn}`)).toBeLessThan(1_300);
@@ -111,10 +111,16 @@ describe("short conversation-files request text (#4392)", () => {
     }
   });
 
-  it("table row 1: includes 'This note is empty.' only when empty and nothing is selected", () => {
-    expect(plainPrompt({ empty: true, quote: "" })).toContain("\nThis note is empty.");
-    expect(plainPrompt({ empty: false, quote: "" })).not.toContain("This note is empty.");
-    expect(plainPrompt({ empty: true, quote: "some words" })).not.toContain("This note is empty.");
+  it("table row 1: includes 'This note is empty (no version needed).' only when empty and nothing is selected", () => {
+    expect(plainPrompt({ empty: true, quote: "" })).toContain(
+      "\nThis note is empty (no version needed).",
+    );
+    expect(plainPrompt({ empty: false, quote: "" })).not.toContain(
+      "This note is empty (no version needed).",
+    );
+    expect(plainPrompt({ empty: true, quote: "some words" })).not.toContain(
+      "This note is empty (no version needed).",
+    );
   });
 
   it("table row 2: includes the selection and change-nothing-else line only when words are selected", () => {
