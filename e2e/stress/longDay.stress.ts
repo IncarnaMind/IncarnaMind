@@ -33,6 +33,7 @@ import {
   trend,
 } from "./longDayMeasure";
 import { makeNote, writeWalkAiScenario } from "./walkEngine";
+import { createWorktreeTempDir, removeWorktreeTempDir } from "./windowHarness";
 
 const MINUTES = Number(process.env.LONG_DAY_MINUTES ?? "300");
 const IDLE_MS = Number(process.env.LONG_DAY_IDLE_SECONDS ?? "600") * 1000;
@@ -151,11 +152,11 @@ test("a long day of work and hidden idle", async () => {
   test.setTimeout((MINUTES + 35) * 60_000);
   await mkdir(OUTPUT, { recursive: true });
   const data = await createDataFolder();
-  const home = await createDataFolder();
-  const sources = await createDataFolder();
-  const linked = await createDataFolder();
-  const output = await createDataFolder();
-  const scenario = await createDataFolder();
+  const home = await createWorktreeTempDir("long-day-home");
+  const sources = await createWorktreeTempDir("long-day-sources");
+  const linked = await createWorktreeTempDir("long-day-linked");
+  const output = await createWorktreeTempDir("long-day-output");
+  const scenario = await createWorktreeTempDir("long-day-scenario");
   const offline = join(scenario, "offline");
   const files = [
     "Harbour guide.pdf",
@@ -344,24 +345,38 @@ test("a long day of work and hidden idle", async () => {
         }
       }
       if (round === 2) {
-        await app.evaluate(({ powerMonitor }) => {
-          powerMonitor.emit("suspend");
-          powerMonitor.emit("resume");
+        await writeWalkAiScenario(scenario, {
+          kind: "stop",
+          seed: 11,
+          lang: "en",
+          delayMs: 10_000,
         });
-        await writeFile(offline, "offline");
-        await window.context().setOffline(true);
-        await window.evaluate(() => {
-          (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate = Date;
-        });
-        await window.clock.setFixedTime(new Date(Date.now() + 86_400_000));
-        await window.context().setOffline(false);
-        await rm(offline);
-        await window.evaluate(() => {
-          const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
-          if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
-          globalThis.Date = saved.longDayRealDate;
-          delete saved.longDayRealDate;
-        });
+        await Promise.all([
+          askNoteOwnAi(window, "Add a tide update", { forceConversation: true }),
+          (async () => {
+            await expect(window.getByTestId("note-ask-stop")).toBeVisible({ timeout: 30_000 });
+            await app.evaluate(({ powerMonitor }) => powerMonitor.emit("suspend"));
+            await writeFile(offline, "offline");
+            await window.context().setOffline(true);
+            await window.evaluate(() => {
+              (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
+                Date;
+            });
+            await window.clock.setFixedTime(new Date(Date.now() + 86_400_000));
+            await window.context().setOffline(false);
+            await rm(offline);
+            await app.evaluate(({ powerMonitor }) => powerMonitor.emit("resume"));
+            await window.evaluate(() => {
+              const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
+              if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
+              globalThis.Date = saved.longDayRealDate;
+              delete saved.longDayRealDate;
+            });
+          })(),
+        ]);
+        await expect(tempEditor).toContainText("Mid-run update 11");
+        const contents = (await tempEditor.textContent()) ?? "";
+        expect(contents.split("Mid-run update 11")).toHaveLength(2);
       }
       await checkNote(window);
       await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
@@ -371,7 +386,7 @@ test("a long day of work and hidden idle", async () => {
         const conversation = await core.latestNoteConversation(mindId);
         return conversation ? core.noteConversation(conversation) : [];
       }, tempId);
-      expect(turns).toHaveLength(2);
+      expect(turns).toHaveLength(round === 2 ? 3 : 2);
       expect(turns.every(({ outcome }) => outcome === "landed")).toBe(true);
       await expect(window.getByTestId("note-ask-problem")).toHaveCount(0);
       await expect(window.getByTestId("error-notice")).toHaveCount(0);
@@ -452,14 +467,27 @@ test("a long day of work and hidden idle", async () => {
       if (done && thirdHeap && round > 3) {
         const file = join(OUTPUT, `heap-${round}.heapsnapshot`);
         await takeHeap(cdp, file);
-        const [firstHeap, lastHeap] = await Promise.all([heapClasses(thirdHeap), heapClasses(file)]);
+        const [firstHeap, lastHeap] = await Promise.all([
+          heapClasses(thirdHeap),
+          heapClasses(file),
+        ]);
         const names = new Set([...firstHeap.keys(), ...lastHeap.keys()]);
-        const growth = [...names].map((name) => ({
-          name, bytes: (lastHeap.get(name)?.bytes ?? 0) - (firstHeap.get(name)?.bytes ?? 0),
-          count: (lastHeap.get(name)?.count ?? 0) - (firstHeap.get(name)?.count ?? 0),
-        })).sort((a, b) => b.bytes - a.bytes).slice(0, 50);
+        const growth = [...names]
+          .map((name) => ({
+            name,
+            bytes: (lastHeap.get(name)?.bytes ?? 0) - (firstHeap.get(name)?.bytes ?? 0),
+            count: (lastHeap.get(name)?.count ?? 0) - (firstHeap.get(name)?.count ?? 0),
+          }))
+          .sort((a, b) => b.bytes - a.bytes)
+          .slice(0, 50);
         await writeFile(join(OUTPUT, "heap-growth.json"), JSON.stringify(growth, null, 2));
-        const holders = await heapRetainers(file, growth.filter((item) => item.bytes > 0).slice(0, 10).map((item) => item.name));
+        const holders = await heapRetainers(
+          file,
+          growth
+            .filter((item) => item.bytes > 0)
+            .slice(0, 10)
+            .map((item) => item.name),
+        );
         await writeFile(join(OUTPUT, "heap-holders.json"), JSON.stringify(holders, null, 2));
       }
       await native.evaluate((target) => {
@@ -471,7 +499,8 @@ test("a long day of work and hidden idle", async () => {
     await cdp.detach();
   } finally {
     await app.close();
-    for (const folder of [data, home, sources, linked, output, scenario])
-      await removeDataFolder(folder);
+    await removeDataFolder(data);
+    for (const folder of [home, sources, linked, output, scenario])
+      await removeWorktreeTempDir(folder);
   }
 });
