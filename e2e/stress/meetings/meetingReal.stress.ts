@@ -509,7 +509,7 @@ test("M7: a Meeting in real time", async () => {
       expect.soft(growth?.windowMbPerHour, "window RSS growth per hour").toBeLessThanOrEqual(150);
       expect
         .soft(growth?.heapBytesPerLine, "collected heap bytes per line")
-        .toBeLessThanOrEqual(220_000);
+        .toBeLessThanOrEqual(200_000);
       expect.soft(growth?.nodesPerLine, "DOM nodes per line").toBeLessThanOrEqual(15);
     }
     await app.close();

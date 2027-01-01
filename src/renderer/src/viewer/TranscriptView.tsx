@@ -10,9 +10,9 @@ import {
   useState,
 } from "react";
 import type { Document, Meeting } from "../../../core/api";
-import { type Transcript, transcriptUnits } from "../../../core/documents/formats/vtt";
+import type { Transcript } from "../../../core/documents/formats/vtt";
 import type { MessageKey } from "../../../shared/i18n";
-import { partsOf, type TranscriptLine, withLineSplit } from "../../../shared/speakers";
+import { partsOf, withLineSplit } from "../../../shared/speakers";
 import { TURN_PAUSE_MS } from "../../../shared/transcriptTurns";
 import { timeAt } from "../../../shared/wordTimes";
 import { transcriptHandle, useHandle, useViewerHandle } from "../commands/handles";
@@ -56,6 +56,7 @@ import {
   wordBeside,
 } from "./transcriptDom";
 import { useTranscriptFind } from "./transcriptFind";
+import { useTranscriptLines, useTranscriptUnits } from "./transcriptMemory";
 import {
   fileLineOf,
   groupHasLine,
@@ -301,19 +302,17 @@ function TranscriptContent({
         )
       : undefined;
   const ownTurns = partials.filter((partial) => partial !== goesOn);
-  const units = useMemo(() => transcriptUnits(transcript), [transcript]);
+  const units = useTranscriptUnits(transcript);
+  const currentUnits = useRef(units);
+  currentUnits.current = units;
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
   const placeGoneLine =
     !live && citedPlaceGone(target, units.length) ? citedPlaceGoneLine(target, t, documents) : null;
-  const lines = useMemo<TranscriptLine[]>(
-    () =>
-      parts.flatMap(({ cue, part }) =>
-        cue.speaker === null ? [] : [{ startMs: part.startMs, label: part.label }],
-      ),
-    [parts],
-  );
+  const lines = useTranscriptLines(parts);
+  const currentLines = useRef(lines);
+  currentLines.current = lines;
   const canAddAction =
     meeting?.kind === "meeting" &&
     meeting.status === "stopped" &&
@@ -358,7 +357,7 @@ function TranscriptContent({
 
   /** The lines of the cited Units, by the time they start. */
   const citedLines = useCallback(() => {
-    const cited = units.filter(
+    const cited = currentUnits.current.filter(
       (unit) =>
         target.pageFrom !== undefined &&
         unit.page >= target.pageFrom &&
@@ -372,7 +371,7 @@ function TranscriptContent({
         return from !== undefined && to !== undefined && start >= from && start <= to;
       },
     );
-  }, [units, target.pageFrom, target.pageTo]);
+  }, [target.pageFrom, target.pageTo]);
   // A cited page drawn to save it (#133): the cited lines.
   const citedArea = useCallback(() => {
     const lines = citedLines();
@@ -384,7 +383,7 @@ function TranscriptContent({
   const addLine = useCallback(
     async ({ cue, part }: PartRow) => {
       if (!meetingId || !document) return;
-      const unit = units.find(
+      const unit = currentUnits.current.find(
         ({ label }) =>
           label?.from !== undefined &&
           label.to !== undefined &&
@@ -405,7 +404,7 @@ function TranscriptContent({
             : "transcript.addToNote.already",
       );
     },
-    [document, meetingId, units],
+    [document, meetingId],
   );
   const addAction = useCallback(
     async ({ id, part: { startMs, endMs, text } }: PartRow) => {
@@ -450,7 +449,13 @@ function TranscriptContent({
       const first = row.pieces.find((piece) => piece.word);
       if (!nameable || row.cue.speaker === null || !first || at <= first.at) return;
       const line = fileLineOf(row.cue);
-      const next = withLineSplit(nameable.speakers, line, at, timeAt(row.cue, at), lines);
+      const next = withLineSplit(
+        nameable.speakers,
+        line,
+        at,
+        timeAt(row.cue, at),
+        currentLines.current,
+      );
       const made = partsOf(next, line).find((part) => part.at === at);
       if (!made) return;
       setCaret(null);
@@ -471,7 +476,7 @@ function TranscriptContent({
         },
       });
     },
-    [nameable, focusLine, lines],
+    [nameable, focusLine],
   );
 
   const activeRow = useCallback(
@@ -729,6 +734,7 @@ function TranscriptContent({
     },
     [citedLines, target.quote, target.quotes, target.pageFrom, target.transcriptCue],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: units trigger placement when a Transcript arrives
   useLayoutEffect(() => {
     const body = list.current;
     const container = scroller.current;
@@ -741,7 +747,7 @@ function TranscriptContent({
       target.transcriptCue,
     ]);
     if (!body || !container || !target.quote || shownRequest.current === request) return;
-    if (units.length === 0) return;
+    if (currentUnits.current.length === 0) return;
     shownRequest.current = request;
     const placed = markCited(body);
     setHighlighted((count) => (placed?.marks?.length ? count + 1 : 0));
@@ -975,7 +981,7 @@ function TranscriptContent({
                         focused={groupHasLine(group, focusedLineId) ? focusedLineId : undefined}
                         hintId={hintId}
                         nameable={nameable}
-                        lines={nameable ? lines : EMPTY_LINES}
+                        lines={nameable ? currentLines.current : EMPTY_LINES}
                         speakers={speakers}
                         playable={playableRow}
                         caret={caret && groupHasLine(group, caret.line) ? caret : null}
