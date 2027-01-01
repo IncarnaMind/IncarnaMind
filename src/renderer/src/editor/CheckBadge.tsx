@@ -21,6 +21,7 @@ import { useCheckDecision } from "../checkDecision";
 import { dismissCheckProblem, setCheckCardOpen, useChecks } from "../checks";
 import { useTabPlace } from "../components/tabs/tabItems";
 import { buttonStyle } from "../components/ui";
+import { returnCheckCardFocus } from "../components/useFocusReturn";
 import { useScrollFade } from "../components/useScrollFade";
 import { useContradictions } from "../contradictions";
 import { correctableCount, correctContradictions } from "../correctionFixes";
@@ -612,11 +613,7 @@ function BadgeFrame({
     if (open && document.activeElement === document.body) anchor?.querySelector("button")?.focus();
   }, [open, anchor]);
   const close = (how: "escape" | "outside") => {
-    // Closed from inside, the card would leave the focus nowhere: it goes back to the button.
-    if (how === "escape" && document.activeElement?.closest(".check-card")) {
-      (anchor?.querySelector("button") ?? anchor)?.focus();
-    }
-    // A click into the page keeps the question for the button to reopen; Esc closes it.
+    returnCheckCardFocus(how, anchor);
     cardClosed(mindId, how);
     setCheckCardOpen(place, false);
   };

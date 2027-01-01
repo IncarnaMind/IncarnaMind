@@ -10,6 +10,7 @@ import { useAskedAgent } from "../askedAgent";
 import { useChecks } from "../checks";
 import { UnreadFilesLine } from "../components/UnreadFilesLine";
 import { buttonStyle } from "../components/ui";
+import { returnCheckCardFocus } from "../components/useFocusReturn";
 import {
   addedChecksOf,
   DocumentsSinceLine,
@@ -314,7 +315,7 @@ export function ItemCheckButton({
           anchor={anchor.current}
           placement="bottom-end"
           middleware={checkCardPlacing}
-          onDismiss={() => setOpen(false)}
+          onDismiss={(how) => returnCheckCardFocus(how, anchor.current, () => setOpen(false))}
           aria-label={t("health.label")}
           data-testid="file-check-card"
           className="check-card"
@@ -341,21 +342,19 @@ export function ItemCheckButton({
             onAgain={onAgain}
           >
             {!unreadable && !running && file && (
-              <DocumentsSinceLine
-                targetId={file.checkDoc.targetId}
-                closed={file.checkDoc.targetId}
-                onCheck={() => runCheck(false, undefined, true)}
-              />
-            )}
-            {!unreadable && !running && file && (
-              <FileCheckLines file={file} problem={cardProblem !== null} />
-            )}
-            {!unreadable && !running && file && (
-              <FileUnreadPlaces
-                documentId={item.kind === "file" ? item.documentId : null}
-                file={file}
-                onShow={({ page, words }) => shownAt(page ?? null, words || null)}
-              />
+              <>
+                <DocumentsSinceLine
+                  targetId={file.checkDoc.targetId}
+                  closed={file.checkDoc.targetId}
+                  onCheck={() => runCheck(false, undefined, true)}
+                />
+                <FileCheckLines file={file} problem={cardProblem !== null} />
+                <FileUnreadPlaces
+                  documentId={item.kind === "file" ? item.documentId : null}
+                  file={file}
+                  onShow={({ page, words }) => shownAt(page ?? null, words || null)}
+                />
+              </>
             )}
             {!unreadable && !running && blanks}
             {!unreadable && !running && (

@@ -304,6 +304,7 @@ export function PlainAskButtons({
           : defaultAt;
     const at = chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : fallbackAt;
     const move = (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const step =
         event.key === "ArrowRight" || event.key === "ArrowDown"
           ? 1

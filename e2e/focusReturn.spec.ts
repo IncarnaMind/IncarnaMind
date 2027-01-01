@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { allItems, openAll, openFolderInAll } from "./all";
 import {
+  checkCard,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -187,6 +188,54 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
       };
     });
     expect(landed).toEqual({ isBody: false, connected: true });
+  } finally {
+    await app.close();
+  }
+});
+
+test("with three tabs open and the last shown, fallback lands on the shown tab and Esc from the check card leaves Cmd+K on the Note", async () => {
+  test.setTimeout(90_000);
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1280, 720);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    await openAll(window);
+    await newMind(window);
+    await newMind(window);
+    await window.keyboard.type("Harbour revenue was 42 million.");
+    const tabs = window.locator('[data-testid="tab-group"][data-focused] [role="tab"]');
+    await expect(tabs).toHaveCount(3);
+    const shownTab = tabs.nth(2);
+    await expect(shownTab).toHaveAttribute("aria-selected", "true");
+
+    // Open Cmd+K when focus is on body (no opener to return to) and press Escape: focus lands on the 3rd (shown) tab, never a close button or tab 1.
+    await window.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
+    await window.keyboard.press("ControlOrMeta+k");
+    await expect(window.getByTestId("palette-search")).toBeFocused();
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("palette")).toBeHidden();
+    await expect(shownTab).toBeFocused();
+
+    // Open the Note's check card and press Escape: focus lands on the check button and Cmd+K offers the Note's commands.
+    const noteCheck = window.getByTestId("note-head-badge").getByTestId("note-check");
+    await expect(noteCheck).toBeEnabled();
+    const card = await checkCard(window);
+    await expect(card).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await expect(noteCheck).toBeFocused();
+    await window.keyboard.press("ControlOrMeta+k");
+    const search = window.getByTestId("palette-search");
+    await expect(search).toBeFocused();
+    await search.fill("Duplicate");
+    await expect(
+      window.getByTestId("palette-item").filter({ hasText: "Duplicate" }).first(),
+    ).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("palette")).toBeHidden();
   } finally {
     await app.close();
   }

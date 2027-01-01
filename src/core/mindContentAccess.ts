@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { isCheckKey } from "../shared/markKeys";
+import { readYTextEvent } from "../shared/yTextEvent";
 import {
   CONTENT_SCHEMA_VERSION,
   CONTENT_SCHEMA_VERSION_KEY,
@@ -40,30 +41,27 @@ export function trackPersistedTouch(
         clearSeenOnDelete();
         return;
       }
-      for (const op of event.delta) {
-        if (op.delete !== undefined || (op.insert !== undefined && typeof op.insert !== "string")) {
-          checkMarks = true;
+      const changed = readYTextEvent(event);
+      if (changed.textRemoved || changed.embedAdded || changed.embedRemoved) {
+        checkMarks = true;
+        figures = true;
+        clearSeenOnDelete();
+        return;
+      }
+      for (const key of changed.clearedMarks) {
+        if (!isCheckKey(key)) continue;
+        seenChecks.delete(key);
+        checkMarks = true;
+        figures = true;
+      }
+      for (const { key, value: val } of changed.setMarks) {
+        if (!isCheckKey(key)) continue;
+        const sig = typeof val === "object" && val !== null ? JSON.stringify(val) : String(val);
+        if (seenChecks.get(key) === sig) continue;
+        seenChecks.set(key, sig);
+        checkMarks = true;
+        if (typeof val === "object" && val !== null && "figures" in val && val.figures != null) {
           figures = true;
-          clearSeenOnDelete();
-          return;
-        }
-        if (op.attributes) {
-          for (const [key, val] of Object.entries(op.attributes)) {
-            if (!isCheckKey(key)) continue;
-            if (val == null) {
-              seenChecks.delete(key);
-              checkMarks = true;
-              figures = true;
-              continue;
-            }
-            const sig = typeof val === "object" ? JSON.stringify(val) : String(val);
-            if (seenChecks.get(key) === sig) continue;
-            seenChecks.set(key, sig);
-            checkMarks = true;
-            if (typeof val === "object" && "figures" in val && val.figures != null) {
-              figures = true;
-            }
-          }
         }
       }
     }
