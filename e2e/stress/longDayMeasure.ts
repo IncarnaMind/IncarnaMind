@@ -14,7 +14,8 @@ export function trend(values: readonly number[]): "too-few" | "rising" | "level"
   if (values.length < 3) return "too-few";
   if (values.every((value, index) => index === 0 || value > (values[index - 1] ?? value)))
     return "rising";
-  if (values.every((value) => value === values[0])) return "level";
+  const last = values.slice(-3);
+  if (last.every((value) => value === last[0])) return "level";
   return "varies";
 }
 
