@@ -157,41 +157,54 @@ async function rejectChange(window: Page): Promise<void> {
 }
 
 for (const direction of ["ArrowLeft", "ArrowRight"] as const)
-test(`${direction} before composition keeps words around a hidden original`, async () => {
-  test.setTimeout(90_000);
-  const { app, window } = await launchApp(dataDir, { home });
-  try {
-    await acceptPlainTextKeys(window);
-    await dismissChatSetup(window);
-    const mindId = await seedNote(window, "Composition and original", (content) => {
-      content.insert(0, [plainParagraph("p1", "alpha"), rewrittenParagraph("p2", "OLD ", "omega")]);
-    });
-    await openFromAllByKey(window, `mind:${mindId}`);
-    const editor = frontMind(window).getByTestId("mind-editor");
-    await expect(editor.locator("del.proposal-delete")).toBeHidden();
-    await pointAndClick(window, editor.locator("p").first());
-    const cdp = await window.context().newCDPSession(window);
+  test(`${direction} before composition keeps words around a hidden original`, async () => {
+    test.setTimeout(90_000);
+    const { app, window } = await launchApp(dataDir, { home });
     try {
-      await window.keyboard.press("ControlOrMeta+a");
-      await expect.poll(() => editor.evaluate((dom) => {
-        const ed = (dom as unknown as { editor: { state: { selection: { empty: boolean } } } }).editor;
-        return ed.state.selection.empty;
-      })).toBe(false);
-      await window.keyboard.press(direction);
-      await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
-      await cdp.send("Input.insertText", { text: "潮汐" });
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      const mindId = await seedNote(window, "Composition and original", (content) => {
+        content.insert(0, [
+          plainParagraph("p1", "alpha"),
+          rewrittenParagraph("p2", "OLD ", "omega"),
+        ]);
+      });
+      await openFromAllByKey(window, `mind:${mindId}`);
+      const editor = frontMind(window).getByTestId("mind-editor");
+      await expect(editor.locator("del.proposal-delete")).toBeHidden();
+      await pointAndClick(window, editor.locator("p").first());
+      const cdp = await window.context().newCDPSession(window);
+      try {
+        await window.keyboard.press("ControlOrMeta+a");
+        await expect
+          .poll(() =>
+            editor.evaluate((dom) => {
+              const ed = (
+                dom as unknown as { editor: { state: { selection: { empty: boolean } } } }
+              ).editor;
+              return ed.state.selection.empty;
+            }),
+          )
+          .toBe(false);
+        await window.keyboard.press(direction);
+        await cdp.send("Input.imeSetComposition", {
+          text: "chao",
+          selectionStart: 4,
+          selectionEnd: 4,
+        });
+        await cdp.send("Input.insertText", { text: "潮汐" });
+      } finally {
+        await cdp.detach();
+      }
+      await expect
+        .poll(async () => (await readDoc(window)).text)
+        .toBe(direction === "ArrowLeft" ? "潮汐alpha\nOLD omega" : "alpha\nOLD omega潮汐");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(async () => (await readDoc(window)).text).toBe("alpha\nOLD omega");
     } finally {
-      await cdp.detach();
+      await app.close();
     }
-    await expect.poll(async () => (await readDoc(window)).text).toBe(
-      direction === "ArrowLeft" ? "潮汐alpha\nOLD omega" : "alpha\nOLD omega潮汐",
-    );
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect.poll(async () => (await readDoc(window)).text).toBe("alpha\nOLD omega");
-  } finally {
-    await app.close();
-  }
-});
+  });
 
 test("Chinese collapsed rewritten paragraph: Backspace, Delete, Enter, Refuse, and 1 Undo", async () => {
   test.setTimeout(90_000);
