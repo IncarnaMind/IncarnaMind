@@ -55,33 +55,15 @@ const pauseForTurn = async (now: number): Promise<void> => {
   turnEpoch += 1;
 };
 
-/** Yields one cooperative turn, pausing longer while the User is actively typing. */
-export const yieldCheckTurn = (): Promise<void> => pauseForTurn(Date.now());
-
-/** Warms per-block caches cooperatively before running a `checkTask` call in a cooperative turn. */
-export async function runCheckTaskTurn<T>(
-  warmNote: ((mindId: string, yieldTurn: () => Promise<void>) => Promise<void>) | undefined,
-  mindId: string,
-  work: () => T,
-): Promise<T> {
-  if (warmNote) await warmNote(mindId, yieldCheckTurn);
-  return inCheckTurn(work);
-}
-
 /** Wraps `checkTask` and `landJudged` so each runs in a cooperative turn without growing `access.ts`. */
 export function createCheckTurns<
-  TaskArgs extends [string, ...unknown[]],
+  TaskArgs extends unknown[],
   TaskResult,
   LandArgs extends unknown[],
   LandResult,
->(
-  warmNote: ((mindId: string, yieldTurn: () => Promise<void>) => Promise<void>) | undefined,
-  checkTask: (...args: TaskArgs) => TaskResult,
-  landJudged: (...args: LandArgs) => LandResult,
-) {
+>(checkTask: (...args: TaskArgs) => TaskResult, landJudged: (...args: LandArgs) => LandResult) {
   return {
-    task: (...args: TaskArgs): Promise<TaskResult> =>
-      runCheckTaskTurn(warmNote, args[0], () => checkTask(...args)),
+    task: (...args: TaskArgs): Promise<TaskResult> => inCheckTurn(() => checkTask(...args)),
     land: (before: () => void, ...args: LandArgs): Promise<LandResult> =>
       inCheckTurn(() => landJudged(...args), before),
   };

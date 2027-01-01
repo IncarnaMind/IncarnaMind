@@ -68,10 +68,33 @@ const FIGURE_ATTRS = {
   unit: "USD million",
 };
 
+const validCheck = (
+  id: string,
+  state: "supported" | "contradicted" | "unsupported",
+  text: string,
+  footnote = false,
+) => ({
+  id,
+  state,
+  text,
+  judgedWith: {
+    framing: "f0",
+    frame: "fr0",
+    opening: "op0",
+    units: "u0",
+    context: "ctx0",
+  },
+  ...(footnote && { footnote: true }),
+});
+
 function makeNote(doc: Y.Doc, nextId: () => string) {
   const blocks = doc.getXmlFragment("content");
   const para = (text: string, extras: Y.XmlElement[] = []) =>
     el("paragraph", { [BLOCK_ID_ATTRIBUTE]: nextId() }, [new Y.XmlText(text), ...extras]);
+  const checkedText = new Y.XmlText("Revenue reached 412 in Q3. Operating costs fell 8%.");
+  checkedText.format(0, "Revenue reached 412 in Q3.".length, {
+    [CLAIM_CHECK_MARK]: validCheck("chk-init", "supported", "Revenue reached 412 in Q3."),
+  });
   const cell = (kids: Y.XmlElement[]) => el("tableCell", {}, kids);
   const headerCell = (text: string) => el("tableHeader", {}, [para(text)]);
   const nestedTable = el("table", { [BLOCK_ID_ATTRIBUTE]: nextId() }, [
@@ -114,7 +137,8 @@ function makeNote(doc: Y.Doc, nextId: () => string) {
     blocks.insert(0, [
       el("heading", { [BLOCK_ID_ATTRIBUTE]: nextId(), level: 1 }, [new Y.XmlText("Q3 Review")]),
       para("All amounts in USD millions."),
-      para("Revenue reached 412 in Q3. Operating costs fell 8%.", [
+      el("paragraph", { [BLOCK_ID_ATTRIBUTE]: nextId() }, [
+        checkedText,
         el(CITATION_NODE, { ...CITE_ATTRS, id: "c-0" }),
       ]),
       list,
@@ -205,7 +229,10 @@ function runSeed(seed: number, steps: number) {
   const doc = new Y.Doc();
   const blocks = makeNote(doc, nextId);
   const undo = new Y.UndoManager(blocks, { captureTimeout: 0 });
-  expect(snapshotReads(doc)).toEqual(snapshotFresh(doc));
+  const initial = snapshotReads(doc);
+  expect(initial.judged.length).toBeGreaterThan(0);
+  expect(initial).toEqual(snapshotFresh(doc));
+  let sawNonEmptyJudged = initial.judged.length > 0;
 
   const TEXT_CONTAINERS = new Set(["paragraph", "heading", FOOTNOTE_NODE]);
   const CHANGE_HOLDERS = new Set([
@@ -256,12 +283,12 @@ function runSeed(seed: number, steps: number) {
           xmlText.format(from, len, {
             [CLAIM_CHECK_MARK]: clear
               ? null
-              : {
-                  id: `chk-${step}`,
-                  status: pick(rng, ["supported", "contradicted", "unverified"]),
-                  text: slice,
-                  ...(target.nodeName === FOOTNOTE_NODE && { footnote: true }),
-                },
+              : validCheck(
+                  `chk-${step}`,
+                  pick(rng, ["supported", "contradicted", "unsupported"] as const),
+                  slice,
+                  target.nodeName === FOOTNOTE_NODE,
+                ),
           });
         });
       }
@@ -434,10 +461,13 @@ function runSeed(seed: number, steps: number) {
       undo.redo();
     }
 
-    expect(snapshotReads(doc), `cache mismatch at seed=${seed} step=${step} op=${op}`).toEqual(
+    const live = snapshotReads(doc);
+    if (live.judged.length > 0) sawNonEmptyJudged = true;
+    expect(live, `cache mismatch at seed=${seed} step=${step} op=${op}`).toEqual(
       snapshotFresh(doc),
     );
   }
+  expect(sawNonEmptyJudged).toBe(true);
 }
 
 // protects=all kept Y.Doc reads (everySentence, sourceNamesIn, ownSectionUnitLines, judgedNow) match a fresh decoded Y.Doc after arbitrary edits, tracked changes, moves, and Undo; fails_when=any per-element or per-block cache returns stale results after ancestor, sibling, mark, or Undo changes

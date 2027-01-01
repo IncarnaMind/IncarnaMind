@@ -2315,7 +2315,7 @@ export function createAgentAccess(
   const checkShareMod = createCheckShare(stage3, readPartsMod, checkSheetsMod, checkFactsMod);
   const { standingShareState, redoLeadOf, redoOf, rowsAsked, packDrawn, inItsTask } = checkShareMod;
 
-  const checkTurns = createCheckTurns(deps.warmNote, deps.checkTask, deps.landJudged);
+  const checkTurns = createCheckTurns(deps.checkTask, deps.landJudged);
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with

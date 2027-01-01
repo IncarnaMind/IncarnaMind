@@ -168,8 +168,6 @@ export interface CheckAside {
 }
 
 export interface CheckAsideDeps {
-  /** Warms per-block figure caches for a loaded Mind in short cooperative slices. */
-  warmNote?(mindId: string, yieldTurn: () => Promise<void>): Promise<void>;
   /** How the text a check of the Note or file judges begins and ends. */
   textEnds?(mindId: string): TextEnds | null;
   /** The entries of its own reference list that `texts`, sentences of it, cite by number (#5143). */

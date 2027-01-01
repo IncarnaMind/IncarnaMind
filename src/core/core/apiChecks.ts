@@ -152,10 +152,10 @@ export function apiChecks(
     getFigureSchedule: async (mindId) => readFigureSchedule(mindId),
     getFigureScheduleChange: async (mindId, since) => figureScheduleChangeFor(mindId, since),
     judgedWithNow: async (mindId) => {
-      const title = checkTargets.title(mindId);
       if (fileCheckIdOf(mindId) === null && content.isLoaded(mindId)) {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           if (!content.isLoaded(mindId)) break;
+          const title = checkTargets.title(mindId);
           const live = content.read(mindId, (fragment) => ({
             fragment,
             basis: fingerprintOfBlocks(fragment),
@@ -169,6 +169,7 @@ export function apiChecks(
           await waitForTypingPause();
         }
       }
+      const title = checkTargets.title(mindId);
       return checkTargets.peek(mindId, (fragment) => ({
         mindId,
         basis: fingerprintOfBlocks(fragment),

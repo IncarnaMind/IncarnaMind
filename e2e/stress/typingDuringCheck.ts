@@ -8,6 +8,7 @@ import {
   acceptPlainTextKeys,
   addDocuments,
   dismissChatSetup,
+  focusSettled,
   installKeyLatency,
   launchApp,
   noteCheck,
@@ -23,7 +24,10 @@ import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "../upgrad
 import { recordMetric } from "./helpers";
 
 const SENTENCES = 500;
-const KEYS_TO_TYPE = "The dredger returns on Monday morning ok";
+const KEYS_REST = "Alpha harbour watch begins at dawn today";
+const KEYS_SAME = "Bravo dredger returns on Monday mornings";
+const KEYS_OTHER = "Charlie pilot boat clears north channels";
+const KEYS_AI = "Delta lighting audit checks twelve piers";
 const CORPUS_COUNT = 120;
 
 interface KeyStats {
@@ -94,6 +98,7 @@ async function focusParagraph(window: Page, which: "first" | "last"): Promise<vo
   const para = which === "first" ? editor.locator("p").first() : editor.locator("p").last();
   await para.scrollIntoViewIfNeeded();
   await para.click({ force: true });
+  await focusSettled(window, editor);
   await window.keyboard.press("End");
   await window.keyboard.press("Enter");
 }
@@ -114,10 +119,10 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
         new Promise<void>((resolve) => {
           const check = () => {
             const selNode = document.getSelection()?.anchorNode;
-            const para = selNode instanceof Element ? selNode : (selNode?.parentElement ?? null);
-            const found =
-              para?.textContent?.includes(want) ||
-              document.querySelector('[data-testid="mind-editor"]')?.textContent?.includes(want);
+            const anchorEl =
+              selNode instanceof Element ? selNode : (selNode?.parentElement ?? null);
+            const para = anchorEl?.closest("p") ?? anchorEl;
+            const found = para?.textContent?.includes(want) === true;
             if (found) {
               requestAnimationFrame(() => {
                 const channel = new MessageChannel();
@@ -225,13 +230,13 @@ export async function runTypingDuringCheckStress(dirs: {
     });
 
     await focusParagraph(window, "first");
-    const rest = await typeAndMeasure(window, KEYS_TO_TYPE);
+    const rest = await typeAndMeasure(window, KEYS_REST);
 
     const checkStart = performance.now();
     await pointAndClick(window, noteCheck(window));
     await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
     await focusParagraph(window, "first");
-    const duringCheckSame = await typeAndMeasure(window, KEYS_TO_TYPE);
+    const duringCheckSame = await typeAndMeasure(window, KEYS_SAME);
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 180_000 });
     const checkDurationMs = Math.round(performance.now() - checkStart);
 
@@ -246,7 +251,7 @@ export async function runTypingDuringCheckStress(dirs: {
       timeout: 15_000,
     });
     await focusParagraph(window, "first");
-    const duringCheckOther = await typeAndMeasure(window, KEYS_TO_TYPE);
+    const duringCheckOther = await typeAndMeasure(window, KEYS_OTHER);
     await viaCore(window, (core, id) => core.stopOwnAiCheck(id), longMind2Id);
     await openFromAllByKey(window, `mind:${longMindId}`);
     await expect(window.getByTestId("mind-editor").locator("p").first()).toBeVisible({
@@ -270,7 +275,7 @@ export async function runTypingDuringCheckStress(dirs: {
     await askInput.press("Enter");
     await expect(window.getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
     await focusParagraph(window, "first");
-    const duringAi = await typeAndMeasure(window, KEYS_TO_TYPE);
+    const duringAi = await typeAndMeasure(window, KEYS_AI);
     const stopBtn = window.getByTestId("note-ask-stop");
     if (await stopBtn.isVisible().catch(() => false)) await stopBtn.click().catch(() => undefined);
 
