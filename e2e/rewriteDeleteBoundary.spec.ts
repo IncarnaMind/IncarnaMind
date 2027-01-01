@@ -273,6 +273,7 @@ test("Note's first paragraph, heading, list item, and table cell preserve hidden
     await openFromAllByKey(window, `mind:${firstId}`);
     const editor = frontMind(window).getByTestId("mind-editor");
     const firstP = editor.locator("p.change-rewritten").first();
+    await expect(firstP).toBeVisible();
     await expect(firstP.locator("del.proposal-delete")).toBeHidden();
     await clickLeftEdge(window, firstP);
     await expect
@@ -289,15 +290,23 @@ test("Note's first paragraph, heading, list item, and table cell preserve hidden
     const headingId = await seedNote(window, "Heading boundary", (c) => {
       const h = new Y.XmlElement("heading");
       h.setAttribute(BLOCK_ID_ATTRIBUTE, "h1");
-      h.setAttribute("level", "2");
+      h.setAttribute("level", 2 as unknown as string);
       h.insert(0, [rewrittenText("Old Heading", "New Heading")]);
       c.insert(0, [plainParagraph("p0", "Intro."), h]);
     });
     await openFromAllByKey(window, `mind:${headingId}`);
     const heading = editor.locator("h2.change-rewritten").first();
+    await expect(heading).toBeVisible();
     await expect(heading.locator("del.proposal-delete")).toBeHidden();
     await clickLeftEdge(window, heading);
     await expect.poll(async () => (await readDoc(window)).offset).toBe("Old Heading".length);
+    await window.keyboard.press("Backspace");
+    await expect
+      .poll(async () => (await readDoc(window)).text)
+      .toBe("Intro.Old HeadingNew Heading");
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(heading).toBeVisible();
+    await clickLeftEdge(window, heading);
     await window.keyboard.press("Backspace");
     await expect
       .poll(async () => (await readDoc(window)).text)
@@ -318,6 +327,7 @@ test("Note's first paragraph, heading, list item, and table cell preserve hidden
     });
     await openFromAllByKey(window, `mind:${listId}`);
     const listP = editor.locator("li p.change-rewritten").first();
+    await expect(listP).toBeVisible();
     await expect(listP.locator("del.proposal-delete")).toBeHidden();
     await clickLeftEdge(window, listP);
     await expect.poll(async () => (await readDoc(window)).offset).toBe("Old item two.".length);
@@ -343,6 +353,7 @@ test("Note's first paragraph, heading, list item, and table cell preserve hidden
     });
     await openFromAllByKey(window, `mind:${tableId}`);
     const cellP = editor.locator("td p.change-rewritten").first();
+    await expect(cellP).toBeVisible();
     await expect(cellP.locator("del.proposal-delete")).toBeHidden();
     await clickLeftEdge(window, cellP);
     await expect.poll(async () => (await readDoc(window)).offset).toBe("Old Cell B".length);
