@@ -18,6 +18,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  showCountWhileWriting,
   showSettingsPage,
 } from "./app";
 import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiScenario } from "./ownAiStandIn";
@@ -402,6 +403,7 @@ for (const language of ["en", "zh-CN"] as const) {
       });
 
       // Set a word-count target so a real [role="progressbar"] is visible on the Note.
+      await showCountWhileWriting(window);
       await pointAndClick(window, window.getByTestId("mind-count-button").last());
       await window.getByTestId("mind-count-target").fill("50");
       await pointAndClick(window, window.getByTestId("mind-count-set"));
