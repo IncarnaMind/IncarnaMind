@@ -1,0 +1,119 @@
+import { expect, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
+import {
+  createDataFolder,
+  dismissChatSetup,
+  frontMind,
+  launchApp,
+  pointAndClick,
+  removeDataFolder,
+  setWindowSize,
+} from "./app";
+import { noteUpdate, type PlannedBlock, type Run } from "./upgrade/notes";
+
+/*
+ * Stepping through a 280-claim Note with Previous in a split (folded-margin) window:
+ * measures the click-to-card latency for `claim-previous` so folded inline marks never stall
+ * for seconds on layout thrashing (Seed 90).
+ */
+
+const TOTAL_CLAIMS = 280;
+const SENTENCES_PER_PARAGRAPH = 10;
+
+let dataDir: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+});
+test.afterEach(async () => {
+  await removeDataFolder(dataDir);
+});
+
+function buildCheckedBlocks(): PlannedBlock[] {
+  const blocks: PlannedBlock[] = [{ heading: "North quay survey" }];
+  const paragraphs = TOTAL_CLAIMS / SENTENCES_PER_PARAGRAPH;
+  for (let p = 0; p < paragraphs; p += 1) {
+    const runs: Run[] = [];
+    for (let k = 0; k < SENTENCES_PER_PARAGRAPH; k += 1) {
+      const n = p * SENTENCES_PER_PARAGRAPH + k + 1;
+      runs.push({
+        check: {
+          id: `speed-claim-${n}`,
+          state: n % 2 === 0 ? "contradicted" : "unsupported",
+          text: `Sentence ${n}: berth ${(n % 8) + 1} logged ${120 + (n % 40)} calls in week ${(n % 12) + 1}.`,
+          evidence: null,
+        },
+      });
+      runs.push({ text: " " });
+    }
+    blocks.push({ runs });
+  }
+  return blocks;
+}
+
+test("claim-previous stays under 200 ms on a 280-claim Note in folded split panes", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1280, 760);
+
+    const update = Array.from(noteUpdate(buildCheckedBlocks()));
+    const mindId = await window.evaluate(async (bytes) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const mind = await core.createMind({ title: "North quay survey" });
+      await core.applyMindUpdate(mind.id, new Uint8Array(bytes));
+      await core.closeMind(mind.id);
+      return mind.id;
+    }, update);
+
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await expect(frontMind(window).locator('[data-testid="claim-mark"]').first()).toBeVisible();
+
+    // Split into two panes at 1280×760 so both panes fold check marks inline.
+    await window.keyboard.press("ControlOrMeta+Alt+\\");
+    await expect(window.getByTestId("tab-group")).toHaveCount(2);
+    await expect(frontMind(window).locator(".claim-mark--inline").first()).toBeVisible();
+
+    const firstMark = frontMind(window)
+      .locator('[data-testid="claim-mark"]:not([data-quiet])')
+      .first();
+    await pointAndClick(window, firstMark);
+    const card = window.getByTestId("claim-card");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("claim-at")).toHaveText(`1 of ${TOTAL_CLAIMS}`);
+
+    const previous = card.getByTestId("claim-previous");
+    await expect(previous).toBeVisible();
+
+    // Measure wall-clock time from clicking `claim-previous` to the card updating in the DOM.
+    const measureStep = async (expectedAt: string): Promise<number> => {
+      const elapsed = await window.evaluate(async (target) => {
+        const btn = document.querySelector<HTMLButtonElement>('[data-testid="claim-previous"]');
+        if (!btn) throw new Error("Missing claim-previous button.");
+        const started = performance.now();
+        btn.click();
+        while (true) {
+          const at = document.querySelector('[data-testid="claim-at"]')?.textContent?.trim();
+          if (at === target) break;
+          if (performance.now() - started > 5_000) {
+            throw new Error(`Timed out waiting for claim-at=${target}, saw ${at ?? "none"}.`);
+          }
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        return Math.round(performance.now() - started);
+      }, expectedAt);
+      return elapsed;
+    };
+
+    const wrapMs = await measureStep(`${TOTAL_CLAIMS} of ${TOTAL_CLAIMS}`);
+    const stepMs = await measureStep(`${TOTAL_CLAIMS - 1} of ${TOTAL_CLAIMS}`);
+    console.log(
+      `claim-previous on ${TOTAL_CLAIMS}-claim folded split Note: wrap=${wrapMs}ms, step=${stepMs}ms`,
+    );
+    expect(wrapMs, "first claim-previous wrap in folded split panes").toBeLessThan(200);
+    expect(stepMs, "second claim-previous step in folded split panes").toBeLessThan(200);
+  } finally {
+    await app.close();
+  }
+});

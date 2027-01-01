@@ -70,7 +70,6 @@ import {
   refusedBySafety,
   runNarrowedAttempt,
   SINGLE_RUN_INSTRUCTIONS,
-  targetHasLink,
   WHOLE_NOTE_INSTRUCTIONS,
   widensToAllDocuments,
 } from "./ownRunPrompts";
@@ -78,6 +77,12 @@ import {
 export { type OwnAiNoteCheck, type OwnAiNoteCheckEnd, ownAiClientOf } from "./ownRunPrompts";
 
 import { createRunLeave } from "./ownRunLeave";
+import {
+  createOnceClaimer,
+  reportBegunOwnCheckEnd,
+  tellPreStartOutcome,
+  wrapOwnCheckFinish,
+} from "./ownRunSettle";
 import {
   type RequestTraceStore,
   traceBackgroundCheck,
@@ -438,6 +443,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let lost: OwnAiCheckProblem | null = null;
     let stoppedNewerVersion = false;
     let begun = false;
+    const claimEndEmit = createOnceClaimer();
     let told: (start: OwnAiCheckStart) => void = () => undefined;
     const start = new Promise<OwnAiCheckStart>((resolve) => {
       told = resolve;
@@ -596,48 +602,35 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         trace?.close(outcome.outcome, outcome);
         const said = saidOf(failedEnd, outcome.problem);
         if (!begun) {
-          // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
-          // is leaves the check to the link with nothing said; any other says why in the press's line.
-          if (outcome.outcome === "stopped") {
-            told({ kind: "stopped" });
-          } else if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
-            if (targetHasLink(target, client)) {
-              options.log.info("agents.ownCheckByLink", { client });
-              told({ kind: "link" });
-            } else {
-              options.log.warn("agents.ownCheckEnded", { problem: "check-unsupported" });
-              told({ kind: "problem", pairing, problem: "check-unsupported" });
-            }
-          } else {
-            options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
-            usage.count("failed");
-            told({ kind: "problem", pairing, problem: outcome.problem ?? "failed", ...said });
-          }
+          tellPreStartOutcome({
+            target,
+            client,
+            pairing,
+            outcome,
+            firstEnd,
+            lost,
+            said,
+            countFailed: () => usage.count("failed"),
+            told,
+            log: options.log,
+          });
           return;
         }
-        usage.count(outcome.outcome === "landed" ? "done" : outcome.outcome);
-        if (outcome.outcome === "failed" || failed !== null) {
-          options.log.warn("agents.ownCheckEnded", {
-            problem: outcome.problem ?? (failed ? PROBLEM_OF[failed] : "failed"),
-            runs,
-            notChecked,
-          });
-        } else {
-          options.log.info("agents.ownCheckEnded", { outcome: outcome.outcome, runs, notChecked });
-        }
-        if (target.kind === "reply") {
-          options.replyEnded?.({
-            turnId: target.turnId,
-            conversationId: target.conversationId,
-            mindId: target.scopeMindId,
-            pairingId: pairing.id,
-            ...outcome,
-          });
-        } else {
-          feedback?.clear();
-          result = { mindId: target.scopeMindId, pairingId: pairing.id, ...outcome, ...said };
-          if (wholeNote) options.ended(result);
-        }
+        feedback?.clear();
+        result = reportBegunOwnCheckEnd({
+          target,
+          pairing,
+          wholeNote,
+          outcome,
+          said,
+          failedProblem: failed ? PROBLEM_OF[failed] : null,
+          runs,
+          notChecked,
+          count: (kind) => usage.count(kind),
+          claimEndEmit,
+          emitters: options,
+          log: options.log,
+        });
       } finally {
         feedback?.clear();
         if (running.get(target.targetId) === active) running.delete(target.targetId);
@@ -647,6 +640,19 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       }
     }
 
+    const finishSafely = wrapOwnCheckFinish(finish, {
+      target,
+      pairing,
+      wholeNote,
+      begun: () => begun,
+      claimEndEmit,
+      emitters: options,
+      told,
+      observation,
+      trace,
+      log: options.log,
+    });
+
     function runOne(): void {
       runs += 1;
       live += 1;
@@ -655,155 +661,143 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const runStop = new AbortController();
       const runSignal = AbortSignal.any([signal, runStop.signal]);
       const recording = trace?.current();
-      const runTrace = trace && recording && traceForRun(trace, recording, runs);
-      const recorded = runTrace?.current();
-      recorded?.record("run.start");
-      const runStopped = () => stopped() || runStop.signal.aborted;
-      // Each run gets its own grant so a late repeated refusal aborts ONLY that run (#3961).
-      const runTasks = new Set<string>();
-      const leaving = createRunLeave({
-        stopped: runSignal,
-        endable: runner.endsWhileWaiting?.(client) === true,
-        share,
-        tasks: runTasks,
-      });
-      const onRunRepeated: NonNullable<CheckRun["onRepeated"]> = (detail) => {
-        anyRefused = true;
-        refusedProblem ??= detail?.cause ?? "failed";
-        if (share && detail) {
-          markRefused(share, detail.tasks, detail.numbers);
-          feedback?.syncEarly();
-        }
-        runStop.abort();
-      };
-      const runGrant = openRunGrant(options, target, {
-        pairingId: pairing.id,
-        stopped: runStopped,
-        share,
-        called,
-        onRepeated: onRunRepeated,
-        runPrefix,
-        stoppedFor,
-        onShareTask(task) {
-          runTasks.add(task);
-          shareLease?.claim(task);
-        },
-        requestTrace: runTrace?.current,
-        narrow,
-        onShareChanged: (kind) => feedback?.onShareChanged(kind),
-        nothingAsked: leaving.nothingAsked,
-      });
-      runGrants.add(runGrant);
+      let runGrant: CheckRunGrant | undefined;
+      let placeTaken = false;
       const endRunGrant = async (): Promise<void> => {
-        if (runGrants.delete(runGrant)) await endGrant(runGrant, options.log);
+        if (runGrant && runGrants.delete(runGrant)) await endGrant(runGrant, options.log);
       };
-      const waitForToolsListed = clientWaitsForToolsListed(client)
-        ? runGrant.waitForToolsListed
-        : undefined;
-      place?.taken();
-      void leaving
-        .run(runner, {
-          client,
-          ...(runTrace && { trace: runTrace }),
-          server: runGrant.launch,
-          ...(waitForToolsListed && { waitForToolsListed }),
-          tools: CHECK_RUN_TOOLS,
-          instructions: wholeNote && share ? WHOLE_NOTE_INSTRUCTIONS : SINGLE_RUN_INSTRUCTIONS,
-          ...(wholeNote && share && runGrant.rules && { rules: runGrant.rules }),
-          prompt,
-          progress(step) {
-            quiet?.heard(run, step);
-            if (step.kind === "model") runGrant.setModel?.(step.model);
+      try {
+        const runTrace = trace && recording && traceForRun(trace, recording, runs);
+        const recorded = runTrace?.current();
+        recorded?.record("run.start");
+        const runStopped = () => stopped() || runStop.signal.aborted;
+        const runTasks = new Set<string>();
+        const leaving = createRunLeave({
+          stopped: runSignal,
+          endable: runner.endsWhileWaiting?.(client) === true,
+          share,
+          tasks: runTasks,
+        });
+        const onRunRepeated: NonNullable<CheckRun["onRepeated"]> = (detail) => {
+          anyRefused = true;
+          refusedProblem ??= detail?.cause ?? "failed";
+          if (share && detail) {
+            markRefused(share, detail.tasks, detail.numbers);
+            feedback?.syncEarly();
+          }
+          runStop.abort();
+        };
+        runGrant = openRunGrant(options, target, {
+          pairingId: pairing.id,
+          stopped: runStopped,
+          share,
+          called,
+          onRepeated: onRunRepeated,
+          runPrefix,
+          stoppedFor,
+          onShareTask(task) {
+            runTasks.add(task);
+            shareLease?.claim(task);
           },
-          started() {
-            if (!first) return;
-            // Throws for a file deleted meanwhile, before the press counts as begun (#5179).
-            const total = wholeNote && share ? options.toJudge?.(target.scopeMindId) : undefined;
-            begun = true;
-            active.begun = true;
-            quiet?.heard(run);
-            startOwnCheckFeedback(options, {
-              mindId: target.scopeMindId,
-              wholeNote,
-              total,
-              pairing,
-              at: active.at,
-              feedback,
-              told,
-              runsFor,
-            });
-          },
-        })
-        .catch((error: unknown): OwnAiEnd => {
-          recorded?.record("error", traceError(error));
-          if (!runSignal.aborted) {
-            options.log.warn("agents.ownCheckFailed", {
-              error: error instanceof Error ? error.name : "unknown",
-            });
-          }
-          return { kind: "failed", reason: "other" };
-        })
-        .then(async (end) => {
-          place?.given();
-          // End this run's grant as soon as it settles so its token never outlives its run (#3961).
-          await endRunGrant();
-          quiet?.settled(run);
-          // Given back, the page its model wouldn't judge would stop every other run in turn.
-          const leftPage = refusedBySafety(end) && !!share && markRefused(share, [...runTasks], []);
-          if (leftPage) refusedPages += 1;
-          feedback?.releaseWorkerTasks(runTasks);
-          recorded?.record("run.end", { stopped: runSignal.aborted, result: tracedEnd(end) });
-          if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {
-            runner.invalidatePreflight?.(client);
-            options.onPreflightInvalidated?.(client);
-          }
-          live -= 1;
-          if (first) firstEnd = end;
-          if (leaving.left()) endedEarly += 1;
-          if (
-            !runStop.signal.aborted &&
-            end.kind === "failed" &&
-            (failed === null || failureRank(end.reason) < failureRank(failed))
-          ) {
-            failed = end.reason;
-            failedEnd = end;
-          }
-          // A run ended early isn't there to take over the pages of one that then fails (#4036).
-          const takenOver = end.kind === "failed" && !runStop.signal.aborted && endedEarly > 0;
-          if (
-            live === 0 &&
-            (takenOver ||
-              ((failed === null || failed === "safety") &&
-                (end.kind === "finished" || runStop.signal.aborted || leftPage))) &&
-            orphansLeft()
-          ) {
-            if (takenOver) endedEarly -= 1;
-            runOne();
-          } else if (live === 0) {
-            finish().catch((error: unknown) => {
-              trace?.close("failed", traceError(error));
-              options.log.warn("agents.ownCheckFinishFailed", {
+          requestTrace: runTrace?.current,
+          narrow,
+          onShareChanged: (kind) => feedback?.onShareChanged(kind),
+          nothingAsked: leaving.nothingAsked,
+        });
+        runGrants.add(runGrant);
+        const waitForToolsListed = clientWaitsForToolsListed(client)
+          ? runGrant.waitForToolsListed
+          : undefined;
+        place?.taken();
+        placeTaken = true;
+        void leaving
+          .run(runner, {
+            client,
+            ...(runTrace && { trace: runTrace }),
+            server: runGrant.launch,
+            ...(waitForToolsListed && { waitForToolsListed }),
+            tools: CHECK_RUN_TOOLS,
+            instructions: wholeNote && share ? WHOLE_NOTE_INSTRUCTIONS : SINGLE_RUN_INSTRUCTIONS,
+            ...(wholeNote && share && runGrant.rules && { rules: runGrant.rules }),
+            prompt,
+            progress(step) {
+              quiet?.heard(run, step);
+              if (step.kind === "model") runGrant?.setModel?.(step.model);
+            },
+            started() {
+              if (!first) return;
+              const total = wholeNote && share ? options.toJudge?.(target.scopeMindId) : undefined;
+              begun = true;
+              active.begun = true;
+              quiet?.heard(run);
+              startOwnCheckFeedback(options, {
                 mindId: target.scopeMindId,
+                wholeNote,
+                total,
+                pairing,
+                at: active.at,
+                feedback,
+                told,
+                runsFor,
+              });
+            },
+          })
+          .catch((error: unknown): OwnAiEnd => {
+            recorded?.record("error", traceError(error));
+            if (!runSignal.aborted) {
+              options.log.warn("agents.ownCheckFailed", {
                 error: error instanceof Error ? error.name : "unknown",
               });
-              if (begun) {
-                observation.settle({
-                  kind: "complete",
-                  pairing,
-                  end: {
-                    mindId: target.scopeMindId,
-                    pairingId: pairing.id,
-                    outcome: "failed",
-                    problem: "failed",
-                  },
-                });
-              } else {
-                told({ kind: "problem", pairing, problem: "failed" });
-              }
-            });
-          }
-        })
-        .finally(() => places.fill());
+            }
+            return { kind: "failed", reason: "other" };
+          })
+          .then(async (end) => {
+            place?.given();
+            await endRunGrant();
+            quiet?.settled(run);
+            const leftPage =
+              refusedBySafety(end) && !!share && markRefused(share, [...runTasks], []);
+            if (leftPage) refusedPages += 1;
+            feedback?.releaseWorkerTasks(runTasks);
+            recorded?.record("run.end", { stopped: runSignal.aborted, result: tracedEnd(end) });
+            if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {
+              runner.invalidatePreflight?.(client);
+              options.onPreflightInvalidated?.(client);
+            }
+            live -= 1;
+            if (first) firstEnd = end;
+            if (leaving.left()) endedEarly += 1;
+            if (
+              !runStop.signal.aborted &&
+              end.kind === "failed" &&
+              (failed === null || failureRank(end.reason) < failureRank(failed))
+            ) {
+              failed = end.reason;
+              failedEnd = end;
+            }
+            const takenOver = end.kind === "failed" && !runStop.signal.aborted && endedEarly > 0;
+            if (
+              live === 0 &&
+              (takenOver ||
+                ((failed === null || failed === "safety") &&
+                  (end.kind === "finished" || runStop.signal.aborted || leftPage))) &&
+              orphansLeft()
+            ) {
+              if (takenOver) endedEarly -= 1;
+              runOne();
+            } else if (live === 0) finishSafely();
+          })
+          .finally(() => places.fill());
+      } catch (error) {
+        if (placeTaken) place?.given();
+        void endRunGrant();
+        quiet?.settled(run);
+        live -= 1;
+        failed ??= "other";
+        options.log.warn("agents.ownCheckFailed", { error: String(error) });
+        if (live === 0) finishSafely();
+        places.fill();
+      }
     }
 
     runOne();

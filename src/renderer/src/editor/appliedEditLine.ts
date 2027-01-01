@@ -695,14 +695,37 @@ export const AppliedEditLine = Extension.create<Options>({
     return [
       new Plugin<LineState>({
         key: appliedLineKey,
-        view: () => {
+        view: (view) => {
           if (typeof window === "undefined") return {};
           const placeAll = () => sight.placeAll();
+          let focusedInLine = false;
+          const onFocusIn = (event: FocusEvent) => {
+            if (event.target instanceof Element && event.target.closest(".applied-line")) {
+              focusedInLine = true;
+            }
+          };
+          const onFocusOut = (event: FocusEvent) => {
+            const next = event.relatedTarget;
+            if (next instanceof Element && !next.closest(".applied-line")) focusedInLine = false;
+          };
+          view.dom.addEventListener("focusin", onFocusIn);
+          view.dom.addEventListener("focusout", onFocusOut);
           // A scroll doesn't bubble, but it does capture: one watch over every scroller.
           window.addEventListener("scroll", placeAll, { capture: true, passive: true });
           window.addEventListener("resize", placeAll);
           return {
+            update(current, prevState) {
+              if (!focusedInLine) return;
+              const hadLine = appliedLineKey.getState(prevState)?.line !== null;
+              const hasLine = appliedLineKey.getState(current.state)?.line !== null;
+              if (hadLine && !hasLine && document.activeElement === document.body) {
+                focusedInLine = false;
+                current.focus();
+              }
+            },
             destroy() {
+              view.dom.removeEventListener("focusin", onFocusIn);
+              view.dom.removeEventListener("focusout", onFocusOut);
               window.removeEventListener("scroll", placeAll, { capture: true });
               window.removeEventListener("resize", placeAll);
               sight.clear();

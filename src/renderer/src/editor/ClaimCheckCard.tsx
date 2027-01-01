@@ -238,6 +238,7 @@ import { readDocumentsText } from "./readDocumentsText";
 import { changeOnCard, checkedRowWords, rowAt } from "./rowResults";
 import { signOffWords } from "./SignOff";
 import { saidOf } from "./saidWords";
+import { fixingClaimLabel } from "./siblingLabels";
 import {
   citationSignOff,
   currentSigner,
@@ -944,7 +945,7 @@ export const MarginClaimButton = memo(function MarginClaimButton({
   const leaning = firstReadingShown(claim);
   const { plus, headingKey } = markDisplayInfo(editor, claim, readOnly, quotedOnPage);
   const label = fixingBy
-    ? t("claim.fixing", { agent: fixingBy })
+    ? fixingClaimLabel(t, fixingBy, claim.sentence.said ?? claim.sentence.text)
     : ownNoteOnly
       ? t("claim.ownNote")
       : t("claim.mark.label", { state: t(headingKey) });
@@ -1069,7 +1070,7 @@ export const MarginClaimMark = memo(function MarginClaimMark({
   };
   const heading = t(headingKey);
   const label = fixingBy
-    ? t("claim.fixing", { agent: fixingBy })
+    ? fixingClaimLabel(t, fixingBy, effective.sentence.said ?? effective.sentence.text)
     : ownNoteOnly
       ? t("claim.ownNote")
       : t("claim.mark.label", { state: heading });

@@ -1,4 +1,12 @@
-import { type ReactNode, type RefObject, useContext, useEffect, useRef } from "react";
+import {
+  type FocusEvent,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { shortcutLabel } from "../commands/keymap";
 import { registerDismissable, useDismissOnEscape } from "../escapeDismiss";
 import { useT } from "../i18n";
@@ -25,6 +33,7 @@ import {
 import { AddedUnread, useAddedUnread } from "./AddedUnread";
 import { NewVersionOffer, useNewVersionOffered } from "./NewVersionOffer";
 import { SidebarControlContext } from "./SidebarToggle";
+import { focusPageFallback } from "./useFocusReturn";
 
 const lineClass = (inPill: boolean) =>
   `${inPill ? "" : "mx-2 pt-0.5 pb-1 pl-2"} flex min-w-0 shrink-0 gap-1 text-small leading-4 text-ink-secondary`;
@@ -49,11 +58,73 @@ export function useUndoEscape(): void {
   );
 }
 
+/**
+ * Keeps focus off `document.body` when activating Undo / Redo / Dismiss replaces `UndoLineBody`
+ * (keyed by `line.id`) or clears the line altogether.
+ */
+export function useUndoLineFocus(container: RefObject<HTMLElement | null>, lineId: number | null) {
+  const hadFocus = useRef(false);
+  const pendingFallback = useRef<Element | null>(null);
+  const waitingForLine = useRef(false);
+  const prevLineId = useRef(lineId);
+  const running = useUndo((state) => state.running !== null);
+  useLayoutEffect(() => {
+    const changed = prevLineId.current !== lineId;
+    prevLineId.current = lineId;
+    if (!changed && !(waitingForLine.current && !running)) return;
+    if (!hadFocus.current && !waitingForLine.current) return;
+    if (lineId !== null) {
+      const canMove =
+        document.activeElement === document.body ||
+        (waitingForLine.current && document.activeElement === pendingFallback.current);
+      waitingForLine.current = false;
+      pendingFallback.current = null;
+      if (!canMove) {
+        hadFocus.current = Boolean(container.current?.contains(document.activeElement));
+        return;
+      }
+      const next = container.current?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+      if (next) {
+        next.focus();
+        hadFocus.current = true;
+        return;
+      }
+      hadFocus.current = false;
+      if (document.activeElement === document.body) focusPageFallback(null);
+      return;
+    }
+    if (running) {
+      waitingForLine.current = true;
+      hadFocus.current = false;
+      if (document.activeElement === document.body) focusPageFallback(null);
+      pendingFallback.current = document.activeElement;
+      return;
+    }
+    waitingForLine.current = false;
+    pendingFallback.current = null;
+    hadFocus.current = false;
+    if (document.activeElement === document.body) focusPageFallback(null);
+  }, [container, lineId, running]);
+  return {
+    onFocusCapture: () => {
+      hadFocus.current = true;
+      waitingForLine.current = false;
+      pendingFallback.current = null;
+    },
+    onBlurCapture: (event: FocusEvent<HTMLElement>) => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && !container.current?.contains(next)) hadFocus.current = false;
+    },
+  };
+}
+
 export function UndoLine() {
   const line = useUndo((state) => (lineShownAt(state) === null ? state.line : null));
   const sidebar = useContext(SidebarControlContext);
   const foot = useRef<HTMLDivElement>(null);
   const held = useHeld(foot, { focusHolds: true });
+  const hidden = showsUndoPill(sidebar);
+  const focusProps = useUndoLineFocus(foot, hidden ? null : (line?.id ?? null));
   return (
     <div
       ref={foot}
@@ -61,8 +132,9 @@ export function UndoLine() {
       aria-live="polite"
       data-testid="undo-line"
       className="flex flex-col"
+      {...focusProps}
     >
-      {!showsUndoPill(sidebar) && line && (
+      {!hidden && line && (
         <UndoLineBody key={line.id} line={line} held={held} dismissOnEscape={sidebar === null} />
       )}
     </div>
@@ -76,13 +148,17 @@ export function UndoLine() {
  */
 export function UndoLineAt({ place, className }: { place: string; className?: string }) {
   const line = useUndo((state) => (lineShownAt(state) === place ? state.line : null));
+  const host = useRef<HTMLDivElement>(null);
+  const focusProps = useUndoLineFocus(host, line?.id ?? null);
   useEffect(() => useUndo.getState().showPlace(place), [place]);
   return (
     <div
+      ref={host}
       aria-live="polite"
       data-testid="undo-line-here"
       data-undo-place={place}
       className={className}
+      {...focusProps}
     >
       {line && <UndoLineBody key={line.id} line={line} dismissOnEscape />}
     </div>

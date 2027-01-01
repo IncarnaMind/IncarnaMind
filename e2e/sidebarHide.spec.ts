@@ -264,14 +264,11 @@ test("a hidden sidebar peeks at the left edge, and keyboard focus shows it", asy
   await expect(panel).not.toHaveAttribute("data-open", "true");
   await expect.poll(() => sidebarLeft(window)).toBeLessThan(0);
 
-  // Keyboard focus into it (Tab, as ⌘K will) shows it, and leaving the sidebar hides it.
+  // Folded, the panel is inert so Tab and modal focus-return never land off-screen inside it.
+  await expect(panel).toHaveAttribute("inert", "");
   const allDocuments = window.getByTestId("sidebar-all");
   await allDocuments.focus();
-  await window.keyboard.press("Shift+Tab");
-  await window.keyboard.press("Tab");
-  await expect(allDocuments).toBeFocused();
-  await expect(panel).toHaveAttribute("data-open", "true");
-  await window.getByTestId("tab-group").click({ position: { x: 400, y: 300 } });
+  await expect(allDocuments).not.toBeFocused();
   await expect(panel).not.toHaveAttribute("data-open", "true");
   await app.close();
 });

@@ -2242,7 +2242,10 @@ export class Walk {
         await page.keyboard.type(step.words ?? "");
         if (step.enter) {
           await page.keyboard.press("Enter");
-          if (step.ai === "fail-halfway" && /(?:^|-)(?:ask|column)-input\b/.test(target.key)) {
+          if (
+            step.ai === "fail-halfway" &&
+            /(?:^|-)(?:ask|column|followup)-input\b/.test(target.key)
+          ) {
             this.expectedFailHalfway.start();
           }
         }

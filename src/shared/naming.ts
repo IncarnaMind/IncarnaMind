@@ -104,6 +104,15 @@ export function cutAtWord(text: string, limit: number): string {
   return withoutDanglingEnd(characters.slice(0, wordEnd(text, limit)).join(""));
 }
 
+/** Short single-line excerpt for an accessible label, ending with "…" only when cut. */
+export function shortLabelSnippet(raw: string, limit = 36): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  if (Array.from(clean).length <= limit) return clean;
+  const cut = cutAtWord(clean, limit);
+  return `${cut || Array.from(clean).slice(0, limit).join("")}…`;
+}
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** The first `count` characters of `text`, less a letter's accent or an emoji's part left cut off; never empty. */

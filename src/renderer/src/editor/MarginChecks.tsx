@@ -65,6 +65,7 @@ import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import { claimAtLivePlace } from "./liveClaim";
 import type { LiveBoxRead } from "./marginHeightShift";
+import { readClaimLiveBox, spanEndBox } from "./marginLiveBox";
 import { useMarginMarkFocus } from "./marginMarkFocus";
 import {
   endOfSentence,
@@ -485,7 +486,7 @@ export function MarginChecks({
         const drawn = new Map<string, number>();
         for (const id of shownById.keys()) {
           const width = widths.current.get(id) ?? PLAIN_MARK_WIDTH;
-          if (width > 0) drawn.set(id, width);
+          if (width > 0 && width !== PLAIN_MARK_WIDTH) drawn.set(id, width);
         }
         setClaimRooms(editor.view, drawn);
       }
@@ -729,29 +730,22 @@ export function MarginChecks({
       const readLiveBox = (
         claim: ShownClaim,
         span: HTMLElement | null | undefined,
-      ): LiveBoxRead | null => {
-        try {
-          if (span?.isConnected) {
-            const first = span.getClientRects()[0];
-            if (first && first.width > 1 && first.height > 1) {
-              return {
-                box: { top: first.top - rect.top, bottom: first.bottom - rect.top, at: first.left },
-                spanEl: span,
-              };
-            }
-          }
-          const coords = startOfSentence(editor, claim.sentence.from, claim.sentence.to);
-          if (!coords) return null;
-          return {
-            box: { top: coords.top - rect.top, bottom: coords.bottom - rect.top, at: coords.at },
-            spanEl: null,
-          };
-        } catch {
-          return null;
-        }
-      };
+      ): LiveBoxRead | null =>
+        readClaimLiveBox({
+          editor,
+          folded,
+          inlineGap: INLINE_GAP,
+          rectTop: rect.top,
+          rectLeft: rect.left,
+          to: claim.to,
+          sentenceFrom: claim.sentence.from,
+          sentenceTo: claim.sentence.to,
+          isChart: claim.kind === "chart",
+          hasFootnote: Boolean(claim.footnote),
+          span,
+        });
 
-      const canShift = !inPlace && !all && !folded && folded === measuredFolded;
+      const canShift = !inPlace && !all && folded === measuredFolded;
       const shiftClaims = canShift
         ? claims.map((claim) => ({
             claim,
@@ -767,7 +761,7 @@ export function MarginChecks({
               {
                 lineTop: v.lineTop,
                 lineBottom: v.lineBottom,
-                startLeft: v.startLeft,
+                startLeft: folded ? (v.inlineLeft ?? 0) : v.startLeft,
                 blockId: v.claim?.place?.blockId,
                 spanEl: v.spanEl,
               },
@@ -831,7 +825,7 @@ export function MarginChecks({
       // pass, or across only the changed blocks when marks land or a paragraph is edited (#3943).
       let spansById: Map<string, HTMLElement> | null = null;
       let duplicateIds: Set<string> | null = null;
-      if (!folded && ((!keepBoxes && claims.length > 8) || (keepBoxes && changed.length > 0))) {
+      if ((!keepBoxes && claims.length > 8) || (keepBoxes && changed.length > 0)) {
         spansById = new Map();
         if (!keepBoxes) {
           for (const span of editor.view.dom.querySelectorAll<HTMLElement>("[data-claim-check]")) {
@@ -897,8 +891,8 @@ export function MarginChecks({
               middle: (read.box.top + read.box.bottom) / 2,
               lineTop: read.box.top,
               lineBottom: read.box.bottom,
-              startLeft: read.box.at,
-              inlineLeft: null,
+              startLeft: folded ? 0 : read.box.at,
+              inlineLeft: folded ? read.box.at : null,
               spanEl: read.spanEl,
             };
           }
@@ -909,15 +903,20 @@ export function MarginChecks({
           if (
             spansById &&
             claim.kind !== "chart" &&
-            claim.from === claim.sentence.from &&
+            !claim.footnote &&
             markKey === claim.check.id &&
             !duplicateIds?.has(claim.check.id)
           ) {
             const span = spansById.get(claim.check.id);
-            const first = span?.getClientRects()[0];
-            if (span && first && first.width > 1 && first.height > 1) {
-              coords = { top: first.top, bottom: first.bottom, at: first.left };
-              measuredSpan = span;
+            if (span && folded && claim.to === claim.sentence.to) {
+              coords = spanEndBox(span);
+              if (coords) measuredSpan = span;
+            } else if (span && !folded && claim.from === claim.sentence.from) {
+              const first = span.getClientRects()[0];
+              if (first && first.width > 1 && first.height > 1) {
+                coords = { top: first.top, bottom: first.bottom, at: first.left };
+                measuredSpan = span;
+              }
             }
           }
           if (!coords) {
@@ -1058,12 +1057,10 @@ export function MarginChecks({
       const before = stateNow;
       stateNow = editor.state;
       if (!transaction.docChanged) {
-        // No text moved, so no mark did: a check read again or the selection moved changes only
-        // how the marks show. The editor's keys send transactions that change nothing at all.
-        if (
-          shownClaims(before) !== shownClaims(stateNow) ||
-          !before.selection.eq(stateNow.selection)
-        ) {
+        const selectionMoved =
+          !(before.selection.empty && stateNow.selection.empty) &&
+          !before.selection.eq(stateNow.selection);
+        if (shownClaims(before) !== shownClaims(stateNow) || selectionMoved) {
           rereading = true;
           schedule();
         }
@@ -1477,7 +1474,7 @@ export function MarginChecks({
   const buttonTarget = (target: EventTarget | null): HTMLButtonElement | null =>
     target instanceof Element ? target.closest<HTMLButtonElement>("button[data-mark-key]") : null;
 
-  const quotedWatchers = useMemo(() => {
+  const allQuotedWatchers = useMemo(() => {
     if (readOnly) return [];
     const found: {
       id: string;
@@ -1486,7 +1483,6 @@ export function MarginChecks({
     for (const mark of marks) {
       if (!mark.claim) continue;
       const id = mark.key.slice("claim:".length);
-      if (id === activeMarkId) continue;
       const live = claimAtLivePlace(editor.state, id, mark.claim);
       if (!live || live.kind === "chart") continue;
       const state = live.shown.state;
@@ -1495,7 +1491,10 @@ export function MarginChecks({
       if (info.quotedAsks.length > 0) found.push({ id, asks: info.quotedAsks });
     }
     return found;
-  }, [marks, activeMarkId, editor, readOnly, quotedByKey]);
+  }, [marks, editor, readOnly, quotedByKey]);
+  const quotedWatchers = activeMarkId
+    ? allQuotedWatchers.filter(({ id }) => id !== activeMarkId)
+    : allQuotedWatchers;
 
   const markElement = (mark: Mark) => {
     if (mark.claim === null) {

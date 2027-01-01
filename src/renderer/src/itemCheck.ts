@@ -14,7 +14,7 @@ import type {
 } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
 import { stillBeingRead } from "./addedDraft";
-import { forgetAsked, heardOwnAiStart } from "./askedAgent";
+import { forgetAsked, heardOwnAiStart, ownAiHydrationWatermark } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { forgetWaitingCheck } from "./checkOnceConnected";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
@@ -31,7 +31,7 @@ import { fileNoneOutcome } from "./itemNoneNotice";
 import { currentHashOf, itemKey, recordOutcome, setOutcome, setRunning } from "./itemOutcomes";
 import { startCheckAsking } from "./mindCheck";
 import { ownAiRefusalOf } from "./ownAiRefusals";
-import { heardReplyStart } from "./replyCheck";
+import { heardReplyStart, replyCheckWatermark } from "./replyCheck";
 import { useAppStore } from "./store";
 
 export {
@@ -121,6 +121,7 @@ async function follow(
   start: CheckItemStart,
   retry?: (allDocuments?: boolean) => void,
   startHash?: string,
+  since?: number,
 ): Promise<boolean> {
   switch (start.kind) {
     case "refused":
@@ -144,7 +145,7 @@ async function follow(
         recordOutcome(item, start.result, startHash);
       return true;
     case "own-ai":
-      if (item.kind === "reply") return heardReplyStart(item.turnId, start.start);
+      if (item.kind === "reply") return heardReplyStart(item.turnId, start.start, since);
       if (item.kind !== "note") {
         const refused = ownAiRefusalOf(start.start);
         if (refused) {
@@ -153,7 +154,7 @@ async function follow(
           return true;
         }
       }
-      return heardOwnAiStart(start.targetId, start.start);
+      return heardOwnAiStart(start.targetId, start.start, since);
     case "ask": {
       if (item.kind === "reply") return heardReplyStart(item.turnId, null);
       const asked = await askFirstAgent(start.targetId, { kind: "check" });
@@ -222,6 +223,7 @@ export async function pressCheck(
   if (item.kind === "note") dismissCheckProblem(item.mindId);
   const runs = item.kind === "file" || item.kind === "canvas";
   if (runs) setRunning(key, true);
+  const since = item.kind === "reply" ? replyCheckWatermark() : ownAiHydrationWatermark();
   try {
     const start = await core.checkItem({
       item,
@@ -244,6 +246,7 @@ export async function pressCheck(
       start,
       (all) => void pressCheck(item, pairingId, page, { allDocuments: all === true, again, added }),
       checkedHash,
+      since,
     );
   } catch (error) {
     useAppStore.getState().reportError(error);
@@ -304,9 +307,10 @@ export async function checkInBackground(
   { again = false }: { again?: boolean } = {},
 ): Promise<boolean> {
   const startHash = currentHashOf(item);
+  const since = item.kind === "reply" ? replyCheckWatermark() : ownAiHydrationWatermark();
   const start = await core.checkItem({ item, pairingId, ...(again && { again: true }) });
   if (start.kind === "refused") {
-    await follow(item, start, undefined, startHash);
+    await follow(item, start, undefined, startHash, since);
     return true;
   }
   if (start.kind === "own-ai" && (item.kind === "file" || item.kind === "canvas")) {
@@ -314,7 +318,7 @@ export async function checkInBackground(
     noteItemTarget(versioned, start.targetId);
     if (start.start.kind === "stopped") await readCheckDocNow(versioned, start.targetId);
   }
-  return start.kind === "own-ai" && (await follow(item, start, undefined, startHash));
+  return start.kind === "own-ai" && (await follow(item, start, undefined, startHash, since));
 }
 
 /** Stops the item's check, whoever runs it: what is done stays. */

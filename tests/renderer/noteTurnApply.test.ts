@@ -624,4 +624,93 @@ describe("Note turn writes apply once at turn end (#4253, #4272)", () => {
       }
     }
   });
+
+  test("applies a table replacing an empty Note synchronously at turn end without leaving a trailing blank line", async () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const blank = new Y.XmlElement("paragraph");
+    blank.setAttribute(BLOCK_ID_ATTRIBUTE, "b-empty");
+    blocks.insert(0, [blank]);
+
+    const editor = new Editor({
+      element: document.createElement("div"),
+      injectCSS: false,
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        ProposalReview.configure({
+          asked: (_state, request) => writingAsAsked(doc, "m1", request),
+        }),
+        AppliedEditLine,
+      ],
+    });
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+    const unregister = registerMindEditor("m1", editor);
+    try {
+      const base = await beginTurn("table-empty-note");
+      const table = new Y.XmlElement("table");
+      table.setAttribute(BLOCK_ID_ATTRIBUTE, "b-table");
+      table.setAttribute(PROPOSAL_ATTRIBUTE, {
+        id: "p-tbl",
+        request: "r-tbl",
+        kind: "insert",
+      } as unknown as string);
+      const makeRow = (cellTag: string, values: readonly string[]) => {
+        const tr = new Y.XmlElement("tableRow");
+        for (const text of values) {
+          const cell = new Y.XmlElement(cellTag);
+          const p = new Y.XmlElement("paragraph");
+          p.insert(0, [new Y.XmlText(text)]);
+          cell.insert(0, [p]);
+          tr.insert(tr.length, [cell]);
+        }
+        return tr;
+      };
+      table.insert(0, [
+        makeRow("tableHeader", ["Quarter", "Revenue"]),
+        makeRow("tableCell", ["Q1", "341.5"]),
+        makeRow("tableCell", ["Q2", "378.8"]),
+        makeRow("tableCell", ["Q3", "389.0"]),
+      ]);
+      doc.transact(() => {
+        recordProposalRequest(doc, "r-tbl", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p1",
+          createdAt: "2026-11-28T10:00:00.000Z",
+          requested: "edit",
+          instruction: "rewrite the table",
+        });
+        blocks.insert(0, [table]);
+        blank.setAttribute(PROPOSAL_ATTRIBUTE, {
+          id: "p-tbl",
+          request: "r-tbl",
+          kind: "delete",
+        } as unknown as string);
+      }, "core");
+
+      const expected = "Quarter\nRevenue\nQ1\n341.5\nQ2\n378.8\nQ3\n389.0";
+      expect(editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n", "￼")).toBe(
+        `${expected}\n`,
+      );
+
+      // Immediately after the turn lands (with no async wait), the delete-marked blank paragraph
+      // must already be removed so no trailing newline vanishes later during an idle wait.
+      tell(
+        event({
+          ...base,
+          state: "landed",
+          applied: [{ mindId: "m1", request: "r-tbl", changed: 0, added: 0, tables: 1 }],
+          reply: "Rewrote the table.",
+        }),
+      );
+      expect(editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n", "￼")).toBe(
+        expected,
+      );
+      expect(pendingIn(editor.state)).toHaveLength(0);
+    } finally {
+      unregister();
+      editor.destroy();
+    }
+  });
 });

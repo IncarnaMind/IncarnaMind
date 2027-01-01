@@ -4,6 +4,7 @@ import type {
   NoteTurnEvent,
   NoteTurnStepsEvent,
 } from "../../core/api";
+import { applyTurn } from "./askedChanges";
 import type { ChangedNote } from "./changeFacts";
 import { errorMessage } from "./errors";
 import type { Words } from "./lineNames";
@@ -40,29 +41,30 @@ export function applyTurnChanges(event: NoteTurnEvent, askedTabId: string | unde
   const byNote = new Map<string, NoteChangeApplied[]>();
   for (const each of fresh) byNote.set(each.mindId, [...(byNote.get(each.mindId) ?? []), each]);
   const { turnId } = event;
-  const previous = applying.get(turnId) ?? Promise.resolve();
-  const applied = previous
-    .then(() => import("./askedChanges"))
-    .then(async ({ applyTurn }) => {
-      const settled = await Promise.allSettled(
-        [...byNote].map(([mindId, changes]) => {
-          const row = rowOf(mindId, changes);
-          return applyTurn(
-            turnId,
-            row,
-            (kept) =>
-              rowOf(
-                mindId,
-                changes.filter((each) => kept.has(each.request)),
-              ),
-            askedTabId,
-          );
-        }),
-      );
+  const previous = applying.get(turnId);
+  const runApply = () =>
+    Promise.allSettled(
+      [...byNote].map(([mindId, changes]) => {
+        const row = rowOf(mindId, changes);
+        return applyTurn(
+          turnId,
+          row,
+          (kept) =>
+            rowOf(
+              mindId,
+              changes.filter((each) => kept.has(each.request)),
+            ),
+          askedTabId,
+        );
+      }),
+    ).then((settled) => {
       for (const each of settled) {
         if (each.status === "rejected") useAppStore.getState().reportError(each.reason);
       }
-    })
+    });
+  // Invoke synchronously when nothing prior is queued so open and background-tab Notes accept
+  // their proposals in the same tick that the turn ends rather than mutating after `done`.
+  const applied = (previous ? previous.then(runApply) : runApply())
     .catch(useAppStore.getState().reportError)
     .finally(() => {
       if (applying.get(turnId) === applied) applying.delete(turnId);
@@ -143,12 +145,7 @@ export function patchHeldTurn<
 ): { byConversation: Record<string, T> } | null {
   if (state.endedByTurn[turnId]) return null;
   const running = state.byConversation[conversationId];
-  if (
-    !running ||
-    running.state !== "working" ||
-    running.turnId === turnId ||
-    running.held.includes(turnId)
-  ) {
+  if (running?.state !== "working" || running.turnId === turnId || running.held.includes(turnId)) {
     return null;
   }
   return {

@@ -63,6 +63,7 @@ import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
 import { claimPlaces } from "./claimPlaces";
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
+import { PLAIN_MARK_WIDTH } from "./marginMarks";
 import { readPlaces } from "./paragraphPlaces";
 
 export { claimPlaces } from "./claimPlaces";
@@ -840,7 +841,10 @@ function claimDecorationsFor(
       const last = doc.resolve(end).nodeBefore;
       const start = end - (last && !last.isText ? last.nodeSize : 1);
       const before = ends.get(start)?.room ?? 0;
-      ends.set(start, { to: end, room: before + (rooms.get(check.id) ?? 0) + INLINE_GAP });
+      ends.set(start, {
+        to: end,
+        room: before + (rooms.get(check.id) ?? PLAIN_MARK_WIDTH) + INLINE_GAP,
+      });
     }
   }
   // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
@@ -1369,19 +1373,42 @@ export const ClaimChecks = Extension.create<{ context?: () => ClaimContext }>({
             const inline = tr.getMeta(INLINE) as boolean | undefined;
             const rooms = tr.getMeta(ROOMS) as ReadonlyMap<string, number> | undefined;
             const every = tr.getMeta(EVERY) as boolean | undefined;
-            if (
-              context ||
-              rooms ||
-              (inline !== undefined && inline !== claims.inline) ||
-              (every !== undefined && every !== claims.everyResult)
-            )
+            if (context) {
               return stateOf(
                 tr.doc,
-                context ?? claims.context,
+                context,
                 inline ?? claims.inline,
                 rooms ?? claims.rooms,
                 every ?? claims.everyResult,
               );
+            }
+            if (
+              rooms ||
+              (inline !== undefined && inline !== claims.inline) ||
+              (every !== undefined && every !== claims.everyResult)
+            ) {
+              const nextInline = inline ?? claims.inline;
+              const nextRooms = rooms ?? claims.rooms;
+              const nextEvery = every ?? claims.everyResult;
+              const claimDecorations = claimDecorationsFor(
+                tr.doc,
+                claims.claims,
+                nextInline,
+                nextRooms,
+                nextEvery,
+              );
+              return {
+                ...claims,
+                inline: nextInline,
+                rooms: nextRooms,
+                everyResult: nextEvery,
+                claimDecorations,
+                decorations: DecorationSet.create(
+                  tr.doc,
+                  materializeClaimDecorations(claimDecorations),
+                ),
+              };
+            }
             if (!tr.docChanged) return claims;
             if (tr.getMeta("noClaims") && !claims.claims.length && !claims.kept.length)
               return claims;

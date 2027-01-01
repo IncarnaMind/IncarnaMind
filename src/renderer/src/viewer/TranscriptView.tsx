@@ -53,6 +53,7 @@ import {
   useMicPausedVisible,
   useSheetTranscriptActions,
   useTranscriptFile,
+  useTranscriptVersion,
   wordBeside,
 } from "./transcriptDom";
 import { useTranscriptFind } from "./transcriptFind";
@@ -81,7 +82,7 @@ export function TranscriptView({ document, target }: { document: Document; targe
   const meeting = useMeetings((state) =>
     state.meetings.find((each) => each.transcript?.documentId === document.id),
   );
-  const version = `${document.contentHash}:${meeting?.transcript?.lines ?? 0}:${meeting?.transcript?.state ?? ""}:${meeting?.microphonePausedAtMs ?? ""}`;
+  const version = useTranscriptVersion(document.id, document.contentHash, meeting);
   const { loaded, loadedVersion, reload } = useTranscriptFile(document.id, version);
   return (
     <FileStates

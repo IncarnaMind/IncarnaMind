@@ -91,6 +91,20 @@ export function MindTab({ mindId }: { mindId: string }) {
   const askTurn = useActiveConversation(mindId).ask;
   const askTurnId = askTurn?.mindId === mindId ? (askTurn.turnId ?? "") : "";
   const askUndo = useAskedState(askTurnId, mindId) === "can-undo";
+  useLayoutEffect(() => {
+    if (!askUndo || !askTurnId || !scroller) return;
+    const active = document.activeElement;
+    if (!(active instanceof Element)) return;
+    const hiddenLine = active.closest<HTMLElement>(
+      `.applied-line[data-turn="${CSS.escape(askTurnId)}"]`,
+    );
+    if (!hiddenLine || !scroller.contains(hiddenLine)) return;
+    const page = scroller.closest<HTMLElement>(".mind-tab-page");
+    const next =
+      page?.querySelector<HTMLElement>('[data-testid="note-ask-undo"]') ??
+      scroller.querySelector<HTMLElement>('[data-testid="mind-editor"]');
+    next?.focus();
+  }, [askUndo, askTurnId, scroller]);
   const reviewShown = review.shown;
   const viewing = useVersionView((state) => (tabId ? (state.byTab[tabId] ?? null) : null));
   const viewingThis =
