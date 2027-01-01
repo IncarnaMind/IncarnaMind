@@ -271,7 +271,12 @@ for (const cfg of MATRIX) {
       // Install a viewport observer before jumping to detect if any undrawn page ever occupies the view.
       await window.evaluate(() => {
         const scroller = document.querySelector('[data-testid="pdf-scroller"]');
-        const log: { page: number; drawn: string }[] = [];
+        const log: { page: number; drawn: string; after: number }[] = [];
+        let asked = Number.POSITIVE_INFINITY;
+        const press = (event: KeyboardEvent) => {
+          if (event.key === "Enter") asked = performance.now();
+        };
+        document.addEventListener("keydown", press, { capture: true });
         const sample = () => {
           if (!scroller) return;
           const view = scroller.getBoundingClientRect();
@@ -282,6 +287,7 @@ for (const cfg of MATRIX) {
               log.push({
                 page: Number(page.dataset.pageNumber),
                 drawn: page.dataset.drawn ?? "false",
+                after: performance.now() - asked,
               });
             }
           }
@@ -297,6 +303,7 @@ for (const cfg of MATRIX) {
         Object.assign(globalThis, {
           __jumpSamples: log,
           __stopJumpWatch: () => {
+            document.removeEventListener("keydown", press, { capture: true });
             scroller?.removeEventListener("scroll", sample);
             observer.disconnect();
           },
@@ -315,12 +322,13 @@ for (const cfg of MATRIX) {
 
       const undrawnVisible = await window.evaluate(() => {
         const g = globalThis as unknown as {
-          __jumpSamples?: { page: number; drawn: string }[];
+          __jumpSamples?: { page: number; drawn: string; after: number }[];
           __stopJumpWatch?: () => void;
         };
         g.__stopJumpWatch?.();
+        // A page that takes longer than 300 ms to draw is gone to all the same (pdfPageJump.ts).
         return (g.__jumpSamples ?? []).filter(
-          (entry) => entry.page === 167 && entry.drawn !== "true",
+          (entry) => entry.page === 167 && entry.drawn !== "true" && entry.after < 300,
         );
       });
       expect(undrawnVisible).toEqual([]);

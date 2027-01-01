@@ -727,7 +727,7 @@ export async function opCheckFile(model: DayModel, rt: RuntimeHandle): Promise<s
   const docs = await rt.core.listDocuments();
   const pairs = readyAvailableDocs(model, docs);
   if (pairs.length < 2) return null;
-  const { doc } = model.rng.pick(pairs);
+  const { doc, file } = model.rng.pick(pairs);
   const sourceSnapshot = new Map<string, { hash: string; notCited: boolean }>();
   for (const each of docs) {
     if (each.fileStatus === "available" && each.status === "ready") {
@@ -740,6 +740,7 @@ export async function opCheckFile(model: DayModel, rt: RuntimeHandle): Promise<s
   model.fileChecks.push({
     docId: doc.id,
     checkedHash: doc.contentHash,
+    checkedLine: file.volatileLine,
     sourceSnapshot,
     mustBeOutdated: false,
   });
