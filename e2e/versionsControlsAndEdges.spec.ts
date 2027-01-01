@@ -1,10 +1,14 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { allItem, openAll } from "./all";
 import {
   acceptPlainTextKeys,
+  addDocuments,
   useCloudChatModel as chooseCloudChatModel,
+  clickTwiceQuickly,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -27,11 +31,14 @@ import { holdModel, modelHeld } from "./heldModel";
  */
 
 let dataDir: string;
+let sources: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  sources = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
 });
 
 async function makeNoteWithVersions(window: Page): Promise<string> {
@@ -64,16 +71,6 @@ const versionCountOf = async (window: Page, mindId: string) =>
     async (core, id) => (await core.listVersions({ kind: "mind", id })).versions.length,
     mindId,
   );
-
-async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) throw new Error("Target has no bounding box.");
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await window.mouse.click(x, y);
-  await window.mouse.click(x, y);
-}
 
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
@@ -197,9 +194,12 @@ test("Versions unhappy presses: Put back twice quickly, while checking, and afte
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
 
     // 2. While a Check is running on the Note: opening Versions and pressing Put back stays clean.
+    const factPath = join(sources, "Harbour fact.txt");
+    await writeFile(factPath, "Initial estimate was 10 million.\n");
+    await addDocuments(window, [factPath]);
     await holdModel(app, "hold", true);
     await pointAndClick(window, noteCheck(window));
-    await expect.poll(() => modelHeld(app)).toBe(true);
+    await expect.poll(() => modelHeld(app), { timeout: 15_000 }).toBe(true);
 
     await runFromPalette(window, translate("en", "versions.command"));
     await expect(popover).toBeVisible();

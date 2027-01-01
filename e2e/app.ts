@@ -5023,3 +5023,14 @@ export async function secondWindow(app: ElectronApplication): Promise<Page> {
   await second.getByTestId("plus-menu").waitFor();
   return second;
 }
+
+/** Fires two physical clicks back-to-back at the centre of `target` without stalling if click 1 detaches it. */
+export async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("Target has no bounding box.");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await window.mouse.click(x, y);
+  await window.mouse.click(x, y);
+}

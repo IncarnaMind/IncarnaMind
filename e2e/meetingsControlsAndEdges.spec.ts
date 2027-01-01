@@ -1,9 +1,10 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { allItem, openAll } from "./all";
 import {
   useLocalChatModel as chooseLocalChatModel,
+  clickTwiceQuickly,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -44,16 +45,6 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
-
-async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) throw new Error("Target has no bounding box.");
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await window.mouse.click(x, y);
-  await window.mouse.click(x, y);
-}
 
 async function openSavedTranscriptBeside(window: Page): Promise<void> {
   const sheet = await openMeetingSheet(window);

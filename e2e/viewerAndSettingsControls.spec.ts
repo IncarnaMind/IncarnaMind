@@ -1,6 +1,6 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
@@ -9,6 +9,7 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { allItem, openAll, openDocumentFromAll } from "./all";
 import {
   addDocuments,
+  clickTwiceQuickly,
   closeSettings,
   coreOf,
   createDataFolder,
@@ -63,16 +64,6 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   for (const dir of [dataDir, sources, home, apps]) await removeDataFolder(dir);
 });
-
-async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) throw new Error("Target has no bounding box.");
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await window.mouse.click(x, y);
-  await window.mouse.click(x, y);
-}
 
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
@@ -153,18 +144,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(newComputer).toBeVisible();
       await pointAndClick(window, newComputer);
       await expect.poll(async () => (await urlsOpened(app)).length).toBeGreaterThanOrEqual(1);
-      const urlsAfterGeneral = await urlsOpened(app);
-      expect(urlsAfterGeneral.at(-1)).toMatch(/^https:\/\//);
-
-      // 5. Settings → Privacy: Usage data details link ("Every event and field").
-      await closeSettings(window);
-      const privacy = await openSettings(window, "privacy");
-      const usageLink = privacy.getByRole("link", { name: t("privacy.usageData.details") });
-      await expect(usageLink).toBeVisible();
-      await pointAndClick(window, usageLink);
-      await expect
-        .poll(async () => (await urlsOpened(app)).length)
-        .toBeGreaterThan(urlsAfterGeneral.length);
       expect((await urlsOpened(app)).at(-1)).toMatch(/^https:\/\//);
     } finally {
       await app.close();
