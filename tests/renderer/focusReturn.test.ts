@@ -289,3 +289,68 @@ test("a focusable SVG element (such as a chart value rect) is remembered and rec
   expect(page.activeElement).toBe(rect);
   expect(rect.focused).toBe(1);
 });
+
+test("focusPageFallback prefers the shown tab among three tabs and skips close, delete, unselected tab, and Note text controls", () => {
+  class TaggedElement extends FakeElement {
+    attrs = new Map<string, string>();
+    dataset: Record<string, string> = {};
+    classes = new Set<string>();
+    tag = "button";
+    classList = { contains: (name: string) => this.classes.has(name) };
+
+    getAttribute(name: string): string | null {
+      return this.attrs.get(name) ?? null;
+    }
+
+    matches(selector: string): boolean {
+      if (selector.includes("textarea") && this.tag === "textarea") return true;
+      if (selector.includes("contenteditable") && this.attrs.get("contenteditable") === "true") {
+        return true;
+      }
+      return false;
+    }
+  }
+
+  const closeAll = new TaggedElement();
+  closeAll.dataset.testid = "tab-close";
+  closeAll.classes.add("tab-close");
+  const tab1 = new TaggedElement();
+  tab1.attrs.set("role", "tab");
+  tab1.attrs.set("aria-selected", "false");
+  const tab2 = new TaggedElement();
+  tab2.attrs.set("role", "tab");
+  tab2.attrs.set("aria-selected", "false");
+  const tab3 = new TaggedElement();
+  tab3.attrs.set("role", "tab");
+  tab3.attrs.set("aria-selected", "true");
+
+  const focusedGroup = new TaggedElement();
+  focusedGroup.queryList = [closeAll, tab1, tab2, tab3];
+
+  page.querySelector = (selector) => {
+    if (selector === '[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]') {
+      return tab3;
+    }
+    if (selector === '[data-testid="tab-group"][data-focused]') return focusedGroup;
+    return null;
+  };
+  expect(focusPageFallback(null)).toBe(true);
+  expect(page.activeElement).toBe(tab3);
+
+  // Without a tab strip (e.g. a standalone page or dialog), close/delete/Note-text controls are skipped.
+  const closeBtn = new TaggedElement();
+  closeBtn.dataset.testid = "settings-close";
+  const deleteBtn = new TaggedElement();
+  deleteBtn.dataset.testid = "deleted-delete";
+  const noteEditor = new TaggedElement();
+  noteEditor.attrs.set("contenteditable", "true");
+  const safeBtn = new TaggedElement();
+  safeBtn.dataset.testid = "settings-nav-general";
+
+  const main = new TaggedElement();
+  main.queryList = [closeBtn, deleteBtn, noteEditor, safeBtn];
+  page.activeElement = page.body;
+  page.querySelector = (selector) => (selector === "main" ? main : null);
+  expect(focusPageFallback(null)).toBe(true);
+  expect(page.activeElement).toBe(safeBtn);
+});
