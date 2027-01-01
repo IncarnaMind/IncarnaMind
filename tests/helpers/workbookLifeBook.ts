@@ -461,9 +461,7 @@ export function buildLifeBook(model: LifeModel): BuiltLifeBook {
   // --- Summary sheet (cross-sheet formulas) ---
   const qDetail = quoteSheet(model.detailName);
   const mutableIdx = 0;
-  // On long Detail sheets, pick a row near the unit-1/unit-2 boundary (r54) so inserting rows shifts it across units.
-  const stableId = model.longDetail ? "r54" : "r3";
-  const stableIdx = model.rows.findIndex((r) => r.id === stableId);
+  const stableIdx = model.rows.findIndex((r) => r.id === "r3");
   const mutableRow = firstDataRow + mutableIdx;
   const stableRow = firstDataRow + (stableIdx >= 0 ? stableIdx : model.rows.length - 1);
   const mutableEntry = model.rows[mutableIdx];
@@ -633,27 +631,23 @@ export function mutateLifeModel(
         target.amount = Number((target.amount + delta).toFixed(2));
       }
     } else if (kind === "row-added-middle") {
-      // Insert above the stable row; on longDetail insert 6 rows so r54 crosses the unit boundary.
-      const stableId = next.longDetail ? "r54" : "r3";
+      // Insert a row above the stable row so it shifts down within its Unit.
       const at = Math.max(
         1,
-        next.rows.findIndex((r) => r.id === stableId),
+        next.rows.findIndex((r) => r.id === "r3"),
       );
-      const insertCount = next.longDetail ? 6 : 1;
-      for (let k = 0; k < insertCount; k++) {
-        const amount = next.currencyFmt.includes(".00") ? 2_890.5 + k : 2_890 + k;
-        next.rows.splice(at + k, 0, {
-          id: `inserted-${k}`,
-          label: insertCount > 1 ? `${words.insertedItem} ${k + 1}` : words.insertedItem,
-          amount,
-          rate: 0.1125,
-          variance: -245,
-          dateSerial: next.date1904 ? 44_710 : 46_180,
-          code: "009912",
-          hiddenColVal: 9_999,
-          hiddenRow: false,
-        });
-      }
+      const amount = next.currencyFmt.includes(".00") ? 2_890.5 : 2_890;
+      next.rows.splice(at, 0, {
+        id: "inserted-0",
+        label: words.insertedItem,
+        amount,
+        rate: 0.1125,
+        variance: -245,
+        dateSerial: next.date1904 ? 44_710 : 46_180,
+        code: "009912",
+        hiddenColVal: 9_999,
+        hiddenRow: false,
+      });
     } else if (kind === "column-removed") {
       next.hasDateCol = false;
     } else if (kind === "sheet-renamed") {
