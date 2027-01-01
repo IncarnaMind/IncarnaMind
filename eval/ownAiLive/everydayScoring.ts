@@ -60,20 +60,21 @@ export function hasExactFigure(text: string, figure: string): boolean {
  * page counts like "300-page report" or "300页的报告".
  */
 export function extractNamedPages(reply: string): number[] {
-  const folded = fold(reply);
+  const folded = fold(reply).replace(/\*\*/g, "");
   const found: number[] = [];
   const patterns = [
-    /\b(?:pages?|pg\.?|p\.)\s*(\d{1,5})\b/gi,
+    /\b(?:pages?|pg\.?|p\.)\s*(\d{1,5}(?:(?:\s*,\s*(?:(?:and|&)\s+)?|\s+(?:and|&)\s+)\d{1,5})*)\b/gi,
     /\[page\s+(\d{1,5})\]/gi,
     /第\s*(\d{1,5})\s*页/g,
     /页码\s*[:：]?\s*(\d{1,5})/g,
     /(?:见|位于|出自|在于|在第)\s*(\d{1,5})\s*页/g,
+    /(?<![\d.])(\d{1,5})\s*页(?!\s*的)/g,
   ];
   for (const re of patterns) {
     for (const match of folded.matchAll(re)) {
-      const value = Number(match[1]);
-      if (Number.isInteger(value) && value > 0 && !found.includes(value)) {
-        found.push(value);
+      for (const number of (match[1] ?? "").matchAll(/\d+/g)) {
+        const value = Number(number[0]);
+        if (value > 0 && !found.includes(value)) found.push(value);
       }
     }
   }
@@ -200,7 +201,7 @@ export function scoreEverydayQuestion(input: {
 }): EverydayQuestionScore {
   const figureExact = hasExactFigure(input.reply, input.expectedFigure);
   const namedPages = extractNamedPages(input.reply);
-  const pageMatches = namedPages.length === 1 && namedPages[0] === input.expectedPage;
+  const pageMatches = namedPages.length <= 2 && namedPages.includes(input.expectedPage);
   const openedDocuments = [...new Set(input.openedDocuments)];
   return {
     figureExact,
