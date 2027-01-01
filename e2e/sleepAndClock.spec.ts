@@ -15,6 +15,7 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import type { CoreBridge } from "../src/core/api";
 import { expectDocumentStatus, openAll, openRecentlyDeleted } from "./all";
 import {
+  acceptPlainTextKeys,
   createDataFolder,
   dismissChatSetup,
   frontMind,
@@ -190,11 +191,12 @@ test("across sleep and wake, a writing Note conversation, queued follow-up, unse
 
   const { app, window } = await launchApp(dataDir, {
     home,
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
-      INCARNAMIND_TEST_OWN_AI_PATH: bin,
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },
   });
+  await acceptPlainTextKeys(window);
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
@@ -332,11 +334,12 @@ test("crossing midnight into a new year and setting the clock back by a day upda
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     home,
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
-      INCARNAMIND_TEST_OWN_AI_PATH: bin,
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },
   });
+  await acceptPlainTextKeys(window);
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
