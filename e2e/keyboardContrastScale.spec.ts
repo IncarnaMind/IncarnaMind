@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
@@ -12,7 +11,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   interceptOpenDialog,
-  interceptSaveDialog,
   launchApp,
   noteCheck,
   openSettings,
@@ -165,9 +163,8 @@ async function expectLayerControlsReachable(window: Page, where: string): Promis
 for (const language of ["en", "zh-CN"] as const) {
   test(`whole tasks by keyboard alone and Chromium AX tree audit (${language})`, async () => {
     test.setTimeout(180_000);
-    const [dataDir = "", sources = "", bin = "", scenario = "", outDir = ""] = folders;
+    const [dataDir = "", sources = "", bin = "", scenario = ""] = folders;
     const tidesPath = join(sources, "Tides.docx");
-    const exportPath = join(outDir, "exported.docx");
     await writeFile(tidesPath, TIDES[language]);
     const copy = NOTE_TEXT[language];
 
@@ -241,7 +238,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(checkSaid).toBeEmpty();
       await keyboardCommand(window, translate(language, "mindCheck.command"), "run check");
       await expect(checkSaid).not.toBeEmpty({ timeout: 30_000 });
-      const mark = window.getByTestId("claim-mark").first();
+      const mark = window.locator('[data-testid="claim-mark"][data-check="contradicted"]').first();
       await expect(mark).toBeVisible({ timeout: 30_000 });
 
       // Verify mark accessible name, Check button name, and status live region in Chromium AX tree.
@@ -295,13 +292,14 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(afterUndoFocus.onBody, "focus must not drop to body after Undo").toBe(false);
 
       // 7. Export by keyboard alone (⌘K -> Export as Word).
-      await interceptSaveDialog(app, exportPath);
       await keyboardCommand(
         window,
         translate(language, "export.as", { format: translate(language, "export.format.docx") }),
         "export docx",
       );
-      await expect.poll(() => existsSync(exportPath), { timeout: 20_000 }).toBe(true);
+      await expect(window.getByTestId("export-result").getByTestId("export-done")).toBeVisible({
+        timeout: 20_000,
+      });
 
       // 8. Open Settings by keyboard alone (⌘,), navigate pages by keyboard, audit AX tree, Esc back.
       await editor.focus();
@@ -365,7 +363,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // Open and check the Word draft so we have claim marks, claim card, and checked state.
       await openDocumentFromAll(window, "Harbour report");
       await pointAndClick(window, window.getByTestId("file-check").getByTestId("note-check"));
-      const mark = window.getByTestId("claim-mark").first();
+      const mark = window.locator('[data-testid="claim-mark"][data-check="contradicted"]').first();
       await expect(mark).toBeVisible({ timeout: 30_000 });
 
       // Also create and check a Note so contrast themes cover a Note, its ask box, marks, and word-count progress.
@@ -375,14 +373,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, noteEditor);
       await window.keyboard.type(NOTE_TEXT[language].title);
       await window.keyboard.press("Enter");
-      await window.keyboard.type(NOTE_TEXT[language].contradicted);
-      await expect(noteEditor).toContainText(NOTE_TEXT[language].contradicted);
+      // Use a distinct wrong figure ("4") so the Note contradicts both Tides ("12") and Harbour report ("6").
+      const noteClaim = NOTE_TEXT[language].contradicted.replace("6", "4");
+      await window.keyboard.type(noteClaim);
+      await expect(noteEditor).toContainText(noteClaim);
       const visibleCheck = window
         .locator('[data-testid="note-check-place"]:visible [data-testid="note-check"]')
         .first();
       await expect(visibleCheck).toHaveAttribute("data-state", "check", { timeout: 15_000 });
       await pointAndClick(window, visibleCheck);
-      await expect(window.locator('[data-testid="claim-mark"]:visible').first()).toBeVisible({
+      await expect(
+        window.locator('[data-testid="claim-mark"][data-check="contradicted"]:visible').first(),
+      ).toBeVisible({
         timeout: 30_000,
       });
 
@@ -436,7 +438,8 @@ for (const language of ["en", "zh-CN"] as const) {
         const checkBtn = window.getByTestId("file-check").getByTestId("note-check");
         await expect(checkBtn).not.toHaveCSS("border-top-width", "0px");
 
-        // Focus ring on a regular button in forced-colors.
+        // Focus ring on a regular button in forced-colors (press Tab first so Chromium enters keyboard modality).
+        await window.keyboard.press("Tab");
         await checkBtn.focus();
         const btnFocus = await checkBtn.evaluate((el) => {
           const st = getComputedStyle(el);
@@ -445,7 +448,9 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(btnFocus, `${scheme} contrast: focused Check button has outline`).toBe(true);
 
         // Mark visibility & focus ring.
-        const draftMark = window.getByTestId("claim-mark").first();
+        const draftMark = window
+          .locator('[data-testid="claim-mark"][data-check="contradicted"]:visible')
+          .first();
         await draftMark.focus();
         const markCheck = await window.evaluate(() => {
           const probe = document.createElement("span");
@@ -631,9 +636,8 @@ for (const language of ["en", "zh-CN"] as const) {
   ] as const) {
     test(`whole tasks by mouse and layer reachability at ${layout.name} (${language})`, async () => {
       test.setTimeout(180_000);
-      const [dataDir = "", sources = "", bin = "", scenario = "", outDir = ""] = folders;
+      const [dataDir = "", sources = "", bin = "", scenario = ""] = folders;
       const tidesPath = join(sources, "Tides.docx");
-      const exportPath = join(outDir, "scaled.docx");
       await writeFile(tidesPath, TIDES[language]);
       const copy = NOTE_TEXT[language];
 
@@ -678,7 +682,9 @@ for (const language of ["en", "zh-CN"] as const) {
 
         // 4. Run a check by mouse.
         await pointAndClick(window, noteCheck(window));
-        const mark = window.getByTestId("claim-mark").first();
+        const mark = window
+          .locator('[data-testid="claim-mark"][data-check="contradicted"]:visible')
+          .first();
         await expect(mark).toBeVisible({ timeout: 30_000 });
 
         // 5. Open a mark's card by mouse, check every control is reachable, apply correction, undo.
@@ -697,7 +703,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(editor).toContainText(copy.contradicted, { timeout: 10_000 });
 
         // 6. Export menu reachability + export.
-        await interceptSaveDialog(app, exportPath);
         const exportBtn = window.locator('[data-testid="export-mind"]:visible');
         if ((await exportBtn.count()) > 0) {
           await pointAndClick(window, exportBtn.first());
@@ -709,7 +714,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(window.getByTestId("export-menu")).toBeVisible();
         await expectLayerControlsReachable(window, `export menu at ${layout.name}`);
         await pointAndClick(window, window.getByTestId("export-as-docx"));
-        await expect.poll(() => existsSync(exportPath), { timeout: 20_000 }).toBe(true);
+        await expect(window.getByTestId("export-result").getByTestId("export-done")).toBeVisible({
+          timeout: 20_000,
+        });
 
         // 7. Settings and back + reachability on General, AI, Privacy.
         const settings = await openSettings(window, "general");
