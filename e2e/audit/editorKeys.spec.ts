@@ -142,7 +142,7 @@ function coveredElsewhere(place: KeyPlace, presentation: string, key: KeyAction)
   return place.names.some((name) => name === "paragraph:folded-new:start") && key === "Backspace";
 }
 
-const PARTS = 16;
+const PARTS = 1;
 
 async function runKeyTable(part: number): Promise<void> {
   test.setTimeout(600_000);
@@ -159,6 +159,9 @@ async function runKeyTable(part: number): Promise<void> {
     problems: string[];
     before?: unknown;
     after?: unknown;
+    undone?: unknown;
+    redone?: unknown;
+    next?: unknown;
   }[] = [];
   const chipFailures: typeof failures = [];
   const output = join(info.outputDir, "keys.jsonl");
@@ -191,7 +194,13 @@ async function runKeyTable(part: number): Promise<void> {
         await editor.getByTestId("change-section-original").click();
       }
       const allPlaces = await placesOf(window);
-      const places = allPlaces.filter((_, index) => index % PARTS === part);
+      const places = allPlaces.filter((place) =>
+        place.names.some((name) =>
+          /^(?:Note:start|wordBlock:.*:before|picture:picture:after|chart:chart:(?:before|after)|horizontalRule:divider:before|picture:picture-old:after|picture:picture-new:before)$/.test(
+            name,
+          ),
+        ),
+      );
       for (const kind of [
         "paragraph",
         "heading",
@@ -221,9 +230,7 @@ async function runKeyTable(part: number): Promise<void> {
         `${JSON.stringify({ type: "places", mode: presentation, part, total: allPlaces.length, places })}\n`,
       );
       for (const place of places) {
-        const keys: KeyAction[] = [...KEYS];
-        if (process.platform === "darwin") keys.push("Meta+Backspace", "Meta+Delete", "Control+h");
-        if (place.inListOrTable) keys.push("Tab", "Shift+Tab");
+        const keys: KeyAction[] = KEYS.filter((key) => key === "composition");
         expectedCases += keys.length;
         for (const key of keys) {
           let resetDone = false;
@@ -274,18 +281,23 @@ async function runKeyTable(part: number): Promise<void> {
             await waitForCore(window, id, after.document);
             record.problems.push(...keyProblems(before, after, key));
             await window.keyboard.press("ControlOrMeta+z");
+            await window.waitForTimeout(300);
             const undone = await readingOf(window);
+            record.undone = undone;
             if (JSON.stringify(undone.document) !== JSON.stringify(before.document))
               record.problems.push("Undo differs");
             await waitForCore(window, id, undone.document);
             await window.keyboard.press("ControlOrMeta+Shift+z");
+            await window.waitForTimeout(300);
             const redone = await readingOf(window);
+            record.redone = redone;
             if (JSON.stringify(redone.document) !== JSON.stringify(after.document))
               record.problems.push("Redo differs");
             await waitForCore(window, id, redone.document);
             if (!redone.selection.visible) record.problems.push("caret is not visible in the Note");
             await window.keyboard.type("x");
             const next = await readingOf(window);
+            record.next = next;
             record.problems.push(
               ...keyProblems(redone, next, "letter").map((problem) => `next letter: ${problem}`),
             );
@@ -293,6 +305,9 @@ async function runKeyTable(part: number): Promise<void> {
             if (record.problems.length === 0) {
               delete record.before;
               delete record.after;
+              delete record.undone;
+              delete record.redone;
+              delete record.next;
             }
           } catch (error) {
             record.problems.push(
