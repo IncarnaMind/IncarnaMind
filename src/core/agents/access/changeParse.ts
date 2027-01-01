@@ -22,6 +22,7 @@ import { type AskedChange, PARAGRAPH_NAME, type Say } from "../noteWritePlace";
 import { InvalidNoteWrite, invalidNoteWrite } from "../noteWriteRefusal";
 import { inlinePictureChars } from "../pictures";
 import { HANDLE, type NamedChange, type NamedNote, tableChangesIn } from "../proposals";
+import { withoutMarkerLines } from "../replyWritingMarker";
 import type { OwnProposals } from "../reviseProposal";
 import { MAX_CHANGE_CHARS, MAX_CHANGES } from "./constants";
 import type { ChangeCounts } from "./noteTypes";
@@ -129,11 +130,12 @@ export const EXPLAIN_TOO: Readonly<Record<Language, MessageKey>> = {
 
 /** A change's text: non-empty words without call markup, returning trimmed text and counted chars. */
 function changeText(value: unknown, name: string, t: Say): { text: string; chars: number } {
-  if (typeof value !== "string" || value.trim() === "") {
+  const written = typeof value === "string" ? withoutMarkerLines(value) : "";
+  if (written.trim() === "") {
     throw invalidNoteWrite(t, "empty-text", "agents.propose.text", { name });
   }
-  refuseCallMarkup(value, "text", t);
-  return { text: value.trim(), chars: value.length - inlinePictureChars(value) };
+  refuseCallMarkup(written, "text", t);
+  return { text: written.trim(), chars: written.length - inlinePictureChars(written) };
 }
 
 /** Text that holds the call's own markup is a malformed call's, never words for the Note (#3476). */

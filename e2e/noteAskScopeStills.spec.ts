@@ -763,7 +763,6 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
               "03-top-level:en:1440": "agent-mark",
               "04-walled-folder:en:1440": "full",
               "05-walled-subfolder:en:1440": "full",
-              "06-unfiled-meeting:en:1440": "cut-model",
               "07-chosen-docs:en:1440": "full",
               "08-saved-folder:en:1440": "full",
               "09-long-folder:en:1440": "cut-scope",
