@@ -400,7 +400,7 @@ export function writeFixtures(root: string, scaleCount = 0): Fixtures {
           : i % 50 === 0
             ? `${year} 研究笔记 ${i}`
             : title;
-      const file = join(dir, `${name}.${kind}`);
+      const file = join(dir, `${name.replace(/:/g, "")}.${kind}`);
       if (kind === "pdf") {
         writeFileSync(
           file,

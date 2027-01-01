@@ -65,12 +65,14 @@ import {
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
+  COMMENT_MARK,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
   type LeftOutPart,
   MIND_CONTENT_FIELD,
   MISSING_NUMBER_NODE,
+  PAGE_BREAK_NODE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -79,6 +81,7 @@ import {
   SUBSCRIPT_MARK,
   SUPERSCRIPT_MARK,
   type TextPlace,
+  WORD_ATOM_NODE,
 } from "../api";
 import { MOST_OF_IT, mapsOnto } from "../edits/applies";
 import {
@@ -424,7 +427,8 @@ export function readSelection(
       marks++;
       return { key: keyOf.missing(), shown: missingNumber };
     }
-    return inlineNodeKey(node, keyOf.node(name, index), inlineText);
+    const shown = inlineNodeKey(node, keyOf.node(name, index), inlineText);
+    return name === WORD_ATOM_NODE || name === PAGE_BREAK_NODE ? { ...shown, keep: true } : shown;
   };
   for (const [index, { element }] of chosen.entries()) {
     const size = sizeOf(element);
@@ -1637,13 +1641,25 @@ function marksFrom(token: OldToken | undefined): Attributes {
   return plain;
 }
 
-/** The marks of the text next to where words are added: no link or code, which they aren't part of. */
+/** The marks of the text next to where words are added: no link or code, and no check or comment at its edge. */
 function besideMarks(segment: Segment, at: number): Attributes {
-  const near =
-    [...segment.tokens].reverse().find((token) => token.text !== undefined && token.to <= at) ??
-    segment.tokens.find((token) => token.text !== undefined && token.from >= at);
-  const { link: _link, code: _code, ...marks } = marksFrom(near);
-  return marks;
+  const before = [...segment.tokens]
+    .reverse()
+    .find((token) => token.text !== undefined && token.to <= at);
+  const after = segment.tokens.find((token) => token.text !== undefined && token.from >= at);
+  const { link: _link, code: _code, ...raw } = marksFrom(before ?? after);
+  return Object.fromEntries(
+    Object.entries(raw).filter(([key]) => {
+      const kind = keyedMarkOf(key);
+      if (kind !== CLAIM_CHECK_MARK && kind !== COMMENT_MARK) return true;
+      return Boolean(
+        before?.attributes &&
+          key in before.attributes &&
+          after?.attributes &&
+          key in after.attributes,
+      );
+    }),
+  );
 }
 
 /** Marks `from`..`to` of a Block's text as removed by the Proposal. */

@@ -176,6 +176,7 @@ import {
   unemittedComparisonEntries,
 } from "./namedReadRich";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
+import { holdReplacedInlineImages, restoreReplacedInline } from "./replaceInlineKeep";
 import {
   hasOwnProposals,
   matchesOwnProposal,
@@ -1630,6 +1631,7 @@ export function newBlocks(
     citation?: Attributes;
     footnote?: Y.XmlElement;
     figure?: Y.XmlElement;
+    inline?: NodeJSON;
     back: boolean;
   }[] = [];
   const keep = (handle: string): string | null => {
@@ -1687,7 +1689,7 @@ export function newBlocks(
     const each = tokens[Number(index)];
     if (each) each.back += 1;
   };
-  const markdown = withTokens(
+  const rawMarkdown = withTokens(
     openTabs(unescapeOpening(withoutName(written))),
     (part) =>
       holdHandles(
@@ -1698,6 +1700,14 @@ export function newBlocks(
       ),
     hold,
   );
+  const heldInline =
+    keeps?.replace && keeps.selection.segments
+      ? holdReplacedInlineImages(rawMarkdown, keeps.selection.segments, (inline) => {
+          handles.push({ inline, back: false });
+          return heldKept(handles.length - 1);
+        })
+      : { markdown: rawMarkdown, heldKeys: new Set<string>() };
+  const markdown = heldInline.markdown;
   const asWritten = (text: string) =>
     text.replace(HELD_TOKEN, (_, n: string) => `[cite:${tokens[Number(n)]?.token ?? ""}]`);
   const withPictures = options.visuals ? holdPictures(markdown) : { text: markdown, pictures: [] };
@@ -1754,9 +1764,11 @@ export function newBlocks(
     // A footnote its own paragraph's rewrite takes out carries that removal; a copy kept elsewhere
     // doesn't.
     const node = each.footnote ?? each.figure;
-    const put: NodeJSON = node
-      ? withoutProposal(nodeOf(node))
-      : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
+    const put: NodeJSON = each.inline
+      ? each.inline
+      : node
+        ? withoutProposal(nodeOf(node))
+        : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
     const restored = keeps?.copies ? withIdsOf(put, keeps.copies) : put;
     if (restored.type === CITATION_NODE) keptCitations.add(restored);
     return { before, put: restored };
@@ -1785,8 +1797,12 @@ export function newBlocks(
     handles.some((each) => !each.back) ||
     kept.search(HOLDING_KEPT) >= 0;
   if (lost) throw new ChangeRefused("agents.propose.lost", name);
+  const finalNodes =
+    keeps?.replace && keeps.selection.segments
+      ? restoreReplacedInline(placeTabs(nodes), keeps.selection.segments, heldInline.heldKeys)
+      : placeTabs(nodes);
   return {
-    nodes: placeTabs(nodes),
+    nodes: finalNodes,
     cited,
     refused,
     kept: {
@@ -2086,7 +2102,8 @@ interface Kept {
  * added after it may keep by handle, and the handles kept so far, each kept once.
  */
 interface Keeps {
-  selection: Pick<Selection, "citations" | "footnotes" | "figures">;
+  selection: Pick<Selection, "citations" | "footnotes" | "figures"> &
+    Partial<Pick<Selection, "segments">>;
   named: Set<string>;
   /**
    * Ids for what is kept, when it is kept in what is added after the paragraph: that is decided
@@ -2096,6 +2113,8 @@ interface Keeps {
   copies?: () => string;
   /** A handle it can't keep is refused, never words: a table's, which names one thing once (#3958). */
   strict?: boolean;
+  /** True when the new Blocks replace the paragraph whole (`holdsOtherBlocks`), keeping its inline nodes and comments. */
+  replace?: boolean;
 }
 
 const withoutProposal = (node: NodeJSON): NodeJSON => ({
@@ -2558,7 +2577,7 @@ function writeChanges(
       name,
       options,
       tableAbove(above instanceof Y.XmlElement ? above : null),
-      keeps,
+      keeps ? { ...keeps, replace: true } : undefined,
     );
     const [left] = made.refused;
     if (left) throw new ChangeRefused("agents.propose.visualKept", name, left);

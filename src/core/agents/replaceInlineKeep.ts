@@ -1,0 +1,259 @@
+/**
+ * Preserves inline nodes (Document chips, inline pictures, Word atoms, page breaks) and
+ * comments when an AI turns a paragraph into another block kind (`holdsOtherBlocks` / `replaces`).
+ */
+import { INLINE_CODE_MARK } from "../../shared/aiText";
+import { keyedMarkOf } from "../../shared/markKeys";
+import { formattingOf, type MarkJSON, marksOfRun, type NodeJSON } from "../answers/blocks";
+import { withoutEmphasisEscapes } from "../answers/markdown";
+import { COMMENT_MARK, IMAGE_NODE, PROPOSAL_ATTRIBUTE } from "../api";
+import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
+import { keptComments } from "../proposals/newWordMarks";
+
+export interface ReplacedToken {
+  key: string;
+  text?: string;
+  inlineShown?: string;
+  keep?: true;
+  attributes?: Record<string, unknown>;
+  node?: { name: string; attributes: Record<string, unknown> };
+}
+
+export interface ReplacedSegment {
+  tokens: readonly ReplacedToken[];
+}
+
+const TEXTBLOCK_TYPES: ReadonlySet<string> = new Set(["paragraph", "heading"]);
+const CONTAINER_TYPES: ReadonlySet<string> = new Set([
+  "bulletList",
+  "orderedList",
+  "taskList",
+  "listItem",
+  "taskItem",
+  "blockquote",
+]);
+
+function inlineNodeJson(node: { name: string; attributes: Record<string, unknown> }): NodeJSON {
+  const attrs: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node.attributes)) {
+    if (key !== PROPOSAL_ATTRIBUTE && value !== null && value !== undefined) {
+      attrs[key] = value;
+    }
+  }
+  return Object.keys(attrs).length > 0 ? { type: node.name, attrs } : { type: node.name };
+}
+
+const legacyPictureOf = (raw: string): string | null =>
+  raw.endsWith(`(${PICTURE_IN_NOTE})`)
+    ? `${raw.slice(0, -(PICTURE_IN_NOTE.length + 1))}${LEGACY_PICTURE_IN_NOTE})`
+    : null;
+
+/**
+ * Replaces echoed inline picture Markdown from the replaced paragraph with kept handles before
+ * `holdPictures` runs, so existing inline `IMAGE_NODE`s pass through intact instead of being refused.
+ */
+export function holdReplacedInlineImages(
+  markdown: string,
+  segments: readonly ReplacedSegment[],
+  addHandle: (node: NodeJSON) => string,
+): { markdown: string; heldKeys: Set<string> } {
+  const heldKeys = new Set<string>();
+  let out = markdown;
+  let searchFrom = 0;
+  for (const segment of segments) {
+    for (const token of segment.tokens) {
+      if (token.node?.name !== IMAGE_NODE || !token.inlineShown) continue;
+      const candidates = [token.inlineShown];
+      const legacy = legacyPictureOf(token.inlineShown);
+      if (legacy !== null) candidates.push(legacy);
+      for (const candidate of candidates) {
+        const at = out.indexOf(candidate, searchFrom);
+        if (at < 0) continue;
+        const placeholder = addHandle(inlineNodeJson(token.node));
+        out = `${out.slice(0, at)}${placeholder}${out.slice(at + candidate.length)}`;
+        searchFrom = at + placeholder.length;
+        heldKeys.add(token.key);
+        break;
+      }
+    }
+  }
+  return { markdown: out, heldKeys };
+}
+
+function collectTextblocks(nodes: NodeJSON[]): NodeJSON[] {
+  const found: NodeJSON[] = [];
+  const visit = (node: NodeJSON) => {
+    if (TEXTBLOCK_TYPES.has(node.type)) {
+      found.push(node);
+      return;
+    }
+    if (!CONTAINER_TYPES.has(node.type) || !node.content) return;
+    for (const child of node.content) visit(child);
+  };
+  for (const node of nodes) visit(node);
+  return found;
+}
+
+const cloneNodes = (nodes: readonly NodeJSON[]): NodeJSON[] =>
+  nodes.map((node) => ({
+    ...node,
+    ...(node.content && { content: cloneNodes(node.content) }),
+    ...(node.marks && { marks: node.marks.map((mark) => ({ ...mark })) }),
+  }));
+
+const hasCodeMark = (marks: readonly MarkJSON[] | undefined): boolean =>
+  marks?.some((mark) => mark.type === INLINE_CODE_MARK) ?? false;
+
+function replaceEchoedInline(
+  textblocks: NodeJSON[],
+  needle: string,
+  replacement: NodeJSON,
+  cursor: { block: number; child: number },
+): boolean {
+  for (let b = cursor.block; b < textblocks.length; b++) {
+    const block = textblocks[b];
+    if (!block?.content) continue;
+    const startChild = b === cursor.block ? cursor.child : 0;
+    for (let c = startChild; c < block.content.length; c++) {
+      const child = block.content[c];
+      if (child?.type !== "text" || !child.text || hasCodeMark(child.marks)) continue;
+      const clean = child.text.replaceAll("[\u2060", "[");
+      const at = clean.indexOf(needle);
+      if (at < 0) continue;
+      // Map index back to raw string when inert bracket joiners were present.
+      let rawStart = 0;
+      for (let seen = 0; seen < at; rawStart++) {
+        if (child.text[rawStart] === "\u2060" && child.text[rawStart - 1] === "[") continue;
+        seen++;
+      }
+      let rawEnd = rawStart;
+      for (let matched = 0; matched < needle.length && rawEnd < child.text.length; rawEnd++) {
+        if (child.text[rawEnd] === "\u2060" && child.text[rawEnd - 1] === "[") continue;
+        matched++;
+      }
+      const beforeText = child.text.slice(0, rawStart);
+      const afterText = child.text.slice(rawEnd);
+      const pieces: NodeJSON[] = [];
+      if (beforeText !== "") pieces.push({ ...child, text: beforeText });
+      pieces.push(replacement);
+      if (afterText !== "") pieces.push({ ...child, text: afterText });
+      block.content.splice(c, 1, ...pieces);
+      cursor.block = b;
+      cursor.child = c + (beforeText !== "" ? 2 : 1);
+      return true;
+    }
+  }
+  return false;
+}
+
+function restoreInlineNodes(
+  nodes: NodeJSON[],
+  oldTokens: readonly ReplacedToken[],
+  heldKeys: ReadonlySet<string>,
+): void {
+  const candidates = oldTokens.filter(
+    (token) =>
+      token.node && (token.keep || token.inlineShown !== undefined) && !heldKeys.has(token.key),
+  );
+  if (candidates.length === 0) return;
+
+  const textblocks = collectTextblocks(nodes);
+  const placed = new Set<string>();
+  const cursor = { block: 0, child: 0 };
+
+  for (const token of candidates) {
+    if (!token.node || token.inlineShown === undefined) continue;
+    const needle = withoutEmphasisEscapes(token.inlineShown).replaceAll("[\u2060", "[");
+    if (needle === "") continue;
+    if (replaceEchoedInline(textblocks, needle, inlineNodeJson(token.node), cursor)) {
+      placed.add(token.key);
+    }
+  }
+
+  const keptUnplaced: { token: ReplacedToken; atStart: boolean }[] = [];
+  for (let i = 0; i < oldTokens.length; i++) {
+    const token = oldTokens[i];
+    if (!token?.node || !token.keep || heldKeys.has(token.key) || placed.has(token.key)) continue;
+    keptUnplaced.push({ token, atStart: i === 0 });
+  }
+  if (keptUnplaced.length === 0) return;
+
+  let target = textblocks[0];
+  if (!target) {
+    target = { type: "paragraph", content: [] };
+    nodes.push(target);
+  }
+  target.content ??= [];
+  for (const { token, atStart } of keptUnplaced) {
+    if (!token.node) continue;
+    const json = inlineNodeJson(token.node);
+    if (atStart) target.content.unshift(json);
+    else target.content.push(json);
+  }
+}
+
+interface FlatPiece {
+  text?: string;
+  marks?: Record<string, unknown>;
+  blockIndex: number;
+  origNode?: NodeJSON;
+}
+
+function restoreComments(nodes: NodeJSON[], oldTokens: readonly ReplacedToken[]): void {
+  const hasComment = oldTokens.some((token) =>
+    Object.keys(token.attributes ?? {}).some((key) => keyedMarkOf(key) === COMMENT_MARK),
+  );
+  if (!hasComment) return;
+  const textblocks = collectTextblocks(nodes);
+  if (textblocks.length === 0) return;
+
+  const flat: FlatPiece[] = [];
+  for (let b = 0; b < textblocks.length; b++) {
+    if (b > 0) flat.push({ blockIndex: -1 });
+    for (const child of textblocks[b]?.content ?? []) {
+      if (child.type === "text" && child.text && !hasCodeMark(child.marks)) {
+        flat.push({
+          text: child.text,
+          marks: formattingOf(child.marks) ?? {},
+          blockIndex: b,
+        });
+      } else {
+        flat.push({ blockIndex: b, origNode: child });
+      }
+    }
+  }
+  const [withComments] = keptComments(oldTokens, flat, {});
+  const byBlock: NodeJSON[][] = textblocks.map(() => []);
+  for (const piece of withComments) {
+    if (piece.blockIndex < 0) continue;
+    const list = byBlock[piece.blockIndex];
+    if (!list) continue;
+    if (piece.origNode) {
+      list.push(piece.origNode);
+    } else if (piece.text !== undefined && piece.text !== "") {
+      const marks = marksOfRun(piece.marks);
+      list.push({ type: "text", text: piece.text, ...(marks.length > 0 && { marks }) });
+    }
+  }
+  for (let b = 0; b < textblocks.length; b++) {
+    const block = textblocks[b];
+    if (block) block.content = byBlock[b] ?? [];
+  }
+}
+
+/**
+ * Restores echoed Document chips, kept inline nodes (pictures, Word atoms, page breaks, withheld
+ * chips), and comments from the replaced paragraph onto the replacement blocks.
+ */
+export function restoreReplacedInline(
+  nodes: readonly NodeJSON[],
+  segments: readonly ReplacedSegment[],
+  heldKeys: ReadonlySet<string>,
+): NodeJSON[] {
+  const oldTokens = segments.flatMap((segment) => segment.tokens);
+  if (oldTokens.length === 0) return [...nodes];
+  const cloned = cloneNodes(nodes);
+  restoreInlineNodes(cloned, oldTokens, heldKeys);
+  restoreComments(cloned, oldTokens);
+  return cloned;
+}
