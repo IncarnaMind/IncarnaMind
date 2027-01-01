@@ -8,7 +8,7 @@ import {
 import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
 import { layoutGrid } from "./tableRows";
-import { finishColumnUndo, recordColumnRemovals } from "./tableUndoColumn";
+import { type ColumnStepPlan, finishColumnUndo, recordColumnStep } from "./tableUndoColumn";
 
 type StackItem = Y.UndoManager["undoStack"][number];
 
@@ -250,12 +250,9 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
     const prevRedoTop = isUndo ? manager.redoStack.at(-1) : undefined;
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
-    const columnPlans = new Map<
-      Y.XmlElement,
-      Parameters<typeof recordColumnRemovals>[1] extends Map<Y.XmlElement, infer V> ? V : never
-    >();
+    const columnPlans = new Map<Y.XmlElement, ColumnStepPlan>();
     const onAfter = (tr: Y.Transaction) => {
-      if (isUndo && tr.origin === manager) recordColumnRemovals(tr, columnPlans);
+      if (tr.origin === manager) recordColumnStep(tr, isUndo, columnPlans);
       for (const target of tr.changed.keys()) {
         if (target instanceof Y.XmlText) {
           const spans = restoredSpansOf(target, tr.beforeState);

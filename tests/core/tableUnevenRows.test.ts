@@ -511,6 +511,45 @@ describe("Group 1: Undo/Redo of a User-added column beside AI-suggested rows (#5
       ctx.core.close();
     }
   }, 20_000);
+
+  test("Redo restores the suggested cell at the column's new position after an earlier column is removed", async () => {
+    const ctx = await openWordTable(wordTable(BASE_ROWS) + paragraph("After."));
+    try {
+      addColumnAt(ctx.client, 2, ["Mid", "m1", "m2"]);
+      suggestTable(ctx.client, [
+        ["Item", "2024", "Mid", "2025"],
+        ["North", "10", "m1", "12"],
+        ["South", "20", "m2", "24"],
+        ["East", "30", "m3", "36"],
+      ]);
+
+      ctx.undo.undo();
+      expect(noteTableRows(ctx.client)).toEqual([
+        ["Item", "2024", "2025"],
+        ["North", "10", "12"],
+        ["South", "20", "24"],
+        ["East", "30", "36"],
+      ]);
+
+      // Another copy removes column 0 ("Item") across all rows between Undo and Redo.
+      ctx.client.doc.transact(() => {
+        for (const row of yRows(yTable(ctx.client))) {
+          const first = yCells(row)[0];
+          if (first) row.delete(row.toArray().indexOf(first), 1);
+        }
+      }, "agent");
+
+      ctx.undo.redo();
+      expect(noteTableRows(ctx.client)).toEqual([
+        ["2024", "Mid", "2025"],
+        ["10", "m1", "12"],
+        ["20", "m2", "24"],
+        ["30", "m3", "36"],
+      ]);
+    } finally {
+      ctx.core.close();
+    }
+  }, 20_000);
 });
 
 describe("Group 2: deleted base row beside User-added then AI-deleted column (#5348)", () => {
@@ -564,6 +603,39 @@ describe("Group 2: deleted base row beside User-added then AI-deleted column (#5
       }
     }
   }, 30_000);
+
+  test("leaves deleted row unpadded when a trailing base column was removed before appending an AI-deleted column", async () => {
+    const ctx = await openWordTable(
+      wordTable([
+        ["Item", "2024", "2025"],
+        ["North", "10", "12"],
+        ["Old", "5", "6"],
+      ]) + paragraph("After."),
+    );
+    try {
+      // Delete "Old", remove trailing base column "2025", append "2026", and suggest removing "2026".
+      editMind(ctx.client, (blocks) => {
+        const tbl = blocks.find((b) => b.type === "table");
+        tbl?.content?.splice(2, 1);
+        for (const row of tbl?.content ?? []) row.content?.splice(2, 1);
+        return blocks;
+      });
+      addColumnAt(ctx.client, 2, ["2026", "15"]);
+      suggestTable(ctx.client, [
+        ["Item", "2024"],
+        ["North", "10"],
+      ]);
+      await ctx.client.settled();
+
+      const { data } = await ctx.core.exportMind(ctx.id, { format: "docx", trackChanges: true });
+      const rejected = wordTableTexts(data, () => "reject");
+      const oldRow = atIndex(rejected, 2, "old row");
+      // "6" stays in column 2 under "2025", never shifted to column 3 under "2026".
+      expect(oldRow).toEqual(["Old", "5", "6"]);
+    } finally {
+      ctx.core.close();
+    }
+  }, 20_000);
 });
 
 function trackedColumnTableXml(options: {

@@ -72,6 +72,7 @@ export function removedRowAlignment(
   const baseCellPos = new Map<XmlElement, { col: number; span: number }>();
   const liveRows: {
     slots: readonly { cell: TableCell | null; continued: boolean }[];
+    baseEnd: number;
     rowPending: ReturnType<typeof nodePendings>;
   }[] = [];
   layoutRows.forEach((slots, r) => {
@@ -79,10 +80,12 @@ export function removedRowAlignment(
     if (!tr) return;
     const trPr = child(tr, "w:trPr");
     if (trPr && child(trPr, "w:del") && !resolved.rows.get(tr)?.has("w:del")) return;
+    let baseEnd = 0;
     for (const entry of xmlRowCells(tr)) {
       baseCellPos.set(entry.tc, { col: entry.col, span: entry.span });
+      baseEnd = Math.max(baseEnd, entry.col + entry.span);
     }
-    liveRows.push({ slots, rowPending: nodePendings(rows[r] as NodeJSON, reading) });
+    liveRows.push({ slots, baseEnd, rowPending: nodePendings(rows[r] as NodeJSON, reading) });
   });
 
   const resolvedBaseCols = new Map<number, CellTrackTag>();
@@ -112,7 +115,7 @@ export function removedRowAlignment(
     let deleted: NonNullable<ReturnType<typeof cellOnlyPending>["deleted"]> | null = null;
     let boundary: number | null = null;
     let ok = liveRows.length > 0;
-    for (const { slots, rowPending } of liveRows) {
+    for (const { slots, baseEnd, rowPending } of liveRows) {
       let c = 0;
       let leftEnd = 0;
       let rightStart = Number.POSITIVE_INFINITY;
@@ -140,7 +143,8 @@ export function removedRowAlignment(
         }
         c += span;
       }
-      if (!ok || !matched || (rightStart !== Number.POSITIVE_INFINITY && leftEnd !== rightStart)) {
+      const expectedRight = rightStart === Number.POSITIVE_INFINITY ? baseEnd : rightStart;
+      if (!ok || !matched || leftEnd !== expectedRight) {
         ok = false;
         break;
       }
