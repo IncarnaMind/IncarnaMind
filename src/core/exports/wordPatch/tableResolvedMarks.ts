@@ -1,4 +1,6 @@
 import type { NodeJSON } from "../../../shared/blockJson";
+import { readProposalAttribute } from "../../../shared/proposals";
+import { PROPOSAL_ATTRIBUTE } from "../../api";
 import { wordAuthor } from "../../documents/formats/wordRowChanges";
 import { child, type XmlElement } from "../../documents/formats/xml";
 import { type TableCell, tableLayout } from "../../mindText";
@@ -50,8 +52,8 @@ const addCellWithContinued = (
  * remaining cell in that column drops the mark too so Word's table widths stay uniform.
  */
 export interface TableResolvedFlags {
-  del?: { author: string | null };
-  ins?: { author: string | null };
+  del?: { id: string; author: string | null };
+  ins?: { id: string; author: string | null };
   waitingDel?: boolean;
   waitingIns?: boolean;
   hasTyped?: (row: NodeJSON, cell: NodeJSON) => boolean;
@@ -99,50 +101,46 @@ export function resolvedTableMarks(
       return result;
     };
     let rowTypedCache: boolean | undefined;
-    const rowTyped = (): boolean => {
-      if (rowTypedCache !== undefined) return rowTypedCache;
-      rowTypedCache = (entry.row.content ?? []).some(cellTyped);
-      return rowTypedCache;
+    const rowTyped = () => (rowTypedCache ??= (entry.row.content ?? []).some(cellTyped));
+    const curRowProp = readProposalAttribute(entry.row.attrs?.[PROPOSAL_ATTRIBUTE]);
+    const tableFlag = (kind: "delete" | "insert") => {
+      const flag = kind === "delete" ? tableResolved?.del : tableResolved?.ins;
+      return curRowProp?.kind === kind && curRowProp.id === flag?.id ? undefined : flag;
     };
-    if (entry.tr && entry.baseRow) {
-      const trPr = child(entry.tr, "w:trPr");
-      if (trPr) {
-        const trDel = child(trPr, "w:del");
-        if (trDel) {
-          if (
-            matchesResolvedAuthor(trDel, tableResolved?.del) ||
-            ownProposalResolved(
-              entry.baseRow,
-              entry.row,
-              "delete",
-              Boolean(tableResolved?.waitingDel),
-            ) ||
-            rowTyped()
-          ) {
-            addTag(rows, entry.tr, "w:del");
-            rowResolvedDel = { author: wordAuthor(trDel.attrs["w:author"]) };
-          } else {
-            rowDeletedAndWaiting = true;
-          }
-        }
-        const trIns = child(trPr, "w:ins");
-        if (trIns) {
-          if (
-            matchesResolvedAuthor(trIns, tableResolved?.ins) ||
-            ownProposalResolved(
-              entry.baseRow,
-              entry.row,
-              "insert",
-              Boolean(tableResolved?.waitingIns),
-            ) ||
-            rowTyped()
-          ) {
-            addTag(rows, entry.tr, "w:ins");
-            rowResolvedIns = { author: wordAuthor(trIns.attrs["w:author"]) };
-          } else {
-            rowInsertedAndWaiting = true;
-          }
-        }
+    const [tableDel, tableIns] = [tableFlag("delete"), tableFlag("insert")];
+    const trPr = entry.tr && entry.baseRow ? child(entry.tr, "w:trPr") : undefined;
+    if (entry.tr && entry.baseRow && trPr) {
+      const trDel = child(trPr, "w:del");
+      if (trDel) {
+        if (
+          matchesResolvedAuthor(trDel, tableDel) ||
+          ownProposalResolved(
+            entry.baseRow,
+            entry.row,
+            "delete",
+            Boolean(tableResolved?.waitingDel),
+          ) ||
+          rowTyped()
+        ) {
+          addTag(rows, entry.tr, "w:del");
+          rowResolvedDel = { author: wordAuthor(trDel.attrs["w:author"]) };
+        } else rowDeletedAndWaiting = true;
+      }
+      const trIns = child(trPr, "w:ins");
+      if (trIns) {
+        if (
+          matchesResolvedAuthor(trIns, tableIns) ||
+          ownProposalResolved(
+            entry.baseRow,
+            entry.row,
+            "insert",
+            Boolean(tableResolved?.waitingIns),
+          ) ||
+          rowTyped()
+        ) {
+          addTag(rows, entry.tr, "w:ins");
+          rowResolvedIns = { author: wordAuthor(trIns.attrs["w:author"]) };
+        } else rowInsertedAndWaiting = true;
       }
     }
     const waitingDel = rowDeletedAndWaiting || Boolean(tableResolved?.waitingDel);
@@ -151,12 +149,11 @@ export function resolvedTableMarks(
       const tcPr = child(each.tc, "w:tcPr");
       const cellDel = tcPr && child(tcPr, "w:cellDel");
       const cellIns = tcPr && child(tcPr, "w:cellIns");
-      const hasDel = Boolean(cellDel);
-      const hasIns = Boolean(cellIns);
+      const [hasDel, hasIns] = [Boolean(cellDel), Boolean(cellIns)];
       let cellResolved = false;
       if (
         hasDel &&
-        (matchesResolvedAuthor(cellDel, tableResolved?.del) ||
+        (matchesResolvedAuthor(cellDel, tableDel) ||
           matchesResolvedAuthor(cellDel, rowResolvedDel) ||
           ownProposalResolved(each.baseCell, each.cell, "delete", waitingDel) ||
           cellTyped(each.cell))
@@ -166,7 +163,7 @@ export function resolvedTableMarks(
       }
       if (
         hasIns &&
-        (matchesResolvedAuthor(cellIns, tableResolved?.ins) ||
+        (matchesResolvedAuthor(cellIns, tableIns) ||
           matchesResolvedAuthor(cellIns, rowResolvedIns) ||
           ownProposalResolved(each.baseCell, each.cell, "insert", waitingIns) ||
           cellTyped(each.cell))

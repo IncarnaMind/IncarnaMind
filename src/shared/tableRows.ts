@@ -196,6 +196,48 @@ export function byColumns(table: Y.XmlElement, cells: readonly Y.XmlElement[]): 
 }
 
 /**
+ * Takes out the rows belonging to a Word table-level Proposal (`id`) when other rows carry
+ * distinct Proposals, removing `PROPOSAL_ATTRIBUTE` from `table` and returning `true`.
+ * Returns `false` when every row belongs to `id` (the caller deletes the whole `table`).
+ */
+export function dropWordTableOwnRows(
+  table: Y.XmlElement,
+  id: string,
+  readAttribute: (value: unknown) => ProposalAttribute | null,
+): boolean {
+  if (table.nodeName !== "table" || !id.startsWith(WORD_CHANGE_ID)) return false;
+  const rows = table.toArray().filter((row): row is Y.XmlElement => row instanceof Y.XmlElement);
+  const dropped = new Set<number>();
+  rows.forEach((row, at) => {
+    const own = readAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (!own || own.id === id) dropped.add(at);
+  });
+  if (dropped.size >= rows.length) return false;
+  dropRows(table, dropped);
+  table.removeAttribute(PROPOSAL_ATTRIBUTE);
+  return true;
+}
+
+/** Drops child `index` from `parent` (using `dropRows` for tables and removing an empty table). */
+export function dropTableRow(
+  parent: Y.XmlFragment | Y.XmlElement,
+  index: number,
+): Y.XmlElement | null {
+  if (!(parent instanceof Y.XmlElement) || parent.nodeName !== "table") {
+    parent.delete(index, 1);
+    return parent instanceof Y.XmlElement ? parent : null;
+  }
+  dropRows(parent, new Set([index]));
+  if (parent.length > 0) return null;
+  const outer = parent.parent;
+  if (outer instanceof Y.XmlElement || outer instanceof Y.XmlFragment) {
+    const at = outer.toArray().indexOf(parent);
+    if (at >= 0) outer.delete(at, 1);
+  }
+  return outer instanceof Y.XmlElement ? outer : null;
+}
+
+/**
  * Takes the rows at `dropped` out of `table`, the rest keeping their columns: a merged cell covers
  * only the rows that stay, and one that starts in a row that goes is left, empty, at the start of
  * the first row it covered that stays.

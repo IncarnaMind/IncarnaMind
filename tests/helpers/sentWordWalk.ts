@@ -108,6 +108,81 @@ function typeOver(block: JSONContent, node: JSONContent, from: number, to: numbe
   );
 }
 
+/** Mirrors `demoteWordTableProposals` on walk JSON edits when typing into a Word-tracked table/row/cell. */
+function demoteWordTableJson(
+  table: JSONContent,
+  row: JSONContent,
+  cell: JSONContent,
+  editedParagraph: JSONContent,
+): void {
+  const wordProp = (node: JSONContent) => {
+    const p = readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE]);
+    return p?.id.startsWith(WORD_CHANGE_ID) ? p : null;
+  };
+  const clearProp = (node: JSONContent) => {
+    if (node.attrs && PROPOSAL_ATTRIBUTE in node.attrs) delete node.attrs[PROPOSAL_ATTRIBUTE];
+  };
+  const markUntouched = (
+    container: JSONContent,
+    attr: { id: string; request: string; target?: string; kind: "insert" | "delete" },
+  ) => {
+    const markType = attr.kind === "insert" ? PROPOSAL_INSERT_MARK : PROPOSAL_DELETE_MARK;
+    const mark = {
+      type: markType,
+      attrs: { id: attr.id, request: attr.request, target: attr.target ?? null },
+    };
+    const walk = (node: JSONContent) => {
+      if (node === editedParagraph || node.type === "table") return;
+      if (node.type === "text") {
+        if (!markOf(node, PROPOSAL_INSERT_MARK) && !markOf(node, PROPOSAL_DELETE_MARK)) {
+          node.marks = [...(node.marks ?? []), mark];
+        }
+        return;
+      }
+      if (
+        node.type &&
+        !node.content &&
+        node.attrs?.[PROPOSAL_ATTRIBUTE] == null &&
+        !(
+          node.type === "wordAtom" &&
+          (node.attrs?.kind === "deletion" || node.attrs?.kind === "insertion")
+        ) &&
+        ["hardBreak", "wordAtom", "citation", "footnote", "inlineMath"].includes(node.type)
+      ) {
+        node.attrs = { ...node.attrs, [PROPOSAL_ATTRIBUTE]: { ...attr } };
+        return;
+      }
+      for (const child of node.content ?? []) walk(child);
+    };
+    for (const child of container.content ?? []) walk(child);
+  };
+  const tableAttr = wordProp(table);
+  if (tableAttr) {
+    clearProp(table);
+    for (const eachRow of table.content ?? []) {
+      if (eachRow.attrs?.[PROPOSAL_ATTRIBUTE] != null) continue;
+      if (eachRow === row) markUntouched(eachRow, tableAttr);
+      else eachRow.attrs = { ...eachRow.attrs, [PROPOSAL_ATTRIBUTE]: { ...tableAttr } };
+    }
+  }
+  const rowAttr = wordProp(row);
+  if (rowAttr) {
+    clearProp(row);
+    markUntouched(row, rowAttr);
+  }
+  const cellAttr = wordProp(cell);
+  if (cellAttr) {
+    for (const eachRow of table.content ?? []) {
+      for (const eachCell of eachRow.content ?? []) {
+        const own = wordProp(eachCell);
+        if (!own || own.id !== cellAttr.id) continue;
+        clearProp(eachCell);
+        markUntouched(eachCell, own);
+      }
+    }
+  }
+}
+
 const blocksOf = (client: MindClient): JSONContent[] => readMind(client).toJSON().content ?? [];
 
 /** Each figure's paragraphs as the Note holds them, its own ids left out: whether anyone touched them. */
@@ -187,7 +262,7 @@ function shown(client: MindClient, typed?: ReadonlySet<string>) {
     const ref = mark?.attrs ?? node.attrs?.proposal;
     if (!ref) return around;
     const kind = mark ? (mark.type === "proposalDelete" ? "delete" : "insert") : ref.kind;
-    if (around === "delete" && kind === "insert") return "delete";
+    if (around === "delete" && kind === "insert" && node.type !== "tableRow") return "delete";
     if (!stale.has(ref.id) || String(ref.id).startsWith("word:")) return kind;
     return kind === "insert" ? "gone" : null;
   };
@@ -448,21 +523,36 @@ export class WordWalk {
       }),
     "a cell filled": () =>
       this.edit((blocks) => {
-        const cells: { cell: JSONContent; inWordDel: boolean }[] = [];
-        const visit = (node: JSONContent, inWordDel: boolean) => {
+        const cells: {
+          table: JSONContent;
+          row: JSONContent;
+          cell: JSONContent;
+          inWordDel: boolean;
+        }[] = [];
+        const visit = (
+          node: JSONContent,
+          table: JSONContent | null,
+          row: JSONContent | null,
+          inWordDel: boolean,
+        ) => {
           const prop = node.attrs?.proposal as { id?: string; kind?: string } | undefined;
           const nextDel =
             inWordDel || (prop?.kind === "delete" && String(prop.id ?? "").startsWith("word:"));
-          if (node.type === "tableCell" || node.type === "tableHeader")
-            cells.push({ cell: node, inWordDel: nextDel });
-          else for (const child of node.content ?? []) visit(child, nextDel);
+          if ((node.type === "tableCell" || node.type === "tableHeader") && table && row) {
+            cells.push({ table, row, cell: node, inWordDel: nextDel });
+            return;
+          }
+          const nextTable = node.type === "table" ? node : table;
+          const nextRow = node.type === "tableRow" ? node : row;
+          for (const child of node.content ?? []) visit(child, nextTable, nextRow, nextDel);
         };
-        for (const b of blocks) visit(b, false);
+        for (const b of blocks) visit(b, null, null, false);
         if (cells.length === 0) return;
         const picked = this.rng.pick(cells);
         const paragraph = picked.cell.content?.find((each) => each.type === "paragraph");
         if (!paragraph) return;
         if (picked.inWordDel) this.decidedTheirs = true;
+        demoteWordTableJson(picked.table, picked.row, picked.cell, paragraph);
         const old = (paragraph.content ?? []).map((each) => each.text ?? "").join("");
         const manner = this.rng.next() < 0.7 ? MANNERS.find((each) => each === mannerOf(old)) : "#";
         paragraph.content = [{ type: "text", text: inManner(manner ?? "#", this.write("figure")) }];
@@ -490,6 +580,15 @@ export class WordWalk {
         if (!table?.content || !first) return;
         const width = first.reduce((sum, cell) => sum + (Number(cell.attrs?.colspan) || 1), 0);
         if (width < 1) return;
+        const tableAttr = readProposalAttribute(table.attrs?.[PROPOSAL_ATTRIBUTE]);
+        if (tableAttr?.id.startsWith(WORD_CHANGE_ID)) {
+          if (table.attrs) delete table.attrs[PROPOSAL_ATTRIBUTE];
+          for (const existing of table.content) {
+            if (existing.attrs?.[PROPOSAL_ATTRIBUTE] == null) {
+              existing.attrs = { ...existing.attrs, [PROPOSAL_ATTRIBUTE]: { ...tableAttr } };
+            }
+          }
+        }
         table.content.push({
           type: "tableRow",
           content: Array.from({ length: width }, (_, c) => ({

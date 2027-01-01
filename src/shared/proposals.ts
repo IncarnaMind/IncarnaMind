@@ -282,11 +282,22 @@ function foundTargets(blocks: Y.XmlFragment): {
       } else if (child instanceof Y.XmlElement) {
         const attribute = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
         if (attribute) {
+          const wordTable = child.nodeName === "table" && attribute.id.startsWith(WORD_CHANGE_ID);
+          const ownText = (figures: boolean) =>
+            wordTable
+              ? child
+                  .toArray()
+                  .filter((row): row is Y.XmlElement => {
+                    if (!(row instanceof Y.XmlElement)) return false;
+                    const own = readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE));
+                    return !own || own.id === attribute.id;
+                  })
+                  .map((row) => targetText(row, figures))
+                  .join("")
+              : targetText(child, figures);
           note(
             attribute,
-            attribute.kind === "delete"
-              ? { text: targetText(child), before: targetText(child, false) }
-              : null,
+            attribute.kind === "delete" ? { text: ownText(true), before: ownText(false) } : null,
             child,
           );
           atom++;
@@ -577,7 +588,7 @@ function resolveExactly(
         note(attribute, written ? textLength(child) : 0, own);
         rejected(attribute.request, top);
         if (!keep) {
-          removeRejectedElement({
+          const keepGoing = removeRejectedElement({
             parent,
             index,
             child,
@@ -586,6 +597,7 @@ function resolveExactly(
             outcome,
             staged,
             wanted,
+            readAttribute: readProposalAttribute,
             readRef: readProposalRef,
             revisedIds: (request) => revisedBlockIds(blocks, request),
             answerOf,
@@ -596,9 +608,10 @@ function resolveExactly(
             kept,
             addOnly,
           });
-          continue;
+          if (!keepGoing) continue;
+        } else {
+          child.removeAttribute(PROPOSAL_ATTRIBUTE);
         }
-        child.removeAttribute(PROPOSAL_ATTRIBUTE);
       }
       if (child.nodeName === "table") refitRows(child, fitted(child), outcome);
       visit(child, own, top);

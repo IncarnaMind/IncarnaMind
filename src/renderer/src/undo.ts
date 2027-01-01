@@ -173,6 +173,8 @@ interface UndoState {
   withdraw(change: Undoable): void;
   /** Hides the line; the stack stays. */
   dismiss(): void;
+  /** Shows a change still on `done` again when no other line is up, without moving it on the stack. */
+  show(change: Undoable): void;
   /**
    * A change already made has more to it, made just now: a request's later commands. It goes
    * back on top, past what the User did meanwhile, so ⌘Z takes it back first, and shows its line.
@@ -451,9 +453,11 @@ export const useUndo = create<UndoState>()((set, get) => {
         ...(state.line?.change === change && { line: null }),
       }));
     },
-    dismiss() {
-      set({ line: null });
-    },
+    dismiss: () => set({ line: null }),
+    show: (change) =>
+      set((state) =>
+        state.line === null && state.done.includes(change) ? { line: lineOf(change) } : state,
+      ),
     renew(change) {
       set((state) => ({
         done: [...state.done.filter((each) => each !== change), change],

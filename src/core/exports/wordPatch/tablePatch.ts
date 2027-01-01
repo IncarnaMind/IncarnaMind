@@ -212,11 +212,11 @@ function tableResolvedFlags(
   return {
     ...(isWordChange(baseTable.deleted) &&
       curTable.deleted?.id !== baseTable.deleted.id && {
-        del: { author: wordAuthor(baseTable.deleted.by) },
+        del: { id: baseTable.deleted.id, author: wordAuthor(baseTable.deleted.by) },
       }),
     ...(isWordChange(baseTable.inserted) &&
       curTable.inserted?.id !== baseTable.inserted.id && {
-        ins: { author: wordAuthor(baseTable.inserted.by) },
+        ins: { id: baseTable.inserted.id, author: wordAuthor(baseTable.inserted.by) },
       }),
     ...(isWordChange(curTable.deleted) && { waitingDel: true }),
     ...(isWordChange(curTable.inserted) && { waitingIns: true }),

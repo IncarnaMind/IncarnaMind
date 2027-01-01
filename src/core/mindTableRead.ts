@@ -1,7 +1,21 @@
 import * as Y from "yjs";
+import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../core/api";
 import type { TableAlign } from "../shared/markdownTables";
 import type { TableColumnState } from "../shared/omittedColumns";
+import { readProposalAttribute } from "../shared/proposals";
 import type { Block, Pending, Pendings, TableCell } from "./mindText";
+
+/** Whether a Word-tracked `<table>` encloses at least one row with its own distinct Proposal. */
+export function hasDistinctRowProposal(table: Y.XmlElement): boolean {
+  if (table.nodeName !== "table") return false;
+  const own = readProposalAttribute(table.getAttribute(PROPOSAL_ATTRIBUTE));
+  if (!own?.id.startsWith(WORD_CHANGE_ID)) return false;
+  return table.toArray().some((row) => {
+    if (!(row instanceof Y.XmlElement)) return false;
+    const rowAttr = readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE));
+    return rowAttr !== null && rowAttr.id !== own.id;
+  });
+}
 
 export interface TableCellReaders {
   changeOf: (element: Y.XmlElement) => Pendings | null;
@@ -16,14 +30,37 @@ const span = (cell: Y.XmlElement, name: string) =>
 const hasBlockText = (block: Block): boolean =>
   block.kind !== "paragraph" || block.content.length > 0;
 
+/** Whether a table row or cell stays in the read table under `state` and optional `tableChange`. */
+export function tablePartKept(
+  part: Y.XmlElement,
+  state: TableColumnState,
+  changeOf: (element: Y.XmlElement) => Pendings | null,
+  tableChange?: Pendings | null,
+): boolean {
+  if (state.dropped.has(part)) return false;
+  if (state.keptUserCells.has(part)) return true;
+  if (
+    tableChange !== undefined &&
+    part.nodeName === "tableRow" &&
+    part.getAttribute(PROPOSAL_ATTRIBUTE) === undefined
+  )
+    return tableChange !== null;
+  return changeOf(part) !== null;
+}
+
 /** Reads a table's rows into `TableCell[][]`, applying column suggestion state and rowspan refits (#5192). */
 export function readTableRows(
   table: Y.XmlElement,
   state: TableColumnState,
   readers: TableCellReaders,
+  tableChange?: Pendings | null,
 ): TableCell[][] {
   const rawRows = table.toArray().filter((el): el is Y.XmlElement => el instanceof Y.XmlElement);
-  const rowChanges = rawRows.map((row) => readers.changeOf(row));
+  const rowChanges = rawRows.map((row) =>
+    tableChange !== undefined && row.getAttribute(PROPOSAL_ATTRIBUTE) === undefined
+      ? tableChange
+      : readers.changeOf(row),
+  );
   const keptRow = rowChanges.map((change) => change !== null);
   const hasSkipped = keptRow.some((kept) => !kept);
 

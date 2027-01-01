@@ -337,10 +337,20 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
         proposal.added += node.isInline ? text : changeWordsOf(node, attribute, NODE_CHARACTER);
       } else {
         proposal.removed += text;
+        const wordTable = node.type.name === "table" && attribute.id.startsWith(WORD_CHANGE_ID);
+        const ownText = (figures: boolean) => {
+          if (!wordTable) return targetTextOf(node, figures);
+          let out = "";
+          node.forEach((row) => {
+            const own = readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]);
+            if (!own || own.id === attribute.id) out += targetTextOf(row, figures);
+          });
+          return out;
+        };
         removes(
           attribute.id,
-          targetTextOf(node),
-          targetTextOf(node, false),
+          ownText(true),
+          ownText(false),
           pos,
           pos + node.nodeSize,
           !TABLE_PARTS.has(node.type.name),
