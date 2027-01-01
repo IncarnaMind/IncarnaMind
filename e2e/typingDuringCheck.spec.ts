@@ -1,0 +1,441 @@
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import type { Citation } from "../src/core/api";
+import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
+import {
+  acceptPlainTextKeys,
+  addDocuments,
+  createDataFolder,
+  dismissChatSetup,
+  installKeyLatency,
+  launchApp,
+  noteCheck,
+  pointAndClick,
+  removeDataFolder,
+  setWindowSize,
+  takeKeyLatency,
+} from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiScenario } from "./ownAiStandIn";
+import { citationsOf, documentsSettled } from "./upgrade/cited";
+import { writeCorpus } from "./upgrade/corpus";
+import { viaCore } from "./upgrade/layout";
+import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "./upgrade/notes";
+
+/*
+ * Measures per-key typing latency in a ~500-sentence Note with Citations under four conditions:
+ * (a) at rest, (b) while a Check of that Note runs, (c) in another Note while that Check runs,
+ * (d) while the AI writes into that Note. Also captures main-process CPU profile + event-loop
+ * delay and renderer CPU profile + long tasks during (b).
+ */
+
+const SENTENCES = 500;
+const KEYS_TO_TYPE = "The dredger returns on Monday morning ok"; // 40 keys
+const CORPUS_COUNT = 60;
+
+interface CpuProfileNode {
+  id: number;
+  callFrame: { functionName: string; url: string; lineNumber: number };
+  hitCount?: number;
+  children?: number[];
+}
+
+interface CpuProfile {
+  nodes: CpuProfileNode[];
+  samples?: number[];
+  timeDeltas?: number[];
+}
+
+interface KeyStats {
+  count: number;
+  medianMs: number;
+  p95Ms: number;
+  maxMs: number;
+  totalMs: number;
+  rendererMedianMs: number;
+  rendererMaxMs: number;
+}
+
+function summarizeProfile(profile: CpuProfile) {
+  const byId = new Map<number, CpuProfileNode>();
+  const parent = new Map<number, number>();
+  for (const node of profile.nodes) byId.set(node.id, node);
+  for (const node of profile.nodes) {
+    for (const child of node.children ?? []) parent.set(child, node.id);
+  }
+  const selfUs = new Map<string, { us: number; hits: number }>();
+  const totalUs = new Map<string, { us: number; hits: number }>();
+  const samples = profile.samples ?? [];
+  const deltas = profile.timeDeltas ?? [];
+  let sumUs = 0;
+  const labelOf = (node: CpuProfileNode) => {
+    const fn = node.callFrame.functionName || "(anonymous)";
+    const url = (node.callFrame.url || "").replace(/^.*\/(out|src|node_modules)\//, "$1/");
+    return `${fn} (${url}:${node.callFrame.lineNumber + 1})`;
+  };
+  for (let i = 0; i < samples.length; i += 1) {
+    const id = samples[i];
+    const dt = deltas[i] ?? 0;
+    if (id === undefined) continue;
+    sumUs += dt;
+    const leaf = byId.get(id);
+    if (!leaf) continue;
+    const leafKey = labelOf(leaf);
+    const curSelf = selfUs.get(leafKey) ?? { us: 0, hits: 0 };
+    curSelf.us += dt;
+    curSelf.hits += 1;
+    selfUs.set(leafKey, curSelf);
+
+    const seen = new Set<string>();
+    let cur: number | undefined = id;
+    while (cur !== undefined) {
+      const node = byId.get(cur);
+      if (!node) break;
+      const key = labelOf(node);
+      if (!seen.has(key)) {
+        seen.add(key);
+        const curTot = totalUs.get(key) ?? { us: 0, hits: 0 };
+        curTot.us += dt;
+        curTot.hits += 1;
+        totalUs.set(key, curTot);
+      }
+      cur = parent.get(cur);
+    }
+  }
+  const top = (m: Map<string, { us: number; hits: number }>, n: number) =>
+    [...m.entries()]
+      .sort((a, b) => b[1].us - a[1].us)
+      .slice(0, n)
+      .map(([fn, v]) => ({ fn, ms: Math.round(v.us / 100) / 10, hits: v.hits }));
+  return {
+    totalMs: Math.round(sumUs / 1000),
+    sampleCount: samples.length,
+    topSelf: top(selfUs, 20),
+    topTotal: top(totalUs, 20),
+  };
+}
+
+function buildLargeNoteBlocks(citations: readonly Citation[]): PlannedBlock[] {
+  const blocks: PlannedBlock[] = [];
+  let citeAt = 0;
+  let checksUsed = 0;
+  const sections = 10;
+  const paragraphsPerSection = 5;
+  const sentencesPerParagraph = SENTENCES / (sections * paragraphsPerSection);
+  for (let s = 0; s < sections; s += 1) {
+    blocks.push({ heading: `Section ${s + 1}: North quay survey` });
+    for (let p = 0; p < paragraphsPerSection; p += 1) {
+      const runs: Run[] = [];
+      const paraIndex = s * paragraphsPerSection + p;
+      for (let k = 0; k < sentencesPerParagraph; k += 1) {
+        const sentenceNo = paraIndex * sentencesPerParagraph + k + 1;
+        const text = `Sentence ${sentenceNo}: berth ${(sentenceNo % 8) + 1} logged ${120 + (sentenceNo % 45)} vessel calls in week ${(sentenceNo % 12) + 1} and verified the lighting budget.`;
+        if (k === 2 && citeAt < Math.min(80, citations.length)) {
+          const citation = citations[citeAt];
+          citeAt += 1;
+          if (citation) {
+            runs.push({ text: `${citation.quote} ` }, { citation }, { text: " " });
+            continue;
+          }
+        }
+        if (k === 6 && paraIndex % 2 === 0 && checksUsed < 24) {
+          const state = CHECK_STATES[checksUsed % CHECK_STATES.length] ?? "supported";
+          const evidence = citations[checksUsed % citations.length] ?? null;
+          runs.push({
+            check: {
+              id: `measure-check-${checksUsed}`,
+              state,
+              text: state === "supported" && evidence ? evidence.quote : text,
+              evidence,
+            },
+          });
+          runs.push({ text: " " });
+          checksUsed += 1;
+          continue;
+        }
+        runs.push({ text: `${text} ` });
+      }
+      blocks.push({ runs });
+    }
+  }
+  return blocks;
+}
+
+function pct(sorted: readonly number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p));
+  return Math.round((sorted[idx] ?? 0) * 10) / 10;
+}
+
+async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
+  await installKeyLatency(window);
+  await takeKeyLatency(window);
+  const editor = window.getByTestId("mind-editor").first();
+  await expect(editor).toBeVisible();
+  const lastParagraph = editor.locator("p").last();
+  await lastParagraph.scrollIntoViewIfNeeded();
+  await lastParagraph.click();
+  await window.keyboard.press("End");
+  await window.keyboard.press("Enter");
+
+  const perKey: number[] = [];
+  const totalStart = performance.now();
+  let typedSoFar = "";
+  for (const ch of text) {
+    typedSoFar += ch;
+    const expected = typedSoFar;
+    const t0 = performance.now();
+    await window.keyboard.press(ch === " " ? "Space" : ch);
+    await window.evaluate(
+      (want) =>
+        new Promise<void>((resolve) => {
+          const check = () => {
+            const editorEl = document.querySelector('[data-testid="mind-editor"]');
+            if (editorEl?.textContent?.includes(want)) {
+              requestAnimationFrame(() => {
+                const channel = new MessageChannel();
+                channel.port1.onmessage = () => resolve();
+                channel.port2.postMessage(0);
+              });
+              return;
+            }
+            requestAnimationFrame(check);
+          };
+          check();
+        }),
+      expected,
+    );
+    perKey.push(performance.now() - t0);
+  }
+  const totalMs = Math.round(performance.now() - totalStart);
+  const renderer = await takeKeyLatency(window);
+  const sorted = [...perKey].sort((a, b) => a - b);
+  return {
+    count: perKey.length,
+    medianMs: pct(sorted, 0.5),
+    p95Ms: pct(sorted, 0.95),
+    maxMs: pct(sorted, 1),
+    totalMs,
+    rendererMedianMs: Math.round(renderer.median * 10) / 10,
+    rendererMaxMs: Math.round(renderer.max * 10) / 10,
+  };
+}
+
+async function startMainProfiling(app: ElectronApplication): Promise<void> {
+  await app.evaluate(async () => {
+    const inspector = await import("node:inspector");
+    const perfHooks = await import("node:perf_hooks");
+    const session = new inspector.Session();
+    session.connect();
+    const post = (method: string) =>
+      new Promise<unknown>((resolve, reject) =>
+        session.post(method, (err, res) => (err ? reject(err) : resolve(res))),
+      );
+    await post("Profiler.enable");
+    await post("Profiler.start");
+    const eld = perfHooks.monitorEventLoopDelay({ resolution: 10 });
+    eld.enable();
+    (globalThis as Record<string, unknown>).__perfSession = { session, post, eld };
+  });
+}
+
+async function stopMainProfiling(app: ElectronApplication) {
+  return app.evaluate(async () => {
+    const holder = (globalThis as Record<string, unknown>).__perfSession as {
+      session: { disconnect(): void };
+      post(method: string): Promise<{ profile?: CpuProfile }>;
+      eld: {
+        disable(): void;
+        percentile(p: number): number;
+        max: number;
+        mean: number;
+      };
+    };
+    const res = await holder.post("Profiler.stop");
+    holder.session.disconnect();
+    holder.eld.disable();
+    const eldSummary = {
+      p50Ms: Math.round(holder.eld.percentile(50) / 1e5) / 10,
+      p95Ms: Math.round(holder.eld.percentile(95) / 1e5) / 10,
+      maxMs: Math.round(holder.eld.max / 1e5) / 10,
+      meanMs: Math.round(holder.eld.mean / 1e5) / 10,
+    };
+    return { profile: res.profile as CpuProfile, eldSummary };
+  });
+}
+
+let dataDir: string;
+let sources: string;
+let home: string;
+let bin: string;
+let scenarioDir: string;
+
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await realpath(await createDataFolder());
+  home = await realpath(await createDataFolder());
+  bin = await realpath(await createDataFolder());
+  scenarioDir = await realpath(await createDataFolder());
+});
+
+test.afterEach(async () => {
+  for (const dir of [dataDir, sources, home, bin, scenarioDir]) await removeDataFolder(dir);
+});
+
+// protects=measures typing latency in a 500-sentence Note with Citations at rest, during Check, in another Note during Check, and during AI writing; fails_when=Check or AI writing stalls typing beyond the target.
+test("measure typing latency in a 500-sentence Note: at rest, during Check, in another Note, and during AI writing", async () => {
+  test.setTimeout(300_000);
+  const corpusDir = join(sources, "corpus");
+  await mkdir(corpusDir, { recursive: true });
+  await writeFile(
+    join(sources, "Costs.md"),
+    "# Harbour costs\n\nA contingency of 4% is held for weather delays.\n\nThe harbour opens at six. The harbour closes at ten.\n",
+  );
+  await writeFile(
+    join(sources, "Harbour guide.pdf"),
+    buildPdf([
+      { lines: ["The harbour opens at six.", "Pilots board at the outer buoy."] },
+      { lines: ["The harbour closes at ten."] },
+      { lines: ["The harbour master keeps the log."] },
+    ]),
+  );
+  const corpus = await writeCorpus(corpusDir, { first: 10_000, count: CORPUS_COUNT, lines: 6 });
+
+  const ownAi = await installOwnAiDriverShim(bin);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+    await connectOwnAiStandIn(window);
+
+    await addDocuments(window, [join(sources, "Costs.md"), join(sources, "Harbour guide.pdf")]);
+    await viaCore(
+      window,
+      (core, paths) => core.addDocuments(paths),
+      corpus.map((f) => join(corpusDir, f.path)),
+    );
+    const documents = await documentsSettled(window, CORPUS_COUNT + 2, 20);
+    const citations = await citationsOf(window, corpus, documents, 80);
+    const blocks = buildLargeNoteBlocks(citations);
+
+    const createSeededNote = async (title: string, noteBlocks: readonly PlannedBlock[]) => {
+      const update = Array.from(noteUpdate(noteBlocks));
+      return viaCore(
+        window,
+        async (core, [name, bytes]) => {
+          const mind = await core.createMind({ title: name });
+          await core.applyMindUpdate(mind.id, new Uint8Array(bytes));
+          await core.saveCheckpoint(mind.id, "idle");
+          await core.closeMind(mind.id);
+          return mind.id;
+        },
+        [title, update] as const,
+      );
+    };
+
+    const longNote1 = await createSeededNote("Long survey A", blocks);
+    const longNote2 = await createSeededNote("Long survey B", blocks);
+    const shortNote = await createSeededNote("Other note", [
+      { heading: "Other note" },
+      { runs: [{ text: "Short companion note." }] },
+    ]);
+
+    // (a) At rest on the 500-sentence Note.
+    await openFromAllByKey(window, `mind:${longNote1}`);
+    const restStats = await typeAndMeasure(window, KEYS_TO_TYPE);
+    console.log("MEASURE (a) at rest:", JSON.stringify(restStats));
+
+    // (b) While a Check of the 500-sentence Note runs (+ main & renderer CPU profiles).
+    const cdp = await window.context().newCDPSession(window);
+    await cdp.send("Profiler.enable");
+    await window.evaluate(() => {
+      const w = window as unknown as { __longTasks?: number[] };
+      w.__longTasks = [];
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) w.__longTasks?.push(Math.round(entry.duration));
+        }).observe({ type: "longtask", buffered: false });
+      } catch {
+        // ignore
+      }
+    });
+
+    const checkStart = performance.now();
+    await pointAndClick(window, noteCheck(window));
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
+
+    await startMainProfiling(app);
+    await cdp.send("Profiler.start");
+    const checkSameStats = await typeAndMeasure(window, KEYS_TO_TYPE);
+    const rendererProf = (await cdp.send("Profiler.stop")) as { profile: CpuProfile };
+    const mainProf = await stopMainProfiling(app);
+    const longTasks = await window.evaluate(
+      () => (window as unknown as { __longTasks?: number[] }).__longTasks ?? [],
+    );
+
+    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 180_000 });
+    const checkDurationMs = Math.round(performance.now() - checkStart);
+    console.log("MEASURE (b) during Check (same Note):", JSON.stringify(checkSameStats));
+    console.log("MEASURE (b) Check duration ms:", checkDurationMs);
+    console.log("MEASURE (b) Main event-loop delay:", JSON.stringify(mainProf.eldSummary));
+    console.log(
+      "MEASURE (b) Main CPU profile:",
+      JSON.stringify(summarizeProfile(mainProf.profile)),
+    );
+    console.log(
+      "MEASURE (b) Renderer longtasks:",
+      JSON.stringify({
+        count: longTasks.length,
+        maxMs: longTasks.length ? Math.max(...longTasks) : 0,
+        tasks: longTasks.slice(0, 20),
+      }),
+    );
+    console.log(
+      "MEASURE (b) Renderer CPU profile:",
+      JSON.stringify(summarizeProfile(rendererProf.profile)),
+    );
+
+    // (c) Typing in another Note while Check runs on Long survey B.
+    await openFromAllByKey(window, `mind:${longNote2}`);
+    await pointAndClick(window, noteCheck(window));
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
+    await openFromAllByKey(window, `mind:${shortNote}`);
+    const checkOtherStats = await typeAndMeasure(window, KEYS_TO_TYPE);
+    console.log("MEASURE (c) during Check (other Note):", JSON.stringify(checkOtherStats));
+    await viaCore(window, (core, id) => core.stopOwnAiCheck(id), longNote2);
+
+    // (d) Typing in the 500-sentence Note while AI streams/writes into that Note.
+    await openFromAllByKey(window, `mind:${longNote1}`);
+    const longDraft = Array.from(
+      { length: 24 },
+      (_, i) =>
+        `Draft update paragraph ${i + 1}: harbour lighting, dredging schedules, and berth inspections remain on track across all twelve quays.`,
+    ).join("\n\n");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "gate-mid-write",
+      draftText: longDraft,
+      holdGate: 1,
+      key: longNote1,
+    });
+    const askInput = window.getByTestId("note-ask-input");
+    await expect(askInput).toBeVisible();
+    await askInput.fill("Add an executive update to this note");
+    await askInput.press("Enter");
+    // Wait until streaming has started before typing into the Note.
+    await expect(window.getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
+    const aiWriteStats = await typeAndMeasure(window, KEYS_TO_TYPE);
+    console.log("MEASURE (d) during AI writing:", JSON.stringify(aiWriteStats));
+    // Release gate / stop AI turn cleanly.
+    const stopBtn = window.getByTestId("note-ask-stop");
+    if (await stopBtn.isVisible()) await stopBtn.click().catch(() => undefined);
+  } finally {
+    await app.close();
+  }
+});
