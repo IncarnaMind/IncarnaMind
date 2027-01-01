@@ -280,7 +280,7 @@ jobs:
         run: |
           rm -rf before/e2e/upgrade
           cp -R now/e2e/upgrade before/e2e/upgrade
-          for file in walkEngine.ts noteOwnAiDriver.mjs checkDriverHelper.mjs meetingDriverHelpers.mjs; do
+          for file in walkEngine.ts expectedFailures.ts walkNotes.ts noteOwnAiDriver.mjs checkDriverHelper.mjs meetingDriverHelpers.mjs; do
             cp "now/e2e/stress/$file" "before/e2e/stress/$file"
           done
           cp now/e2e/a11yAudit.ts before/e2e/a11yAudit.ts

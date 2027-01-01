@@ -251,7 +251,7 @@ test("roundtrip seed from earlier release (waiting changes, Word edit, half chec
               paragraph: p2,
               text: "Port staff update the digital noticeboard each Monday morning.",
             },
-            { paragraph: p3, text: "" },
+            { paragraph: p3, remove: true },
             { paragraph: taskP, text: "- [x] Inspect north buoy and beacon" },
             {
               paragraph: tableP,
