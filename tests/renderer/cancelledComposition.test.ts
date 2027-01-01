@@ -895,3 +895,30 @@ describe("a composition over a whole Note or table", () => {
         expect(editor.getJSON()).toEqual(before);
       });
 });
+
+describe("a composition cancelled before any candidate", () => {
+  for (const kind of ["documentChip", "picture"] as const)
+    it(`restores a selected ${kind}`, async () => {
+      const { editor } = note(["Before.", "After."]);
+      const content =
+        kind === "documentChip"
+          ? { type: kind, attrs: { documentId: "doc", name: "Tides" } }
+          : { type: kind, attrs: { src: "data:image/png;base64,AA==", alt: "Picture" } };
+      editor.commands.insertContentAt(
+        at(editor, "Before.") + (kind === "picture" ? 1 : 0),
+        content,
+      );
+      const before = editor.getJSON();
+      let pos = -1;
+      editor.state.doc.descendants((node, at) => {
+        if (node.type.name === kind) pos = at;
+      });
+      expect(pos).toBeGreaterThanOrEqual(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+      );
+      const ime = compose(editor);
+      await ime.cancelWithNothingShown();
+      expect(editor.getJSON()).toEqual(before);
+    });
+});
