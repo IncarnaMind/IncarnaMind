@@ -1,7 +1,14 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { pxToTwips } from "../../../shared/lengthUnits";
+import { wordAuthor } from "../../documents/formats/wordRowChanges";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
-import { type Pendings, type ReviewReading, type TableCell, tableLayout } from "../../mindText";
+import {
+  isWordChange,
+  type Pendings,
+  type ReviewReading,
+  type TableCell,
+  tableLayout,
+} from "../../mindText";
 import { sliceOf } from "../packagePatch/text";
 import type { WordIds } from "../wordml";
 import { changedBy, type Review, type Tracking } from "../wordReview";
@@ -12,12 +19,29 @@ import {
   type CellTrackTag,
   type ResolvedTableMarks,
   rebuiltResolvedMarks,
+  type TableResolvedFlags,
 } from "./tableResolvedMarks";
 import { CELL_ORDER, extractNodeColumnWidths } from "./tableSize";
+import {
+  applySpanChange,
+  buildContinuedSlotXml,
+  mapContinuedSlots,
+  overlapsResolvedCol,
+  pendingDeletedColumns,
+  type SpanChange,
+  spanChangeFor,
+} from "./tableSpanTrack";
 
 export { deletedColumnsAt, gridXmlWithDeleted, removedBaseColumns } from "./tableDeletedColumns";
 export { rebuiltTableTracking, removedRowAlignment, removedRowSplices } from "./tableRemovedRows";
-export { sameShapeTableSplices } from "./tableResolvedMarks";
+export type { TableResolvedFlags } from "./tableResolvedMarks";
+export {
+  buildContinuedSlotXml,
+  mapContinuedSlots,
+  pendingDeletedColumns,
+  type SpanChange,
+  spanChangeFor,
+};
 
 export interface CellOrigin {
   tc: XmlElement;
@@ -42,21 +66,9 @@ export interface CellTrackingContext {
   baseCol: BaseColumnTrack | undefined;
   resolvedCells?: ReadonlyMap<XmlElement, ReadonlySet<CellTrackTag>>;
   resolvedCols?: ReadonlyMap<number, CellTrackTag>;
-}
-
-/** Whether any cell in `rows` has a cell-level tracked change needing table rebuild. */
-export function hasCellLevelTableChanges(
-  rows: readonly NodeJSON[],
-  reading: ReviewReading | undefined,
-): boolean {
-  for (const row of rows) {
-    const rowPending = nodePendings(row, reading);
-    for (const cell of row.content ?? []) {
-      const own = cellOnlyPending(nodePendings(cell, reading), rowPending);
-      if (own.inserted || own.deleted) return true;
-    }
-  }
-  return false;
+  baseCellPending?: Pendings;
+  baseContPending?: Pendings;
+  spanChange?: SpanChange | null;
 }
 
 /** Computes rebuilt table layout, column widths, and `<w:tblGrid>` XML for `document.ts`. */
@@ -159,7 +171,9 @@ export function baseColumnTracking(
             if (prev === undefined) base.set(c, track);
             else if (
               prev !== null &&
-              (!track || prev.tag !== track.tag || prev.tracking.author !== track.tracking.author)
+              (!track ||
+                prev.tag !== track.tag ||
+                wordAuthor(prev.tracking.author) !== wordAuthor(track.tracking.author))
             )
               base.set(c, null);
           }
@@ -182,8 +196,19 @@ export function rebuiltColumnTracking(
   rows: readonly NodeJSON[],
   nodeOf: ReadonlyMap<TableCell, NodeJSON>,
   originOf: (node: NodeJSON) => CellOrigin | null,
+  merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
+  tableResolved?: TableResolvedFlags,
 ) {
-  const resolved = rebuiltResolvedMarks(layoutRows, rowOrigins, baseRows, rows, nodeOf, originOf);
+  const resolved = rebuiltResolvedMarks(
+    layoutRows,
+    rowOrigins,
+    baseRows,
+    rows,
+    nodeOf,
+    originOf,
+    merged,
+    tableResolved,
+  );
   return {
     resolved,
     ...baseColumnTracking(layoutRows, rowOrigins, nodeOf, originOf, resolved),
@@ -210,32 +235,6 @@ export function baseCellOrigins(
   return baseCells;
 }
 
-/** Builds an empty or `<w:vMerge/>`-continued `<w:tc>` slot for `rebuiltTable`. */
-export function continuedSlotXml(
-  slot: { cell: TableCell | null; continued: boolean },
-  nodeOf: ReadonlyMap<TableCell, NodeJSON>,
-  width: number,
-  colspan: number,
-  ctx: CellTrackingContext,
-  hasOrigin: boolean,
-): string {
-  const contNode = slot.cell ? nodeOf.get(slot.cell) : undefined;
-  const contPending = contNode
-    ? cellOnlyPending(nodePendings(contNode, ctx.reading), ctx.rowPending)
-    : undefined;
-  let tracking = cellChangeXml(ctx.review, ctx.ids, contPending);
-  const userInsert = ctx.review.user("insert");
-  if (!hasOrigin && !contPending?.inserted && !contPending?.deleted) {
-    if (ctx.baseCol)
-      tracking += `<${ctx.baseCol.tag} w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`;
-    else if (slot.continued && userInsert && (!ctx.isNewRow || ctx.userAddedCol))
-      tracking += `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>`;
-  }
-  const merge = slot.continued ? "<w:vMerge/>" : "";
-  const span = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
-  return `<w:tc><w:tcPr><w:tcW w:w="${Math.max(1, width)}" w:type="dxa"/>${span}${merge}${tracking}</w:tcPr><w:p/></w:tc>`;
-}
-
 /** Builds `<w:tcPr>` XML for a rebuilt cell and reports whether its body needs `userInsert` wrapping. */
 export function rebuiltCellProperties(
   text: string,
@@ -254,10 +253,26 @@ export function rebuiltCellProperties(
     if (stripped && stripped.size > 0) properties.remove(...stripped);
     const baseRowspan = Math.max(Math.trunc(Number(origin.node.attrs?.rowspan)) || 1, 1);
     if (shape.rowspan !== baseRowspan) properties.remove("w:cellMerge");
+    if (!ctx.spanChange && overlapsResolvedCol(ctx.resolvedCols, ctx.col, shape.colspan)) {
+      properties.remove("w:tcPrChange");
+    }
   }
   if (shape.colspan > 1) properties.set("w:gridSpan", `<w:gridSpan w:val="${shape.colspan}"/>`);
   if (shape.rowspan > 1) properties.set("w:vMerge", '<w:vMerge w:val="restart"/>');
   const cellPending = cellOnlyPending(nodePendings(node, ctx.reading), ctx.rowPending);
+  const colResolved = ctx.resolvedCols?.get(ctx.col);
+  const newIns =
+    cellPending.inserted &&
+    cellPending.inserted.id !== ctx.baseCellPending?.inserted?.id &&
+    !(colResolved === "w:cellIns" && isWordChange(cellPending.inserted))
+      ? cellPending.inserted
+      : undefined;
+  const newDel =
+    cellPending.deleted &&
+    cellPending.deleted.id !== ctx.baseCellPending?.deleted?.id &&
+    !(colResolved === "w:cellDel" && isWordChange(cellPending.deleted))
+      ? cellPending.deleted
+      : undefined;
   const userInsert = ctx.review.user("insert");
   const trackNewUserCell =
     !origin &&
@@ -271,11 +286,7 @@ export function rebuiltCellProperties(
     properties.remove("w:cellIns", "w:cellDel", "w:cellMerge");
     properties.set(tag, xml);
   };
-  if (cellPending.inserted)
-    setCellTrack(
-      "w:cellIns",
-      cellChangeXml(ctx.review, ctx.ids, { inserted: cellPending.inserted }),
-    );
+  if (newIns) setCellTrack("w:cellIns", cellChangeXml(ctx.review, ctx.ids, { inserted: newIns }));
   else if (!origin && !cellPending.deleted && ctx.baseCol?.tag === "w:cellIns")
     setCellTrack(
       "w:cellIns",
@@ -286,13 +297,14 @@ export function rebuiltCellProperties(
       "w:cellIns",
       `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>`,
     );
-  else if (cellPending.deleted)
-    setCellTrack("w:cellDel", cellChangeXml(ctx.review, ctx.ids, { deleted: cellPending.deleted }));
+  else if (newDel)
+    setCellTrack("w:cellDel", cellChangeXml(ctx.review, ctx.ids, { deleted: newDel }));
   else if (!origin && !cellPending.inserted && ctx.baseCol?.tag === "w:cellDel")
     setCellTrack(
       "w:cellDel",
       `<w:cellDel w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`,
     );
+  if (ctx.spanChange) applySpanChange(properties, ctx.spanChange, ctx.ids);
   return {
     tcPrXml: properties.toXml() || "<w:tcPr/>",
     wrapUserBody: trackNewUserCell && !ctx.isNewRow,

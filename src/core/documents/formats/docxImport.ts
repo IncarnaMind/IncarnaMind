@@ -102,6 +102,7 @@ import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
 import { HIDDEN_KEPT, type KeptWhole, opensControl } from "./wordControls";
 import { holdsOnlyWords } from "./wordHidden";
+import { absorbTableChanges, nodeTargetText, wordAuthor } from "./wordRowChanges";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -130,6 +131,8 @@ export interface WordStructure {
   report: WordImportReport;
   /** Someone's tracked changes read as Proposals (#108), by their request: who made each, and when. */
   changes: Map<string, WordChangeRequest>;
+  /** Inner change request ids absorbed into each table-, row-, column-, or cell-level Proposal (#5192). */
+  absorbedChanges: ReadonlyMap<string, readonly string[]>;
   look: WordLook;
   /** Parts the look couldn't read (a broken `settings.xml`): it went on without them. */
   lookUnreadable: string[];
@@ -291,10 +294,12 @@ export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
   closed: KeptWhole = new Set(),
+  absorbTables = true,
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
     reader.keepWhole(closed);
+    reader.absorbTables = absorbTables;
     return reader.readDocument();
   } catch (error) {
     throw refusalOf(error);
@@ -650,17 +655,9 @@ function noteNumberingOf(
 /** Who made a change, and when, as the file says. */
 const changeRequestOf = (element: XmlElement): WordChangeRequest => ({
   source: "word-change",
-  author: element.attrs["w:author"]?.trim() || null,
+  author: wordAuthor(element.attrs["w:author"]),
   date: element.attrs["w:date"] || null,
 });
-
-/** A Block's text as a Proposal's target reads it: an inline node as `NODE_CHARACTER`. */
-const nodeText = (node: NodeJSON): string =>
-  node.type === "text"
-    ? (node.text ?? "")
-    : node.type === "hardBreak"
-      ? NODE_CHARACTER
-      : (node.content ?? []).map(nodeText).join("");
 
 const paragraphNode = (
   type: "paragraph" | "heading",
@@ -680,6 +677,7 @@ class Reader {
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
   keptWhole: KeptWhole = new Set();
+  absorbTables = true;
   /** How many tables what is being read is in. */
   private tablesAround = 0;
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
@@ -712,6 +710,7 @@ class Reader {
   private readonly whole = new Map<NodeJSON, { mark: XmlElement; kind: "insert" | "delete" }>();
   /** Paragraph marks whose change became their Block's. */
   private readonly absorbed = new Set<XmlElement>();
+  private readonly absorbedChanges = new Map<string, string[]>();
   /** Someone's changes kept as is, by kind. */
   private readonly kept: Partial<Record<KeptChangeKind, number>> = {};
   private paragraphLook: ParagraphLookContext = { look: {}, format: {}, runs: [] };
@@ -1006,6 +1005,7 @@ class Reader {
       sources: this.sources,
       report: this.report,
       changes: this.changes,
+      absorbedChanges: this.absorbedChanges,
       look: this.look.look(),
       lookUnreadable: this.look.unreadable,
       noteNumbering: this.noteNumbering,
@@ -1081,7 +1081,7 @@ class Reader {
       markRPr && elements(markRPr).find((each) => each.name === "w:ins" || each.name === "w:del");
     if (!mark || inCell) return;
     const kind = mark.name === "w:ins" ? "insert" : "delete";
-    const author = mark.attrs["w:author"]?.trim() || null;
+    const author = wordAuthor(mark.attrs["w:author"]);
     const content = node.content ?? [];
     const changed = (each: NodeJSON) => {
       const ref =
@@ -1110,7 +1110,7 @@ class Reader {
       const found = this.whole.get(paragraph);
       if (!found) return;
       const id = `${WORD_CHANGE_ID}${this.place(found.mark)}`;
-      const target = targetHash(found.kind === "delete" ? nodeText(paragraph) : "");
+      const target = targetHash(found.kind === "delete" ? nodeTargetText(paragraph) : "");
       this.changes.set(id, changeRequestOf(found.mark));
       for (const each of paragraph.content ?? []) {
         const ref =
@@ -1162,9 +1162,13 @@ class Reader {
     const add = (kind: KeptChangeKind) => this.keep(kind);
     for (const element of walk(this.document)) {
       const kind = KEPT_CHANGES[element.name];
-      if (kind) add(kind);
+      if (kind && !this.absorbed.has(element)) add(kind);
       else if (element.name === "w:trPr") {
-        if (elements(element).some((each) => each.name === "w:ins" || each.name === "w:del"))
+        if (
+          elements(element).some(
+            (each) => (each.name === "w:ins" || each.name === "w:del") && !this.absorbed.has(each),
+          )
+        )
           add("row");
       } else if (element.name === "w:pPr") {
         const markRPr = child(element, "w:rPr");
@@ -1399,18 +1403,44 @@ class Reader {
     this.tablesAround++;
     const gridColumns = descendants(child(tbl, "w:tblGrid") ?? tbl, "w:gridCol").length;
 
+    const hasCellDel = rows.some((row) =>
+      row.cells.some((cell) => {
+        const tcPr = child(cell, "w:tcPr");
+        return Boolean(tcPr && child(tcPr, "w:cellDel"));
+      }),
+    );
+    const rawWidths = rows.map((row) => {
+      const trPr = child(row.element, "w:trPr");
+      let col = gridCount(trPr && child(trPr, "w:gridBefore"), 0);
+      for (const cell of row.cells) {
+        const tcPr = child(cell, "w:tcPr");
+        col += Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
+      }
+      return col + gridCount(trPr && child(trPr, "w:gridAfter"), 0);
+    });
+    const maxRawWidth = Math.max(gridColumns, ...rawWidths);
+
     interface Placed {
       cell: XmlElement;
       column: number;
       span: number;
       merge: "restart" | "continue" | null;
     }
-    const placed: Placed[][] = rows.map((row) => {
+    const placed: Placed[][] = rows.map((row, r) => {
       const trPr = child(row.element, "w:trPr");
       let column = gridCount(trPr && child(trPr, "w:gridBefore"), 0);
+      let slack = hasCellDel ? Math.max(0, maxRawWidth - (rawWidths[r] ?? 0)) : 0;
       return row.cells.map((cell) => {
         const tcPr = child(cell, "w:tcPr");
-        const span = Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
+        let span = Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
+        if (slack > 0 && tcPr) {
+          const oldTcPr = child(child(tcPr, "w:tcPrChange") ?? tcPr, "w:tcPr");
+          const oldSpan = oldTcPr ? Math.max(1, gridCount(child(oldTcPr, "w:gridSpan"), 1)) : span;
+          if (oldSpan > span && oldSpan - span <= slack) {
+            slack -= oldSpan - span;
+            span = oldSpan;
+          }
+        }
         const vMerge = tcPr && child(tcPr, "w:vMerge");
         const merge = vMerge
           ? vMerge.attrs["w:val"] === "restart"
@@ -1545,7 +1575,22 @@ class Reader {
     const id = newId();
     this.sources.set(id, { n: this.place(tbl) });
     this.report.tables++;
-    return importedTableNode(id, tableLook.key, tbl, tableRows);
+    const tableNode = importedTableNode(id, tableLook.key, tbl, tableRows);
+    if (this.absorbTables) {
+      absorbTableChanges({
+        tableNode,
+        rows,
+        tableRows,
+        origins: this.origins,
+        merged: this.merged,
+        place: (element) => this.place(element),
+        changes: this.changes,
+        requestOf: changeRequestOf,
+        absorbed: this.absorbed,
+        absorbedChanges: this.absorbedChanges,
+      });
+    }
+    return tableNode;
   }
 
   // -------------------------------------------------------------------------
@@ -1566,7 +1611,7 @@ class Reader {
         readableChange(element) &&
         !this.keepsHiddenIn(element)
       ) {
-        const author = element.attrs["w:author"]?.trim() || null;
+        const author = wordAuthor(element.attrs["w:author"]);
         const joined = element.name === "w:ins" && deleted?.author === author ? deleted.ref : null;
         const ref = this.trackedChange(element, this.withComments(marks), out, joined);
         deleted = element.name === "w:del" ? { ref, author } : null;

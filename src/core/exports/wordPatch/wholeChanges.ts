@@ -1,15 +1,9 @@
 import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
-import { INVISIBLE_WORD_ATOMS, readWordAtom, wordAtomText } from "../../../shared/wordFiles";
-import {
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  WORD_CHANGE_ID,
-} from "../../api";
-import { isWordChange, type Pendings } from "../../mindText";
-import { changesWithin, importedChangesWithin } from "./mind";
+import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../../api";
+import { isWordChange, type Pendings, type ReviewReading } from "../../mindText";
+import { type Counterpart, changesWithin, importedChangesWithin, nodePendings } from "./mind";
 import { alignTokens, type Token } from "./paragraph";
 
 /** A resolved inner change can leave the Block's fingerprint unchanged (#858). */
@@ -43,22 +37,74 @@ export function waitingWordChangesOf(
   return ids;
 }
 
+const isUserToken = (token: Token | undefined): boolean =>
+  token !== undefined && (!token.pending.inserted || isWordChange(token.pending.inserted));
+
 /**
- * Tokens with someone's change to their whole paragraph from the file
- * (#108): kept as it was there, or resolved, word by word like the others.
- * What the User typed in a paragraph someone added isn't theirs, and never
- * goes out under their name.
+ * Mutates `tokens` in-place to attach pushed-down opposite-kind Word changes (when an enclosing
+ * `<w:trPr>`/`<w:tcPr>` mark is stripped) while preserving `Token` object identities already held
+ * by `Review.mark()`.
  */
-export function withWordChanges(
+export function applyPushDownInPlace(
+  tokens: readonly Token[],
+  pending: Pendings,
+  pushDown: { del?: boolean; ins?: boolean } | undefined,
+  typed?: ReadonlySet<number>,
+): void {
+  if (!pushDown?.del && !pushDown?.ins) return;
+  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
+  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
+  for (let at = 0; at < tokens.length; at++) {
+    if (typed?.has(at)) continue;
+    const token = tokens[at] as Token;
+    if (token.kind === "special") continue;
+    const addDel =
+      pushDown.del &&
+      deleted &&
+      isWordChange(token.pending.inserted) &&
+      !isWordChange(token.pending.deleted);
+    const addIns =
+      pushDown.ins &&
+      inserted &&
+      isWordChange(token.pending.deleted) &&
+      !isWordChange(token.pending.inserted);
+    if (!addDel && !addIns) continue;
+    token.pending = {
+      ...token.pending,
+      ...(addIns && { inserted }),
+      ...(addDel && { deleted }),
+    };
+  }
+}
+
+/**
+ * Aligns a paragraph's current tokens against its imported base under an enclosing Word change
+ * (`pending`), returning both the tokens with the enclosing change applied (leaving User-typed
+ * tokens unmarked) and whether any User-typed token stands in the paragraph.
+ */
+export function wordChangeTokens(
   tokens: Token[],
   pending: Pendings,
   base?: () => readonly Token[],
-): Token[] {
+  pushDown?: { del?: boolean; ins?: boolean },
+): { tokens: Token[]; hasTyped: boolean; typed: ReadonlySet<number> } {
   const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
   const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
-  if (!inserted && !deleted) return tokens;
+  if (!inserted && !deleted) {
+    if (!base) return { tokens, hasTyped: false, typed: new Set() };
+    const typed = new Set(
+      alignTokens(base(), tokens).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
+    );
+    return { tokens, hasTyped: typed.size > 0, typed };
+  }
+  const withPushDown = (list: Token[], typedSet: ReadonlySet<number>): Token[] => {
+    applyPushDownInPlace(list, pending, pushDown, typedSet);
+    return list;
+  };
   const changed = tokens.map((token) =>
-    token.kind === "special"
+    token.kind === "special" ||
+    isWordChange(token.pending.inserted) ||
+    isWordChange(token.pending.deleted)
       ? token
       : {
           ...token,
@@ -69,21 +115,142 @@ export function withWordChanges(
           },
         },
   );
-  if (!inserted || !base) return changed;
+  if (!base) return { tokens: withPushDown(changed, new Set()), hasTyped: false, typed: new Set() };
+  const baseList = base();
+  // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
+  // without a space, while word-level alignTokens prevents a replaced figure from inheriting
+  // scattered digits' deletion marks from the old figure (#5192). Exclude tokens that already
+  // carry a pending insertion (e.g. an AI insertion) and never split a single word or figure
+  // (e.g. 1200 -> 12000 or 91200 stays whole-token aligned so Accept All keeps the new amount).
+  const singleToken = (list: readonly Token[]) => {
+    const text = list.map((t) => (t.kind === "char" ? t.char : "\u0000")).join("");
+    return (
+      /^[+-]?(?:\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/.test(text) || /^[\p{L}]+$/u.test(text)
+    );
+  };
+  if (baseList.length > 0 && changed.length > baseList.length && !singleToken(changed)) {
+    if (
+      baseList.every((token, at) => !tokens[at]?.pending.inserted && changed[at]?.key === token.key)
+    ) {
+      const typed = new Set<number>();
+      for (let at = baseList.length; at < tokens.length; at++) {
+        if (isUserToken(tokens[at])) typed.add(at);
+      }
+      return {
+        tokens: withPushDown(
+          changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token))),
+          typed,
+        ),
+        hasTyped: typed.size > 0,
+        typed,
+      };
+    }
+    const shift = changed.length - baseList.length;
+    if (
+      baseList.every(
+        (token, at) =>
+          !tokens[shift + at]?.pending.inserted && changed[shift + at]?.key === token.key,
+      )
+    ) {
+      const typed = new Set<number>();
+      for (let at = 0; at < shift; at++) {
+        if (isUserToken(tokens[at])) typed.add(at);
+      }
+      return {
+        tokens: withPushDown(
+          changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token))),
+          typed,
+        ),
+        hasTyped: typed.size > 0,
+        typed,
+      };
+    }
+  }
   const typed = new Set(
-    alignTokens(base(), changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
+    alignTokens(baseList, changed, undefined, pending).flatMap((each) =>
+      each.step === "insert" ? [each.y] : [],
+    ),
   );
-  return changed.map((token, y) => (typed.has(y) ? (tokens[y] ?? token) : token));
+  return {
+    tokens: withPushDown(
+      changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token)),
+      typed,
+    ),
+    hasTyped: typed.size > 0,
+    typed,
+  };
 }
 
-const INLINE_LEAVES = new Set([
-  "citation",
-  "calculatedFigure",
-  "inlineMath",
-  "wordAtom",
-  "footnote",
-  "image",
-]);
+/**
+ * Tokens with someone's change to their whole paragraph from the file
+ * (#108): kept as it was there, or resolved, word by word like the others.
+ * What the User typed in a paragraph someone added isn't theirs, and never
+ * goes out under their name.
+ */
+export function withWordChanges(
+  tokens: Token[],
+  pending: Pendings,
+  base?: () => readonly Token[],
+  pushDown?: { del?: boolean; ins?: boolean },
+): Token[] {
+  return wordChangeTokens(tokens, pending, base, pushDown).tokens;
+}
+
+/**
+ * Whether any User-typed token stands in `cell` (recursing into nested tables, and pairing any
+ * unbased paragraph split out of a preceding imported paragraph with that base paragraph so
+ * splitting imported text with Enter isn't mistaken for typing).
+ */
+export function cellHasTyped(
+  cell: NodeJSON,
+  enclosing: Pendings,
+  host: {
+    reading: ReviewReading | undefined;
+    currentOf: (blocks: readonly NodeJSON[]) => Counterpart[];
+    basedOf: (key: string) => boolean;
+    rawTokensOf: (node: NodeJSON) => Token[];
+    baseTokensOf: (key: string) => Token[];
+  },
+): boolean {
+  const cellPending = { ...enclosing, ...nodePendings(cell, host.reading) };
+  const items = host.currentOf(cell.content ?? []);
+  for (let i = 0; i < items.length; i++) {
+    const inner = items[i] as Counterpart;
+    if (inner.kind === "table") {
+      for (const row of inner.node.content ?? []) {
+        const rowPending = { ...cellPending, ...nodePendings(row, host.reading) };
+        for (const nestedCell of row.content ?? []) {
+          if (cellHasTyped(nestedCell, rowPending, host)) return true;
+        }
+      }
+      continue;
+    }
+    const key = inner.key && host.basedOf(inner.key) ? inner.key : null;
+    if (!key) {
+      if (
+        host
+          .rawTokensOf(inner.node)
+          .some(
+            (t) => (!t.pending.inserted || isWordChange(t.pending.inserted)) && !t.pending.deleted,
+          )
+      )
+        return true;
+      continue;
+    }
+    const tokens = [...host.rawTokensOf(inner.node)];
+    // Pair immediately following unbased paragraphs carried out of this paragraph by Enter.
+    while (i + 1 < items.length) {
+      const next = items[i + 1] as Counterpart;
+      if (next.kind !== "paragraph" || (next.key && host.basedOf(next.key))) break;
+      tokens.push(...host.rawTokensOf(next.node));
+      i++;
+    }
+    const pending = { ...cellPending, ...inner.pending };
+    const { hasTyped } = wordChangeTokens(tokens, pending, () => host.baseTokensOf(key));
+    if (hasTyped) return true;
+  }
+  return false;
+}
 
 function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> {
   const suffix = ` ${kind}`;
@@ -94,60 +261,30 @@ function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> 
   return found;
 }
 
-function stableJson(value: unknown): string {
-  if (!value || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
-}
-
-function liveContent(node: NodeJSON, skipKind: "insert" | "delete"): string {
-  const skipMark = skipKind === "delete" ? PROPOSAL_DELETE_MARK : PROPOSAL_INSERT_MARK;
-  if (node.type === "text") {
-    return typeof node.text === "string" &&
-      node.text.length > 0 &&
-      !(node.marks ?? []).some((mark) => mark.type === skipMark)
-      ? node.text
-      : "";
-  }
-  if (node.type && INLINE_LEAVES.has(node.type)) {
-    if (readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === skipKind) return "";
-    if (node.type === "wordAtom") {
-      const atom = readWordAtom(node.attrs ?? {});
-      if (
-        INVISIBLE_WORD_ATOMS.has(atom.kind) ||
-        atom.kind === "comment" ||
-        atom.kind === "deletion" ||
-        (atom.kind === "insertion" && (skipKind === "insert" || wordAtomText(atom) === ""))
-      )
-        return "";
-      return `\u0001atom:${atom.kind}:${atom.source}:${wordAtomText(atom)}\u0001`;
-    }
-    const inner = (node.content ?? []).map((each) => liveContent(each, skipKind)).join("");
-    return `\u0001${node.type}:${stableJson(node.attrs ?? {})}:${inner}\u0001`;
-  }
-  return (node.content ?? []).map((each) => liveContent(each, skipKind)).join("");
-}
-
 /**
- * Whether an imported Word revision mark (`w:cellDel`, `w:cellIns`, or `w:trPr`'s `w:del`/`w:ins`)
- * was resolved in the Note (accepted or refused) or superseded by live User edits.
+ * Whether an imported Word row/cell proposal (`w:trPr/w:del|ins`, `w:cellDel|cellIns`) was
+ * decided in the Note. For absorbed proposals, only the node's own Proposal decides it (deciding
+ * another author's inner change inside the row/cell never does). For unabsorbed pre-upgrade
+ * Notes (`ownedByAncestor === false` and no Proposal on the node itself), resolving any imported
+ * inline mark of that kind inside the node decides it.
  */
-export function importedChangeResolved(
+export function ownProposalResolved(
   baseNode: NodeJSON,
   currentNode: NodeJSON,
   kind: "insert" | "delete",
+  ownedByAncestor = false,
 ): boolean {
-  const baseKeys = wordChangeKeys(baseNode, kind);
-  if (baseKeys.size > 0) {
-    const currentKeys = wordChangeKeys(currentNode, kind);
-    for (const key of baseKeys) {
-      if (!currentKeys.has(key)) return true;
-    }
+  const baseOwn = readProposalAttribute(baseNode.attrs?.[PROPOSAL_ATTRIBUTE]);
+  if (baseOwn && baseOwn.kind === kind && baseOwn.id.startsWith(WORD_CHANGE_ID)) {
+    const curOwn = readProposalAttribute(currentNode.attrs?.[PROPOSAL_ATTRIBUTE]);
+    return !curOwn || curOwn.id !== baseOwn.id || curOwn.kind !== kind;
   }
-  const before = liveContent(baseNode, kind);
-  const now = liveContent(currentNode, kind);
-  return kind === "delete" ? now !== "" && now !== before : before === "" && now !== "";
+  if (ownedByAncestor) return false;
+  const baseKeys = wordChangeKeys(baseNode, kind);
+  if (baseKeys.size === 0) return false;
+  const currentKeys = wordChangeKeys(currentNode, kind);
+  for (const key of baseKeys) {
+    if (!currentKeys.has(key)) return true;
+  }
+  return false;
 }

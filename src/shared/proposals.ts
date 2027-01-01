@@ -31,6 +31,7 @@ import {
   type ProposalRef,
   type ProposalRequest,
   type RecordAiUseInput,
+  WORD_CHANGE_ID,
 } from "../core/api";
 import { originOf, restoreOrigins } from "./blockOrigins";
 import { dropEmptied, LISTS } from "./emptiedLists";
@@ -288,7 +289,13 @@ function foundTargets(blocks: Y.XmlFragment): {
             child,
           );
           atom++;
-          if (child.nodeName === "tableCell" || child.nodeName === "tableHeader") {
+          if (
+            attribute.id.startsWith(WORD_CHANGE_ID) &&
+            (child.nodeName === "table" || TABLE_PARTS.has(child.nodeName))
+          ) {
+            visit(child);
+            atom++;
+          } else if (child.nodeName === "tableCell" || child.nodeName === "tableHeader") {
             for (const inner of child.toArray()) {
               if (inner instanceof Y.XmlElement && inner.nodeName === "table") {
                 tables.push(inner);

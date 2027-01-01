@@ -404,8 +404,12 @@ export const DEFAULT_MIND_KIND: MindKind = "mind";
  *   meant to be that (#5150). A version-74 editor would strip these on write and say of a line's
  *   total that the rows above add to it, so it opens these Notes read-only. Older content is
  *   version 74 content as it is: a sum without them is of the rows above a total.
+ * - 76: a single table cell may carry a Word tracked change (`word:` `PROPOSAL_ATTRIBUTE`) without
+ *   being a column-wide change (#5192). A version-75 editor would read that cell's Proposal as a
+ *   full-column change and mark it out of date or delete neighbouring cells, so it opens these
+ *   Notes read-only. Older content is version 75 content as it is.
  */
-export const CONTENT_SCHEMA_VERSION = 75;
+export const CONTENT_SCHEMA_VERSION = 76;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
