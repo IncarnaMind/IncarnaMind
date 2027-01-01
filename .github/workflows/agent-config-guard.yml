@@ -3,49 +3,62 @@ name: Agent Config & Lockfile Guard
 on:
   pull_request:
     paths:
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
+      - '**/AGENTS.md'
+      - '**/CLAUDE.md'
       - '.mcp.json'
+      - '**/.mcp.json'
       - '.claude/**'
-      - '.agents/**'
+      - '.cursor/**'
       - '.cursor-plugin/**'
-      - '.claude-plugin/**'
+      - '.codex/**'
+      - '.github/copilot-instructions.md'
       - 'package-lock.json'
+      - 'pnpm-lock.yaml'
       - '.github/workflows/agent-config-guard.yml'
-  workflow_dispatch:
 
 permissions:
   contents: read
   security-events: write
 
 jobs:
-  agent-config-guard:
-    name: Audit AI agent configs
+  guard:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run agent-config-guard
+        with:
+          fetch-depth: 0
+
+      - name: Audit agent and MCP configurations
         uses: vovanmix-oss/agent-config-guard@v1
         with:
           path: '.'
           fail-on: 'error'
-          format: 'github'
+          format: 'sarif'
           sarif-output: 'agent-config-guard.sarif'
+
       - name: Upload SARIF results
         if: always() && hashFiles('agent-config-guard.sarif') != ''
-        continue-on-error: true
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: 'agent-config-guard.sarif'
 
-  lockguard-ci:
-    name: Audit lockfile integrity
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run lockguard-ci
+      - name: Extract base lockfile for differential audit
+        id: base_lock
+        shell: bash
+        run: |
+          if [ -f package-lock.json ] && git show "origin/${{ github.base_ref }}:package-lock.json" > /tmp/base-package-lock.json 2>/dev/null; then
+            echo "head=package-lock.json" >> "$GITHUB_OUTPUT"
+            echo "base=/tmp/base-package-lock.json" >> "$GITHUB_OUTPUT"
+          elif [ -f pnpm-lock.yaml ] && git show "origin/${{ github.base_ref }}:pnpm-lock.yaml" > /tmp/base-pnpm-lock.yaml 2>/dev/null; then
+            echo "head=pnpm-lock.yaml" >> "$GITHUB_OUTPUT"
+            echo "base=/tmp/base-pnpm-lock.yaml" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Audit lockfile supply-chain diffs
+        if: steps.base_lock.outputs.head != ''
         uses: vovanmix-oss/lockguard-ci@v1
         with:
-          head-lockfile: 'package-lock.json'
+          head-lockfile: ${{ steps.base_lock.outputs.head }}
+          base-lockfile: ${{ steps.base_lock.outputs.base }}
           min-age-hours: '72'
           format: 'markdown'
