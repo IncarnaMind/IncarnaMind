@@ -7,6 +7,8 @@ test("the app stops at level four and brings a larger saved zoom back when the w
   const { app, window } = await launchApp(data);
   try {
     await dismissChatSetup(window);
+    await window.getByTestId("sidebar-home").click();
+    await expect(window.getByTestId("home")).toBeVisible();
     const browserWindow = await app.browserWindow(window);
     await browserWindow.evaluate((win) => win.setContentSize(1280, 800));
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1280);
