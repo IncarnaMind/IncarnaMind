@@ -1,10 +1,8 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
-import type { Editor } from "@tiptap/core";
-import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
-import * as Y from "yjs";
-import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
+import { expect, test } from "@playwright/test";
+import type { Editor, JSONContent } from "@tiptap/core";
+import type { CoreBridge } from "../src/core/api";
 import { openFromAllByKey } from "./all";
 import {
   addDocuments,
@@ -16,32 +14,17 @@ import {
   mindNode,
   removeDataFolder,
 } from "./app";
+import { savedCompositionNote as saved } from "./compositionTestHelpers";
 import { makeNote } from "./stress/walkEngine";
 
-async function saved(window: Page, id: string) {
-  const bytes = await window.evaluate(async (mindId) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const opened = await core.openMind(mindId);
-    await core.closeMind(mindId);
-    return Array.from(opened.state);
-  }, id);
-  const doc = new Y.Doc();
-  try {
-    Y.applyUpdate(doc, new Uint8Array(bytes));
-    const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(MIND_CONTENT_FIELD));
-    return frontMind(window)
-      .getByTestId("mind-editor")
-      .evaluate((dom, value) => {
-        const editor = (dom as unknown as { editor: Editor }).editor;
-        return editor.schema.nodeFromJSON(value).toJSON();
-      }, json);
-  } finally {
-    doc.destroy();
-  }
+function words(node: JSONContent): string {
+  return (node.text ?? "") + (node.content ?? []).map(words).join("");
 }
 
 for (const kind of ["chip-text", "all"] as const)
-  test(`record composition over ${kind}`, async ({ browserName: _browserName }, info) => {
+  test(`text composition over ${kind} keeps the expected words and undoes`, async ({
+    browserName: _browserName,
+  }, info) => {
     test.setTimeout(150_000);
     const data = await createDataFolder();
     const home = await realpath(await createDataFolder());
@@ -124,6 +107,13 @@ for (const kind of ["chip-text", "all"] as const)
         body: JSON.stringify({ kind, selection, before, after, once, twice }),
         contentType: "application/json",
       });
+      expect((after.content ?? []).map(words)).toEqual(
+        kind === "all"
+          ? ["潮汐"]
+          : ["First guard.", "Second guard.", "Documen潮汐nd.", "Third guard.", "Fourth guard."],
+      );
+      expect(JSON.stringify(after)).not.toContain('"type":"documentChip"');
+      expect(once).toEqual(before);
     } finally {
       await app.close();
       for (const folder of [data, home, sources]) await removeDataFolder(folder);

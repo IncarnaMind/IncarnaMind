@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -244,7 +245,215 @@ describe("the page selection at composition start", () => {
 });
 
 describe("composing over a selected piece", () => {
-  for (const code of ["KeyC", "Digit3", "Semicolon"])
+  const chip: JSONContent = { type: "documentChip", attrs: { documentId: "doc", name: "Tides" } };
+  const inlineSelections: [string, JSONContent[]][] = [
+    ["one chip", [chip]],
+    ["two chips", [chip, chip]],
+    ["a footnote", [{ type: "footnote", content: [{ type: "text", text: "Footnote words." }] }]],
+    ["a formula", [{ type: "inlineMath", attrs: { latex: "x+1" } }]],
+  ];
+  for (const [name, nodes] of inlineSelections)
+    for (const withKey of [false, true])
+      test(`prepares ${name} selected as text ${withKey ? "with" : "without"} a key`, () => {
+        const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+        editor.commands.setContent({
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Before " },
+                ...nodes,
+                { type: "text", text: " after" },
+              ],
+            },
+          ],
+        });
+        let from = -1;
+        let to = -1;
+        editor.state.doc.descendants((node, pos) => {
+          if (node.isInline && node.isAtom && !node.isText) {
+            if (from < 0) from = pos;
+            to = pos + node.nodeSize;
+            return false;
+          }
+          return true;
+        });
+        expect(from).toBeGreaterThan(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
+        );
+        if (withKey) compositionKey(editor, "KeyC");
+        else startComposition(editor, editor.view);
+        expect(editor.state.selection.empty).toBe(true);
+        expect(editor.state.doc.textContent).toBe("Before  after");
+        expect(editor.state.doc.nodeAt(from)?.type.name).toBe("text");
+      });
+
+  test("leaves a text selection containing a chip and a letter untouched", () => {
+    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "Before " }, chip, { type: "text", text: " after" }],
+        },
+      ],
+    });
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "documentChip") at = pos;
+    });
+    expect(at).toBeGreaterThan(1);
+    const selection = TextSelection.create(editor.state.doc, at - 1, at + 1);
+    editor.view.dispatch(editor.state.tr.setSelection(selection));
+    const before = editor.getJSON();
+    startComposition(editor, editor.view);
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection.eq(selection)).toBe(true);
+  });
+
+  test("leaves a selected line break to the editor", () => {
+    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Before" },
+            { type: "hardBreak" },
+            { type: "text", text: "After" },
+          ],
+        },
+      ],
+    });
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "hardBreak") at = pos;
+    });
+    expect(at).toBeGreaterThan(0);
+    const selection = TextSelection.create(editor.state.doc, at, at + 1);
+    editor.view.dispatch(editor.state.tr.setSelection(selection));
+    const before = editor.getJSON();
+    startComposition(editor, editor.view);
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection.eq(selection)).toBe(true);
+  });
+
+  for (const withKey of [false, true])
+    test(`keeps a text-selected chip inside a waiting Block ${withKey ? "with" : "without"} a key`, () => {
+      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const proposal = blockProposal({ id: "change", request: "request" }, "insert", "");
+      editor.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            attrs: { proposal },
+            content: [{ type: "text", text: "Before " }, chip],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "After." }] },
+        ],
+      });
+      let at = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "documentChip") at = pos;
+      });
+      expect(at).toBeGreaterThan(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at, at + 1)),
+      );
+      const before = editor.getJSON();
+      if (withKey) compositionKey(editor, "KeyC");
+      else startComposition(editor, editor.view);
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.state.selection.empty).toBe(true);
+      expect(editor.state.selection.$from.parent.textContent).toBe("After.");
+    });
+
+  for (const mode of ["node", "text"] as const)
+    test(`replaces a ${mode}-selected chip away from a waiting change in the same paragraph`, () => {
+      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const mark = {
+        type: "proposalDelete",
+        attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
+      };
+      editor.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Old words.", marks: [mark] },
+              { type: "text", text: " Unchanged words. " },
+              chip,
+              { type: "text", text: " after." },
+            ],
+          },
+        ],
+      });
+      let at = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "documentChip") at = pos;
+      });
+      expect(at).toBeGreaterThan(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          mode === "node"
+            ? NodeSelection.create(editor.state.doc, at)
+            : TextSelection.create(editor.state.doc, at, at + 1),
+        ),
+      );
+      startComposition(editor, editor.view);
+      expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"documentChip"');
+      expect(editor.state.doc.textContent).toBe("Old words. Unchanged words.  after.");
+      expect(JSON.stringify(editor.getJSON())).toContain('"type":"proposalDelete"');
+    });
+
+  for (const mode of ["node", "text"] as const)
+    test(`keeps a ${mode}-selected chip next to a waiting inline change`, () => {
+      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const mark = {
+        type: "proposalDelete",
+        attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
+      };
+      editor.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Old words.", marks: [mark] }, chip],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "After." }] },
+        ],
+      });
+      let at = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "documentChip") at = pos;
+      });
+      expect(at).toBeGreaterThan(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          mode === "node"
+            ? NodeSelection.create(editor.state.doc, at)
+            : TextSelection.create(editor.state.doc, at, at + 1),
+        ),
+      );
+      const before = editor.getJSON();
+      startComposition(editor, editor.view);
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.state.selection.empty).toBe(true);
+      expect(editor.state.selection.$from.parent.textContent).toBe("After.");
+    });
+
+  for (const [code, modifiers] of [
+    ["KeyC", {}],
+    ["Digit3", { shiftKey: true }],
+    ["Semicolon", {}],
+    ["NumpadComma", {}],
+  ] as const)
     test(`prepares a selected picture for composition from ${code}`, () => {
       const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
       editor.commands.setContent({
@@ -254,7 +463,7 @@ describe("composing over a selected piece", () => {
         ],
       });
       editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
-      compositionKey(editor, code);
+      compositionKey(editor, code, modifiers);
       expect(editor.state.selection).toBeInstanceOf(TextSelection);
       expect(editor.state.doc.child(0).type.name).toBe("paragraph");
     });
@@ -262,7 +471,9 @@ describe("composing over a selected piece", () => {
   for (const [code, modifiers] of [
     ["Lang1", {}],
     ["ShiftLeft", {}],
+    ["CapsLock", {}],
     ["ArrowLeft", {}],
+    ["Escape", {}],
     ["Enter", {}],
     ["Backspace", {}],
     ["KeyC", { ctrlKey: true }],

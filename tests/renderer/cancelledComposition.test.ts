@@ -127,6 +127,26 @@ function pressBackspace(editor: Editor): void {
   }
 }
 
+function pressCompositionKey(editor: Editor): void {
+  const event = {
+    type: "keydown",
+    key: "Process",
+    code: "KeyC",
+    keyCode: 229,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+  } as KeyboardEvent;
+  for (const plugin of editor.state.plugins) {
+    const key = Reflect.get(plugin, "key");
+    if (
+      typeof key === "string" &&
+      (key.startsWith("compositionHistory$") || key.startsWith("compositionSelection$"))
+    )
+      plugin.props.handleDOMEvents?.keydown?.call(plugin, editor.view, event);
+  }
+}
+
 /**
  * An input method's composition as ProseMirror reads it from Chromium: its start, then each shown
  * text replacing the last (the first replacing the selection), a pause before each.
@@ -684,35 +704,40 @@ async function roundTripComposition(editor: Editor, before: JSONContent): Promis
 }
 
 describe("a composition over a Document chip", () => {
-  for (const ending of ["keep", "cancel"] as const)
-    it(`node selection ${ending} replaces only the selected chip`, async () => {
-      const { editor } = note(["Before.", "After."]);
-      editor.commands.insertContentAt(at(editor, "Before."), {
-        type: "documentChip",
-        attrs: { documentId: "doc", name: "Tides" },
+  for (const selection of ["node", "text"] as const)
+    for (const ending of ["keep", "cancel"] as const)
+      it(`${selection} selection ${ending} replaces only the selected chip`, async () => {
+        const { editor } = note(["Before.", "After."]);
+        editor.commands.insertContentAt(at(editor, "Before."), {
+          type: "documentChip",
+          attrs: { documentId: "doc", name: "Tides" },
+        });
+        const history = undoStackOf(editor);
+        if (history instanceof Y.UndoManager) history.clear();
+        const before = editor.getJSON();
+        let chip = -1;
+        editor.state.doc.descendants((node, pos) => {
+          if (node.type.name === "documentChip") chip = pos;
+        });
+        expect(chip).toBeGreaterThanOrEqual(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(
+            selection === "node"
+              ? NodeSelection.create(editor.state.doc, chip)
+              : TextSelection.create(editor.state.doc, chip, chip + 1),
+          ),
+        );
+        const ime = compose(editor);
+        expect(editor.state.selection.empty).toBe(true);
+        expect(JSON.stringify(editor.getJSON())).not.toContain("documentChip");
+        ime.show("chao");
+        if (ending === "keep") {
+          await ime.keep("潮汐");
+          expect(read(editor)).toEqual(["Before.潮汐", "After."]);
+          await roundTripComposition(editor, before);
+        } else await ime.cancel();
+        expect(editor.getJSON()).toEqual(before);
       });
-      const history = undoStackOf(editor);
-      if (history instanceof Y.UndoManager) history.clear();
-      const before = editor.getJSON();
-      let chip = -1;
-      editor.state.doc.descendants((node, pos) => {
-        if (node.type.name === "documentChip") chip = pos;
-      });
-      expect(chip).toBeGreaterThanOrEqual(0);
-      editor.view.dispatch(
-        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chip)),
-      );
-      const ime = compose(editor);
-      expect(editor.state.selection.empty).toBe(true);
-      expect(JSON.stringify(editor.getJSON())).not.toContain("documentChip");
-      ime.show("chao");
-      if (ending === "keep") {
-        await ime.keep("潮汐");
-        expect(read(editor)).toEqual(["Before.潮汐", "After."]);
-        await roundTripComposition(editor, before);
-      } else await ime.cancel();
-      expect(editor.getJSON()).toEqual(before);
-    });
 
   it("leaves the preceding edit available to Undo after cancellation", async () => {
     const { editor } = note(["Before.", "After."]);
@@ -850,9 +875,133 @@ describe("a composition over a Block", () => {
       });
 });
 
+describe("a writing key before composition", () => {
+  for (const ending of ["keep", "cancel"] as const)
+    it(`${ending} keeps the replacement in the composition's history step`, async () => {
+      const { editor, other } = note(["Before.", "After."]);
+      editor.commands.insertContentAt(at(editor, "Before.") + 1, {
+        type: "picture",
+        attrs: { src: "data:image/png;base64,AA==", alt: "Picture" },
+      });
+      const history = undoStackOf(editor);
+      if (history instanceof Y.UndoManager) history.clear();
+      const before = editor.getJSON();
+      let pos = -1;
+      editor.state.doc.descendants((node, at) => {
+        if (node.type.name === "picture") pos = at;
+      });
+      expect(pos).toBeGreaterThanOrEqual(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+      );
+      pressCompositionKey(editor);
+      await Promise.resolve();
+      const ime = compose(editor);
+      ime.show("c", "ch", "chao", "chaoxi");
+      if (ending === "keep") {
+        await ime.keep("潮汐");
+        expect(read(editor)).toEqual(["Before.", "潮汐", "After."]);
+        await undoInNote(editor);
+      } else await ime.cancel();
+      expect(editor.getJSON()).toEqual(before);
+      expect(other.getJSON()).toEqual(before);
+    });
+
+  it("keeps another window's words if the composition is cancelled", async () => {
+    const { editor, other } = note(["Before.", "After."]);
+    editor.commands.insertContentAt(at(editor, "Before.") + 1, {
+      type: "picture",
+      attrs: { src: "data:image/png;base64,AA==", alt: "Picture" },
+    });
+    let pos = -1;
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.name === "picture") pos = at;
+    });
+    expect(pos).toBeGreaterThanOrEqual(0);
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));
+    pressCompositionKey(editor);
+    await Promise.resolve();
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    other.commands.insertContentAt(at(other, "chao", 0), "Theirs. ");
+    await ime.cancel();
+    expect(JSON.stringify(editor.getJSON())).toContain('"type":"picture"');
+    expect(read(editor)).toEqual(["Before.", "Theirs. ", "After."]);
+    expect(read(other)).toEqual(read(editor));
+  });
+});
+
+describe("composing again after cancellation", () => {
+  for (const withKey of [false, true])
+    it(`replaces the same selected picture ${withKey ? "with" : "without"} a preceding key`, async () => {
+      const { editor } = note(["Before.", "After."]);
+      editor.commands.insertContentAt(at(editor, "Before.") + 1, {
+        type: "picture",
+        attrs: { src: "data:image/png;base64,AA==", alt: "Picture" },
+      });
+      const history = undoStackOf(editor);
+      if (history instanceof Y.UndoManager) history.clear();
+      const before = editor.getJSON();
+      let pos = -1;
+      editor.state.doc.descendants((node, at) => {
+        if (node.type.name === "picture") pos = at;
+      });
+      expect(pos).toBeGreaterThanOrEqual(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+      );
+      if (withKey) pressCompositionKey(editor);
+      const first = compose(editor);
+      first.show("chao");
+      await first.cancel();
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+      if (withKey) pressCompositionKey(editor);
+      const second = compose(editor);
+      second.show("hai");
+      await second.keep("海");
+      expect(read(editor)).toEqual(["Before.", "海", "After."]);
+      await undoInNote(editor);
+      expect(editor.getJSON()).toEqual(before);
+    });
+
+  it("replaces a text-selected chip after cancelling and composing again", async () => {
+    const { editor } = note(["Before.", "After."]);
+    editor.commands.insertContentAt(at(editor, "Before."), {
+      type: "documentChip",
+      attrs: { documentId: "doc", name: "Tides" },
+    });
+    const history = undoStackOf(editor);
+    if (history instanceof Y.UndoManager) history.clear();
+    const before = editor.getJSON();
+    let chip = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "documentChip") chip = pos;
+    });
+    expect(chip).toBeGreaterThanOrEqual(0);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, chip, chip + 1)),
+    );
+    pressCompositionKey(editor);
+    const first = compose(editor);
+    first.show("chao");
+    await first.cancel();
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection).toBeInstanceOf(TextSelection);
+    expect(editor.state.selection.empty).toBe(false);
+    pressCompositionKey(editor);
+    const second = compose(editor);
+    second.show("hai");
+    await second.keep("海");
+    expect(read(editor)).toEqual(["Before.海", "After."]);
+    await undoInNote(editor);
+    expect(editor.getJSON()).toEqual(before);
+  });
+});
+
 describe("selections left to the editor's existing composition handling", () => {
   for (const kind of ["equation", "table", "table-block"] as const)
-    it(`does not prepare ${kind}`, () => {
+    it(`${kind === "equation" ? "prepares" : "leaves"} ${kind}`, () => {
       const { editor, other } =
         kind !== "equation" ? note([[["One", "Two"]], "After."]) : note(["Before.", "After."]);
       if (kind === "equation") {

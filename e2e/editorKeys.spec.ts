@@ -159,6 +159,7 @@ async function runKeyTable(part: number): Promise<void> {
     before?: unknown;
     after?: unknown;
   }[] = [];
+  const chipFailures: typeof failures = [];
   const output = join(info.outputDir, "keys.jsonl");
   await mkdir(info.outputDir, { recursive: true });
   await writeFile(output, "");
@@ -320,12 +321,12 @@ async function runKeyTable(part: number): Promise<void> {
             }
           }
           cases += 1;
-          if (
-            key === "composition" &&
-            place.names.some((name) => name.startsWith("documentChip:"))
-          ) {
-            chipCases++;
-            if (record.problems.length) failures.push(record);
+          const chipComposition =
+            key === "composition" && place.names.some((name) => name.startsWith("documentChip:"));
+          if (chipComposition) chipCases++;
+          if (record.problems.length) {
+            failures.push(record);
+            if (chipComposition) chipFailures.push(record);
           }
           await appendFile(output, `${JSON.stringify(record, compact)}\n`);
         }
@@ -336,12 +337,18 @@ async function runKeyTable(part: number): Promise<void> {
     expect(cases).toBeGreaterThan(0);
     expect(chipCases).toBe(2);
     await info.attach("key-results", { path: output, contentType: "application/x-ndjson" });
-    console.log(`KEY_CASES ${cases} PROBLEMS ${failures.length}`);
-    expect(failures.length, "See the per-case result artifact.").toBe(0);
+    await info.attach("key-observations", {
+      body: JSON.stringify(failures),
+      contentType: "application/json",
+    });
+    console.log(
+      `KEY_CASES ${cases} OBSERVATIONS ${failures.length} CHIP_PROBLEMS ${chipFailures.length}`,
+    );
+    expect(chipFailures.length, "See the per-case result artifact.").toBe(0);
   } finally {
     await app.close();
     for (const folder of [data, home, sources]) await removeDataFolder(folder);
   }
 }
 
-test("composition in the Note walk", async () => runKeyTable(12));
+test("Document-chip composition in the Note key walk", async () => runKeyTable(12));

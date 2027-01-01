@@ -11,7 +11,8 @@ import {
   removeDataFolder,
   slideToHandle,
 } from "./app";
-import { readContent, reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
+import { savedCompositionNote as saved } from "./compositionTestHelpers";
+import { reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
 
 const pieces = [
   "figure",
@@ -200,27 +201,6 @@ async function selectAfterClick(window: Page, piece: Piece): Promise<string> {
   return "click-escape";
 }
 
-async function saved(window: Page, id: string): Promise<JSONContent> {
-  const editor = frontMind(window).getByTestId("mind-editor");
-  await expect
-    .poll(
-      async () => {
-        const content = await readContent(window, id);
-        return editor.evaluate((dom, json) => {
-          const note = (dom as unknown as { editor: Editor }).editor;
-          return note.schema.nodeFromJSON(json).eq(note.state.doc);
-        }, content);
-      },
-      { timeout: 5000 },
-    )
-    .toBe(true);
-  const content = await readContent(window, id);
-  return editor.evaluate(
-    (dom, json) => (dom as unknown as { editor: Editor }).editor.schema.nodeFromJSON(json).toJSON(),
-    content,
-  );
-}
-
 function textTokens(block: JSONContent): string[] {
   return (block.content ?? []).flatMap((child) =>
     child.type === "text"
@@ -367,6 +347,8 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
               chosen = await selected(window, piece);
             }
             if (!chosen.whole || !chosen.focused) {
+              if (piece !== "list")
+                problems.push(`${piece} ${input} ${attempt}: the piece could not be selected`);
               await appendFile(
                 file,
                 `${JSON.stringify({ piece, input, attempt, route, chosen, result: "not-selected" })}\n`,
@@ -399,7 +381,7 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
                 selectionStart: text.length,
                 selectionEnd: text.length,
               });
-              await window.waitForTimeout(300);
+              if (text !== "chaoxi") await window.waitForTimeout(300);
             }
             await window.waitForTimeout(1000);
             await cdp.send("Input.insertText", { text: "潮汐" });
@@ -438,10 +420,9 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
               added.every(
                 (block) =>
                   block.type === "paragraph" &&
-                  (block.content ?? []).every(
-                    (child) =>
-                      child.type === "text" &&
-                      (input === "direct" ? /^(?:c)?潮汐$/ : /^潮汐$/).test(child.text ?? ""),
+                  (block.content ?? []).every((child) => child.type === "text") &&
+                  (input === "direct" ? /^(?:c)?潮汐$/ : /^潮汐$/).test(
+                    (block.content ?? []).map((child) => child.text ?? "").join(""),
                   ),
               );
             const composing = await editor.evaluate(
@@ -461,7 +442,7 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
             const undone = await saved(window, id);
             const undo = JSON.stringify(undone) === JSON.stringify(before);
             await window.keyboard.press("ControlOrMeta+z");
-            await window.waitForTimeout(250);
+            if (!undo) await window.waitForTimeout(250);
             const undoneTwice = await saved(window, id);
             const undo2 = JSON.stringify(undoneTwice) === JSON.stringify(before);
             const afterSecond = changedOutside(before, undoneTwice, -1, input);

@@ -1,5 +1,5 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import {
   getRelativeSelection,
   relativePositionToAbsolutePosition,
@@ -115,7 +115,14 @@ function undoTypedOver(editor: Editor, selected: Selected | null): void {
   const head = at(selected.head);
   if (anchor === null || head === null) return;
   const { doc, tr } = editor.state;
-  editor.view.dispatch(tr.setSelection(TextSelection.create(doc, anchor, head)));
+  const node = doc.nodeAt(anchor);
+  const selection =
+    selected.type === "node"
+      ? node && NodeSelection.isSelectable(node)
+        ? NodeSelection.create(doc, anchor)
+        : Selection.near(doc.resolve(anchor))
+      : TextSelection.create(doc, anchor, head);
+  editor.view.dispatch(tr.setSelection(selection));
 }
 
 /**

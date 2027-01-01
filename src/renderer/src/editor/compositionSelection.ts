@@ -20,26 +20,56 @@ export function takeCompositionPlaceholders(editor: Editor): ReadonlySet<string>
   return ids;
 }
 
+function isWaiting(node: ProseMirrorNode): boolean {
+  return (
+    !!readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) ||
+    node.marks.some(
+      (mark) =>
+        (mark.type.name === PROPOSAL_INSERT_MARK || mark.type.name === PROPOSAL_DELETE_MARK) &&
+        !!readProposalRef(mark.attrs),
+    )
+  );
+}
+
 function hasWaiting(node: ProseMirrorNode): boolean {
   let found = false;
   const check = (each: ProseMirrorNode) => {
-    if (
-      readProposalAttribute(each.attrs[PROPOSAL_ATTRIBUTE]) ||
-      each.marks.some(
-        (mark) =>
-          (mark.type.name === PROPOSAL_INSERT_MARK || mark.type.name === PROPOSAL_DELETE_MARK) &&
-          readProposalRef(mark.attrs),
-      )
-    )
-      found = true;
+    if (isWaiting(each)) found = true;
     return !found;
   };
   if (check(node)) node.descendants(check);
   return found;
 }
 
-function nearWaiting(state: EditorState, selection: NodeSelection): boolean {
+type PieceSelection = NodeSelection | TextSelection;
+
+function selectedPieces(state: EditorState): PieceSelection | null {
+  const { selection, doc } = state;
+  if (selection instanceof NodeSelection) return selection;
+  if (
+    !(selection instanceof TextSelection) ||
+    selection.empty ||
+    !selection.$from.sameParent(selection.$to)
+  )
+    return null;
+  let found = false;
+  let other = false;
+  doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+    if (node.isText) other = true;
+    else if (node.isInline) {
+      if (node.type.spec.atom && pos >= selection.from && pos + node.nodeSize <= selection.to)
+        found = true;
+      else other = true;
+      return false;
+    }
+    return !other;
+  });
+  return found && !other ? selection : null;
+}
+
+function nearWaiting(state: EditorState, selection: PieceSelection): boolean {
   const { doc } = state;
+  const inline = !(selection instanceof NodeSelection && selection.node.isBlock);
   let waiting = false;
   for (let depth = selection.$from.depth; depth > 0; depth--) {
     if (readProposalAttribute(selection.$from.node(depth).attrs[PROPOSAL_ATTRIBUTE])) return true;
@@ -48,7 +78,9 @@ function nearWaiting(state: EditorState, selection: NodeSelection): boolean {
     Math.max(0, selection.from - 1),
     Math.min(doc.content.size, selection.to + 1),
     (node) => {
-      if (hasWaiting(node)) waiting = true;
+      if (inline && node.isBlock) {
+        if (isWaiting(node)) waiting = true;
+      } else if (hasWaiting(node)) waiting = true;
       return !waiting;
     },
   );
@@ -56,7 +88,7 @@ function nearWaiting(state: EditorState, selection: NodeSelection): boolean {
 }
 
 const WRITING_CODE =
-  /^(?:Key[A-Z]|Digit[0-9]|Numpad[0-9]|NumpadAdd|NumpadSubtract|NumpadMultiply|NumpadDivide|NumpadDecimal|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|IntlBackslash|IntlRo|IntlYen|Semicolon|Quote|Comma|Period|Slash)$/;
+  /^(?:Key[A-Z]|Digit[0-9]|Numpad(?:[0-9]|Add|Subtract|Multiply|Divide|Decimal|Comma|Equal|ParenLeft|ParenRight|Hash|Star)|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|IntlBackslash|IntlRo|IntlYen|Semicolon|Quote|Comma|Period|Slash)$/;
 
 function writingKey(event: KeyboardEvent): boolean {
   return (
@@ -68,12 +100,13 @@ function writingKey(event: KeyboardEvent): boolean {
   );
 }
 
-function beside(state: EditorState, selection: NodeSelection, id: string) {
+function beside(state: EditorState, selection: PieceSelection, id: string) {
   const paragraph = state.schema.nodes.paragraph;
   if (!paragraph) return null;
   const $from = selection.$from;
-  let before = selection.node.isBlock ? selection.from : $from.before($from.depth);
-  let after = selection.node.isBlock ? selection.to : $from.after($from.depth);
+  const block = selection instanceof NodeSelection && selection.node.isBlock;
+  let before = block ? selection.from : $from.before($from.depth);
+  let after = block ? selection.to : $from.after($from.depth);
   for (let depth = $from.depth; depth > 0; depth--) {
     if (readProposalAttribute($from.node(depth).attrs[PROPOSAL_ATTRIBUTE])) {
       before = $from.before(depth);
@@ -101,15 +134,16 @@ function beside(state: EditorState, selection: NodeSelection, id: string) {
 
 export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => void): Plugin {
   const prepare = (view: EditorView) => {
-    if (!view.editable || view.composing || !(view.state.selection instanceof NodeSelection))
-      return false;
-    const selected = view.state.selection;
+    if (!view.editable || view.composing) return false;
+    const selected = selectedPieces(view.state);
+    if (!selected) return false;
     flushDomObserver(view);
     const { state } = view;
-    const selection = state.selection;
+    const selection = selectedPieces(state);
+    if (!selection?.eq(selected)) return false;
     if (
-      !(selection instanceof NodeSelection) ||
-      !selection.eq(selected) ||
+      selection instanceof NodeSelection &&
+      selected instanceof NodeSelection &&
       !selection.node.eq(selected.node)
     )
       return false;
@@ -121,7 +155,8 @@ export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => 
     const paragraph = state.schema.nodes.paragraph;
     const id = crypto.randomUUID();
     const $from = selection.$from;
-    const replaceable = selection.node.isBlock
+    const block = selection instanceof NodeSelection && selection.node.isBlock;
+    const replaceable = block
       ? !!paragraph && $from.parent.canReplaceWith($from.index(), selection.$to.index(), paragraph)
       : $from.parent.canReplace($from.index(), selection.$to.index());
     const keep = nearWaiting(state, selection) || !replaceable;
@@ -129,7 +164,7 @@ export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => 
     if (!tr) return false;
     beforePrepare();
     if (!keep) {
-      if (selection.node.isBlock && paragraph) {
+      if (block && paragraph) {
         tr = tr.replaceSelectionWith(paragraph.create({ [BLOCK_ID_ATTRIBUTE]: id }));
         tr.setSelection(TextSelection.create(tr.doc, selection.from + 1));
       } else {

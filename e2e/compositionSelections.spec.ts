@@ -302,10 +302,7 @@ function target(kind: Kind, documentId: string, word?: Y.XmlElement): Y.XmlEleme
 for (const language of ["en", "zh-CN"] as const)
   for (const kind of kinds)
     test(`input replaces ${kind} and survives reopening (${language})`, async () => {
-      test.fixme(
-        kind === "equation" || kind === "table",
-        "These selections need separate handling.",
-      );
+      test.fixme(kind === "table", "Cell selections use the editor's existing handling.");
       test.setTimeout(150_000);
       const data = await createDataFolder();
       const home = await realpath(await createDataFolder());
@@ -639,3 +636,82 @@ for (const language of ["en", "zh-CN"] as const)
           await removeDataFolder(home);
         }
       });
+
+for (const language of ["en", "zh-CN"] as const)
+  for (const withKey of [false, true])
+    test(`cancelling and composing again over a selected picture ${withKey ? "with" : "without"} a key (${language})`, async () => {
+      const data = await createDataFolder();
+      const home = await realpath(await createDataFolder());
+      const { app, window } = await launchApp(data, { home });
+      try {
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        const id = await makeNote(window, "Input again", [
+          mindNode("paragraph", { id: "before" }, ["Before words."]),
+          ...target("picture", ""),
+          mindNode("paragraph", { id: "after" }, ["After words."]),
+        ]);
+        await openFromAllByKey(window, `mind:${id}`);
+        const editor = frontMind(window).getByTestId("mind-editor");
+        await editor.getByTestId("mind-picture").click();
+        const before = await savedAsShown(window, id);
+        const cdp = await window.context().newCDPSession(window);
+        const press = () =>
+          cdp.send("Input.dispatchKeyEvent", {
+            type: "rawKeyDown",
+            key: "Process",
+            code: "KeyC",
+            windowsVirtualKeyCode: 229,
+            nativeVirtualKeyCode: 229,
+          });
+        if (withKey) await press();
+        await cdp.send("Input.imeSetComposition", {
+          text: "chao",
+          selectionStart: 4,
+          selectionEnd: 4,
+        });
+        await window.keyboard.press("Escape");
+        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+        if (withKey)
+          await cdp.send("Input.dispatchKeyEvent", {
+            type: "keyUp",
+            key: "Process",
+            code: "KeyC",
+            windowsVirtualKeyCode: 229,
+            nativeVirtualKeyCode: 229,
+          });
+        await expect
+          .poll(() =>
+            editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
+          )
+          .toBe(false);
+        await expect.poll(() => savedAsShown(window, id)).toEqual(before);
+        expect(
+          await editor.evaluate(
+            (dom) => (dom as unknown as { editor: Editor }).editor.state.selection.toJSON().type,
+          ),
+        ).toBe("node");
+        if (withKey) await press();
+        await cdp.send("Input.imeSetComposition", {
+          text: "hai",
+          selectionStart: 3,
+          selectionEnd: 3,
+        });
+        await cdp.send("Input.insertText", { text: "海" });
+        await cdp.detach();
+        await expect
+          .poll(() =>
+            editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
+          )
+          .toBe(false);
+        const after = await savedAsShown(window, id);
+        expect(JSON.stringify(after)).not.toContain('"type":"picture"');
+        expect(editor).toContainText("海");
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => savedAsShown(window, id)).toEqual(before);
+      } finally {
+        await app.close();
+        await removeDataFolder(data);
+        await removeDataFolder(home);
+      }
+    });

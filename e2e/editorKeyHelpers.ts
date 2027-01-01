@@ -154,6 +154,12 @@ export async function seedKeyNote(
     fixture.getXmlFragment(MIND_CONTENT_FIELD).push([
       mindNode("blockMath", { id: "math-block", latex: "a+b" }),
       mindNode("tableOfContents", { id: "contents" }),
+      mindNode("paragraph", { id: "double-chips" }, [
+        "Pair ",
+        mindNode("documentChip", { documentId: created.documentId, name: "Tides" }),
+        mindNode("documentChip", { documentId: created.documentId, name: "Tides" }),
+        " end.",
+      ]),
       mindNode(
         "paragraph",
         {
