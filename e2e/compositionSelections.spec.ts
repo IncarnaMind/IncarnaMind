@@ -206,7 +206,74 @@ for (const language of ["en", "zh-CN"] as const)
           const editor = frontMind(window).getByTestId("mind-editor");
           await editor.getByTestId("document-chip").click();
           const before = await savedAsShown(window, id);
-          await compose(window, "潮汐", "chao", withKey);
+          if (!withKey)
+            await editor.evaluate((dom) => {
+              const view = (dom as unknown as { editor: Editor }).editor.view;
+              const records: unknown[] = [];
+              (globalThis as unknown as { inputTrace: unknown[] }).inputTrace = records;
+              const snapshot = (stage: string, event?: Event) => {
+                const selection = document.getSelection();
+                const position = (node: Node | null | undefined, offset: number | undefined) => {
+                  if (!node || offset === undefined) return null;
+                  try {
+                    return view.posAtDOM(node, offset);
+                  } catch {
+                    return null;
+                  }
+                };
+                const input = (
+                  view as unknown as { input: { compositionNode?: Node; compositionID?: number } }
+                ).input;
+                records.push({
+                  stage,
+                  event: event?.type,
+                  data:
+                    event instanceof InputEvent || event instanceof CompositionEvent
+                      ? event.data
+                      : null,
+                  selection: view.state.selection.toJSON(),
+                  browser: {
+                    anchor: position(selection?.anchorNode, selection?.anchorOffset),
+                    focus: position(selection?.focusNode, selection?.focusOffset),
+                  },
+                  composing: view.composing,
+                  compositionID: input?.compositionID,
+                  compositionNode: input?.compositionNode?.textContent,
+                  content: view.state.doc.toJSON(),
+                  html: dom.innerHTML,
+                });
+              };
+              for (const name of [
+                "compositionstart",
+                "compositionupdate",
+                "compositionend",
+                "beforeinput",
+                "input",
+              ]) {
+                dom.addEventListener(name, (event) => snapshot("capture", event), true);
+                dom.addEventListener(name, (event) => snapshot("bubble", event));
+              }
+              const dispatch = view.dispatch.bind(view);
+              view.dispatch = (tr) => {
+                snapshot(`before-dispatch-${tr.docChanged}`);
+                dispatch(tr);
+                snapshot(`after-dispatch-${tr.docChanged}`);
+              };
+              snapshot("before-composition");
+            });
+          try {
+            await compose(window, "潮汐", "chao", withKey);
+          } finally {
+            if (!withKey)
+              console.log(
+                "INLINE_TRACE",
+                JSON.stringify(
+                  await window.evaluate(
+                    () => (globalThis as unknown as { inputTrace: unknown[] }).inputTrace,
+                  ),
+                ),
+              );
+          }
           const placement = await editor.evaluate((dom) => {
             const note = (dom as unknown as { editor: Editor }).editor;
             const found: { parent: string; marks: string[]; pos: number }[] = [];
