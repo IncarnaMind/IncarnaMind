@@ -14,17 +14,23 @@ test("the app stops at level four and brings a larger saved zoom back when the w
       if (!win || !increase) throw new Error("The app's zoom menu is unavailable.");
       for (let step = 0; step < 18; step++) increase.click(undefined, win, win.webContents);
     }, id);
-    await expect.poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel())).toBe(4);
+    await expect
+      .poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel()))
+      .toBe(4);
     await browserWindow.evaluate((win) => win.webContents.setZoomLevel(8));
     await window.reload();
-    await expect.poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel())).toBe(4);
+    await expect
+      .poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel()))
+      .toBe(4);
     await app.evaluate(({ BrowserWindow, Menu }, windowId) => {
       const win = BrowserWindow.fromId(windowId);
       const decrease = Menu.getApplicationMenu()?.getMenuItemById("view.zoomOut");
       if (!win || !decrease) throw new Error("The app's zoom menu is unavailable.");
       decrease.click(undefined, win, win.webContents);
     }, id);
-    await expect.poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel())).toBe(3.5);
+    await expect
+      .poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel()))
+      .toBe(3.5);
   } finally {
     await app.close();
     await removeDataFolder(data);

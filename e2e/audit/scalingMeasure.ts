@@ -49,7 +49,8 @@ export async function measureScaling(
         const increase = menu?.getMenuItemById("view.zoomIn");
         if (!win || !reset || !increase) throw new Error("The app's zoom menu is unavailable.");
         reset.click(undefined, win, win.webContents);
-        for (let step = 0; step < level * 2; step++) increase.click(undefined, win, win.webContents);
+        for (let step = 0; step < level * 2; step++)
+          increase.click(undefined, win, win.webContents);
       },
       { id, level },
     );
@@ -336,7 +337,9 @@ export async function measureScaling(
       const name = `${screen}-${language}-scale${scale}-${width}x${height}-level${level}`;
       const focus = await inspectFocus(window);
       const focusLostAfterZoom =
-        level !== 0 && focusBeforeZoom && (focus.onBody || !focus.inViewport || result.caretOutside);
+        level !== 0 &&
+        focusBeforeZoom &&
+        (focus.onBody || !focus.inViewport || result.caretOutside);
       const contentSize = await browserWindow.evaluate((win) => win.getContentSize());
       const sizeMismatch =
         Math.abs((contentSize[0] ?? 0) - width) > 2 ||
