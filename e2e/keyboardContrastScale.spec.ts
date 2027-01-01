@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import { createFakeCalendars } from "../tests/helpers/fakeCalendars";
-import { buildPdf } from "../tests/helpers/pdf";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { auditAccessibilityTree, inspectFocus } from "./a11yAudit";
 import { openAll, openDocumentFromAll } from "./all";
@@ -27,20 +26,20 @@ import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiScenario } from 
 import { calendarsOf, makeLibrary, type Places, Walk } from "./stress/walkEngine";
 
 const TIDES = {
-  en: buildPdf([
-    {
-      lines: [
-        "Harbour times",
-        "Harbours publish the times of high water every 12 months.",
-        "Spring tides occur at new moon and full moon.",
-      ],
-    },
-  ]),
-  "zh-CN": buildPdf([
-    {
-      lines: ["港口潮汐表", "港口每 12 个月公布一次高潮时间。", "春潮发生在新月和满月。"],
-    },
-  ]),
+  en: wordFile({
+    body: [
+      paragraph("Harbour times", { style: "Heading1" }),
+      paragraph("Harbours publish the times of high water every 12 months."),
+      paragraph("Spring tides occur at new moon and full moon."),
+    ].join(""),
+  }),
+  "zh-CN": wordFile({
+    body: [
+      paragraph("港口潮汐表", { style: "Heading1" }),
+      paragraph("港口每 12 个月公布一次高潮时间。"),
+      paragraph("春潮发生在新月和满月。"),
+    ].join(""),
+  }),
 } as const;
 
 const DRAFT = {
@@ -167,7 +166,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`whole tasks by keyboard alone and Chromium AX tree audit (${language})`, async () => {
     test.setTimeout(180_000);
     const [dataDir = "", sources = "", bin = "", scenario = "", outDir = ""] = folders;
-    const tidesPath = join(sources, "Tides.pdf");
+    const tidesPath = join(sources, "Tides.docx");
     const exportPath = join(outDir, "exported.docx");
     await writeFile(tidesPath, TIDES[language]);
     const copy = NOTE_TEXT[language];
@@ -339,7 +338,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`contrast themes (dark and light) keep every meaning-carrying cue visible (${language})`, async () => {
     test.setTimeout(180_000);
     const [dataDir = "", sources = "", bin = "", scenario = ""] = folders;
-    await writeFile(join(sources, "Tides.pdf"), TIDES[language]);
+    await writeFile(join(sources, "Tides.docx"), TIDES[language]);
     await writeFile(join(sources, "Harbour report.docx"), DRAFT[language]);
 
     const { app, window } = await launchApp(dataDir, {
@@ -352,7 +351,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       await connectOwnAiStandIn(window);
       await addDocuments(window, [
-        join(sources, "Tides.pdf"),
+        join(sources, "Tides.docx"),
         join(sources, "Harbour report.docx"),
       ]);
 
@@ -619,7 +618,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test(`whole tasks by mouse and layer reachability at ${layout.name} (${language})`, async () => {
       test.setTimeout(180_000);
       const [dataDir = "", sources = "", bin = "", scenario = "", outDir = ""] = folders;
-      const tidesPath = join(sources, "Tides.pdf");
+      const tidesPath = join(sources, "Tides.docx");
       const exportPath = join(outDir, "scaled.docx");
       await writeFile(tidesPath, TIDES[language]);
       const copy = NOTE_TEXT[language];
