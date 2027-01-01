@@ -81,15 +81,14 @@ export function holdReplacedInlineImages(
   return { markdown: out, heldKeys };
 }
 
-function collectTextblocks(nodes: NodeJSON[]): NodeJSON[] {
+const TABLE_TYPES: ReadonlySet<string> = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
+
+function collectTextblocks(nodes: NodeJSON[], includeTables = false): NodeJSON[] {
   const found: NodeJSON[] = [];
   const visit = (node: NodeJSON) => {
-    if (TEXTBLOCK_TYPES.has(node.type)) {
-      found.push(node);
-      return;
-    }
-    if (!CONTAINER_TYPES.has(node.type) || !node.content) return;
-    for (const child of node.content) visit(child);
+    if (TEXTBLOCK_TYPES.has(node.type)) return void found.push(node);
+    const descend = CONTAINER_TYPES.has(node.type) || (includeTables && TABLE_TYPES.has(node.type));
+    if (descend && node.content) for (const child of node.content) visit(child);
   };
   for (const node of nodes) visit(node);
   return found;
@@ -203,6 +202,7 @@ function restoreInlineNodes(
   );
   if (!hasCandidate) return [];
 
+  const echoTextblocks = collectTextblocks(nodes, true);
   const textblocks = collectTextblocks(nodes);
   const placedNodes = new Map<number, NodeJSON>();
   const cursor = { block: 0, child: 0 };
@@ -212,7 +212,7 @@ function restoreInlineNodes(
     const needle = withoutEmphasisEscapes(token.inlineShown).replaceAll("[\u2060", "[");
     if (needle === "") continue;
     const replacement = inlineNodeJson(token.node);
-    if (replaceEchoedInline(textblocks, needle, replacement, cursor)) {
+    if (replaceEchoedInline(echoTextblocks, needle, replacement, cursor)) {
       placedNodes.set(index, replacement);
     }
   }
@@ -258,7 +258,7 @@ function restoreInlineNodes(
   }
   if (leading.length > 0) first.content = [...leading, ...(first.content ?? [])];
   for (const [anchor, group] of beforeAnchor) {
-    if (!insertBeforeNode(textblocks, anchor, group)) trailing.unshift(...group);
+    if (!insertBeforeNode(echoTextblocks, anchor, group)) trailing.unshift(...group);
   }
   if (trailing.length > 0) last.content = [...(last.content ?? []), ...trailing];
   return stayed;

@@ -834,6 +834,42 @@ describe("Real imported .docx transforms with Word pieces", () => {
     ).toEqual(["Under ", "bm_s", "REF", "bm_e"]);
     expect(restored.stayed).toEqual([]);
 
+    // 2b. Heading + table replacement restores echoed field inside the table cell without stayed.
+    const headingAndTable = restoreReplacedInline(
+      [
+        { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Title" }] },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "paragraph", content: [{ type: "text", text: "Under Clause 4.2." }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      [
+        {
+          tokens: [
+            { key: "Under", text: "Under" },
+            { key: " ", text: " " },
+            { key: "fld", keep: true, inlineShown: "Clause 4.2", node: fieldNode },
+          ],
+        },
+      ],
+      new Set(),
+    );
+    expect(headingAndTable.stayed).toEqual([]);
+    expect(JSON.stringify(headingAndTable.nodes[0])).not.toContain("REF");
+    expect(JSON.stringify(headingAndTable.nodes[1])).toContain("REF");
+
     // 3. User-authored footnote inside an AI-inserted paragraph survives Reject.
     const doc = new Y.Doc();
     const blocks = doc.getXmlFragment("blocks");

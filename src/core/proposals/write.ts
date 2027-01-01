@@ -3093,7 +3093,7 @@ export function createRewriteStream(
     notes.characters.written += lengthOf(paragraph.tokens);
     if (paragraph.table) {
       const table =
-        oneForOne && segments[0]
+        oneForOne && at === 0 && segments[0]
           ? alignTableInline(segments[0].tokens, paragraph.table, wordsIn, placedInTable)
           : paragraph.table;
       place = {

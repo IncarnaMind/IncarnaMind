@@ -16,10 +16,12 @@ import { readWordAtom } from "../../../shared/wordFiles";
 import { marksOfRun } from "../../answers/blocks";
 import {
   ANSWER_BLOCK,
+  CALCULATED_FIGURE_NODE,
   GENERATED_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
+  WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
 } from "../../api";
 import { type Pendings, pendingOf, type ReviewReading } from "../../mindText";
@@ -251,7 +253,7 @@ function collect(
         { ...inner, wholeAi: inner.wholeAi || older },
         inListText,
       );
-    } else if (node.type === "blockquote") {
+    } else if (node.type === "blockquote" && blockquoteCarriesWord(node, keyOf)) {
       collect(
         node.content ?? [],
         keyOf,
@@ -292,4 +294,19 @@ function collect(
     }
   }
   return into;
+}
+
+/** True when a quotation carries imported Word blocks/atoms and no calculated figure that needs native note styling. */
+function blockquoteCarriesWord(node: NodeJSON, keyOf: (node: NodeJSON) => string | null): boolean {
+  let hasWord = false;
+  let hasCalc = false;
+  const scan = (each: NodeJSON) => {
+    if (each.type === CALCULATED_FIGURE_NODE) hasCalc = true;
+    if (each.type === WORD_ATOM_NODE || each.type === WORD_BLOCK_NODE || keyOf(each) !== null) {
+      hasWord = true;
+    }
+    for (const child of each.content ?? []) scan(child);
+  };
+  for (const child of node.content ?? []) scan(child);
+  return hasWord && !hasCalc;
 }
