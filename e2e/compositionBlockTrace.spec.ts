@@ -62,14 +62,30 @@ for (const kind of ["picture", "chart", "word", "empty"] as const)
         };
         const paragraphs = () => [...dom.querySelectorAll("p")].map((p) => ({ dom: number(p), id: p.getAttribute("data-id"), text: p.textContent?.slice(0, 60) }));
         const events: unknown[] = [];
+        const view = note.view as unknown as { input: { compositionNode: Text | null; compositionID: number }; domObserver: { flush(): void } };
+        const flush = view.domObserver.flush;
+        view.domObserver.flush = function () {
+          capture("observer:before");
+          const result = flush.call(this);
+          capture("observer:after");
+          return result;
+        };
         const capture = (what: string) => {
           const page = document.getSelection();
           const node = page?.focusNode ?? null;
           const parent = node instanceof Element ? node.closest("p") : node?.parentElement?.closest("p");
-          events.push({ what, selected: note.state.selection.toJSON(), composing: note.view.composing, pageParagraph: number(parent ?? null), paragraphs: paragraphs() });
+          const compositionNode = view.input.compositionNode;
+          const selection = note.state.selection;
+          events.push({ what, selected: selection.toJSON(), parentText: selection.$from.parent.textContent, composing: note.view.composing,
+            compositionNode: number(compositionNode), compositionText: compositionNode?.data ?? null,
+            compositionNodeInPage: compositionNode ? dom.contains(compositionNode) : false,
+            compositionNodeIsFocus: compositionNode !== null && compositionNode === node,
+            compositionID: view.input.compositionID, focusNode: number(node), focusText: node?.nodeValue ?? null,
+            pageParagraph: number(parent ?? null), paragraphs: paragraphs() });
         };
         const transactions: unknown[] = [];
         const transaction = ({ transaction: tr }: { transaction: Transaction }) => {
+          capture("transaction");
           transactions.push({ steps: tr.steps.map((step) => {
             const data = step.toJSON() as { stepType?: string; from?: number; to?: number; slice?: { content?: { type?: string; attrs?: unknown }[] } };
             return { stepType: data.stepType, from: data.from, to: data.to, content: data.slice?.content?.map((item) => ({ type: item.type, attrs: item.attrs })) };
@@ -86,13 +102,20 @@ for (const kind of ["picture", "chart", "word", "empty"] as const)
           const callback: EventListener = (event) => capture(`${name}:${(event as InputEvent).data ?? ""}`);
           document.addEventListener(name, callback);
           listeners.push({ name, callback });
+          const before: EventListener = (event) => capture(`capture:${name}:${(event as InputEvent).data ?? ""}`);
+          document.addEventListener(name, before, true);
+          listeners.push({ name: `capture:${name}`, callback: before });
         }
         capture("before");
         (dom as unknown as { blockTrace: { stop(): unknown } }).blockTrace = {
           stop: () => {
             observer.disconnect();
             note.off("transaction", transaction);
-            for (const { name, callback } of listeners) document.removeEventListener(name, callback);
+            view.domObserver.flush = flush;
+            for (const { name, callback } of listeners) {
+              if (name.startsWith("capture:")) document.removeEventListener(name.slice(8), callback, true);
+              else document.removeEventListener(name, callback);
+            }
             return { events, transactions, mutations };
           },
         };
