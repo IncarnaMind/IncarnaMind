@@ -93,7 +93,8 @@ export function TabStrip({
 
   /** Arrow keys, Home and End move to another tab of the strip and show it, as in any tab list. */
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (fromInside(event)) return;
+    if (fromInside(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+      return;
     const current = tabs.findIndex((tab) => tab.id === shownId);
     const next =
       event.key === "ArrowRight"

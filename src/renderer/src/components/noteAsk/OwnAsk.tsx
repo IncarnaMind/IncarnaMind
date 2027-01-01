@@ -1791,6 +1791,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
       focusNoteAsk(mindId, card.current);
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const step =
       event.key === "ArrowRight" || event.key === "ArrowDown"
         ? 1

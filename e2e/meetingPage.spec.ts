@@ -665,9 +665,21 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(confirm.getByTestId("meeting-audio-delete-confirm")).toBeFocused();
       await pointAndClick(window, confirm.getByRole("button", { name: words.keep, exact: true }));
       await expect(audio).toContainText(words.audio);
+      await expect(audio.getByTestId("meeting-audio-delete")).toBeFocused();
+      // Keep by Enter and by Escape also return focus to Delete now.
+      await window.keyboard.press("Enter");
+      await expect(confirm.getByTestId("meeting-audio-delete-confirm")).toBeFocused();
+      await confirm.getByRole("button", { name: words.keep, exact: true }).focus();
+      await window.keyboard.press("Enter");
+      await expect(audio.getByTestId("meeting-audio-delete")).toBeFocused();
+      await window.keyboard.press("Enter");
+      await expect(confirm.getByTestId("meeting-audio-delete-confirm")).toBeFocused();
+      await window.keyboard.press("Escape");
+      await expect(audio.getByTestId("meeting-audio-delete")).toBeFocused();
       await expect(sheet).toBeVisible();
       if (round === 1) await shot(window, `meeting-page-details-${language}`);
-      // ⌥⌘← goes to My notes, then to the notes, with the focus in them.
+      // Even with focus on a tab, ⌥⌘← / Ctrl+Alt+← goes to My notes rather than switching tabs.
+      await window.locator('[role="tab"][aria-selected="true"]').first().focus();
       await window.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
       await expect(sheet).toBeHidden();
       await expect(editor.locator("h2").filter({ hasText: words.overview })).toBeHidden();

@@ -273,12 +273,12 @@ export function PictureViewer() {
       copyOnce();
       return;
     }
-    if (event.key === "ArrowLeft") {
+    if (!mod && !event.altKey && !event.shiftKey && event.key === "ArrowLeft") {
       event.preventDefault();
       step(-1);
       return;
     }
-    if (event.key === "ArrowRight") {
+    if (!mod && !event.altKey && !event.shiftKey && event.key === "ArrowRight") {
       event.preventDefault();
       step(1);
       return;
