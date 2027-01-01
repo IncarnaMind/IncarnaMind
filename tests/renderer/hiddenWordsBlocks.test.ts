@@ -781,11 +781,13 @@ describe("hidden Proposal block operations, moves, copies, Find & Replace, and b
       );
       expect(handled).toBe(true);
       if (applying) {
-        expect(show(editor)).toBe("a[-OLD-]cd | Target.bNEW");
+        expect(show(editor)).toBe("a[-OLD-]cd | Target.b[+NEW+]");
       } else {
-        expect(show(editor)).toBe("[-OLD-][+ tail+] | Target.NEW");
+        expect(show(editor)).toBe("[-OLD-][+ tail+] | Target.[+NEW+]");
+        resolveInEditor(editor, "all", "reject");
+        expect(show(editor)).toBe("OLD | Target.");
       }
-      expect(proposalsIn(editor.state.doc)).toHaveLength(1);
+      if (applying) expect(proposalsIn(editor.state.doc)).toHaveLength(1);
     }
   });
 

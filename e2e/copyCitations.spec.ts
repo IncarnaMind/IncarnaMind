@@ -241,6 +241,16 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   );
 
   // Pasted back into the Mind, the Citations are Citations and the footnote list adds no text.
+  // End the fixture insertion's Yjs undo capture so Undo below removes only the pasted copy.
+  await editor.evaluate((dom) => {
+    const tiptap = (dom as unknown as { editor: Editor }).editor;
+    const plugin = tiptap.state.plugins.find(
+      (each) => (each as unknown as { key: string }).key === "y-undo$",
+    );
+    (
+      plugin?.getState(tiptap.state) as { undoManager?: { stopCapturing(): void } } | undefined
+    )?.undoManager?.stopCapturing();
+  });
   await clickEndOf(window, editor.locator(":scope > p").last());
   await window.keyboard.press("Enter");
   await editor.evaluate(

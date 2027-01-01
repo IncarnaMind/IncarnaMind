@@ -1,7 +1,9 @@
-import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import { dropPoint } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
+import { PROPOSAL_ATTRIBUTE, PROPOSAL_DELETE_MARK } from "../../../core/api";
+import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { HIDDEN_EDIT_META } from "./hiddenProposalActions";
 import {
   deleteVisibleBetween,
@@ -9,7 +11,55 @@ import {
   inlineIn,
   textblockAt,
 } from "./hiddenProposalRanges";
-import { hiddenRemovedIds, shownCopySlice } from "./proposalReview";
+import { hiddenRemovedIds } from "./proposalReview";
+
+function maxDepth(fragment: Fragment, side: "start" | "end"): number {
+  let depth = 0;
+  let current = fragment;
+  while (current.childCount > 0) {
+    const edge = side === "start" ? current.firstChild : current.lastChild;
+    if (!edge || edge.isLeaf) break;
+    depth += 1;
+    current = edge.content;
+  }
+  return depth;
+}
+
+function dropHiddenNodes(fragment: Fragment, hiddenIds: ReadonlySet<string>): Fragment {
+  const kept: ProseMirrorNode[] = [];
+  fragment.forEach((node) => {
+    const prop = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
+    if (prop?.kind === "delete" && hiddenIds.has(prop.id)) return;
+    if (node.isText) {
+      const hidden = node.marks.some((mark) => {
+        if (mark.type.name !== PROPOSAL_DELETE_MARK) return false;
+        const ref = readProposalRef(mark.attrs);
+        return !!ref && hiddenIds.has(ref.id);
+      });
+      if (!hidden) kept.push(node);
+      return;
+    }
+    if (node.isLeaf) {
+      kept.push(node);
+      return;
+    }
+    const children = dropHiddenNodes(node.content, hiddenIds);
+    if (node.content.size > 0 && children.size === 0) return;
+    kept.push(node.copy(children));
+  });
+  return Fragment.fromArray(kept);
+}
+
+function stripHiddenForMove(slice: Slice, hiddenIds: ReadonlySet<string>): Slice {
+  if (hiddenIds.size === 0) return slice;
+  const content = dropHiddenNodes(slice.content, hiddenIds);
+  if (content.childCount === 0) return Slice.empty;
+  return new Slice(
+    content,
+    Math.min(slice.openStart, maxDepth(content, "start")),
+    Math.min(slice.openEnd, maxDepth(content, "end")),
+  );
+}
 
 function jumpOutOfHidden(
   doc: ProseMirrorNode,
@@ -48,7 +98,7 @@ export function moveVisibleSelection(
   if (!coords) return true;
   if (coords.pos >= selection.from && coords.pos <= selection.to) return true;
 
-  const cleaned = shownCopySlice(slice, hiddenRemovedIds(state));
+  const cleaned = stripHiddenForMove(slice, hiddenRemovedIds(state));
   if (cleaned.size === 0) return true;
 
   const safeTarget = jumpOutOfHidden(doc, coords.pos, hidden);

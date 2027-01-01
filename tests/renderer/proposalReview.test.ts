@@ -12,6 +12,7 @@ import {
 import { selectionForEdit } from "../../src/renderer/src/editor/editSelection";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
+  applyingIn,
   hiddenRemovedIds,
   ProposalReview,
   pendingAtSelection,
@@ -742,6 +743,71 @@ describe("Changes out of date", () => {
         marks.push(...node.marks.map((mark) => mark.type.name));
       });
       expect(marks).toEqual([GENERATED_MARK]);
+      // Source paragraph still holds its waiting rewrite intact.
+      expect(note.state.doc.firstChild?.textContent).toBe(
+        "Hidden drag original.Visible drag text.",
+      );
+      expect(pendingIn(note.state)).toHaveLength(1);
+    });
+
+    test("decides move vs copy at drop time for both Ctrl and Alt keys (pressed before, during, or released)", () => {
+      const rewrite = change("d2", "Old block line.");
+      const note = noteWith([
+        paragraph("p1", [
+          text("Old block line.", [rewrite.removed]),
+          text("New block line.", [rewrite.inserted, { type: GENERATED_MARK }]),
+        ]),
+        paragraph("p2", [text("Anchor.")]),
+      ]);
+      const plugin = note.state.plugins.find((p) => p.props.handleDrop);
+      if (!plugin?.props.handleDrop) throw new Error("Missing handleDrop prop");
+      const rawSlice = note.state.doc.slice(0, note.state.doc.firstChild?.nodeSize ?? 0);
+      const fakeView = {
+        get state() {
+          return note.state;
+        },
+        focus: () => {},
+        posAtCoords: () => ({ pos: note.after("Anchor.") }),
+        dispatch: (tr: Parameters<typeof note.state.apply>[0]) => {
+          note.apply((next) => {
+            for (const step of tr.steps) next.step(step);
+            if (tr.selectionSet)
+              next.setSelection(Selection.fromJSON(next.doc, tr.selection.toJSON()));
+          });
+        },
+      } as never;
+
+      // Key held at dragstart then released before drop -> moved=true -> plugin leaves plain move to ProseMirror.
+      for (const releasedEvent of [
+        { clientX: 10, clientY: 10, ctrlKey: false, altKey: false },
+      ] as DragEvent[]) {
+        expect(plugin.props.handleDrop.call(plugin, fakeView, releasedEvent, rawSlice, true)).toBe(
+          false,
+        );
+      }
+      expect(note.state.doc.childCount).toBe(2);
+
+      // Key pressed before or during drag (Ctrl on Linux/Windows, Alt on macOS) -> moved=false -> drops clean NEW.
+      for (const copyEvent of [
+        { clientX: 10, clientY: 10, ctrlKey: true, altKey: false },
+        { clientX: 10, clientY: 10, ctrlKey: false, altKey: true },
+      ] as DragEvent[]) {
+        const beforeCount = note.state.doc.childCount;
+        expect(plugin.props.handleDrop.call(plugin, fakeView, copyEvent, rawSlice, false)).toBe(
+          true,
+        );
+        expect(note.state.doc.childCount).toBe(beforeCount + 1);
+        const dropped = note.state.doc.lastChild;
+        expect(dropped?.textContent).toBe("New block line.");
+        const marks: string[] = [];
+        dropped?.descendants((n) => {
+          marks.push(...n.marks.map((m) => m.type.name));
+        });
+        expect(marks).toEqual([GENERATED_MARK]);
+      }
+      // Original rewritten paragraph stays waiting with both OLD and NEW intact.
+      expect(note.state.doc.firstChild?.textContent).toBe("Old block line.New block line.");
+      expect(pendingIn(note.state)).toHaveLength(1);
     });
 
     test("keeps valid tableCell and nested listItem schema when all text in a cell or parent item is removed", () => {
@@ -799,18 +865,27 @@ describe("Changes out of date", () => {
     });
 
     test("treats applying Proposals as hidden so selecting their removed text copies nothing", () => {
-      const rewrite = change("a", "Applying old");
-      const note = noteWith(
-        [
-          paragraph("p1", [
-            text("Applying old", [rewrite.removed]),
-            text("Applying new", [rewrite.inserted, { type: GENERATED_MARK }]),
-          ]),
-        ],
-        () => true,
-      );
+      const words = change("a", "Applying old");
+      const note = noteWith([
+        paragraph("p1", [
+          text("Keep "),
+          text("Applying old", [words.removed]),
+          text("Applying new", [words.inserted, { type: GENERATED_MARK }]),
+          text("."),
+        ]),
+      ]);
+      const from = note.after("Keep ");
+      const to = note.after("Applying old");
+      // Before applying: a partial words change shows its struck text, so selecting only it copies it.
+      expect(applyingIn(note.state).has("r1")).toBe(false);
+      expect(hiddenRemovedIds(note.state).has("a")).toBe(false);
+      expect(copied(note, from, to).rich).toBe("Applying old");
+
+      // Once the request is applying, its removed words are hidden and must copy nothing.
+      note.apply((tr) => tr.setMeta(proposalReviewKey, { applying: new Set(["r1"]) }));
+      expect(applyingIn(note.state).has("r1")).toBe(true);
       expect(hiddenRemovedIds(note.state).has("a")).toBe(true);
-      const onlyOld = copied(note, 1, note.after("Applying old"));
+      const onlyOld = copied(note, from, to);
       expect(onlyOld.rich).toBe("");
       expect(onlyOld.plain).toBe("");
     });

@@ -580,11 +580,13 @@ for (const cfg of CASES) {
           };
 
           // 4a. Copy key pressed BEFORE dragstart on Block handle -> drops NEW (AI-marked, no OLD, no proposal marks), source stays waiting.
+          await expect(editor.locator(":scope > p")).toHaveCount(4);
           await dragBlockHandle(
             editor.locator(":scope > p").nth(1),
             editor.locator(":scope > p").first(),
             "before",
           );
+          await expect(editor.locator(":scope > p")).toHaveCount(5);
           await expect.poll(async () => (await inspectBlock(editor, 0)).text).toBe(cfg.rewriteNew);
           const draggedBefore = await inspectBlock(editor, 0);
           expect(draggedBefore.text).not.toContain(cfg.rewriteOld);
@@ -604,6 +606,7 @@ for (const cfg of CASES) {
             editor.locator(":scope > p").first(),
             "during",
           );
+          await expect(editor.locator(":scope > p")).toHaveCount(6);
           await expect.poll(async () => (await inspectBlock(editor, 0)).text).toBe(cfg.rewriteNew);
           const draggedDuring = await inspectBlock(editor, 0);
           expect(draggedDuring.text).not.toContain(cfg.rewriteOld);
@@ -618,12 +621,35 @@ for (const cfg of CASES) {
           await expect(editor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
 
           // 4c. Copy key pressed BEFORE dragstart and RELEASED DURING drag -> plain move keeps the waiting change and hidden original intact.
+          await editor.evaluate((dom) => {
+            const log: { ctrlKey: boolean; altKey: boolean }[] = [];
+            (dom as unknown as { __dropLog?: typeof log }).__dropLog = log;
+            dom.addEventListener(
+              "drop",
+              (ev) => {
+                const de = ev as DragEvent;
+                log.push({ ctrlKey: de.ctrlKey, altKey: de.altKey });
+              },
+              { capture: true, once: true },
+            );
+          });
           await dragBlockHandle(
             editor.locator("p.change-rewritten").first(),
             editor.locator(":scope > p").first(),
             "release-during",
           );
-          await expect(editor.locator(":scope > p").first()).toHaveClass(/change-rewritten/);
+          const afterRelease = await editor.evaluate((dom) => ({
+            dropLog: (dom as unknown as { __dropLog?: unknown[] }).__dropLog ?? [],
+            paragraphs: Array.from(dom.querySelectorAll(":scope > p")).map((p) => ({
+              cls: p.className,
+              text: p.textContent,
+            })),
+          }));
+          expect(afterRelease.paragraphs, JSON.stringify(afterRelease)).toHaveLength(6);
+          await expect(
+            editor.locator(":scope > p").first(),
+            JSON.stringify(afterRelease),
+          ).toHaveClass(/change-rewritten/);
           await expect(editor.locator("p.change-rewritten")).toHaveCount(1);
           await expect(editor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
 
