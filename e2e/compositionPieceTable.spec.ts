@@ -110,7 +110,7 @@ async function selected(window: Page, piece: Piece) {
         whole:
           wanted === "cell"
             ? json.type === "cell"
-            : !selection.empty && selection.from <= target.from && selection.to >= target.to,
+            : !selection.empty && selection.from === target.from && selection.to === target.to,
         focused: editor.view.hasFocus(),
       };
     }, piece);
@@ -467,7 +467,7 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
               /(?:chaoxi|chaox|chao|cha|ch)潮汐/.test(encoded)
             )
               problems.push(`${piece} ${input} ${attempt}: composed text did not finish`);
-            if (input === "keyboard" && chosen.selection.type === "node" && (!words || !undo))
+            if (input === "keyboard" && chosen.selection.type !== "cell" && (!words || !undo))
               problems.push(`${piece} ${input} ${attempt}: input or Undo did not match`);
             if (chosen.selection.type === "node" && piece.startsWith("pending-") && !retained)
               problems.push(`${piece} ${input} ${attempt}: waiting content changed`);
