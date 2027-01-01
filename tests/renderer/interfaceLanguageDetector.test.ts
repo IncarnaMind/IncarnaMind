@@ -52,14 +52,25 @@ describe("Interface language leak detector", () => {
     }
   });
 
-  test("catches Chinese interface strings leaked into an English UI", () => {
+  test("catches Chinese interface strings leaked into an English UI without flagging Chinese User titles", () => {
     expect(findLanguageFault("无法读取此文件", "en", matchers)?.kind).toBe("in the other language");
+    expect(findLanguageFault("侧边栏已隐藏", "en", matchers)?.kind).toBe("in the other language");
     expect(findLanguageFault("Status: 文件太大，无法打开", "en", matchers)?.kind).toBe(
       "in the other language",
     );
-    expect(
-      findLanguageFault("Failed: the file is too large to open (limit 500 MB)", "en", matchers),
-    ).toBeNull();
-    expect(findLanguageFault("简体中文", "en", matchers)).toBeNull();
+    expect(findLanguageFault("Check · 1 sentence not checked yet", "zh-CN", matchers)?.kind).toBe(
+      "in the other language",
+    );
+    for (const ok of [
+      "Failed: the file is too large to open (limit 500 MB)",
+      "Close 会议，4月3日",
+      "Remove 转写稿 · 会议，4月3日 from the Search scope",
+      "Add “本篇更新 1：泊位检查已排入周二日程。”",
+      "Replace “港口更新 1” with “建议修订 1-2：根据最新潮汐表调整了靠泊顺序。”",
+      "Deleted tab “标签页 1”",
+      "简体中文",
+    ]) {
+      expect(findLanguageFault(ok, "en", matchers), ok).toBeNull();
+    }
   });
 });

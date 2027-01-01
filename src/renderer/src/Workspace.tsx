@@ -221,10 +221,16 @@ export function Workspace() {
   const peek = useSidebarPeek(sidebar.hidden, beforeSlide);
   const [announcement, setAnnouncement] = useState("");
   const announced = useRef(sidebar.hidden);
+  const announcedT = useRef(t);
   useEffect(() => {
-    if (announced.current === sidebar.hidden) return;
-    announced.current = sidebar.hidden;
-    setAnnouncement(t(sidebar.hidden ? "sidebar.hidden.announce" : "sidebar.shown.announce"));
+    if (announced.current !== sidebar.hidden) {
+      announced.current = sidebar.hidden;
+      announcedT.current = t;
+      setAnnouncement(t(sidebar.hidden ? "sidebar.hidden.announce" : "sidebar.shown.announce"));
+    } else if (announcedT.current !== t) {
+      announcedT.current = t;
+      setAnnouncement("");
+    }
   }, [sidebar.hidden, t]);
   const control = useMemo(
     () => ({

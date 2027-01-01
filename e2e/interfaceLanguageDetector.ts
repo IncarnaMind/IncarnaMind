@@ -93,11 +93,15 @@ export const USER_CONTENT_CONTAINERS = [
   '[data-testid="version-note-readonly"]',
   '[data-testid="all-preview"]',
   '[data-testid="skill-item"][data-built-in="false"]',
+  ".figure-name",
+  '[data-testid="palette-item"][data-kind="mind"]',
+  '[data-testid="palette-item"][data-kind="document"]',
+  '[data-testid="palette-item"][data-kind="folder"]',
 ].join(", ");
 
 /** Elements whose own text is User-owned (titles, file/folder names, replies, commands, quotes, model/font names). */
 export const USER_OWNED_TESTID_RE =
-  /^(?:all-open|tab-title|tab-rename|mind-tab|document-tab|note-ask-note-chip|home-recent-open|row-text|show-all-tabs-row|folder-name|viewer-title|note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
+  /^(?:all-open|tab-title|tab-rename|mind-tab|document-tab|note-ask-note-chip|home-recent-open|home-recent-folder|home-folder-open|home-folder-item|home-next-step-name|sidebar-folder-open|row-text|show-all-tabs-row|folder-name|viewer-title|note-column-turn(?:-note)?|note-column-made-main|conversation-name|deleted-name|note-ask-scope-chip|note-ask-pill-open|note-ask-other-note-reply|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
 
 export interface CompiledMatchers {
   /** Indexed by `shown`: 0 = English UI (look for Chinese), 1 = Chinese UI (look for English). */
@@ -122,7 +126,6 @@ const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function buildLanguageMatchers(
   strings: readonly [string, string, string][] = INTERFACE_STRINGS,
 ): CompiledMatchers {
-  const han = /\p{Script=Han}/u;
   const enWordRe = /[A-Za-z][A-Za-z'’-]*/g;
 
   const buildOne = (shown: 0 | 1) => {
@@ -166,10 +169,11 @@ export function buildLanguageMatchers(
           phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
         }
       } else {
-        if (!han.test(literal)) continue;
+        const hanChars = literal.match(/\p{Script=Han}/gu) ?? [];
+        if (hanChars.length === 0) continue;
         if (literal === text) {
           exact.add(text);
-          if (text.length >= 2) {
+          if (hanChars.length >= 6) {
             const key = text.slice(0, 2);
             phrases.set(key, [
               ...(phrases.get(key) ?? []),
@@ -203,6 +207,7 @@ export function buildLanguageMatchers(
 const THREE_EN_WORDS = /[A-Za-z]{2,}\s+[A-Za-z][A-Za-z'’-]*\s+[A-Za-z][A-Za-z'’-]*/;
 const EN_WORD_PAIR = /([A-Za-z][A-Za-z'’-]*)\s+(?=([A-Za-z][A-Za-z'’-]*))/g;
 const HAN_RE = /\p{Script=Han}/u;
+const QUOTED_SNIPPET = /“[^”]*”/g;
 const LANGUAGE_SELF_NAME = /^(?:简体中文|中文|English)$/;
 
 /**
@@ -229,16 +234,19 @@ export function findLanguageFault(
     return { kind: "in the other language", matched: said.slice(0, 80) };
   }
 
+  // Strip quoted User snippets (“...”) before substring scanning; exact & filled already checked the whole string.
+  const frame = said.includes("“") ? said.replace(QUOTED_SNIPPET, " ") : said;
+
   if (shown === 1) {
     // Fast pre-filter: skip English phrase scan unless at least 3 consecutive English words appear.
-    if (!THREE_EN_WORDS.test(said)) return null;
+    if (!THREE_EN_WORDS.test(frame)) return null;
     EN_WORD_PAIR.lastIndex = 0;
-    for (let m = EN_WORD_PAIR.exec(said); m; m = EN_WORD_PAIR.exec(said)) {
+    for (let m = EN_WORD_PAIR.exec(frame); m; m = EN_WORD_PAIR.exec(frame)) {
       const key = `${m[1]?.toLowerCase()} ${m[2]?.toLowerCase()}`;
       const list = other.phrases.get(key);
       if (!list) continue;
       for (const entry of list) {
-        if (entry.pattern.test(said)) {
+        if (entry.pattern.test(frame)) {
           return { kind: "in the other language", matched: entry.raw };
         }
       }
@@ -246,13 +254,13 @@ export function findLanguageFault(
     return null;
   }
 
-  // English UI: check for leaked Chinese i18n substrings or stray Han UI labels.
-  if (!HAN_RE.test(said)) return null;
-  for (let i = 0; i + 1 < said.length; i += 1) {
-    const list = other.phrases.get(said.slice(i, i + 2));
+  // English UI: check for leaked Chinese i18n phrases (6+ Han chars) outside quoted User snippets.
+  if (!HAN_RE.test(frame)) return null;
+  for (let i = 0; i + 1 < frame.length; i += 1) {
+    const list = other.phrases.get(frame.slice(i, i + 2));
     if (!list) continue;
     for (const entry of list) {
-      if (entry.pattern.test(said)) {
+      if (entry.pattern.test(frame)) {
         return { kind: "in the other language", matched: entry.raw };
       }
     }
@@ -273,12 +281,14 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
       ({ strings, techSource, ownSelector, detailsAllowedSelector }) => {
         const escapeText = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const han = /\p{Script=Han}/u;
+        const hanGlobal = /\p{Script=Han}/gu;
         const enWordRe = /[A-Za-z][A-Za-z'’-]*/g;
         const threeEn = /[A-Za-z]{2,}\s+[A-Za-z][A-Za-z'’-]*\s+[A-Za-z][A-Za-z'’-]*/;
         const pairRe = /([A-Za-z][A-Za-z'’-]*)\s+(?=([A-Za-z][A-Za-z'’-]*))/g;
+        const quotedSnippet = /“[^”]*”/g;
         const selfName = /^(?:简体中文|中文|English)$/;
         const userTestId =
-          /^(?:all-open|tab-title|tab-rename|mind-tab|document-tab|note-ask-note-chip|home-recent-open|row-text|show-all-tabs-row|folder-name|viewer-title|note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
+          /^(?:all-open|tab-title|tab-rename|mind-tab|document-tab|note-ask-note-chip|home-recent-open|home-recent-folder|home-folder-open|home-folder-item|home-next-step-name|sidebar-folder-open|row-text|show-all-tabs-row|folder-name|viewer-title|note-column-turn(?:-note)?|note-column-made-main|conversation-name|deleted-name|note-ask-scope-chip|note-ask-pill-open|note-ask-other-note-reply|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
         const techRe = new RegExp(techSource);
 
         const buildOne = (shown: 0 | 1) => {
@@ -321,10 +331,11 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
                 phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
               }
             } else {
-              if (!han.test(literal)) continue;
+              const hanChars = literal.match(hanGlobal) ?? [];
+              if (hanChars.length === 0) continue;
               if (literal === text) {
                 exact.add(text);
-                if (text.length >= 2) {
+                if (hanChars.length >= 6) {
                   const key = text.slice(0, 2);
                   phrases.set(key, [
                     ...(phrases.get(key) ?? []),
@@ -409,15 +420,16 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
               });
               return;
             }
+            const frame = said.includes("“") ? said.replace(quotedSnippet, " ") : said;
             if (shown === 1) {
-              if (!threeEn.test(said)) return;
+              if (!threeEn.test(frame)) return;
               pairRe.lastIndex = 0;
-              for (let m = pairRe.exec(said); m; m = pairRe.exec(said)) {
+              for (let m = pairRe.exec(frame); m; m = pairRe.exec(frame)) {
                 const key = `${m[1]?.toLowerCase()} ${m[2]?.toLowerCase()}`;
                 const list = other.phrases.get(key);
                 if (!list) continue;
                 for (const entry of list) {
-                  if (entry.pattern.test(said)) {
+                  if (entry.pattern.test(frame)) {
                     faults.push({
                       kind: "in the other language",
                       where,
@@ -429,12 +441,12 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
                   }
                 }
               }
-            } else if (han.test(said)) {
-              for (let i = 0; i + 1 < said.length; i += 1) {
-                const list = other.phrases.get(said.slice(i, i + 2));
+            } else if (han.test(frame)) {
+              for (let i = 0; i + 1 < frame.length; i += 1) {
+                const list = other.phrases.get(frame.slice(i, i + 2));
                 if (!list) continue;
                 for (const entry of list) {
-                  if (entry.pattern.test(said)) {
+                  if (entry.pattern.test(frame)) {
                     faults.push({
                       kind: "in the other language",
                       where,
