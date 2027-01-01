@@ -191,6 +191,15 @@ for (const scale of [1, 1.25, 1.5, 2]) {
                 await openDocumentAt(window, { documentId: id });
                 await window.getByTestId("viewer").waitFor({ state: "visible", timeout: 5_000 });
               }
+              if (name === "pdf-beside-note") {
+                await window.getByTestId("viewer").locator('[data-drawn="true"]').first().waitFor();
+              } else {
+                await window
+                  .getByTestId("viewer")
+                  .getByText("The harbour carried 412 passengers in June.")
+                  .first()
+                  .waitFor();
+              }
             },
           });
         }
