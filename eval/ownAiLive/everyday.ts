@@ -1368,6 +1368,14 @@ async function runStandaloneEverydayRequest(options: {
   };
 }
 
+export function everydayArmOrder(
+  repeat: number,
+  standaloneSupported: boolean,
+): ("note" | "standalone")[] {
+  if (!standaloneSupported) return ["note"];
+  return repeat % 2 === 1 ? ["note", "standalone"] : ["standalone", "note"];
+}
+
 export async function runEveryday(options: {
   spec: ProgramSpec;
   programId: LiveProgramId;
@@ -1416,44 +1424,44 @@ export async function runEveryday(options: {
     for (const lang of langs) {
       const fx = fixturesByLang.get(lang);
       if (!fx) continue;
-      for (const kind of kinds) {
-        const noteRun = await runNoteEverydayRequest({
-          repeat,
-          lang,
-          kind,
-          openHost: options.openHost,
-          workspaceDir: options.workspaceDir,
-          wireOut: options.wireOut,
-          programId,
-          ...(programId === "custom-acp" ? { customAcpCommand: options.tapShim } : {}),
-          conversationFiles,
-          ...(options.mode ? { mode: options.mode } : {}),
-          ...(options.model ? { model: options.model } : {}),
-          timeoutMs: options.timeoutMs,
-          ...(options.repliesFile ? { repliesFile: options.repliesFile } : {}),
-          ...fx,
-        });
-        results.push(noteRun.result);
-        if (noteRun.modelUsed) modelUsed = noteRun.modelUsed;
-      }
-
-      if (standaloneSupported) {
+      for (const arm of everydayArmOrder(repeat, standaloneSupported)) {
         for (const kind of kinds) {
-          const standaloneResult = await runStandaloneEverydayRequest({
-            repeat,
-            lang,
-            kind,
-            workspaceDir: options.workspaceDir,
-            tapShim: options.tapShim,
-            acpArgs: standaloneArgs,
-            wireOut: options.wireOut,
-            programId,
-            ...(options.model ? { model: options.model } : {}),
-            timeoutMs: options.timeoutMs,
-            ...(options.repliesFile ? { repliesFile: options.repliesFile } : {}),
-            ...fx,
-          });
-          results.push(standaloneResult);
+          if (arm === "note") {
+            const noteRun = await runNoteEverydayRequest({
+              repeat,
+              lang,
+              kind,
+              openHost: options.openHost,
+              workspaceDir: options.workspaceDir,
+              wireOut: options.wireOut,
+              programId,
+              ...(programId === "custom-acp" ? { customAcpCommand: options.tapShim } : {}),
+              conversationFiles,
+              ...(options.mode ? { mode: options.mode } : {}),
+              ...(options.model ? { model: options.model } : {}),
+              timeoutMs: options.timeoutMs,
+              ...(options.repliesFile ? { repliesFile: options.repliesFile } : {}),
+              ...fx,
+            });
+            results.push(noteRun.result);
+            if (noteRun.modelUsed) modelUsed = noteRun.modelUsed;
+          } else {
+            const standaloneResult = await runStandaloneEverydayRequest({
+              repeat,
+              lang,
+              kind,
+              workspaceDir: options.workspaceDir,
+              tapShim: options.tapShim,
+              acpArgs: standaloneArgs,
+              wireOut: options.wireOut,
+              programId,
+              ...(options.model ? { model: options.model } : {}),
+              timeoutMs: options.timeoutMs,
+              ...(options.repliesFile ? { repliesFile: options.repliesFile } : {}),
+              ...fx,
+            });
+            results.push(standaloneResult);
+          }
         }
       }
     }
