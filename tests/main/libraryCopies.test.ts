@@ -157,6 +157,7 @@ describe("a copy of the Library's database", () => {
       },
     });
     await expect.poll(() => libraryCopiesIn(dataDir).some((copy) => copy.beforeUpdate)).toBe(false);
+    expect(libraryCopiesIn(dataDir).length).toBeGreaterThan(0);
     expect(
       libraryCopiesIn(dataDir).every(
         (copy) => clock.now().getTime() - Date.parse(copy.madeAt) < 7 * 24 * 60 * 60 * 1000,
