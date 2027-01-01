@@ -9,6 +9,7 @@ import { InlineName } from "../InlineName";
 import { ChevronDownLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../icons";
 import { ProblemLine } from "../ProblemLine";
 import { iconButtonClass } from "../ui";
+import { focusPageFallback } from "../useFocusReturn";
 import { renameItemVersion } from "./useVersions";
 import {
   versionCheckBadge,
@@ -164,6 +165,11 @@ export function VersionListPopover({
           onClick={() => {
             onSelect(version);
             onClose();
+            if (anchor instanceof HTMLElement && anchor.isConnected) {
+              anchor.focus({ preventScroll: true });
+            } else {
+              focusPageFallback(anchor instanceof HTMLElement ? anchor : null);
+            }
           }}
         >
           <span className="version-row-title">{title}</span>

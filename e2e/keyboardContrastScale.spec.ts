@@ -497,8 +497,9 @@ for (const language of ["en", "zh-CN"] as const) {
           return {
             hasAskBox: askBox !== null,
             askBorder,
-            hasFocusRing:
-              askOutline >= 1 || activeOutline >= 1 || askBorder >= 1 || activeBorder >= 1,
+            askOutline,
+            activeOutline,
+            hasFocusRing: askOutline >= 1 || activeOutline >= 1 || activeBorder >= 1,
           };
         });
         expect(noteContrast.hasAskBox, `${scheme} contrast: Note ask box exists`).toBe(true);

@@ -152,7 +152,12 @@ export function analyzeAxTree(
       !name.startsWith("The service said:") &&
       !name.startsWith("服务返回的原文：")
     ) {
-      const langFault = findLanguageFault(name, language, matchers);
+      // Peek dialogs append the User's Document name ("Preview: …" / "预览：…"); check only the UI label.
+      const checkedName =
+        DIALOG_ROLES.has(role) && /^(?:Preview:|预览：)/.test(name)
+          ? name.slice(0, name.search(/[:：]/) + 1)
+          : name;
+      const langFault = findLanguageFault(checkedName, language, matchers);
       if (langFault) {
         faults.push({
           kind: "accessible name in the other language",

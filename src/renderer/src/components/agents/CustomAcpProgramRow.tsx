@@ -61,10 +61,22 @@ export function CustomAcpProgramRow({
   const [draft, setDraft] = useState(savedCommand ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const returnFocus = useRef(false);
+  const openButtonRef = useRef<HTMLButtonElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (editing) inputRef.current?.focus();
+    if (editing) {
+      inputRef.current?.focus();
+    } else if (returnFocus.current) {
+      returnFocus.current = false;
+      (editButtonRef.current ?? openButtonRef.current)?.focus();
+    }
   }, [editing]);
+
+  useEffect(() => {
+    if (!busy && editing && problem !== null) inputRef.current?.focus();
+  }, [busy, editing, problem]);
 
   const configured = savedCommand !== null && savedCommand.trim() !== "";
   const label = configured
@@ -78,6 +90,7 @@ export function CustomAcpProgramRow({
   };
 
   const cancelEditor = () => {
+    returnFocus.current = true;
     setEditing(false);
     setProblem(null);
     setDraft(savedCommand ?? "");
@@ -92,6 +105,7 @@ export function CustomAcpProgramRow({
       const { result, settings: updated } = await core.setCustomAcpCommand(draft);
       onSettingsChange(updated);
       if (result.kind === "ready" || result.kind === "cleared") {
+        returnFocus.current = true;
         setEditing(false);
         setDraft(result.kind === "ready" ? result.command : "");
       } else {
@@ -175,6 +189,7 @@ export function CustomAcpProgramRow({
           />
         ) : !editing ? (
           <button
+            ref={openButtonRef}
             type="button"
             data-testid="custom-acp-open"
             onClick={openEditor}
@@ -191,6 +206,7 @@ export function CustomAcpProgramRow({
       {configured && !editing && (
         <div className="flex flex-wrap items-center gap-3 ps-11">
           <button
+            ref={editButtonRef}
             type="button"
             data-testid="custom-acp-edit"
             disabled={busy}
