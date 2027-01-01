@@ -29,7 +29,6 @@ import {
   recordMeeting,
   removeDataFolder,
   setLanguage,
-  setWindowSize,
   stopMeeting,
   writeNote,
 } from "../app";
@@ -46,7 +45,7 @@ import {
   writeOwnAiCheckConfig,
 } from "../ownAiStandIn";
 import { installProgram, programAt } from "../program";
-import { measureScaling } from "./scalingMeasure";
+import { measureScaling, sizeAuditWindow } from "./scalingMeasure";
 
 let folders: string[] = [];
 test.afterEach(async () => {
@@ -73,6 +72,7 @@ for (const scale of [1, 1.25, 1.5, 2]) {
       await writeFile(pdf, buildPdf([{ lines: ["The harbour carried 412 passengers in June."] }]));
       await writeFile(word, docxOf([{ text: "The harbour carried 412 passengers in June." }]));
       const { app, window } = await launchApp(data, {
+        keepWindow: true,
         home,
         ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
@@ -80,7 +80,7 @@ for (const scale of [1, 1.25, 1.5, 2]) {
       });
       let askNote = "";
       try {
-        await setWindowSize(app, window, 1280, 800);
+        await sizeAuditWindow(app, window, 1280, 800);
         await dismissChatSetup(window);
         await setLanguage(window, language);
         const capture = (name: string, probe?: Parameters<typeof measureScaling>[6]) =>
@@ -241,13 +241,14 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         ],
       });
       const checked = await launchApp(checkedData, {
+        keepWindow: true,
         ownAi: await installOwnAiDriverShim(checkedBin),
         switches: [`--force-device-scale-factor=${scale}`],
         extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
       });
       try {
         await dismissChatSetup(checked.window);
-        await setWindowSize(checked.app, checked.window, 1280, 800);
+        await sizeAuditWindow(checked.app, checked.window, 1280, 800);
         await setLanguage(checked.window, language);
         await connectOwnAiStandIn(checked.window);
         await addDocuments(checked.window, [report, pdf]);
@@ -289,12 +290,14 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         await checked.app.close();
       }
       const asked = await launchApp(data, {
+        keepWindow: true,
         home,
         ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
         switches: [`--force-device-scale-factor=${scale}`],
       });
       try {
+        await sizeAuditWindow(asked.app, asked.window, 1280, 800);
         await dismissChatSetup(asked.window);
         await setLanguage(asked.window, language);
         await openAll(asked.window);

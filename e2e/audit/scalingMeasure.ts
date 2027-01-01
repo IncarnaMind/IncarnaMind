@@ -1,7 +1,28 @@
 import { writeFile } from "node:fs/promises";
-import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import { type ElectronApplication, expect, type Page, type TestInfo } from "@playwright/test";
 import { inspectFocus } from "../a11yAudit";
-import { setWindowSize } from "../app";
+
+export async function sizeAuditWindow(
+  app: ElectronApplication,
+  window: Page,
+  width: number,
+  height: number,
+) {
+  const browserWindow = await app.browserWindow(window);
+  await browserWindow.evaluate((win, size) => win.setContentSize(size.width, size.height), {
+    width,
+    height,
+  });
+  await expect
+    .poll(
+      async () => {
+        const actual = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+        return Math.max(Math.abs(actual.width - width), Math.abs(actual.height - height));
+      },
+      { timeout: 30_000 },
+    )
+    .toBeLessThanOrEqual(2);
+}
 
 interface SurfaceProbe {
   open: () => Promise<void>;
@@ -40,7 +61,7 @@ export async function measureScaling(
   ] as const) {
     for (const zoom of [1, 5]) {
       await setZoom(1);
-      await setWindowSize(app, window, width, height);
+      await sizeAuditWindow(app, window, width, height);
       let openError: string | null = null;
       try {
         await surfaceProbe?.open();
@@ -340,5 +361,5 @@ export async function measureScaling(
     }
   }
   await setZoom(1);
-  await setWindowSize(app, window, 1280, 800);
+  await sizeAuditWindow(app, window, 1280, 800);
 }
