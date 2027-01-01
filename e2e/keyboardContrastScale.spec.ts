@@ -262,7 +262,10 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(cardFocus.onBody).toBe(false);
       expect(cardFocus.visible && cardFocus.inViewport).toBe(true);
 
-      // Escape closes card and returns focus to the mark.
+      // Escape inside a card opened from the mark returns focus to the mark first (#3102),
+      // and a second Escape on the mark closes the card while keeping focus on the mark.
+      await window.keyboard.press("Escape");
+      await expect(mark).toBeFocused();
       await window.keyboard.press("Escape");
       await expect(card).toBeHidden();
       await expect(mark).toBeFocused();
@@ -270,7 +273,10 @@ for (const language of ["en", "zh-CN"] as const) {
       // Reopen card by keyboard and apply the correction via keyboard.
       await window.keyboard.press("Enter");
       await expect(card).toBeVisible();
-      const correctBtn = card.getByTestId("claim-correct");
+      const correctBtn = card
+        .getByTestId("claim-accept-change")
+        .or(card.getByTestId("claim-correct"))
+        .first();
       await expect(correctBtn).toBeVisible();
       await correctBtn.focus();
       await window.keyboard.press("Enter");
@@ -370,12 +376,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.type(NOTE_TEXT[language].title);
       await window.keyboard.press("Enter");
       await window.keyboard.type(NOTE_TEXT[language].contradicted);
-      await pointAndClick(
-        window,
-        window
-          .locator('[data-testid="note-check-place"]:visible [data-testid="note-check"]')
-          .first(),
-      );
+      await expect(noteEditor).toContainText(NOTE_TEXT[language].contradicted);
+      const visibleCheck = window
+        .locator('[data-testid="note-check-place"]:visible [data-testid="note-check"]')
+        .first();
+      await expect(visibleCheck).toHaveAttribute("data-state", "check", { timeout: 15_000 });
+      await pointAndClick(window, visibleCheck);
       await expect(window.locator('[data-testid="claim-mark"]:visible').first()).toBeVisible({
         timeout: 30_000,
       });
@@ -680,7 +686,10 @@ for (const language of ["en", "zh-CN"] as const) {
         const card = window.getByTestId("claim-card");
         await expect(card).toBeVisible();
         await expectLayerControlsReachable(window, `claim card at ${layout.name}`);
-        await pointAndClick(window, card.getByTestId("claim-correct"));
+        await pointAndClick(
+          window,
+          card.getByTestId("claim-accept-change").or(card.getByTestId("claim-correct")).first(),
+        );
         await expect(editor).toContainText(copy.corrected, { timeout: 15_000 });
 
         await pointAndClick(window, editor);
