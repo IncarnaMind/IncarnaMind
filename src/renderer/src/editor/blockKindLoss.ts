@@ -39,20 +39,49 @@ export const DISCARDABLE_BLOCK_MARKS: ReadonlySet<string> = new Set([
   CLAIM_CHECK_MARK,
 ]);
 
-function stripTrailingSlash(value: string): string {
-  return value.endsWith("/") ? value.slice(0, -1) : value;
+const SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:/i;
+const AUTHORITY_URL = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)(.*)$/i;
+
+function normalizeAddress(raw: string): string {
+  const s = raw.trim();
+  if (/^mailto:/i.test(s)) {
+    const rest = s.slice(7);
+    const q = rest.indexOf("?");
+    const addr = q === -1 ? rest : rest.slice(0, q);
+    const query = q === -1 ? "" : rest.slice(q);
+    const at = addr.indexOf("@");
+    if (at === -1) return `mailto:${addr}${query}`;
+    return `mailto:${addr.slice(0, at)}@${addr.slice(at + 1).toLowerCase()}${query}`;
+  }
+  const match = AUTHORITY_URL.exec(s);
+  if (!match) {
+    const colon = s.indexOf(":");
+    return colon === -1 ? s : `${s.slice(0, colon).toLowerCase()}${s.slice(colon)}`;
+  }
+  const scheme = (match[1] ?? "").toLowerCase();
+  const authority = match[2] ?? "";
+  const at = authority.lastIndexOf("@");
+  const normAuth =
+    at === -1
+      ? authority.toLowerCase()
+      : `${authority.slice(0, at + 1)}${authority.slice(at + 1).toLowerCase()}`;
+  const tail = match[3] ?? "";
+  // Drop a closing slash only when there is no path (`/` alone, never `/a/`).
+  const normTail = tail === "/" ? "" : tail;
+  return `${scheme}://${normAuth}${normTail}`;
 }
 
 function linkMatchesText(href: unknown, text: string): boolean {
   if (typeof href !== "string") return false;
-  const shown = stripTrailingSlash(text.trim().toLowerCase());
-  const target = stripTrailingSlash(href.trim().toLowerCase());
+  const shown = text.trim();
+  const target = href.trim();
   if (shown === "" || target === "") return false;
+  const normTarget = normalizeAddress(target);
+  if (SCHEME_PREFIX.test(shown)) return normalizeAddress(shown) === normTarget;
   return (
-    shown === target ||
-    `https://${shown}` === target ||
-    `http://${shown}` === target ||
-    `mailto:${shown}` === target
+    normalizeAddress(`https://${shown}`) === normTarget ||
+    normalizeAddress(`http://${shown}`) === normTarget ||
+    normalizeAddress(`mailto:${shown}`) === normTarget
   );
 }
 

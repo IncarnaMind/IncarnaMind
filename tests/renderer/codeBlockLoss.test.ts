@@ -514,4 +514,54 @@ describe("blockLossesAs and turning a Block into Code", () => {
       editor.destroy();
     }
   });
+
+  // protects=linkMatchesText ignores case only in scheme/host (and after @ in mailto) and ignores a closing slash only when there is no path; fails_when=path case or path trailing slash or mailto local-part case is silently discarded
+  it("allows bare-address links only when path case, path trailing slash, and mailto local-part match", () => {
+    const checkLink = (shown: string, href: string) => {
+      const { editor } = makeEditor((blocks) => {
+        const p = new Y.XmlElement("paragraph");
+        const t = new Y.XmlText();
+        t.insert(0, shown, { link: { href } });
+        p.insert(0, [t]);
+        blocks.push([p]);
+      });
+      const losses = blockLossesAs(editor.state.doc.child(0), codeTypeOf(editor));
+      editor.destroy();
+      return losses;
+    };
+
+    // Allowed: scheme/host case, root trailing slash without path, mailto domain case.
+    for (const [shown, href] of [
+      ["https://example.com", "https://example.com"],
+      ["HTTPS://EXAMPLE.COM", "https://example.com"],
+      ["example.com", "https://example.com/"],
+      ["example.com/", "https://example.com"],
+      ["EXAMPLE.COM/Path/A", "https://example.com/Path/A"],
+      ["https://Example.COM/a/", "https://example.com/a/"],
+      ["Alice@EXAMPLE.COM", "mailto:Alice@example.com"],
+      ["MAILTO:Alice@EXAMPLE.COM", "mailto:Alice@example.com"],
+    ] as const) {
+      expect(checkLink(shown, href), `allow ${shown} -> ${href}`).toEqual([]);
+    }
+
+    // Disallowed (both ways): path case differs, path trailing slash differs, mailto local-part case differs.
+    for (const [shown, href] of [
+      ["example.com/a", "https://example.com/A"],
+      ["example.com/A", "https://example.com/a"],
+      ["https://example.com/a", "https://example.com/A"],
+      ["https://example.com/A", "https://example.com/a"],
+      ["example.com/a", "https://example.com/a/"],
+      ["example.com/a/", "https://example.com/a"],
+      ["https://example.com/a", "https://example.com/a/"],
+      ["https://example.com/a/", "https://example.com/a"],
+      ["alice@example.com", "mailto:Alice@example.com"],
+      ["Alice@example.com", "mailto:alice@example.com"],
+      ["mailto:alice@example.com", "mailto:Alice@example.com"],
+      ["mailto:Alice@example.com", "mailto:alice@example.com"],
+    ] as const) {
+      expect(checkLink(shown, href), `refuse ${shown} -> ${href}`).toEqual([
+        { kind: "mark", name: "link" },
+      ]);
+    }
+  });
 });
