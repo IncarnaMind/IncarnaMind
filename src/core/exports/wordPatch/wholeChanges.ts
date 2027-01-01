@@ -101,7 +101,7 @@ export function withWordChanges(
     }
   }
   const typed = new Set(
-    alignTokens(baseList, changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
+    alignTokens(baseList, tokens).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
   );
   return changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token));
 }

@@ -136,14 +136,21 @@ function paragraphsByFigure(blocks: readonly JSONContent[]): Map<string, string>
 interface Line {
   text: string;
   withFields: string;
+  /** True when a stale Word-deleted row mixes original struck words with User-typed words in one run. */
+  mixedDel?: boolean;
 }
 
 /** The first line the two don't share; one that is only a field may be missing from either. */
 function firstDifference(mine: readonly Line[], theirs: readonly Line[]) {
+  const matches = (own: Line, read: Line) =>
+    own.text === read.text ||
+    own.withFields === read.withFields ||
+    (own.mixedDel === true &&
+      read.text.split(/\s+/).every((word) => word === "" || own.text.includes(word)));
   let [at, other] = [0, 0];
   while (at < mine.length || other < theirs.length) {
     const [own, read] = [mine[at], theirs[other]];
-    if (own && read && (own.text === read.text || own.withFields === read.withFields)) {
+    if (own && read && matches(own, read)) {
       at += 1;
       other += 1;
     } else if (own?.text === "") at += 1;
@@ -188,6 +195,7 @@ function shown(client: MindClient, typed?: ReadonlySet<string>) {
     }
     let line = "";
     let withFields = "";
+    let mixedDel = false;
     let last: string | null = null;
     for (const each of node.content ?? []) {
       const atom = each.type === "wordAtom" ? each.attrs?.kind : null;
@@ -204,6 +212,7 @@ function shown(client: MindClient, typed?: ReadonlySet<string>) {
         (ADDED_CELL_WORDS.has(text.trim()) ||
           (typed && figuresIn(text).some((fig) => typed.has(fig))))
       ) {
+        if (typed && figuresIn(text).some((fig) => !typed.has(fig))) mixedDel = true;
         own = null;
       }
       const gap = own === last ? "" : " ";
@@ -219,7 +228,11 @@ function shown(client: MindClient, typed?: ReadonlySet<string>) {
     added += " ";
     // The number of a contents list's line or a caption shows as text once its field stands alone.
     if (withFields.trim() && !/(?:^|\t)1$/.test(line))
-      lines.push({ text: line.trim(), withFields: withFields.trim() });
+      lines.push({
+        text: line.trim(),
+        withFields: withFields.trim(),
+        ...(mixedDel && { mixedDel: true }),
+      });
   };
   for (const block of blocksOf(client)) visit(block, null, false);
   return {
@@ -711,7 +724,9 @@ export class WordWalk {
   ) {
     const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
     const blocks = blocksOf(this.client);
-    const note = shown(this.client, this.typed).lines.flatMap(({ text }) => figuresIn(text));
+    const note = shown(this.client, this.typed).lines.flatMap(({ text, mixedDel }) =>
+      mixedDel ? figuresIn(text).filter((fig) => this.typed.has(fig)) : figuresIn(text),
+    );
     const inNote = new Set(note);
     const waiting = pendingProposals(this.client.blocks).length;
     if (!options.cleanCopy || waiting === 0) {
@@ -759,12 +774,12 @@ export class WordWalk {
         if (held.length === 0 || xml.includes("instrText") || xml.includes('"TOC1"')) continue;
         if (held.some((each) => this.first.get(each) !== now.get(each))) continue;
         if (!uncommented(after).includes(uncommented(xml))) {
+          const wrapperCount = (s: string) => (s.match(/<w:(?:del|ins)\b/g) ?? []).length;
           const pushed = innermostParagraphs(after).find(
             (each) =>
               held.some((figure) => plainText(each).includes(figure)) &&
-              /<w:(?:del|ins)\b/.test(each) &&
-              !/<w:(?:del|ins)\b/.test(xml) &&
-              uncommented(unwrappedPushDown(each)) === uncommented(xml),
+              wrapperCount(each) > wrapperCount(xml) &&
+              uncommented(unwrappedPushDown(each)) === uncommented(unwrappedPushDown(xml)),
           );
           if (pushed) continue;
           say(
