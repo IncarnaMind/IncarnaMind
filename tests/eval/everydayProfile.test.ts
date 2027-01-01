@@ -56,7 +56,100 @@ function makeScratch(prefix: string): {
   return { root, home, tmp, data };
 }
 
+function runNativeProfile(
+  program: string,
+  scratch: ReturnType<typeof makeScratch>,
+  langs = "en",
+  extraArgs: string[] = [],
+  extraEnv?: Record<string, string>,
+) {
+  return runProfile(
+    [
+      "--program",
+      program,
+      "--shapes",
+      "everyday",
+      "--langs",
+      langs,
+      "--dry-run",
+      "--data-dir",
+      scratch.data,
+      "--out",
+      join(scratch.root, "out.md"),
+      ...extraArgs,
+    ],
+    scratch.home,
+    scratch.tmp,
+    extraEnv,
+  );
+}
+
 describe("everyday live-profile set and CLI options (#4392)", () => {
+  it("fails the standalone edit score when another file is created", () => {
+    const scratch = makeScratch("im-everyday-extra-");
+    try {
+      const res = runNativeProfile("claude-code", scratch, "en", [], {
+        EVAL_EVERYDAY_FAULT: "edit-extra-file",
+      });
+      expect(res.status, res.stdout).toBe(0);
+      const report = JSON.parse(
+        readFileSync(join(scratch.root, "out.json"), "utf8"),
+      ) as EverydayReport;
+      const edit = report.results.find((row) => row.arm === "standalone" && row.kind === "edit");
+      expect(edit?.editScore?.passed).toBe(false);
+      expect(edit?.editScore?.otherFilesUnchanged).toBe(false);
+    } finally {
+      rmSync(scratch.root, { recursive: true, force: true });
+    }
+  }, 180_000);
+  it.each(["claude-code", "codex"])(
+    "rejects an unavailable %s model",
+    (program) => {
+      const scratch = makeScratch("im-everyday-model-");
+      try {
+        const res = runNativeProfile(program, scratch, "en", ["--model", "not-a-real-model"]);
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).toContain("not available in the app");
+      } finally {
+        rmSync(scratch.root, { recursive: true, force: true });
+      }
+    },
+    180_000,
+  );
+  it.each(["claude-code", "codex"])(
+    "compares %s with the program alone",
+    (program) => {
+      const scratch = makeScratch("im-everyday-native-");
+      try {
+        const res = runNativeProfile(program, scratch, "en,zh", [], {
+          EVAL_EXPECT_STANDALONE_MODEL: program === "codex" ? "dry-model" : "claude-sonnet-5-5",
+        });
+        expect(res.status, res.stdout).toBe(0);
+        const report = JSON.parse(
+          readFileSync(join(scratch.root, "out.json"), "utf8"),
+        ) as EverydayReport;
+        expect(report.standaloneSupported).toBe(true);
+        expect(report.results).toHaveLength(12);
+        for (const row of report.results) {
+          expect(row.errors, `${row.arm}/${row.kind}`).toEqual([]);
+          if (row.arm === "standalone") {
+            expect(row.permissionAsks?.length).toBeGreaterThan(0);
+            expect(row.permissionAsks?.every((ask) => ask.answer === "allow_once")).toBe(true);
+            expect(row.profile.stretches.some((stretch) => stretch.kind === "ask")).toBe(true);
+          }
+          expect(row.firstWordsMs).not.toBeNull();
+          expect(row.reply).not.toBe("");
+          if (row.kind === "question") expect(row.questionScore?.passed).toBe(true);
+          if (row.kind === "summary") expect(row.summaryScore?.passed).toBe(true);
+          if (row.kind === "edit") expect(row.editScore?.passed).toBe(true);
+        }
+      } finally {
+        rmSync(scratch.root, { recursive: true, force: true });
+      }
+    },
+    180_000,
+  );
+
   it.each([false, true])(
     "runs all three everyday requests in both arms and both languages (conversationFiles=%s)",
     (conversationFiles) => {

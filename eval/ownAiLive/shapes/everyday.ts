@@ -404,6 +404,8 @@ export const shape: LiveShape = {
         }
         helpers.reportFileAction(sessionId, "edit", abs);
         writeFileSync(abs, `${paragraphs.join("\n\n")}\n`, "utf8");
+        if (faults.has("edit-extra-file"))
+          writeFileSync(join(session.cwd, "unexpected.txt"), "extra");
         helpers.sendStandaloneReply(
           sessionId,
           zh
