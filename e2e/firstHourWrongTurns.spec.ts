@@ -528,8 +528,10 @@ test("quitting mid-file-read, mid-file-check, and mid-Note-check recovers cleanl
       await openDocumentFromAll(window, "Draft");
       const { button, card } = fileCheckParts(window);
       await expect(button).not.toHaveAttribute("data-state", "checking");
+      await expect
+        .poll(async () => (await claimResults(window)).length, { timeout: 15_000 })
+        .toBeGreaterThan(0);
       const kept = await claimResults(window);
-      expect(kept.length).toBeGreaterThan(0);
       expect(kept.length).toBeLessThan(LINES.length);
 
       await pointAndClick(window, button);
