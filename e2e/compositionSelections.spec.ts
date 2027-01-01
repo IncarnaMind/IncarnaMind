@@ -146,10 +146,13 @@ for (const language of ["en", "zh-CN"] as const)
       ]);
       await compose(window, "潮汐");
       const after = await savedAsShown(window, id);
-      expect(JSON.stringify(after)).toContain('"type":"picture"');
-      expect(JSON.stringify(after).split("潮汐")).toHaveLength(2);
-      await window.keyboard.press("ControlOrMeta+z");
-      await expect.poll(() => saved(window, id)).toEqual(before);
+      expect(after).toEqual(before);
+      expect(await editor.innerText()).not.toContain("潮汐");
+      await editor.getByTestId("mind-picture").click();
+      await window.keyboard.press("ArrowRight");
+      await compose(window, "海", "hai");
+      await expect(editor).toContainText("海");
+      await savedAsShown(window, id);
     } finally {
       await app.close();
       await removeDataFolder(data);
