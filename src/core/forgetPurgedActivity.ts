@@ -1,4 +1,22 @@
+import type { AgentActivity, Effect } from "./api";
 import type { Database } from "./storage";
+
+export function cleanPurgedActivity(
+  db: Database,
+  activity: Pick<AgentActivity, "summary" | "effects">,
+): Pick<AgentActivity, "summary" | "effects"> {
+  let purged = false;
+  const effects: Effect[] = activity.effects.map((effect) => {
+    if (
+      effect.scope.kind !== "mind" ||
+      !db.get("SELECT id FROM minds WHERE id = ? AND purged_at IS NOT NULL", [effect.scope.mindId])
+    )
+      return effect;
+    purged = true;
+    return { action: effect.action, scope: { kind: "mind", mindId: effect.scope.mindId } };
+  });
+  return purged ? { summary: "", effects } : activity;
+}
 
 /** Clears Note words from calls while retaining their effects and counts. */
 export function forgetPurgedActivity(db: Database, at: string): void {

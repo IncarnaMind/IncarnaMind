@@ -53,6 +53,7 @@ import {
 import type { Consent, ReplacedDecision } from "../consent";
 import { earliestRestorable } from "../earliestRestorable";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
+import { cleanPurgedActivity } from "../forgetPurgedActivity";
 import { checkRunFields, type OutsideAiUsageTracker } from "../ownAiUsage";
 import type { Secrets } from "../secrets";
 import type { Database } from "../storage";
@@ -772,7 +773,8 @@ export function createAgents(options: AgentsOptions) {
     if (closed || !findPairing(activity.pairingId)) return;
     const at = options.now();
     const id = randomUUID();
-    db.transaction(() => {
+    const cleaned = db.transaction(() => {
+      const cleaned = cleanPurgedActivity(db, activity);
       db.run(
         `INSERT INTO agent_activity (id, pairing_id, tool, summary, outcome, problem, result_count,
            document_ids, effects, duration_ms, request_id, created_at, updated_at, write_problem)
@@ -781,12 +783,12 @@ export function createAgents(options: AgentsOptions) {
           id,
           activity.pairingId,
           activity.tool ?? "",
-          activity.summary,
+          cleaned.summary,
           activity.outcome,
           activity.problem,
           activity.count,
           JSON.stringify(activity.documentIds),
-          JSON.stringify(activity.effects),
+          JSON.stringify(cleaned.effects),
           activity.durationMs,
           requestId ?? null,
           at,
@@ -815,9 +817,10 @@ export function createAgents(options: AgentsOptions) {
         );
       }
       passageCites.flush();
+      return cleaned;
     });
     const request = requestId ? (requests.texts([requestId]).get(requestId) ?? null) : null;
-    options.called({ ...activity, request, id, at });
+    options.called({ ...activity, ...cleaned, request, id, at });
   };
 
   /** Counted from the calls kept, those the activity list has let go too. */

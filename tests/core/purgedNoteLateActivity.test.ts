@@ -79,7 +79,6 @@ test("activity written after permanent deletion keeps no Note name", async () =>
     release();
     releaseRead();
     await Promise.all([check, read]);
-    expect(emitted).toEqual([""]);
     const db = new DatabaseSync(join(dataDir, DATABASE_FILE), { readOnly: true });
     try {
       const row = db
@@ -97,6 +96,7 @@ test("activity written after permanent deletion keeps no Note name", async () =>
     } finally {
       db.close();
     }
+    expect(emitted).toEqual([""]);
   } finally {
     release();
     releaseRead();
