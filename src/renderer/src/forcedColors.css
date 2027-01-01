@@ -12,6 +12,7 @@
   dialog,
   [popover]:not(.editor-popover),
   .editor-popover > *,
+  .find-bar,
   [data-testid="home-ask-box"],
   [class*="shadow-popover"],
   [class*="shadow-dialog"] {

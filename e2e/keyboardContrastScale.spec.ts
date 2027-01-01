@@ -600,12 +600,15 @@ for (const language of ["en", "zh-CN"] as const) {
           `${scheme} contrast: chosen tab distinct from Canvas`,
         ).toBe(true);
 
-        // 3. All list: chosen filter tab and chosen row distinct from unselected.
+        // 3. All list: chosen filter tab and chosen row/card distinct from unselected.
         await openAll(window);
-        const firstAllRow = window.getByTestId("all-row").first();
-        await expect(firstAllRow).toBeVisible();
-        if ((await firstAllRow.getAttribute("aria-selected")) !== "true") {
-          await pointAndClick(window, firstAllRow, { modifiers: ["ControlOrMeta"] });
+        const firstAllItem = window
+          .getByTestId("all-row")
+          .or(window.getByTestId("all-card"))
+          .first();
+        await expect(firstAllItem).toBeVisible();
+        if ((await firstAllItem.getAttribute("aria-selected")) !== "true") {
+          await pointAndClick(window, firstAllItem, { modifiers: ["ControlOrMeta"] });
         }
         const allAudit = await window.evaluate(() => {
           const allPage = document.querySelector<HTMLElement>('[data-testid="all-page"]');
@@ -630,9 +633,11 @@ for (const language of ["en", "zh-CN"] as const) {
                 })()
               : null;
 
-          const selRow = allPage?.querySelector<HTMLElement>('[role="row"][aria-selected="true"]');
+          const selRow = allPage?.querySelector<HTMLElement>(
+            '[role="row"][aria-selected="true"], [role="gridcell"][aria-selected="true"]',
+          );
           const unselRow = allPage?.querySelector<HTMLElement>(
-            '[role="row"][aria-selected="false"]',
+            '[role="row"][aria-selected="false"], [role="gridcell"][aria-selected="false"]',
           );
           const rowResult =
             selRow && unselRow

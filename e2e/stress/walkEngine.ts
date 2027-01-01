@@ -1241,6 +1241,7 @@ export class Walk {
   private oldWords = new Map<Page, string[]>();
   /** Focus opener tag active before the top layer opened by keyboard. */
   private kbLayerOpener = new WeakMap<Page, string>();
+  private languageEverChanged = false;
 
   private found(wrong: Wrong): void {
     const key = signature(wrong);
@@ -1302,7 +1303,12 @@ export class Walk {
         .catch(() => false));
     const languageWrong = async (look: Look): Promise<Wrong[]> => {
       if (!shouldScanLanguage) return [];
-      const languageSwitched = this.steps.some((each) => each.kind === "language");
+      const currentLang = await page
+        .evaluate(() => (document.documentElement.lang === "zh-CN" ? "zh-CN" : "en"))
+        .catch(() => this.language);
+      if (currentLang !== this.language) this.languageEverChanged = true;
+      const languageSwitched =
+        this.languageEverChanged || this.steps.some((each) => each.kind === "language");
       const [scanned, a11y] = await Promise.all([
         scanInterfaceLanguages(page).catch(() => []),
         auditAccessibilityTree(page, {
@@ -1315,7 +1321,7 @@ export class Walk {
             kind !== "in the other language" ||
             (!keepsOld(look) &&
               !(
-                /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem|folder-menu|note-ask-scope-remove)$/.test(
+                /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem|folder-menu|folder-actions|note-ask-scope-remove)$/.test(
                   where,
                 ) && languageSwitched
               )),
@@ -2317,10 +2323,20 @@ export class Walk {
         // On text inputs/editors, Space only inserts a character; use Enter to submit or Tab onward.
         const isTextField =
           focused.tag === "input" || focused.tag === "textarea" || focused.role === "textbox";
-        await page.keyboard.press(isTextField && key === "Space" ? "Tab" : key);
+        const pressedKey = isTextField && key === "Space" ? "Tab" : key;
+        await page.keyboard.press(pressedKey);
+        if (pressedKey === "Tab") {
+          const after = await inspectFocus(page);
+          if (after.onBody) await page.keyboard.press("Tab");
+        }
         return;
       }
       case "kb-menu": {
+        const menuKey = step.words ?? "ControlOrMeta+k";
+        if (menuKey === "Shift+F10") {
+          const beforeMenu = await inspectFocus(page);
+          if (beforeMenu.onBody) await page.keyboard.press("Tab");
+        }
         const openerKey = await page.evaluate(() => {
           for (const old of document.querySelectorAll("[data-walk-opener]")) {
             old.removeAttribute("data-walk-opener");
@@ -2333,7 +2349,7 @@ export class Walk {
           return active.closest("[data-testid]")?.getAttribute("data-testid") ?? active.tagName;
         });
         if (openerKey) this.kbLayerOpener.set(page, openerKey);
-        await page.keyboard.press(step.words ?? "ControlOrMeta+k");
+        await page.keyboard.press(menuKey);
         return;
       }
       case "kb-escape": {
