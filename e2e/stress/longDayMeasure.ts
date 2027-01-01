@@ -160,6 +160,12 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     nodes: number;
     jsEventListeners: number;
   };
+  const elements = (await cdp.send("Runtime.evaluate", {
+    expression: 'document.querySelectorAll("*").length',
+    returnByValue: true,
+  })) as { result: { value?: unknown } };
+  if (typeof elements.result.value !== "number")
+    throw new Error("Page elements were not measured.");
   const electron = await app.evaluate(({ app: application }) =>
     application.getAppMetrics().map((item) => ({
       pid: item.pid,
@@ -190,7 +196,7 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     memory: await measureMemory(app),
     electron,
     processes,
-    dom,
+    dom: { ...dom, elements: elements.result.value },
     heapBytes: performanceMetrics.JSHeapUsedSize ?? null,
     dataBytes,
     logBytes,

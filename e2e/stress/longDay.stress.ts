@@ -99,6 +99,7 @@ function trends(rows: readonly Round[]) {
     mainHeap: (row) => row.memory.main.heapUsed,
     windowHeap: (row) => row.memory.heapBytes,
     windowNodes: (row) => row.memory.dom.nodes,
+    windowElements: (row) => row.memory.dom.elements,
     windowListeners: (row) => row.memory.dom.jsEventListeners,
     totalResidentMb: (row) => row.memory.memory.totalMB,
     processes: (row) => row.memory.processes.length,
@@ -141,7 +142,7 @@ function summary(row: Round): string {
   const files = row.memory.processes.some((item) => item.count === null)
     ? "not measured"
     : String(row.memory.processes.reduce((sum, item) => sum + (item.count ?? 0), 0));
-  return `| ${row.round} | ${(row.elapsedMs / 60_000).toFixed(1)} | ${(row.hiddenMs / 60_000).toFixed(1)} | ${mb(row.memory.main.rss)} | ${windowMb} | ${row.memory.memory.totalMB} | ${heap} | ${row.memory.dom.nodes} | ${row.memory.dom.jsEventListeners} | ${row.memory.processes.length} | ${files} | ${mb(row.memory.dataBytes)} | ${mb(row.memory.logBytes)} | ${mb(row.memory.databaseBytes + row.memory.walBytes)} | ${median(row.idle.samples.map((sample) => sample.totalCpuPercent))} | ${row.keyMs} | ${row.searchMs} | ${row.noteOpenMs} | ${row.pdfOpenMs} |`;
+  return `| ${row.round} | ${(row.elapsedMs / 60_000).toFixed(1)} | ${(row.hiddenMs / 60_000).toFixed(1)} | ${mb(row.memory.main.rss)} | ${windowMb} | ${row.memory.memory.totalMB} | ${heap} | ${row.memory.dom.nodes} | ${row.memory.dom.elements} | ${row.memory.dom.jsEventListeners} | ${row.memory.processes.length} | ${files} | ${mb(row.memory.dataBytes)} | ${mb(row.memory.logBytes)} | ${mb(row.memory.databaseBytes + row.memory.walBytes)} | ${median(row.idle.samples.map((sample) => sample.totalCpuPercent))} | ${row.keyMs} | ${row.searchMs} | ${row.noteOpenMs} | ${row.pdfOpenMs} |`;
 }
 
 test("a long day of work and hidden idle", async () => {
@@ -362,29 +363,45 @@ test("a long day of work and hidden idle", async () => {
           kind: "stop",
           seed: 11,
           lang: "en",
-          delayMs: 10_000,
+          delayMs: 20_000,
         });
         await Promise.all([
-          askNoteOwnAi(window, "Add a tide update", { forceConversation: true }),
+          askNoteOwnAi(window, "Add a tide update", {
+            forceConversation: true,
+            timeout: 60_000,
+          }),
           (async () => {
             await expect(window.getByTestId("note-ask-stop")).toBeVisible({ timeout: 30_000 });
-            await app.evaluate(({ powerMonitor }) => powerMonitor.emit("suspend"));
+            expect(await app.evaluate(({ powerMonitor }) => powerMonitor.emit("suspend"))).toBe(
+              true,
+            );
             await writeFile(offline, "offline");
             await window.context().setOffline(true);
+            await expect.poll(() => window.evaluate(() => navigator.onLine)).toBe(false);
             await window.evaluate(() => {
               (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
                 Date;
             });
-            await window.clock.setFixedTime(new Date(Date.now() + 86_400_000));
+            const nextDay = Date.now() + 86_400_000;
+            await window.clock.setFixedTime(new Date(nextDay));
+            expect(await window.evaluate(() => Date.now())).toBe(nextDay);
+            await delay(1000);
+            await expect(window.getByTestId("note-ask-stop")).toBeVisible();
             await window.context().setOffline(false);
+            await expect.poll(() => window.evaluate(() => navigator.onLine)).toBe(true);
             await rm(offline);
-            await app.evaluate(({ powerMonitor }) => powerMonitor.emit("resume"));
+            expect(await app.evaluate(({ powerMonitor }) => powerMonitor.emit("resume"))).toBe(
+              true,
+            );
             await window.evaluate(() => {
               const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
               if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
               globalThis.Date = saved.longDayRealDate;
               delete saved.longDayRealDate;
             });
+            expect(Math.abs((await window.evaluate(() => Date.now())) - Date.now())).toBeLessThan(
+              60_000,
+            );
           })(),
         ]);
         await expect(tempEditor).toContainText("Mid-run update 11");
@@ -410,6 +427,11 @@ test("a long day of work and hidden idle", async () => {
       expect(turns.every(({ outcome }) => outcome === "landed")).toBe(true);
       await expect(window.getByTestId("note-ask-problem")).toHaveCount(0);
       await expect(window.getByTestId("error-notice")).toHaveCount(0);
+      await expect(
+        window.locator(
+          '[data-testid="note-column-unsent-problem"]:visible, [data-testid="action-problem-message"]:visible, [data-testid="answer-error"]:visible',
+        ),
+      ).toHaveCount(0);
       await exportFromMenu(window, "docx");
       await expect(window.getByTestId("export-done")).toBeVisible({ timeout: 60_000 });
       await setGroupBeside(window, true);
@@ -474,7 +496,7 @@ test("a long day of work and hidden idle", async () => {
       if (summaryPath) {
         const header =
           round === 1
-            ? "## Long day\n\n| Round | Minutes | Hidden min | Main MB | Window MB | Electron MB | Heap MB | Nodes | Listeners | Processes | Open files | Data MB | Log MB | DB + WAL MB | Idle CPU % | Key ms | Search ms | Note ms | PDF ms |\n| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+            ? "## Long day\n\n| Round | Minutes | Hidden min | Main MB | Window MB | Electron MB | Heap MB | Nodes | Elements | Listeners | Processes | Open files | Data MB | Log MB | DB + WAL MB | Idle CPU % | Key ms | Search ms | Note ms | PDF ms |\n| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
             : "";
         await appendFile(summaryPath, `${header}${summary(measured)}\n`);
       }
