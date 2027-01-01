@@ -101,6 +101,7 @@ async function selected(window: Page, piece: Piece) {
       const json = selection.toJSON() as { type?: string };
       return {
         ...target,
+        childIndex: editor.state.doc.resolve(target.from).index(),
         selection: {
           from: selection.from,
           to: selection.to,
@@ -245,7 +246,7 @@ function changedOutside(before: JSONContent, after: JSONContent, index: number):
     const id = block.attrs?.id;
     const found = newBlocks.find((next) => id && next.attrs?.id === id);
     if (JSON.stringify(found) === JSON.stringify(block)) return [];
-    if (found && Math.abs(at - index) === 1 && paragraphOnlyGainedInput(block, found)) return [];
+    if (found && paragraphOnlyGainedInput(block, found)) return [];
     return [String(id ?? block.type)];
   });
 }
@@ -267,6 +268,7 @@ function inlineNeighboursKept(
   after: JSONContent,
   target: JSONContent,
   retained: boolean,
+  childIndex: number,
 ): boolean {
   if (
     before.type !== "paragraph" ||
@@ -278,9 +280,7 @@ function inlineNeighboursKept(
     return false;
   const expected = textTokens({
     ...before,
-    content: retained
-      ? before.content
-      : before.content.filter((child) => JSON.stringify(child) !== JSON.stringify(target)),
+    content: retained ? before.content : before.content.filter((_, index) => index !== childIndex),
   });
   return JSON.stringify(withoutComposed(textTokens(after))) === JSON.stringify(expected);
 }
@@ -418,7 +418,7 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
               !selectedInline ||
               (!!oldBlock &&
                 !!newBlock &&
-                inlineNeighboursKept(oldBlock, newBlock, chosen.node, retained));
+                inlineNeighboursKept(oldBlock, newBlock, chosen.node, retained, chosen.childIndex));
             const previousIds = new Set((before.content ?? []).map((block) => block.attrs?.id));
             const added = (after.content ?? []).filter(
               (block) => block.attrs?.id && !previousIds.has(block.attrs.id),

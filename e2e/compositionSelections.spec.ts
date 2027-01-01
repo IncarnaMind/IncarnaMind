@@ -619,6 +619,9 @@ for (const language of ["en", "zh-CN"] as const)
           const directAfter = await savedAsShown(window, directId);
           expect(JSON.stringify(directAfter)).toContain('"id":"target"');
           expect(JSON.stringify(directAfter).split("潮汐")).toHaveLength(2);
+          await expect(
+            frontMind(window).getByTestId("mind-editor").locator('p[data-id="after"]'),
+          ).toHaveText("潮汐After words.");
           await window.keyboard.press("ControlOrMeta+z");
           await expect.poll(() => saved(window, directId)).toEqual(directBefore);
         }
