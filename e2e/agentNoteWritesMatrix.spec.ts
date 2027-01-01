@@ -171,7 +171,8 @@ async function readSnap(editor: Locator): Promise<EditorSnap> {
       } else if (node.type.name === "documentChip") {
         chips.push(String(node.attrs.documentId ?? ""));
       } else if (node.type.name === "calculatedFigure") {
-        figures.push(String(node.attrs.text ?? ""));
+        const fig = node.attrs.figure as { shown?: string } | undefined;
+        figures.push(String(fig?.shown ?? ""));
       } else if (node.type.name === "wordAtom") {
         wordAtoms.push({
           kind: String(node.attrs.kind ?? ""),
@@ -685,7 +686,7 @@ async function runLanguageMatrix(
         b.push(wrapAnchors(lang, true, [p]));
       });
       const named = await readNamed(agentA, mindId);
-      const target = findLine(named.markdown, new RegExp(lineBefore.slice(0, 5)));
+      const target = findLine(named.markdown, new RegExp(monday));
       const ans = await propose(agentA, mindId, named.version, [
         { paragraph: target.para, text: target.line.replace(monday, tuesday) },
       ]);
@@ -705,42 +706,69 @@ async function runLanguageMatrix(
         const t1 = new Y.XmlText();
         t1.insert(0, lead);
         const fig = new Y.XmlElement(CALCULATED_FIGURE_NODE);
-        const attrs = readCalculatedFigureAttributes({
-          id: randomUUID(),
-          text: "2,400",
-          value: 2400,
-          expression: "1200 + 1200",
-          formulaVersion: FORMULA_VERSION,
+        const figId = randomUUID();
+        const numAt = docQuote.indexOf("2400");
+        const figure = {
+          label: "Tide total",
+          formula: "a * 2",
           inputs: [
             {
               name: "a",
-              value: 1200,
-              documentId: doc.id,
-              documentName: doc.name,
-              contentHash: doc.contentHash,
-              passageId,
-              quote: docQuote,
+              label: "Base",
+              citation: {
+                passageId,
+                documentId: doc.id,
+                documentName: doc.name,
+                contentHash: doc.contentHash,
+                pageFrom: null,
+                pageTo: null,
+                location: null,
+                quote: docQuote,
+                check: "found",
+                checkReason: null,
+              },
+              number: {
+                chars: "2400",
+                at: numAt >= 0 ? numAt : 0,
+                value: 2400,
+                scale: 1,
+                scaleWord: null,
+                unit: { kind: "plain" },
+                decimals: 0,
+                approximate: false,
+                reading: null,
+              },
+              cell: null,
+              unitStatement: null,
             },
           ],
-        });
-        if (attrs) {
-          for (const [k, v] of Object.entries(attrs)) {
-            if (v !== null && v !== undefined) fig.setAttribute(k, v as unknown as string);
-          }
+          value: 4800,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: "4,800",
+          show: { language: lang, as: "number", decimals: 0, scale: null },
+          literals: [{ text: "2", value: 2, at: 4 }],
+          engine: FORMULA_VERSION,
+          written: null,
+        };
+        if (!readCalculatedFigureAttributes({ id: figId, figure, analysisId: null })) {
+          throw new Error("Invalid calculated figure fixture");
         }
+        fig.setAttribute("id", figId);
+        fig.setAttribute("figure", figure as unknown as string);
         const t2 = new Y.XmlText();
         t2.insert(0, tail);
         p.insert(0, [t1, fig, t2]);
         b.push(wrapAnchors(lang, true, [p]));
       });
       const named = await readNamed(agentA, mindId);
-      const target = findLine(named.markdown, /2,400|\[figure:/);
+      const target = findLine(named.markdown, /4,800|\[figure:/);
       const ans = await propose(agentA, mindId, named.version, [
         { paragraph: target.para, text: target.line.replace(monday, tuesday) },
       ]);
       expect(ans.isError ?? false).toBe(false);
       await expect.poll(async () => (await readSnap(editor)).text).toContain(tuesday);
-      expect((await readSnap(editor)).figures).toEqual(["2,400"]);
+      expect((await readSnap(editor)).figures).toEqual(["4,800"]);
       await closeTab(window);
     }
 
