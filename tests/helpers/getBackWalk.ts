@@ -19,10 +19,13 @@ import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { citationState } from "../../src/shared/citations";
 import { pendingProposals } from "../../src/shared/proposals";
-import { startAgentsCore } from "./agents";
-import { checkingModel } from "./checks";
-import { createTempDataFolder, startCore } from "./core";
+import { createTempDataFolder } from "./core";
 import { addAndProcess, createSourceFolder, linkAndProcess, writeSourceFile } from "./documents";
+import {
+  type ConversationArtifacts,
+  createConversationRuntime,
+  seedConversationFilesAndPictures,
+} from "./getBackConversationFiles";
 import { KeptInsideWorld } from "./keptInsideWorld";
 import { connectToMind } from "./mindClient";
 import { editMind, heading, note, readMind } from "./minds";
@@ -30,7 +33,7 @@ import { xlsxOf } from "./office";
 import { buildPdf } from "./pdf";
 import { random } from "./random";
 import { seedDocumentTag, seedTag } from "./tags";
-import { PNG, paragraph, wordFile } from "./word";
+import { paragraph, wordFile } from "./word";
 
 const QUOTE = "The harbour counted 412 boats in March.";
 const CHINESE = "港口在三月记录了四百一十二艘船。";
@@ -109,16 +112,11 @@ function earlierConversation(dataDir: string, folderId: string, pdf: { id: strin
 export async function makeGetBackLibrary(seed: number) {
   const dataDir = await createTempDataFolder();
   const sourceDir = await createSourceFolder();
+  const conversationsDir = await createSourceFolder();
+  const outDir = await createTempDataFolder();
   const judge = process.env.GET_BACK_JUDGE === "1";
-  const core = judge
-    ? (
-        await startAgentsCore(
-          checkingModel({ [QUOTE]: { verdict: "supported", quote: QUOTE } }),
-          {},
-          { dataDir },
-        )
-      ).core
-    : startCore(dataDir);
+  const runtime = createConversationRuntime(conversationsDir, outDir, QUOTE, judge);
+  const core = await runtime.startInitial(dataDir);
   const world = new KeptInsideWorld(seed, random(seed), core, sourceDir);
   await world.init();
   const paths = [
@@ -163,6 +161,20 @@ export async function makeGetBackLibrary(seed: number) {
   if (!target) throw new Error(`seed ${seed}: missing Note`);
   const folder = world.folders.get("openFolder");
   if (!folder) throw new Error(`seed ${seed}: missing Folder`);
+  const artifacts: ConversationArtifacts = await seedConversationFilesAndPictures({
+    seed,
+    core,
+    dataDir,
+    sourceDir,
+    targetMindId: target.id,
+    folderId: folder.id,
+    quote: QUOTE,
+    conversationsDir,
+    outDir,
+    setTurnAct: runtime.setTurnAct,
+    reopen: runtime.reopen,
+    cleanupTempDirs: runtime.cleanupTempDirs,
+  });
   const conversation = earlierConversation(dataDir, folder.id, pdf);
   const client = await connectToMind(core, target.id);
   const cited: JSONContent[] = [];
@@ -237,7 +249,11 @@ export async function makeGetBackLibrary(seed: number) {
     },
     {
       type: "picture",
-      attrs: { src: `data:image/png;base64,${PNG.toString("base64")}`, alt: "Harbour" },
+      attrs: { src: artifacts.pastedPictureDataUrl, alt: "Pasted harbour chart" },
+    },
+    {
+      type: "picture",
+      attrs: { src: artifacts.droppedPictureDataUrl, alt: "Dropped jetty photo" },
     },
     ...blocks,
   ]);
@@ -272,20 +288,24 @@ export async function makeGetBackLibrary(seed: number) {
     linked,
     tag: tag.id,
     conversation,
+    artifacts,
   };
 }
 
 /** Reads the same public data a Note and Library window use, with no timestamps of an edit. */
 export async function getBackReading(core: Core) {
-  const [minds, documents, library, tags, conversations, kept, linked] = await Promise.all([
-    core.listMinds(),
-    core.listDocuments(),
-    core.getLibrary(),
-    core.listTags(),
-    core.listConversations(),
-    core.listKeptCitationTexts(),
-    core.listLinkedFolders(),
-  ]);
+  const [minds, documents, library, tags, conversations, kept, linked, canvases, noteConvs] =
+    await Promise.all([
+      core.listMinds(),
+      core.listDocuments(),
+      core.getLibrary(),
+      core.listTags(),
+      core.listConversations(),
+      core.listKeptCitationTexts(),
+      core.listLinkedFolders(),
+      core.listCanvases(),
+      core.noteConversations(),
+    ]);
   const notes = [];
   for (const mind of [...minds].sort((a, b) => a.id.localeCompare(b.id))) {
     const doc = new Y.Doc();
@@ -371,5 +391,35 @@ export async function getBackReading(core: Core) {
     conversationSearch: (await core.searchConversations("harbour count"))
       .map(({ conversation }) => conversation.id)
       .sort(),
+    canvases: await Promise.all(
+      [...canvases]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map(async (canvas) => ({
+          id: canvas.id,
+          title: canvas.title,
+          folderId: canvas.folderId,
+          version: canvas.version,
+          versions: (await core.listCanvasVersions(canvas.id)).map(
+            ({ number, title, restoredFrom }) => ({ number, title, restoredFrom }),
+          ),
+        })),
+    ),
+    noteConversations: await Promise.all(
+      [...noteConvs]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map(async (conv) => ({
+          id: conv.id,
+          title: conv.title,
+          turns: (await core.noteConversation(conv.id)).map(
+            ({ id, mindId, request, reply, outcome }) => ({
+              id,
+              mindId,
+              request,
+              reply,
+              outcome,
+            }),
+          ),
+        })),
+    ),
   };
 }

@@ -106,6 +106,13 @@ export interface TrackedMeeting {
   headingSecret?: string;
 }
 
+export interface TrackedExtraItem {
+  key: string;
+  folderId: string | null;
+  pictureSha256?: string;
+  tokens: { token: string; kind: ForbiddenSecret["kind"] }[];
+}
+
 export interface ForbiddenSecret {
   token: string;
   kind:
@@ -215,6 +222,7 @@ export class KeptInsideWorld {
   readonly docs = new Map<DocKey, TrackedDoc>();
   readonly notes = new Map<NoteKey, TrackedNote>();
   readonly meetings = new Map<string, TrackedMeeting>();
+  readonly extraItems: TrackedExtraItem[] = [];
   readonly nested: boolean;
   readonly seed: number;
 
@@ -298,6 +306,13 @@ export class KeptInsideWorld {
       }
     }
 
+    for (const item of this.extraItems) {
+      const itemWall = this.wallOfFolder(item.folderId);
+      if (itemWall !== null && itemWall !== noteWall) {
+        for (const t of item.tokens) add(t.token, t.kind, item.key);
+      }
+    }
+
     for (const doc of this.docs.values()) {
       const liveWall = doc.deleted ? null : this.wallOfFolder(doc.folderId);
       const blockedByLiveWall = liveWall !== null && liveWall !== noteWall;
@@ -314,6 +329,20 @@ export class KeptInsideWorld {
       if (includeCalcNum) {
         add(doc.calcNum, "calc-num", doc.key);
         add(Number(doc.calcNum).toLocaleString("en-US"), "calc-num", doc.key);
+      }
+    }
+    return out;
+  }
+
+  /** SHA-256 hex digests of walled picture bytes that must not appear in `note`'s exported media parts. */
+  forbiddenPictureHashesFor(note: TrackedNote): { hash: string; source: string }[] {
+    const noteWall = this.wallOfNote(note);
+    const out: { hash: string; source: string }[] = [];
+    for (const item of this.extraItems) {
+      if (!item.pictureSha256) continue;
+      const itemWall = this.wallOfFolder(item.folderId);
+      if (itemWall !== null && itemWall !== noteWall) {
+        out.push({ hash: item.pictureSha256, source: item.key });
       }
     }
     return out;
@@ -516,7 +545,7 @@ export class KeptInsideWorld {
     await this.setWall("wallB", true);
   }
 
-  async setWall(key: "wallA" | "wallB", keepInside: boolean): Promise<void> {
+  async setWall(key: FolderKey, keepInside: boolean): Promise<void> {
     const folder = this.folders.get(key);
     if (!folder) return;
     await this.core.updateLibraryGroup(folder.id, {
