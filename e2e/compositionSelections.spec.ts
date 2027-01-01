@@ -1,0 +1,364 @@
+import { realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
+import { expect, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
+import * as Y from "yjs";
+import type { CoreBridge } from "../src/core/api";
+import { MIND_CONTENT_FIELD } from "../src/core/api";
+import { paragraph as wordParagraph, wordFile } from "../tests/helpers/word";
+import { openFromAllByKey } from "./all";
+import {
+  addDocuments,
+  createDataFolder,
+  dismissChatSetup,
+  expectReadyDocuments,
+  focusSettled,
+  frontMind,
+  launchApp,
+  mindNode,
+  removeDataFolder,
+  setLanguage,
+} from "./app";
+import { makeNote, PICTURE } from "./stress/walkEngine";
+
+type Kind =
+  | "chip-click"
+  | "chip-shift"
+  | "chip-arrow"
+  | "picture"
+  | "chart"
+  | "equation"
+  | "contents"
+  | "word"
+  | "list"
+  | "table"
+  | "multiple"
+  | "all";
+const kinds: readonly Kind[] = [
+  "chip-click",
+  "chip-shift",
+  "chip-arrow",
+  "picture",
+  "chart",
+  "equation",
+  "contents",
+  "word",
+  "list",
+  "table",
+  "multiple",
+  "all",
+];
+
+async function saved(window: Page, id: string) {
+  const state = await window.evaluate(async (mindId) => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const opened = await core.openMind(mindId);
+    await core.closeMind(mindId);
+    return Array.from(opened.state);
+  }, id);
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, new Uint8Array(state));
+    return yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(MIND_CONTENT_FIELD));
+  } finally {
+    doc.destroy();
+  }
+}
+
+async function savedAsShown(window: Page, id: string) {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  await expect
+    .poll(async () => {
+      const content = await saved(window, id);
+      return editor.evaluate((dom, json) => {
+        const note = (dom as unknown as { editor: Editor }).editor;
+        return note.schema.nodeFromJSON(json).eq(note.state.doc);
+      }, content);
+    })
+    .toBe(true);
+  return saved(window, id);
+}
+
+function comparable(value: unknown, replaceLetter = false): unknown {
+  if (Array.isArray(value)) return value.map((item) => comparable(item, replaceLetter));
+  if (!value || typeof value !== "object") return value;
+  const object = value as Record<string, unknown>;
+  const result: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(object)) {
+    if (key === "attrs" && entry && typeof entry === "object") {
+      const attrs = { ...(entry as Record<string, unknown>) };
+      if (
+        typeof attrs.id === "string" &&
+        !["before", "after", "first", "second", "line", "target"].includes(attrs.id)
+      )
+        delete attrs.id;
+      result[key] = comparable(attrs, replaceLetter);
+    } else if (key === "text" && typeof entry === "string" && replaceLetter)
+      result[key] = entry.replaceAll("Z", "潮汐");
+    else result[key] = comparable(entry, replaceLetter);
+  }
+  return result;
+}
+
+async function compose(window: Page, text: string, candidate = "chao") {
+  const cdp = await window.context().newCDPSession(window);
+  try {
+    await cdp.send("Input.imeSetComposition", {
+      text: candidate,
+      selectionStart: candidate.length,
+      selectionEnd: candidate.length,
+    });
+    await cdp.send("Input.insertText", { text });
+  } finally {
+    await cdp.detach();
+  }
+  await expect
+    .poll(
+      () =>
+        frontMind(window)
+          .getByTestId("mind-editor")
+          .evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
+      { timeout: 3000 },
+    )
+    .toBe(false);
+}
+
+async function select(window: Page, kind: Kind) {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  if (kind.startsWith("chip-")) {
+    const chip = editor.getByTestId("document-chip");
+    if (kind === "chip-click") await chip.click();
+    else {
+      const point = await chip.locator("xpath=ancestor::p[1]").evaluate((el) => {
+        const text = [...el.childNodes].find(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.includes("Document "),
+        );
+        if (!text) throw new Error("The chip prefix is missing.");
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, 1);
+        const box = range.getBoundingClientRect();
+        return { x: box.left + 1, y: box.top + box.height / 2 };
+      });
+      await window.mouse.click(point.x, point.y);
+      await window.keyboard.press("Home");
+      for (let i = 0; i < "Document ".length; i++) await window.keyboard.press("ArrowRight");
+      await window.keyboard.press(kind === "chip-shift" ? "Shift+ArrowRight" : "ArrowRight");
+    }
+  } else if (kind === "all") {
+    await editor.getByText("Before words.", { exact: true }).click();
+    await window.keyboard.press("ControlOrMeta+a");
+  } else {
+    await editor.evaluate((dom, wanted) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let target = -1;
+      let first = -1;
+      let last = -1;
+      let lastSize = 0;
+      const cells: number[] = [];
+      note.state.doc.descendants((node, at) => {
+        if (node.attrs.id === "target") target = at;
+        if (node.attrs.id === "first") first = at + 1;
+        if (node.attrs.id === "second") {
+          last = at + 1;
+          lastSize = node.content.size;
+        }
+        if (node.type.name === "tableCell") cells.push(at);
+      });
+      if (wanted === "multiple") {
+        if (first < 0 || last < 0) throw new Error("The selected paragraphs are missing.");
+        note.commands.setTextSelection({ from: first, to: last + lastSize });
+      } else if (wanted === "table") {
+        const a = cells[0];
+        const b = cells.at(-1);
+        if (a === undefined || b === undefined) throw new Error("The table cells are missing.");
+        note.commands.setCellSelection({ anchorCell: a, headCell: b });
+      } else {
+        if (target < 0) throw new Error("The selected Block is missing.");
+        note.commands.setNodeSelection(target);
+      }
+      note.commands.focus();
+    }, kind);
+  }
+  await focusSettled(window, editor);
+  expect(
+    await editor.evaluate(
+      (dom) => (dom as unknown as { editor: Editor }).editor.state.selection.empty,
+    ),
+  ).toBe(false);
+}
+
+function target(kind: Kind, documentId: string, word?: Y.XmlElement): Y.XmlElement[] {
+  const para = (id: string, text: string) => mindNode("paragraph", { id }, [text]);
+  if (kind.startsWith("chip-"))
+    return [
+      mindNode("paragraph", { id: "line" }, [
+        "Document ",
+        mindNode("documentChip", { documentId, name: "Tides" }),
+        " end.",
+      ]),
+    ];
+  if (kind === "picture")
+    return [
+      mindNode("picture", { id: "target", src: PICTURE, alt: "Picture", width: 240, height: 120 }),
+    ];
+  if (kind === "chart")
+    return [
+      mindNode("chart", {
+        id: "target",
+        kind: "bar",
+        title: "Chart",
+        source: { kind: "figures" },
+        data: { labelHeading: "Month", series: ["2026"], rows: [], cutFrom: null, cutRows: [] },
+      }),
+    ];
+  if (kind === "equation") return [mindNode("blockMath", { id: "target", latex: "a+b" })];
+  if (kind === "contents") return [mindNode("tableOfContents", { id: "target" })];
+  if (kind === "word") {
+    if (!word) throw new Error("The Word Block is missing.");
+    const copy = word.clone();
+    copy.setAttribute("id", "target");
+    return [copy];
+  }
+  if (kind === "list")
+    return [
+      mindNode("bulletList", { id: "target" }, [
+        mindNode("listItem", {}, [para("first", "List words.")]),
+        mindNode("listItem", {}, [para("second", "More words.")]),
+      ]),
+    ];
+  if (kind === "table")
+    return [
+      mindNode("table", { id: "target" }, [
+        mindNode("tableRow", {}, [
+          mindNode("tableCell", {}, [para("first", "Cell one.")]),
+          mindNode("tableCell", {}, [para("second", "Cell two.")]),
+        ]),
+      ]),
+    ];
+  return [para("first", "First selected words."), para("second", "Second selected words.")];
+}
+
+for (const language of ["en", "zh-CN"] as const)
+  for (const kind of kinds)
+    test(`input replaces ${kind} and survives reopening (${language})`, async () => {
+      test.setTimeout(150_000);
+      const data = await createDataFolder();
+      const home = await realpath(await createDataFolder());
+      const sources = await realpath(await createDataFolder());
+      let running = await launchApp(data, { home });
+      try {
+        let { window } = running;
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        let documentId = "";
+        let word: Y.XmlElement | undefined;
+        if (kind.startsWith("chip-")) {
+          const path = join(sources, "Tides.md");
+          await writeFile(path, "# Tides\n\nA made-up tide.\n");
+          await addDocuments(window, [path]);
+          await expectReadyDocuments(window, 1);
+          documentId = await window.evaluate(async () => {
+            const docs = await (
+              globalThis as unknown as { incarnamind: CoreBridge }
+            ).incarnamind.listDocuments();
+            if (!docs[0]) throw new Error("The Document is missing.");
+            return docs[0].id;
+          });
+        }
+        if (kind === "word") {
+          const path = join(sources, "Kept.docx");
+          await writeFile(
+            path,
+            wordFile({
+              body: `<w:sdt><w:sdtPr><w:alias w:val="Kept"/><w:lock w:val="sdtContentLocked"/></w:sdtPr><w:sdtContent>${wordParagraph("Kept words.")}</w:sdtContent></w:sdt>`,
+            }),
+          );
+          const bytes = await window.evaluate(async (file) => {
+            const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const imported = await core.importWordFile({ path: file, origin: "own" });
+            if (!imported.ok) throw new Error(imported.refusal);
+            const opened = await core.openMind(imported.mind.id);
+            await core.closeMind(imported.mind.id);
+            return Array.from(opened.state);
+          }, path);
+          const doc = new Y.Doc();
+          Y.applyUpdate(doc, new Uint8Array(bytes));
+          const found = doc
+            .getXmlFragment(MIND_CONTENT_FIELD)
+            .toArray()
+            .find((node) => node instanceof Y.XmlElement && node.nodeName === "wordBlock");
+          if (!(found instanceof Y.XmlElement)) throw new Error("The Word Block was not imported.");
+          word = found.clone();
+          doc.destroy();
+        }
+        const make = () =>
+          makeNote(window, `Input ${kind}`, [
+            mindNode("paragraph", { id: "before" }, ["Before words."]),
+            ...target(kind, documentId, word),
+            mindNode("paragraph", { id: "after" }, ["After words."]),
+          ]);
+        const id = await make();
+        await openFromAllByKey(window, `mind:${id}`);
+        await select(window, kind);
+        const before = await savedAsShown(window, id);
+        await window.keyboard.type("Z");
+        await expect(frontMind(window).getByTestId("mind-editor")).toContainText("Z");
+        const letter = await savedAsShown(window, id);
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => saved(window, id)).toEqual(before);
+        await select(window, kind);
+        await compose(window, "潮汐");
+        const committed = await savedAsShown(window, id);
+        expect(comparable(committed)).toEqual(comparable(letter, true));
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => saved(window, id)).toEqual(before);
+        await window.keyboard.press("ArrowRight");
+        await compose(window, "海", "hai");
+        await expect(frontMind(window).getByTestId("mind-editor")).toContainText("海");
+        const second = await savedAsShown(window, id);
+        await window.keyboard.type("x");
+        await window.keyboard.press("Backspace");
+        await expect.poll(() => saved(window, id)).toEqual(second);
+        const cancelId = await make();
+        await openFromAllByKey(window, `mind:${cancelId}`);
+        await select(window, kind);
+        const beforeCancel = await savedAsShown(window, cancelId);
+        const cdp = await window.context().newCDPSession(window);
+        await cdp.send("Input.imeSetComposition", {
+          text: "chao",
+          selectionStart: 4,
+          selectionEnd: 4,
+        });
+        await window.keyboard.press("Escape");
+        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+        await cdp.detach();
+        await expect
+          .poll(() =>
+            frontMind(window)
+              .getByTestId("mind-editor")
+              .evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
+          )
+          .toBe(false);
+        await expect.poll(() => saved(window, cancelId)).toEqual(beforeCancel);
+        await window.keyboard.type("x");
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => saved(window, cancelId)).toEqual(beforeCancel);
+        await window.keyboard.press("ArrowRight");
+        await compose(window, "海", "hai");
+        await expect(frontMind(window).getByTestId("mind-editor")).toContainText("海");
+        const finalCancel = await savedAsShown(window, cancelId);
+        await running.app.close();
+        running = await launchApp(data, { home });
+        window = running.window;
+        await dismissChatSetup(window);
+        await openFromAllByKey(window, `mind:${id}`);
+        await expect.poll(() => savedAsShown(window, id)).toEqual(second);
+        await openFromAllByKey(window, `mind:${cancelId}`);
+        await expect.poll(() => savedAsShown(window, cancelId)).toEqual(finalCancel);
+      } finally {
+        await running.app.close();
+        for (const folder of [data, home, sources]) await removeDataFolder(folder);
+      }
+    });
