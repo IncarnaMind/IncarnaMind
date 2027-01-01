@@ -27,6 +27,7 @@ import {
 } from "../components/icons";
 import { core } from "../core";
 import { withKeys } from "../editor/withShortcut";
+import { logCaught } from "../errorLog";
 import { translateNow, useT } from "../i18n";
 import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
@@ -221,7 +222,7 @@ export function PdfView({
         if (isMissingDocumentError(error)) setLoaded({ kind: "missing" });
         else if (isPasswordError(error)) setLoaded({ kind: "locked" });
         else {
-          console.error("viewer.pdf.open", error);
+          logCaught(error, "viewer.pdf.open");
           setLoaded({ kind: "failed", message: error instanceof Error ? error.message : "" });
         }
       });

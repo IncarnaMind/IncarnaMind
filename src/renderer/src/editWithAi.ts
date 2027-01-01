@@ -39,6 +39,7 @@ import { closeSelectionMenu } from "./editor/selectionDismissal";
 import { handSelectionToOwnAi } from "./editor/selectionToOwnAi";
 import { keepDecisions } from "./editor/theirChanges";
 import { failedEdit } from "./editProblems";
+import { logCaught } from "./errorLog";
 import { describeError, errorMessage } from "./errors";
 import { languageNow, translateNow } from "./i18n";
 import type { Words } from "./lineNames";
@@ -359,7 +360,7 @@ export async function requestEdit(
       model: modelInUseOf(doc),
     });
   } catch (error) {
-    console.error("editWithAi.request", error);
+    logCaught(error, "editWithAi.request");
     result = failure(error);
   }
   watch.stop();

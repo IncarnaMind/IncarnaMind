@@ -96,7 +96,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
               : { kind: "ready", ...read },
           );
         } catch (error) {
-          console.error("viewer.text.read", error);
+          logCaught(error, "viewer.text.read");
           // A reader that refuses a file (too large, or a broken one) says so here, never "loading" forever.
           const tooLarge = error instanceof ExtractionError && error.reason === "too-large";
           const message = error instanceof Error ? error.message : "";

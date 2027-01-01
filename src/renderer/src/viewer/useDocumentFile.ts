@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { messageOf } from "../../../shared/errorMessage";
+import { logCaught } from "../errorLog";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
 
 /** When set, document viewers render these bytes read-only instead of reading the live file (#4171). */
@@ -51,7 +52,7 @@ export function useDocumentFile<T>(
         if (error instanceof MissingDocumentError) setLoaded({ kind: "missing" });
         else if (error instanceof TooLargeDocumentError) setLoaded({ kind: "too-large" });
         else {
-          console.error("viewer.loadDocument", error);
+          logCaught(error, "viewer.loadDocument");
           setLoaded({ kind: "failed", message: messageOf(error) });
         }
       });

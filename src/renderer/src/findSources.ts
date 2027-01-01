@@ -219,7 +219,7 @@ export const useFindSources = create<FindSourcesState>()((set, get) => ({
       const result = await core.addFoundSource({ key: work.key, folderId });
       next = { status: "done", result, folderId };
     } catch (error) {
-      console.error("findSources.add", error);
+      logCaught(error, "findSources.add");
       next = { status: "failed", message: errorMessage(error, translateNow) };
     }
     set((state) => ({ adds: { ...state.adds, [work.key]: next } }));
