@@ -5,7 +5,7 @@ import { setWindowSize } from "../app";
 
 interface SurfaceProbe {
   open: () => Promise<void>;
-  close: () => Promise<void>;
+  close?: () => Promise<void>;
 }
 
 export async function measureScaling(
@@ -242,6 +242,21 @@ export async function measureScaling(
             surfaceBox.bottom <= 0 ||
             surfaceBox.left >= innerWidth ||
             surfaceBox.top >= innerHeight);
+        const besideMissing =
+          screenName.endsWith("-beside-note") &&
+          (surfaceMissing ||
+            ![...document.querySelectorAll<HTMLElement>('[data-testid="mind-editor"]')].some(
+              (editor) => {
+                const bounds = editor.getBoundingClientRect();
+                return (
+                  editor.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+                  bounds.right > 0 &&
+                  bounds.bottom > 0 &&
+                  bounds.left < innerWidth &&
+                  bounds.top < innerHeight
+                );
+              },
+            ));
         const unreachable = surface
           ? [...surface.querySelectorAll<HTMLElement>(selector)].flatMap((element) => {
               if (
@@ -277,6 +292,7 @@ export async function measureScaling(
           focusOutside,
           caretOutside,
           surfaceMissing,
+          besideMissing,
           unreachable,
           horizontalScreen: !!root && root.scrollWidth > root.clientWidth + 1,
         };
@@ -291,7 +307,7 @@ export async function measureScaling(
       await window.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" });
       let closeError: string | null = null;
       try {
-        await surfaceProbe?.close();
+        await surfaceProbe?.close?.();
       } catch (error) {
         closeError = String(error);
       }

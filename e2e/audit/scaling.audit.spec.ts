@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
@@ -87,11 +87,16 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         await window.getByTestId("sidebar-home").click();
         await expect(window.getByTestId("home")).toBeVisible();
         await capture("home");
+        const picture = `data:image/png;base64,${(
+          await readFile(join(process.cwd(), "tests/fixtures/obsidian-vault/diagram.png"))
+        ).toString("base64")}`;
         const note = await seedNote(window, "Harbour notes", (doc, blocks) => {
+          const image = pictureBlock("Harbour", "Ferry");
+          image.setAttribute("src", picture);
           blocks.insert(0, [
             plainParagraph("The harbour carried 412 passengers."),
             chartableTableBlock(),
-            pictureBlock("Harbour", "Ferry"),
+            image,
             rewrittenParagraph(doc, "The old plan.", "The updated plan."),
           ]);
         });
@@ -177,7 +182,14 @@ for (const scale of [1, 1.25, 1.5, 2]) {
           const id = await documentIdOf(window, file);
           await openDocumentAt(window, { documentId: id });
           await expect(window.getByTestId("viewer")).toBeVisible();
-          await capture(name);
+          await capture(name, {
+            open: async () => {
+              if (!(await window.getByTestId("viewer").isVisible())) {
+                await openDocumentAt(window, { documentId: id });
+                await window.getByTestId("viewer").waitFor({ state: "visible", timeout: 5_000 });
+              }
+            },
+          });
         }
         await acceptPlainTextKeys(window);
         const folderId = await window.evaluate(async () => {
