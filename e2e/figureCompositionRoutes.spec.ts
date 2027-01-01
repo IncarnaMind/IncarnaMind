@@ -96,7 +96,7 @@ test("figure composition through user selection routes", async ({}, info) => {
           await window.keyboard.type("x");
           await figure.click();
         } else if (route === "drag-then-click") {
-          await editor.getByText("Todo checked.", { exact: true }).scrollIntoViewIfNeeded();
+          await editor.locator('p[data-id="task"]').scrollIntoViewIfNeeded();
           const from = await coords(window, 145);
           const to = await coords(window, 157);
           await window.mouse.move(from.x, from.y);
@@ -107,8 +107,14 @@ test("figure composition through user selection routes", async ({}, info) => {
           await figure.click();
         } else if (route === "click") await figure.click();
         else {
-          const from = await coords(window, route === "arrow-left" || route === "shift-left" ? "after" : "before");
-          await window.mouse.click(from.x, from.y);
+          if (route === "arrow-left" || route === "shift-left") {
+            const from = await coords(window, "after");
+            await window.mouse.click(from.x, from.y);
+          } else {
+            await editor.locator('p[data-id="figure"]').click({ position: { x: 5, y: 8 } });
+            await window.keyboard.press("Home");
+            for (let step = 0; step < "Figure ".length; step++) await window.keyboard.press("ArrowRight");
+          }
           if (route === "tab") await window.keyboard.press("Tab");
           else await window.keyboard.press(route === "arrow-left" ? "ArrowLeft" : route === "arrow-right" ? "ArrowRight" : route === "shift-left" ? "Shift+ArrowLeft" : "Shift+ArrowRight");
         }
