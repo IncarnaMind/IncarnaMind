@@ -56,7 +56,7 @@ test.afterEach(async () => {
 for (const scale of [1, 1.5]) {
   for (const language of ["en", "zh-CN"] as const) {
     test(`display scaling ${scale} ${language}`, async () => {
-      test.setTimeout(300_000);
+      test.setTimeout(480_000);
       const info = test.info();
       const data = await createDataFolder();
       const files = await createDataFolder();

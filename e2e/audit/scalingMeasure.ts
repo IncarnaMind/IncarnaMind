@@ -29,6 +29,40 @@ interface SurfaceProbe {
   close?: () => Promise<void>;
 }
 
+async function waitForLayoutToSettle(window: Page) {
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async () => {
+          const rectangles = () =>
+            [
+              ...document.querySelectorAll<HTMLElement>(
+                '[data-testid="sidebar-panel"], [data-testid="tab-group"]',
+              ),
+            ].map((element) => {
+              const r = element.getBoundingClientRect();
+              return [r.x, r.y, r.width, r.height];
+            });
+          await new Promise<void>((done) => requestAnimationFrame(() => done()));
+          const before = rectangles();
+          await new Promise<void>((done) => requestAnimationFrame(() => done()));
+          const after = rectangles();
+          return (
+            document
+              .getAnimations()
+              .every(
+                (animation) =>
+                  animation.playState !== "running" ||
+                  animation.effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY,
+              ) && JSON.stringify(before) === JSON.stringify(after)
+          );
+        }),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+  await window.waitForTimeout(500);
+}
+
 export async function measureScaling(
   app: ElectronApplication,
   window: Page,
@@ -85,6 +119,7 @@ export async function measureScaling(
       } catch (error) {
         openError = String(error);
       }
+      await waitForLayoutToSettle(window);
       const result = await window.evaluate((screenName) => {
         const viewport = { width: innerWidth, height: innerHeight, deviceScale: devicePixelRatio };
         const selector =
