@@ -177,7 +177,7 @@ function ConnectRow({
       {problem && (
         <span role="alert" data-testid="calendar-connect-problem" className="block text-ink">
           <ProblemMark />
-          {problem}
+          {problem(t)}
         </span>
       )}
     </>

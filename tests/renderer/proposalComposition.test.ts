@@ -19,9 +19,9 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import {
-  acceptedSlice,
   ProposalReview,
   resolveInEditor,
+  shownCopySlice,
 } from "../../src/renderer/src/editor/proposalReview";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { diffStateVectors } from "../../src/shared/proposalRollback";
@@ -364,15 +364,15 @@ describe("composing among a pending change's words (#4392)", () => {
       const to = at(mine, ".", 1);
       const range = TextSelection.create(mine.state.doc, from, to);
       mine.view.dispatch(mine.state.tr.setSelection(range));
-      const moved = acceptedSlice(range.content());
+      const moved = shownCopySlice(range.content());
       const target = at(mine, "33 44.", 6);
       const tr = mine.state.tr.deleteSelection();
       const dropAt = tr.mapping.map(target);
       mine.view.dispatch(tr.replaceRange(dropAt, dropAt, moved).setMeta("uiEvent", "drop"));
       await commit(mine, COMPOSED);
-      expect(mine.state.doc.textContent).toBe(`11 22pqr33 44.${COMPOSED}.`);
+      expect(mine.state.doc.textContent).toBe(`11 22pqr33 44.${COMPOSED}_stu.`);
       decide(n, "Reject item", mine);
-      expect(mine.state.doc.textContent).toBe(`11 2233 44.${COMPOSED}.`);
+      expect(mine.state.doc.textContent).toBe(`11 2233 44.${COMPOSED}_stu.`);
     } finally {
       for (const each of n.windows) each.close();
     }

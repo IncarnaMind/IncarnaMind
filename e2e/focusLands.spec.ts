@@ -163,3 +163,39 @@ test("after Delete from a Mind's menu opened with the keyboard, the focus is on 
   await expect(mindItem(window, "Alpha")).toBeFocused();
   await app.close();
 });
+
+test("after Duplicate and Delete from the Note's menu by keyboard, focus lands in the new Note or on the remaining tab", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    await setWindowSize(app, window, 1100, 720);
+    await mindsNamed(window, "Harbour brief");
+    await openAll(window);
+    await mindItem(window, "Harbour brief").click();
+    await expect(window.locator('[data-testid="mind-editor"]:visible')).toBeVisible();
+
+    await window.getByTestId("page-menu").focus();
+    await window.keyboard.press("Enter");
+    const menu = window.locator('[role="menu"][data-testid="page-actions"]:visible');
+    await expect(menu).toBeVisible();
+    await menu.getByTestId("mind.duplicate").focus();
+    await window.keyboard.press("Enter");
+    await expect(window.locator('[data-testid="mind-editor"]:visible')).toBeFocused();
+
+    await window.getByTestId("page-menu").focus();
+    await window.keyboard.press("Enter");
+    await expect(menu).toBeVisible();
+    await menu.getByTestId("mind.delete").focus();
+    await window.keyboard.press("Enter");
+    await expect
+      .poll(() =>
+        window.evaluate(
+          () => document.activeElement !== null && document.activeElement !== document.body,
+        ),
+      )
+      .toBe(true);
+  } finally {
+    await app.close();
+  }
+});

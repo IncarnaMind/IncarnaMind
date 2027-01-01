@@ -47,6 +47,7 @@ export const messages = {
   "editor.footnote.hint": "Enter to finish · Shift+Enter for a new line",
   "editor.footnote.insert": "Insert Footnote",
   "editor.footnote.label": "Footnote {number}",
+  "editor.codeBlock.textOnly": "Code can hold only text.",
   "editor.footnote.labelWithText": "Footnote {number}: {text}",
   "editor.footnote.placeholder": "Write the footnote",
   "editor.footnote.remove": "Remove footnote",

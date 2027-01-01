@@ -19,6 +19,10 @@ inputs:
     description: Whether the suite needs the local speech/speaker models and ffmpeg.
     required: false
     default: "false"
+  needs-ffmpeg:
+    description: Whether a speech suite synthesizes its audio fixtures.
+    required: false
+    default: "true"
 
 outputs:
   passed:
@@ -96,7 +100,7 @@ runs:
         path: eval/results/stress-meetings-tmp/audio-cache
         key: stress-meetings-audio-${{ hashFiles('e2e/stress/meetings/audio.ts') }}
     - name: Ensure ffmpeg is installed
-      if: ${{ inputs.needs-speech == 'true' }}
+      if: ${{ inputs.needs-speech == 'true' && inputs.needs-ffmpeg == 'true' }}
       shell: bash
       run: |
         if ! command -v ffmpeg >/dev/null 2>&1; then

@@ -3,13 +3,16 @@ import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import {
-  GENERATED_MARK,
   NOTE_BLOCK_TYPES,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
+  SUBSCRIPT_MARK,
+  SUPERSCRIPT_MARK,
+  TEXT_COLOR_MARK,
+  TEXT_FONT_MARK,
+  TEXT_SIZE_MARK,
 } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { focusNow } from "./footnoteSchema";
+import { turnBlocks } from "./turnBlocks";
 
 /** What the selection menu's "Text ›" turns the selected Blocks into. */
 export interface TurnInto {
@@ -20,35 +23,32 @@ export interface TurnInto {
   run(editor: Editor): boolean;
 }
 
-/** Lifts the selection out of lists and quotes first, so a list item turned into a heading isn't nested. */
-const fresh = (editor: Editor) => editor.chain().focus().clearNodes();
-
 const BLOCK_KINDS: readonly TurnInto[] = [
   ...([1, 2, 3] as const).map(
     (level): TurnInto => ({
       id: `heading-${level}`,
       label: `editor.slash.heading${level}`,
       active: (editor) => editor.isActive("heading", { level }),
-      run: (editor) => fresh(editor).setHeading({ level }).run(),
+      run: (editor) => turnBlocks(editor, (chain) => chain.setHeading({ level })),
     }),
   ),
   {
     id: "bullet-list",
     label: "editor.turnInto.bulletList",
     active: (editor) => editor.isActive("bulletList"),
-    run: (editor) => fresh(editor).toggleBulletList().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.toggleBulletList()),
   },
   {
     id: "ordered-list",
     label: "editor.turnInto.orderedList",
     active: (editor) => editor.isActive("orderedList"),
-    run: (editor) => fresh(editor).toggleOrderedList().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.toggleOrderedList()),
   },
   {
     id: "quote",
     label: "editor.turnInto.quote",
     active: (editor) => editor.isActive("blockquote"),
-    run: (editor) => fresh(editor).setBlockquote().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.setBlockquote()),
   },
   {
     id: "table",
@@ -117,7 +117,7 @@ const TEXT: TurnInto = {
   id: "text",
   label: "editor.slash.text",
   active: (editor) => !BLOCK_KINDS.some((kind) => kind.active(editor)),
-  run: (editor) => fresh(editor).run(),
+  run: (editor) => turnBlocks(editor),
 };
 
 export const TURN_INTO: readonly TurnInto[] = [TEXT, ...BLOCK_KINDS];
@@ -165,21 +165,30 @@ export function selectionToMath(editor: Editor): number | null {
   return inserted ? from : null;
 }
 
-/** Marks that say whose words they are, or what a change does, rather than how the words look. */
-const NOT_FORMATTING: ReadonlySet<string> = new Set([
-  GENERATED_MARK,
-  PROPOSAL_INSERT_MARK,
-  PROPOSAL_DELETE_MARK,
+/** Marks that only style text appearance; every semantic mark (checks, comments, proposals, Word runs) stays intact. */
+const FORMATTING_MARKS: ReadonlySet<string> = new Set([
+  "bold",
+  "italic",
+  "strike",
+  "underline",
+  "code",
+  "link",
+  "highlight",
+  TEXT_COLOR_MARK,
+  TEXT_FONT_MARK,
+  TEXT_SIZE_MARK,
+  SUPERSCRIPT_MARK,
+  SUBSCRIPT_MARK,
 ]);
 
-/** Clear formatting: every mark off the selected text, but those `NOT_FORMATTING`. */
+/** Clear formatting: removes only the marks in `FORMATTING_MARKS`. */
 export function clearFormatting(editor: Editor): boolean {
   return editor
     .chain()
     .focus()
     .command(({ tr }) => {
-      const formats = Object.values(tr.doc.type.schema.marks).filter(
-        (type) => !NOT_FORMATTING.has(type.name),
+      const formats = Object.values(tr.doc.type.schema.marks).filter((type) =>
+        FORMATTING_MARKS.has(type.name),
       );
       for (const { $from, $to } of tr.selection.ranges) {
         for (const type of formats) tr.removeMark($from.pos, $to.pos, type);

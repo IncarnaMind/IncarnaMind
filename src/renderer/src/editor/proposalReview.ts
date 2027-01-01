@@ -1,5 +1,5 @@
 import { type Editor, Extension, getTextBetween, getTextSerializersFromSchema } from "@tiptap/core";
-import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
   type EditorState,
   Plugin,
@@ -48,8 +48,17 @@ import { nameOlderCitations } from "../../../shared/signOffs";
 import { spanOf } from "../../../shared/tableRows";
 import { iconMarkup } from "../components/icons";
 import { changeWordsOf, typedIn } from "./aiWords";
+import { proposalRewritesKey } from "./changeOriginals";
 import { hasCardMarksPlugin } from "./changeStepperState";
 import { outOfDateWithFollowed } from "./followedOutOfDate";
+import {
+  dropCopiedProposals,
+  hasProposalContent,
+  hiddenRemovedIdsFrom,
+  shownCopySlice,
+} from "./proposalCopy";
+
+export { shownCopySlice };
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -476,36 +485,19 @@ export function sourcesRemoved(
   ).length;
 }
 
-/**
- * A copied slice as the Mind reads it (#94): words and nodes a Proposal adds
- * left out, those it removes kept as plain text, so a pending change pastes
- * as the text it would replace.
- */
-export function acceptedSlice(slice: Slice): Slice {
-  const added = (node: ProseMirrorNode | null) =>
-    !!node &&
-    (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert" ||
-      node.marks.some((mark) => mark.type.name === PROPOSAL_INSERT_MARK));
-  const strip = (fragment: Fragment): Fragment => {
-    const kept: ProseMirrorNode[] = [];
-    fragment.forEach((node) => {
-      if (added(node)) return;
-      if (node.isText) {
-        kept.push(node.mark(node.marks.filter((mark) => mark.type.name !== PROPOSAL_DELETE_MARK)));
-        return;
-      }
-      const attrs = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])
-        ? { ...node.attrs, [PROPOSAL_ATTRIBUTE]: null }
-        : node.attrs;
-      kept.push(node.type.create(attrs, strip(node.content), node.marks));
-    });
-    return Fragment.from(kept);
-  };
-  const content = strip(slice.content);
-  // An open end that was left out leaves the next node at the edge: open it as far as it goes.
-  return added(slice.content.firstChild) || added(slice.content.lastChild)
-    ? Slice.maxOpen(content)
-    : new Slice(content, slice.openStart, slice.openEnd);
+/** Proposal IDs whose removed words or Blocks are hidden on screen right now. */
+export function hiddenRemovedIds(state: EditorState): ReadonlySet<string> {
+  const review = proposalReviewKey.getState(state);
+  const all = review ? [...review.proposals, ...review.applied] : proposalsIn(state.doc);
+  if (all.length === 0) return new Set();
+  const shown = proposalRewritesKey.getState(state)?.shown ?? new Set<string>();
+  return hiddenRemovedIdsFrom(
+    state.doc,
+    all,
+    applyingIn(state),
+    shown,
+    (doc, proposal) => paragraphWrittenAnew(doc, proposal) !== null,
+  );
 }
 
 /** A place in a paragraph or heading: its id, and how far into its text, an inline node counting as one. */
@@ -883,18 +875,27 @@ export const ProposalReview = Extension.create<{
         props: {
           decorations: (state) => proposalReviewKey.getState(state)?.decorations ?? null,
 
-          // A pending change isn't the Mind's yet: it is copied as the text it would replace.
+          // Copy, cut and copying drags give what the screen shows (added words kept without
+          // Proposal marks/ids, removed words dropped unless only shown struck words are selected).
           transformCopied: (slice, view) =>
-            pendingIn(view.state).length > 0 ? acceptedSlice(slice) : slice,
+            hasProposalContent(slice) ? shownCopySlice(slice, hiddenRemovedIds(view.state)) : slice,
 
-          // Plain text is read from the Mind's selection, not the copied slice (#504).
+          handleDrop: (view, event, slice, moved) =>
+            moved || !hasProposalContent(slice)
+              ? false
+              : dropCopiedProposals(view, event, slice, hiddenRemovedIds(view.state)),
+
+          // Plain text is read from the copied slice, not the raw selection (#504).
           clipboardTextSerializer: (slice, view) => {
             if (pendingIn(view.state).length === 0) return "";
+            if (slice.content.childCount === 0) return "";
             const { schema } = view.state;
             const copied = schema.topNodeType.create(null, slice.content);
+            const from = Math.min(slice.openStart, copied.content.size);
+            const to = Math.max(from, copied.content.size - slice.openEnd);
             return getTextBetween(
               copied,
-              { from: 0, to: copied.content.size },
+              { from, to },
               { textSerializers: getTextSerializersFromSchema(schema) },
             );
           },

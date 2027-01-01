@@ -48,6 +48,7 @@ export const messages = {
   "editor.footnote.hint": "Enter 完成 · Shift+Enter 换行",
   "editor.footnote.insert": "插入脚注",
   "editor.footnote.label": "脚注 {number}",
+  "editor.codeBlock.textOnly": "代码块只能包含纯文本。",
   "editor.footnote.labelWithText": "脚注 {number}：{text}",
   "editor.footnote.placeholder": "写下脚注内容",
   "editor.footnote.remove": "删除脚注",
