@@ -1,7 +1,14 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { FOOTNOTE_NODE } from "../../../core/api";
+import { FOOTNOTE_NODE, PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../../../core/api";
 import { type FindMatch, isSearchable } from "./findInMindMatch";
+import { hiddenProposalRanges } from "./proposalRewrites";
+
+const isProposalMark = (name: string) =>
+  name === PROPOSAL_INSERT_MARK || name === PROPOSAL_DELETE_MARK;
+
+const withoutProposalMarks = (node: ProseMirrorNode) =>
+  node.marks.filter((mark) => !isProposalMark(mark.type.name));
 
 /** Whether [from, to) lies purely inside text runs of one searchable container, crossing no inline node. */
 function isPureTextSpan(doc: ProseMirrorNode, from: number, to: number): boolean {
@@ -20,7 +27,20 @@ function isPureTextSpan(doc: ProseMirrorNode, from: number, to: number): boolean
   return !crossesAtom;
 }
 
-/** Rebuilds a textblock or footnote with `matches` replaced, recursing into footnotes inside it. */
+function blockHasProposalMarks(block: ProseMirrorNode): boolean {
+  let found = false;
+  block.descendants((node) => {
+    if (found) return false;
+    if (node.marks.some((mark) => isProposalMark(mark.type.name))) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+/** Rebuilds a non-Proposal textblock or footnote with `matches` replaced in a single step. */
 function rebuildContainer(
   container: ProseMirrorNode,
   containerPos: number,
@@ -59,7 +79,9 @@ function rebuildContainer(
         }
         if (match && absolute >= match.from) {
           if (absolute === match.from) {
-            if (replacement !== "") content.push(schema.text(replacement, child.marks));
+            if (replacement !== "") {
+              content.push(schema.text(replacement, withoutProposalMarks(child)));
+            }
             replaced++;
           }
           local = Math.min(child.text.length, match.to - childPos);
@@ -80,9 +102,9 @@ function rebuildContainer(
 }
 
 /**
- * Replaces each match, as one step of the note's Undo, writing a textblock at a time (including
- * any footnotes inside it) without ever cutting a Citation's marker or another inline node.
- * Returns how many were replaced.
+ * Replaces each match as one step of the note's Undo, skipping any match that touches hidden
+ * Proposal text. Blocks with Proposals are patched span-by-span so untouched words and pending
+ * Proposals stay intact; plain blocks are rebuilt in one step for fast large Replace all.
  */
 export function replaceMatches(
   editor: Editor,
@@ -91,10 +113,23 @@ export function replaceMatches(
 ): number {
   if (matches.length === 0) return 0;
   const { state } = editor;
-  const safe = [...matches]
-    .filter((match) => isPureTextSpan(state.doc, match.from, match.to))
+  const hidden = hiddenProposalRanges(state);
+  const ordered = [...matches]
+    .filter(
+      (match) =>
+        isPureTextSpan(state.doc, match.from, match.to) &&
+        !hidden.some((h) => match.from < h.to && match.to > h.from),
+    )
     .sort((a, b) => a.from - b.from || a.to - b.to);
-  if (safe.length === 0) return 0;
+  if (ordered.length === 0) return 0;
+
+  const safe: FindMatch[] = [];
+  let lastEnd = -1;
+  for (const match of ordered) {
+    if (match.from < lastEnd) continue;
+    safe.push(match);
+    lastEnd = match.to;
+  }
 
   const blocks: { pos: number; node: ProseMirrorNode; matches: FindMatch[] }[] = [];
   let at = 0;
@@ -116,6 +151,23 @@ export function replaceMatches(
   for (let index = blocks.length - 1; index >= 0; index--) {
     const block = blocks[index];
     if (!block) continue;
+    if (blockHasProposalMarks(block.node)) {
+      for (let i = block.matches.length - 1; i >= 0; i--) {
+        const match = block.matches[i];
+        if (!match) continue;
+        if (replacement === "") {
+          tr.delete(match.from, match.to);
+        } else {
+          const atNode = state.doc.nodeAt(match.from);
+          const marks = (atNode?.marks ?? state.doc.resolve(match.from).marks()).filter(
+            (mark) => !isProposalMark(mark.type.name),
+          );
+          tr.replaceWith(match.from, match.to, state.schema.text(replacement, marks));
+        }
+        replaced++;
+      }
+      continue;
+    }
     const rebuilt = rebuildContainer(
       block.node,
       block.pos,

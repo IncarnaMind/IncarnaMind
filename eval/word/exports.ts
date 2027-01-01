@@ -52,6 +52,7 @@ import {
   startWordImport,
   wordSourceOf,
 } from "../../src/shared/wordFiles";
+import { setWordTableChangesVersion } from "../../src/shared/wordTableVersion";
 import { acceptedParagraphs } from "../../tests/helpers/docx";
 import { inspectPackage } from "./corpus";
 
@@ -89,6 +90,7 @@ export async function mindOf(bytes: Uint8Array): Promise<Y.Doc> {
       structure.blocks.length,
     );
     recordChanges(doc, structure);
+    setWordTableChangesVersion(doc);
     const created = structure.blocks.map(createElement);
     blocks.insert(0, created);
     for (const element of created) recordSources(doc, element, structure);

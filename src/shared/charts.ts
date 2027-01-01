@@ -1225,13 +1225,17 @@ export function gridOfTable(table: NodeJSON, drawnWith: string | null = null): S
     grid[at] = slots;
     return slots;
   };
+  const tableWaits = waits(table, drawnWith);
   (table.content ?? []).forEach((row, at) => {
     const slots = rowAt(at);
+    const rowWaits = tableWaits || waits(row, drawnWith);
     let column = 0;
     for (const cell of row.content ?? []) {
       while (slots[column] !== undefined) column++;
       const read: SourceCell = {
-        ...sourceLineOf(cell, drawnWith),
+        ...(rowWaits || waits(cell, drawnWith)
+          ? { text: "", citation: null }
+          : sourceLineOf(cell, drawnWith)),
         header: cell.type === "tableHeader",
         continued: false,
       };

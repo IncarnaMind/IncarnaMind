@@ -36,18 +36,15 @@ import {
   NO_MARKS as PLAIN,
   type ReviewReading,
   samePendings,
-  type TableCell,
 } from "../../mindText";
 import { diffSteps } from "../../proposals/diff";
 import { type DocxWriter, INDENT, piecesOf, WRITER_NAMESPACES } from "../docx";
 import {
   appendInside,
   applySplices,
-  closeTag,
   endOf,
   isWithin,
   type Namespaces,
-  openTag,
   parentsOf,
   rescoped,
   type Splice,
@@ -65,7 +62,6 @@ import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
-import * as tableChanges from "./tableChanges";
 import { bookmarkParagraph } from "./toc";
 
 export { bookmarkParagraph };
@@ -85,8 +81,15 @@ import {
 } from "./paragraph";
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
-import { rebuiltRowProperties, rebuiltTableProperties } from "./tableSize";
-import { waitingWordChangesOf, withWordChanges } from "./wholeChanges";
+import { applyCarriedPending, carriedRanges, reconcileSplitHead } from "./splitCarry";
+import { patchTableXml } from "./tablePatch";
+import {
+  applyPushDownInPlace,
+  cellHasTyped,
+  waitingWordChangesOf,
+  withWordChanges,
+  wordChangeTokens,
+} from "./wholeChanges";
 
 export interface DocumentPatchInput {
   base: WordDocument;
@@ -177,9 +180,13 @@ export class DocumentPatch {
    */
   private readonly order: Counterpart[] = [];
   private readonly orderOf = new Map<NodeJSON, number>();
+  /** Effective pendings of each current node (inheriting enclosing table/row/cell pendings). */
+  private readonly effectivePending = new Map<NodeJSON, Pendings>();
   private readonly context: ParagraphContext;
   /** Paragraphs and tables holding something kept as is that is no longer written there. */
   private readonly forced = new Set<XmlElement>();
+  /** Cell paragraphs whose enclosing row/cell revision mark was stripped while still pending. */
+  private readonly strippedMarks = new Map<XmlElement, { del?: boolean; ins?: boolean }>();
   /** New paragraphs' characters that Enter carried out of an imported paragraph (`carry`). */
   private readonly carried = new Map<Counterpart, (Token | null)[]>();
   private readonly waitingWordChanges: ReadonlySet<string>;
@@ -208,6 +215,7 @@ export class DocumentPatch {
         if (counterpart.key && element) this.based.set(counterpart.key, { counterpart, element });
       },
       this.baseReading,
+      true,
     );
     this.collect(
       counterpartsOf(input.current, input.currentKey, input.reading),
@@ -215,6 +223,7 @@ export class DocumentPatch {
       (counterpart) => {
         this.orderOf.set(counterpart.node, this.order.length);
         this.order.push(counterpart);
+        this.effectivePending.set(counterpart.node, counterpart.pending);
         this.forceForComments(counterpart);
         if (!counterpart.list) return;
         this.listItems.set(counterpart.list.list, [
@@ -223,6 +232,8 @@ export class DocumentPatch {
         ]);
       },
       input.reading,
+      true,
+      true,
     );
     for (const { counterpart, element } of this.based.values()) {
       if (counterpart.kind !== "paragraph") continue;
@@ -283,7 +294,10 @@ export class DocumentPatch {
 
   /** The Mind's counterparts in some of its Blocks, read for review. */
   private currentOf(blocks: readonly NodeJSON[]): Counterpart[] {
-    return counterpartsOf(blocks, this.input.currentKey, this.input.reading);
+    return counterpartsOf(blocks, this.input.currentKey, this.input.reading).map((each) => {
+      const pending = this.effectivePending.get(each.node);
+      return pending ? { ...each, pending } : each;
+    });
   }
 
   /** The counterparts in some of the Blocks as imported, with someone's changes in the file. */
@@ -309,7 +323,14 @@ export class DocumentPatch {
       counterpart.pending.deleted?.id === was.deleted?.id ? undefined : counterpart.pending.deleted;
     const out = review.waiting(xml, { inserted, deleted });
     const user = review.user("insert");
-    return added && user && !counterpart.pending.inserted ? trackBlocks(out, user, ids) : out;
+    const carriedDel =
+      this.carried.get(counterpart)?.some((token, at) => {
+        const current = this.writtenTokens.get(counterpart.node)?.[at];
+        return token !== null && current !== undefined && isWordChange(current.pending.deleted);
+      }) ?? false;
+    return added && user && !counterpart.pending.inserted && !carriedDel
+      ? trackBlocks(out, user, ids)
+      : out;
   }
 
   /**
@@ -449,13 +470,32 @@ export class DocumentPatch {
     keyOf: (node: NodeJSON) => string | null,
     visit: (counterpart: Counterpart) => void,
     reading?: ReviewReading,
+    propagateTable = true,
+    onlyBased = false,
   ): void {
     for (const counterpart of counterparts) {
       visit(counterpart);
       if (counterpart.kind !== "table") continue;
+      const tablePending = propagateTable ? counterpart.pending : {};
       for (const row of counterpart.node.content ?? []) {
-        for (const cell of row.content ?? [])
-          this.collect(counterpartsOf(cell.content ?? [], keyOf, reading), keyOf, visit, reading);
+        const rowPending = propagateTable ? { ...tablePending, ...nodePendings(row, reading) } : {};
+        for (const cell of row.content ?? []) {
+          const cellPending = propagateTable
+            ? { ...rowPending, ...nodePendings(cell, reading) }
+            : {};
+          this.collect(
+            counterpartsOf(cell.content ?? [], keyOf, reading).map((inner) =>
+              onlyBased && (!inner.key || !this.based.has(inner.key))
+                ? inner
+                : { ...inner, pending: { ...cellPending, ...inner.pending } },
+            ),
+            keyOf,
+            visit,
+            reading,
+            propagateTable,
+            onlyBased,
+          );
+        }
       }
     }
   }
@@ -472,33 +512,59 @@ export class DocumentPatch {
    * finds the same tokens the writer writes (#328): kept-as-is atoms become
    * their characters, as the writer writes them.
    */
-  private readonly writtenTokens = new Map<Counterpart, Token[]>();
+  private readonly writtenTokens = new Map<NodeJSON, Token[]>();
+  private readonly writtenTyped = new Map<NodeJSON, ReadonlySet<number>>();
 
-  private tokensOfWritten(counterpart: Counterpart, based: Based | null): Token[] {
-    const cached = this.writtenTokens.get(counterpart);
-    if (cached) return cached;
+  private rawTokensOf(node: NodeJSON, recordCopy: boolean): Token[] {
     const { plan } = this.input;
-    const tokens = this.input.tokensOf(counterpart.node).flatMap((token): Token[] => {
-      const { node } = token;
-      if (token.kind !== "atom" || !token.source || !node) return [token];
-      if (plan.writes(token.source, node, keptKindOf(node))) {
+    return this.input.tokensOf(node).flatMap((token): Token[] => {
+      const { node: atomNode } = token;
+      if (token.kind !== "atom" || !token.source || !atomNode) return [token];
+      if (plan.writes(token.source, atomNode, keptKindOf(atomNode))) {
         const mathKey = this.math.keyForAtom(token.source);
         return [mathKey !== undefined ? { ...token, key: mathKey } : token];
       }
       if (token.inline) {
         // A note kept as is is a new footnote with only its text, so it is said, as a copy is.
-        if (node.type === WORD_ATOM_NODE) plan.copied(node);
+        if (recordCopy && atomNode.type === WORD_ATOM_NODE) plan.copied(atomNode);
         return [{ ...special(token.inline), ...(token.noted && { noted: token.noted }) }];
       }
-      if (!plan.isForeign(node) && !plan.written(token.source)) return [];
-      plan.copied(node);
-      return asCharacters(token, copiedText(node));
+      if (!plan.isForeign(atomNode) && !plan.written(token.source)) return [];
+      if (recordCopy) plan.copied(atomNode);
+      return asCharacters(token, copiedText(atomNode));
     });
-    const result = based
-      ? withWordChanges(tokens, counterpart.pending, () => this.baseTokensOf(based))
-      : tokens;
-    this.writtenTokens.set(counterpart, result);
+  }
+
+  private tokensOfWritten(counterpart: Counterpart, based: Based | null): Token[] {
+    const cached = this.writtenTokens.get(counterpart.node);
+    if (cached) return cached;
+    const tokens = this.rawTokensOf(counterpart.node, true);
+    if (!based) {
+      this.writtenTokens.set(counterpart.node, tokens);
+      return tokens;
+    }
+    const { tokens: result, typed } = wordChangeTokens(
+      tokens,
+      counterpart.pending,
+      () => this.baseTokensOf(based),
+      this.strippedMarks.get(based.element),
+    );
+    this.writtenTokens.set(counterpart.node, result);
+    this.writtenTyped.set(counterpart.node, typed);
     return result;
+  }
+
+  private hasTypedInCell(cell: NodeJSON, enclosing: Pendings): boolean {
+    return cellHasTyped(cell, enclosing, {
+      reading: this.input.reading,
+      currentOf: (blocks) => this.currentOf(blocks),
+      basedOf: (key) => this.based.has(key),
+      rawTokensOf: (node) => this.rawTokensOf(node, false),
+      baseTokensOf: (key) => {
+        const based = this.based.get(key);
+        return based ? this.baseTokensOf(based) : [];
+      },
+    });
   }
 
   /** The main part's text with every change made. */
@@ -696,13 +762,33 @@ export class DocumentPatch {
         if (step !== "delete") y++;
       }
       let at = own.length;
+      const pushDown = this.strippedMarks.get(based.element);
+      const splitTargets = after.map((each, which) =>
+        each.pending.inserted || each.pending.deleted ? [] : (theirs[which] ?? []),
+      );
+      const ranges =
+        isWordChange(head.pending.inserted) || isWordChange(head.pending.deleted)
+          ? carriedRanges(base, own, splitTargets, this.context.waitingWordChanges)
+          : [];
+      const carriedTail: Token[] = [];
       after.forEach((each, which) => {
         at += 1;
-        const length = theirs[which]?.length ?? 0;
-        const carried = from.slice(at, at + length);
+        const tokens = theirs[which] ?? [];
+        const carried = from.slice(at, at + tokens.length);
         if (carried.some((token) => token !== null)) this.carried.set(each, carried);
-        at += length;
+        const range = ranges[which];
+        if (range) {
+          applyCarriedPending(tokens, range, head.pending, pushDown);
+          carriedTail.push(...tokens.slice(range.from, range.to));
+        }
+        at += tokens.length;
       });
+      if (carriedTail.length > 0) {
+        this.writtenTyped.set(
+          head.node,
+          reconcileSplitHead(own, carriedTail, head.pending, base, pushDown),
+        );
+      }
     });
   }
 
@@ -728,11 +814,32 @@ export class DocumentPatch {
       );
     }
     if (counterpart.kind === "table") {
-      const pending = hasPending(counterpart);
-      if (!this.input.edited(counterpart.node) && !this.forced.has(element) && !pending) return [];
+      const tableDiff = !samePendings(counterpart.pending, based.counterpart.pending);
+      const waitingTable: Pendings = {
+        ...(counterpart.pending.inserted?.id !== based.counterpart.pending.inserted?.id && {
+          inserted: counterpart.pending.inserted,
+        }),
+        ...(counterpart.pending.deleted?.id !== based.counterpart.pending.deleted?.id && {
+          deleted: counterpart.pending.deleted,
+        }),
+      };
+      const pending = waitingTable.inserted !== undefined || waitingTable.deleted !== undefined;
+      if (
+        !this.input.edited(counterpart.node) &&
+        !this.forced.has(element) &&
+        !pending &&
+        !tableDiff
+      )
+        return [];
       if (!pending) return this.table(counterpart, based, true);
       const [whole] = this.table(counterpart, based, false);
-      return replace(this.tracked(whole?.text ?? sliceOf(this.text, element), counterpart, false));
+      return replace(
+        this.tracked(
+          whole?.text ?? sliceOf(this.text, element),
+          { ...counterpart, pending: waitingTable },
+          false,
+        ),
+      );
     }
     if (counterpart.kind === "kept") {
       const atom = readWordAtom(counterpart.node.attrs ?? {});
@@ -794,7 +901,8 @@ export class DocumentPatch {
       return this.paragraphXml(counterpart, based ?? null, scope, references);
     }
     if (counterpart.kind === "table" && based) {
-      if (!this.input.edited(counterpart.node) && !this.forced.has(based.element))
+      const tableDiff = !samePendings(counterpart.pending, based.counterpart.pending);
+      if (!this.input.edited(counterpart.node) && !this.forced.has(based.element) && !tableDiff)
         return moved(based.element);
       const [splice] = this.table(counterpart, based, false);
       const from = scopeOf(this.parents.get(based.element) ?? based.element, this.parents);
@@ -908,6 +1016,7 @@ export class DocumentPatch {
         scope,
         track: !counterpart.pending.inserted || isWordChange(counterpart.pending.inserted),
         ...(counterpart.pending.inserted?.keepsTyped && { typed: this.input.review.typed() }),
+        enclosing: counterpart.pending,
       },
       {
         ...this.context,
@@ -931,10 +1040,33 @@ export class DocumentPatch {
   /** A paragraph's text as imported, with someone's changes to it in the file. */
   private baseTokensOf(based: Based): Token[] {
     if (based.counterpart.node.type === "blockMath") return baseBlockMathTokens(based);
-    return withWordChanges(
-      baseTokens(based.counterpart.node.content ?? [], this.input.base.origins, this.baseReading),
-      based.counterpart.pending,
+    const stripped = this.strippedMarks.get(based.element);
+    const tokens = baseTokens(
+      based.counterpart.node.content ?? [],
+      this.input.base.origins,
+      this.baseReading,
     );
+    if (!stripped) return withWordChanges(tokens, based.counterpart.pending);
+    const inside = (run: XmlElement | null, tag: "w:del" | "w:ins"): boolean => {
+      for (
+        let at = run ? this.parents.get(run) : undefined;
+        at && at !== based.element;
+        at = this.parents.get(at)
+      ) {
+        if (at.name === tag) return true;
+      }
+      return false;
+    };
+    return tokens.map((token) => {
+      const keepIns = !stripped.ins || inside(token.run, "w:ins");
+      const keepDel = !stripped.del || inside(token.run, "w:del");
+      return (
+        withWordChanges([token], {
+          ...(keepIns && { inserted: based.counterpart.pending.inserted }),
+          ...(keepDel && { deleted: based.counterpart.pending.deleted }),
+        })[0] ?? token
+      );
+    });
   }
 
   /** A paragraph's new properties that say what they were before the User changed them (`w:pPrChange`). */
@@ -1246,278 +1378,142 @@ export class DocumentPatch {
 
   /** A table's changes: cell by cell when its shape is the same, else the table written again. */
   private table(counterpart: Counterpart, based: Based, inPlace: boolean): Splice[] {
-    const { element } = based;
-    const baseRows = based.counterpart.node.content ?? [];
-    const rows = counterpart.node.content ?? [];
-    const { origins, merged } = this.input.base;
-    if (this.hasFilledPadding(baseRows, rows, origins)) {
-      return [
-        { from: startOf(element), to: endOf(element), text: this.rebuiltTable(counterpart, based) },
-      ];
-    }
-    const same = tableChanges.sameShapeTableSplices(
-      this.text,
-      element,
-      baseRows,
-      rows,
-      origins,
-      merged,
-      this.input.reading,
-      this.input.review,
-      isHeaderRow,
-    );
-    if (!same) {
-      return [
-        { from: startOf(element), to: endOf(element), text: this.rebuiltTable(counterpart, based) },
-      ];
-    }
-    const splices: Splice[] = [...same];
-    rows.forEach((row, r) => {
-      const baseRow = baseRows[r] as NodeJSON;
-      (row.content ?? []).forEach((cell, c) => {
-        const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
-        const tc = origins.get(baseCell);
-        if (tc) splices.push(...this.cell(tc, baseCell, cell));
-      });
-    });
-    if (inPlace) return splices;
-    const start = startOf(element);
-    const xml = applySplices(
-      sliceOf(this.text, element),
-      splices.map((splice) => ({ ...splice, from: splice.from - start, to: splice.to - start })),
-    );
-    return [{ from: start, to: endOf(element), text: xml }];
-  }
-
-  /** Whether any padded cell (no originating `<w:tc>`) holds User content and needs table rebuild. */
-  private hasFilledPadding(
-    baseRows: readonly NodeJSON[],
-    rows: readonly NodeJSON[],
-    origins: ReadonlyMap<NodeJSON, XmlElement>,
-  ): boolean {
-    const filled = (node: NodeJSON): boolean =>
-      Boolean(node.text?.trim()) ||
-      Boolean(node.type && node.type !== "paragraph" && node.type !== "heading" && !node.content) ||
-      (node.content ?? []).some(filled);
-    return rows.some((row, r) =>
-      (row.content ?? []).some((cell, c) => {
-        const baseCell = (baseRows[r]?.content ?? [])[c];
-        return (!baseCell || !origins.get(baseCell)) && filled(cell);
-      }),
-    );
-  }
-
-  private cell(tc: XmlElement, baseCell: NodeJSON, cell: NodeJSON): Splice[] {
-    const tcPr = child(tc, "w:tcPr");
-    return this.container({
-      element: tc,
-      contentStart: tcPr ? endOf(tcPr) : (tc.openEnd ?? startOf(tc)),
-      base: this.baseOf(baseCell.content ?? []),
-      current: this.currentOf(cell.content ?? []),
-      extra: this.input.base.merged.get(baseCell) ?? [],
-    });
-  }
-
-  /**
-   * A table whose rows or columns changed, written again: its properties as
-   * they were, its grid as it was if it is as wide, each row and cell from the
-   * one the Mind's came from (properties and content), new ones like those
-   * beside them, and merged cells as Word writes them.
-   */
-  private rebuiltTable(counterpart: Counterpart, based: Based): string {
-    const { element } = based;
-    const text = this.text;
-    const tblPr = child(element, "w:tblPr");
-    const rows = counterpart.node.content ?? [];
-    const { layout, nodeOf, columnWidths, baseWidths, gridXml, explicitWidths } =
-      tableChanges.rebuiltTableGrid(text, element, rows);
-
-    // Where each of the Mind's cells came from: the cell whose paragraphs it holds.
-    const baseCells = tableChanges.baseCellOrigins(
-      based.counterpart.node.content ?? [],
-      this.input.base.origins,
-      this.baseKey,
-    );
-    const originOf = (cell: NodeJSON) => {
-      for (const inner of this.currentOf(cell.content ?? [])) {
-        const found = inner.key ? baseCells.get(inner.key) : undefined;
-        if (found) return found;
-      }
-      return null;
-    };
-    const used = new Set<XmlElement>();
-    const chainOf = (from: XmlElement, upTo: XmlElement) => {
-      const chain: XmlElement[] = [];
-      for (let at = this.parents.get(from); at && at !== upTo; at = this.parents.get(at))
-        chain.unshift(at);
-      return chain;
-    };
-    const rowWrappers = new Wrapping(text);
-    let rowChain: XmlElement[] = [];
-
-    // Each row of the Mind's from the row it was, once; the document's others the User deleted.
-    const rowOrigins = rows.map((row) => {
-      const found = (row.content ?? []).map(originOf).find((each) => each !== null)?.tr ?? null;
-      const tr = found && !used.has(found) ? found : null;
-      if (tr) used.add(tr);
-      return { found, tr };
-    });
-    const baseRows = (based.counterpart.node.content ?? []).flatMap((baseRow) => {
-      const tr = this.input.base.origins.get(baseRow);
-      return tr ? [{ tr, node: baseRow }] : [];
-    });
-    const userInsert = this.input.review.user("insert");
-    const cellSources = (node: NodeJSON) =>
-      counterpartsOf(node.content ?? [], this.baseKey).flatMap((inner) => this.sourcesIn(inner));
-    const { addedCols, baseCols, resolved, removedCols, removedRows, deletedAt } =
-      tableChanges.rebuiltTableTracking({
-        text,
-        baseRows,
-        used,
-        layoutRows: layout.rows,
-        rowOrigins,
-        rows,
-        nodeOf,
-        originOf,
+    return patchTableXml(
+      {
+        text: this.text,
+        parents: this.parents,
         origins: this.input.base.origins,
-        baseWidths,
-        columnWidths,
-        columns: layout.columns,
+        merged: this.input.base.merged,
+        baseKey: this.baseKey,
+        baseReading: this.baseReading,
         reading: this.input.reading,
         review: this.input.review,
         ids: this.input.ids,
-        removeRow: (tr, node, extra) =>
-          this.removedCopy(tr, (node.content ?? []).flatMap(cellSources), false, extra),
-        removeCell: (tc, node) => this.removedCopy(tc, cellSources(node), false),
-      });
-
-    let xml =
-      openTag(text, element) +
-      rebuiltTableProperties(text, tblPr, columnWidths, explicitWidths) +
-      (removedCols.length > 0
-        ? tableChanges.gridXmlWithDeleted(columnWidths, removedCols)
-        : gridXml);
-    xml += this.keptBetween(element);
-    layout.rows.forEach((slots, r) => {
-      const row = rows[r] as NodeJSON;
-      const rowPending = nodePendings(row, this.input.reading);
-      const { found, tr } = rowOrigins[r] as { found: XmlElement | null; tr: XmlElement | null };
-      if (tr) xml += removedRows(baseRows.findIndex((each) => each.tr === tr));
-      // A new row goes where the row before it is: inside a repeating section, say.
-      if (found) rowChain = chainOf(found, element);
-      xml += rowWrappers.to(rowChain);
-      const header = isHeaderRow(row);
-      let rowXml = tr ? openTag(text, tr) : "<w:tr>";
-      const tblPrEx = tr ? child(tr, "w:tblPrEx") : undefined;
-      if (tblPrEx) rowXml += sliceOf(text, tblPrEx);
-      const baseRow = tr ? baseRows.find((each) => each.tr === tr)?.node : undefined;
-      rowXml += rebuiltRowProperties(
-        text,
-        tr,
-        row,
-        baseRow,
-        header,
-        tr ? resolved.rows.get(tr) : undefined,
-      );
-      const cellWrappers = new Wrapping(text);
-      let cellChain: XmlElement[] = [];
-      let column = 0;
-      for (const slot of slots) {
-        const col = column;
-        rowXml += deletedAt(tr, col);
-        const colspan = slot.cell?.colspan ?? 1;
-        const width = columnWidths
-          .slice(column, column + colspan)
-          .reduce((sum, each) => sum + each, 0);
-        column += colspan;
-        const cellCtx: tableChanges.CellTrackingContext = {
-          review: this.input.review,
-          ids: this.input.ids,
-          reading: this.input.reading,
-          rowPending,
-          col,
-          columnWidths,
-          isNewRow: tr === null,
-          userAddedCol: userInsert !== null && addedCols.has(col),
-          baseCol: baseCols.get(col),
-          resolvedCells: resolved.cells,
-          resolvedCols: resolved.resolvedCols,
-        };
-        if (!slot.cell || slot.continued) {
-          const contNode = slot.cell ? nodeOf.get(slot.cell) : undefined;
-          rowXml +=
-            cellWrappers.to(cellChain) +
-            tableChanges.continuedSlotXml(
-              slot,
-              nodeOf,
-              width,
-              colspan,
-              cellCtx,
-              contNode ? originOf(contNode) !== null : false,
-            );
-          continue;
-        }
-        const node = nodeOf.get(slot.cell) as NodeJSON;
-        const origin = originOf(node);
-        const fresh = origin && !used.has(origin.tc) ? origin : null;
-        if (fresh) used.add(fresh.tc);
-        if (origin) cellChain = chainOf(origin.tc, origin.tr);
-        rowXml +=
-          cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width, cellCtx);
-      }
-      rowXml += deletedAt(tr, column);
-      const whole = `${rowXml}${cellWrappers.to([])}</w:tr>`;
-      const changed = this.input.review.waiting(whole, rowPending);
-      xml +=
-        !tr && userInsert && !rowPending.inserted
-          ? trackBlocks(changed, userInsert, this.input.ids)
-          : changed;
-    });
-    xml += removedRows(baseRows.length);
-    return `${xml}${rowWrappers.to([])}${closeTag(element)}`;
+        currentOf: (blocks) => this.currentOf(blocks),
+        hasTypedInCell: (cell, enclosing) => this.hasTypedInCell(cell, enclosing),
+        cell: (tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped) =>
+          this.cell(tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped),
+        counterpartXml: (each) =>
+          this.counterpartXml(each, scopeOf(this.input.base.root, this.parents), () => []),
+        removedCopy: (el, sources, extra) => this.removedCopy(el, sources, false, extra),
+        sourcesIn: (each) => this.sourcesIn(each),
+        keptBetween: (tbl) => this.keptBetween(tbl),
+      },
+      counterpart,
+      based,
+      inPlace,
+    );
   }
 
-  private rebuiltCell(
-    node: NodeJSON,
-    origin: { tc: XmlElement; node: NodeJSON } | null,
-    shape: TableCell,
-    width: number,
-    tracking: tableChanges.CellTrackingContext,
-  ): string {
-    const text = this.text;
-    const { tcPrXml, wrapUserBody } = tableChanges.rebuiltCellProperties(
-      text,
-      node,
-      origin,
-      shape,
-      width,
-      tracking,
-    );
-    let content: string;
-    if (origin) {
-      const { tc } = origin;
-      const splices = this.cell(tc, origin.node, node);
-      const start = startOf(tc);
-      const patched = applySplices(
-        sliceOf(text, tc),
-        splices.map((splice) => ({ ...splice, from: splice.from - start, to: splice.to - start })),
+  private cell(
+    tc: XmlElement,
+    baseCell: NodeJSON,
+    cell: NodeJSON,
+    baseRowPending: Pendings = {},
+    curRowPending: Pendings = {},
+    extra: readonly XmlElement[] = this.input.base.merged.get(baseCell) ?? [],
+    stripped?: { del?: boolean; ins?: boolean },
+  ): Splice[] {
+    const tcPr = child(tc, "w:tcPr");
+    const basePending = { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
+    const curPending = { ...curRowPending, ...nodePendings(cell, this.input.reading) };
+    const pushDown =
+      (stripped?.del && curPending.deleted) || (stripped?.ins && curPending.inserted)
+        ? {
+            del: Boolean(stripped?.del && curPending.deleted),
+            ins: Boolean(stripped?.ins && curPending.inserted),
+          }
+        : null;
+    const inCells = (counterpart: Counterpart) => {
+      const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
+      return (
+        !based ||
+        isWithin(based.element, tc, this.parents) ||
+        extra.some((each) => isWithin(based.element, each, this.parents))
       );
-      const own = child(tc, "w:tcPr");
-      const from = (own ? endOf(own) : (tc.openEnd ?? start)) - start;
-      content = selfClosing(tc) ? "" : patched.slice(from, patched.length - closeTag(tc).length);
-    } else {
-      content = this.currentOf(node.content ?? [])
-        .map((counterpart) =>
-          this.counterpartXml(counterpart, scopeOf(this.input.base.root, this.parents), () => []),
-        )
-        .join("");
+    };
+    const current = this.currentOf(cell.content ?? []).map((each) =>
+      each.key && this.based.has(each.key)
+        ? { ...each, pending: { ...curPending, ...each.pending } }
+        : each,
+    );
+    if (pushDown) {
+      const hasUnwrappedRun = (p: XmlElement, wrapper: "w:del" | "w:ins"): boolean => {
+        const visit = (el: XmlElement, wrapped: boolean): boolean => {
+          const nowWrapped = wrapped || el.name === wrapper;
+          if (el.name === "w:r") return !nowWrapped;
+          for (const ch of elements(el)) {
+            if (ch.name === "w:pPr") continue;
+            if (visit(ch, nowWrapped)) return true;
+          }
+          return false;
+        };
+        return visit(p, false);
+      };
+      const markPushDown = (items: readonly Counterpart[], enclosingPending: Pendings): boolean => {
+        let marked = false;
+        for (const each of items) {
+          const based = each.key ? this.based.get(each.key) : undefined;
+          if (!based) continue;
+          if (each.kind === "table") {
+            let nested = false;
+            for (const row of each.node.content ?? []) {
+              const rowPending = { ...enclosingPending, ...nodePendings(row, this.input.reading) };
+              for (const nestedCell of row.content ?? []) {
+                const nestedPending = {
+                  ...rowPending,
+                  ...nodePendings(nestedCell, this.input.reading),
+                };
+                const inner = this.currentOf(nestedCell.content ?? []).map((item) =>
+                  item.key && this.based.has(item.key)
+                    ? { ...item, pending: { ...nestedPending, ...item.pending } }
+                    : item,
+                );
+                if (markPushDown(inner, nestedPending)) nested = true;
+              }
+            }
+            if (nested) {
+              this.forced.add(based.element);
+              marked = true;
+            }
+            continue;
+          }
+          const needDel = pushDown.del && hasUnwrappedRun(based.element, "w:del");
+          const needIns = pushDown.ins && hasUnwrappedRun(based.element, "w:ins");
+          if (!needDel && !needIns) continue;
+          const prev = this.strippedMarks.get(based.element);
+          const mergedMarks = {
+            del: Boolean(prev?.del || needDel),
+            ins: Boolean(prev?.ins || needIns),
+          };
+          this.forced.add(based.element);
+          this.strippedMarks.set(based.element, mergedMarks);
+          const cached = this.writtenTokens.get(each.node);
+          if (cached)
+            applyPushDownInPlace(
+              cached,
+              each.pending,
+              mergedMarks,
+              this.writtenTyped.get(each.node),
+            );
+          marked = true;
+        }
+        return marked;
+      };
+      markPushDown(current, curPending);
     }
-    if (!content.trimEnd().endsWith("</w:p>") && !content.trimEnd().endsWith("<w:p/>"))
-      content += "<w:p/>";
-    const userInsert = wrapUserBody ? this.input.review.user("insert") : null;
-    if (userInsert) content = trackBlocks(content, userInsert, this.input.ids);
-    const open = origin ? openTag(text, origin.tc) : "<w:tc>";
-    return `${open}${tcPrXml}${content}</w:tc>`;
+    return this.container({
+      element: tc,
+      contentStart: tcPr ? endOf(tcPr) : (tc.openEnd ?? startOf(tc)),
+      base: this.baseOf(baseCell.content ?? [])
+        .filter(inCells)
+        .map((each) => ({
+          ...each,
+          pending: { ...basePending, ...each.pending },
+        })),
+      current,
+      extra,
+    });
   }
 
   /** Marks between a table's rows and cells (a bookmark) that are still written, kept at its start. */
@@ -1569,42 +1565,6 @@ export class DocumentPatch {
   }
 }
 
-/** The properties of a wrapper (a content control's, custom XML's), written when it is opened. */
-const WRAPPER_PROPERTIES = new Set(["w:sdtPr", "w:sdtEndPr", "w:customXmlPr"]);
-
-/**
- * Wrappers (content controls, custom XML) around rows or cells as a table is
- * written again: opened and closed so that exactly those a row or cell was in
- * are open. One closed once isn't opened again, so its id isn't written twice.
- */
-class Wrapping {
-  private open: XmlElement[] = [];
-  private readonly closed = new Set<XmlElement>();
-
-  constructor(private readonly text: string) {}
-
-  to(chain: readonly XmlElement[]): string {
-    const wanted = chain.filter((each) => this.open.includes(each) || !this.closed.has(each));
-    let same = 0;
-    while (same < this.open.length && same < wanted.length && this.open[same] === wanted[same])
-      same++;
-    let xml = "";
-    for (let at = this.open.length - 1; at >= same; at--) {
-      const element = this.open[at] as XmlElement;
-      xml += closeTag(element);
-      this.closed.add(element);
-    }
-    for (const element of wanted.slice(same)) {
-      xml += openTag(this.text, element);
-      for (const each of elements(element)) {
-        if (WRAPPER_PROPERTIES.has(each.name)) xml += sliceOf(this.text, each);
-      }
-    }
-    this.open = wanted;
-    return xml;
-  }
-}
-
 /** Whether changes still waiting add or remove a counterpart as a whole. */
 const hasPending = (counterpart: Counterpart) =>
   counterpart.pending.inserted !== undefined || counterpart.pending.deleted !== undefined;
@@ -1632,15 +1592,6 @@ function resolvedMark(pPr: string, was: Pendings, now: Pendings): string {
   else properties.remove("w:rPr");
   return properties.toXml();
 }
-
-/**
- * Whether an item is where it was in the file: as deep in lists, its list starting at the same
- * level. A list that names no start level, as in a Note imported before lists kept theirs, starts
- * where the file's does.
- */
-const isHeaderRow = (row: NodeJSON) =>
-  (row.content ?? []).length > 0 &&
-  (row.content ?? []).every((cell) => cell.type === "tableHeader");
 
 /** A heading's level, 1 to 6, as the export writes it; null for any other Block. */
 const noteHeadingLevel = (node: NodeJSON): number | null =>

@@ -280,14 +280,14 @@ describe("someone else's tracked changes", () => {
     const moved = `<w:moveToRangeStart w:id="23" w:name="move1" ${PRIYA}/><w:moveTo w:id="24" ${PRIYA}>${run("Moved.")}</w:moveTo><w:moveToRangeEnd w:id="23"/>`;
     const withField = `<w:ins w:id="25" ${PRIYA}>${field("PAGE", "3")}</w:ins>`;
     const mark = `<w:p><w:pPr><w:rPr><w:ins w:id="26" ${PRIYA}/></w:rPr></w:pPr>${run("Joined, ")}</w:p>`;
-    const row = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:ins w:id="27" ${PRIYA}/></w:trPr><w:tc>${paragraph("New row")}</w:tc></w:tr></w:tbl>`;
+    const merge = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr>${paragraph("Top")}</w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/><w:cellMerge w:id="27" ${PRIYA} w:vMerge="cont"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>`;
     const { core, mindId, client } = await imported(
       [
         paragraph(`${format}${move}`),
         paragraph(`${run("Page ")}${withField}${moved}`),
         mark,
         paragraph("then this."),
-        row,
+        merge,
         paragraph("End."),
       ].join(""),
     );
@@ -297,7 +297,7 @@ describe("someone else's tracked changes", () => {
       move: 1,
       content: 1,
       paragraphMark: 1,
-      row: 1,
+      cell: 1,
     });
     editMind(client, (blocks) =>
       blocks.map((block) =>
@@ -308,7 +308,7 @@ describe("someone else's tracked changes", () => {
     );
     await client.settled();
     const { document } = await exported(core, mindId);
-    for (const kept of [format, move, moved, withField, mark, row])
+    for (const kept of [format, move, moved, withField, mark, merge])
       expect(document).toContain(kept);
   });
 

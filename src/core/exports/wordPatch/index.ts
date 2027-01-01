@@ -22,6 +22,10 @@ import type { SourceContext } from "../../../shared/sources";
 import { wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import { wordLookOf } from "../../../shared/wordLook";
 import {
+  WORD_TABLE_CHANGES_VERSION,
+  wordTableChangesVersionOf,
+} from "../../../shared/wordTableVersion";
+import {
   CALCULATED_FIGURE_NODE,
   CITATION_NODE,
   type CitationFormatRequest,
@@ -173,14 +177,20 @@ export interface WordPatchResult {
 const DEFAULT_WIDTH = 9360;
 
 export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchResult> {
+  const doc = input.blocks.doc;
+  if (!doc || !wordFileOf(doc)) throw new Error("This Note wasn't imported from a Word file.");
+  const absorbTableChanges = wordTableChangesVersionOf(doc) >= WORD_TABLE_CHANGES_VERSION;
   const pkg = await openWordPackage(input.bytes);
-  const base = await readWordDocument(pkg, await reviewOf(pkg), keptWholeIn(input.blocks));
+  const base = await readWordDocument(
+    pkg,
+    await reviewOf(pkg),
+    keptWholeIn(input.blocks),
+    absorbTableChanges,
+  );
   const writer = new PackageWriter(pkg.zip);
   // Checks the part can be spliced: it encodes back to the same bytes.
   await writer.text(pkg.part);
 
-  const doc = input.blocks.doc;
-  if (!doc || !wordFileOf(doc)) throw new Error("This Note wasn't imported from a Word file.");
   const reading = input.readOptions.review;
   const yOf = new Map<NodeJSON, Y.XmlElement>();
   const current = input.blocks

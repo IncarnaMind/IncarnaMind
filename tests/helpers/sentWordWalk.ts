@@ -18,7 +18,12 @@ import {
   GENERATED_MARK,
   MIND_COMMENTS_FIELD,
   type MindExport,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
 } from "../../src/core/api";
+import { wordAuthor } from "../../src/core/documents/formats/wordRowChanges";
 import {
   child,
   descendants,
@@ -27,29 +32,29 @@ import {
   walk,
   type XmlElement,
 } from "../../src/core/documents/formats/xml";
+import { markValueOf } from "../../src/shared/markKeys";
 import {
   outOfDateProposals,
   pendingProposals,
   proposalRequestOf,
+  readProposalAttribute,
+  readProposalRef,
   resolveProposals,
 } from "../../src/shared/proposals";
 import { withProposalUndo } from "../../src/shared/proposalUndo";
 import { optionsWith } from "./agentChanges";
 import { createTempDataFolder, startCore } from "./core";
-import { acceptedParagraphs, unzip } from "./docx";
+import { acceptedParagraphs, rejectedParagraphs, unzip } from "./docx";
 import { connectToMind, type MindClient } from "./mindClient";
 import { editMind, readMind, resolveChanges } from "./minds";
 import { random } from "./random";
 import { allParts, type Parts, packageFaults, tellsAdded } from "./sentPackage";
 import { type SentFile, sentWordFile } from "./sentWordFile";
 import { amountOf, FIGURE, figuresIn, inManner, MANNERS, mannerOf } from "./sentWords";
-import { importWordBytes } from "./wordMinds";
+import { importLegacyWordBytes, importWordBytes } from "./wordMinds";
 
 const USER = "Robin Vale";
 const REMARK = "Ask Dana before this goes out, says";
-
-/** A row a tracked change removes: the Note shows it as any other, and a cell in it can be filled. */
-const REMOVED_ROW = /<w:tr>(?:(?!<\/w:tr>).)*?<w:trPr>(?:(?!<\/w:trPr>).)*<w:del .*?<\/w:tr>/gs;
 
 const markOf = (node: JSONContent, type: string) => node.marks?.find((mark) => mark.type === type);
 const isGone = (node: JSONContent) =>
@@ -133,14 +138,32 @@ function paragraphsByFigure(blocks: readonly JSONContent[]): Map<string, string>
 interface Line {
   text: string;
   withFields: string;
+  /** Ordered typed figures when a stale Word-deleted row mixes original struck words with User-typed words in one run. */
+  mixedTyped?: readonly string[];
 }
+
+const orderedSubsequence = (needle: string, haystack: string): boolean => {
+  let cursor = 0;
+  for (const word of needle.split(/\s+/).filter(Boolean)) {
+    const found = haystack.indexOf(word, cursor);
+    if (found < 0) return false;
+    cursor = found + word.length;
+  }
+  return true;
+};
 
 /** The first line the two don't share; one that is only a field may be missing from either. */
 function firstDifference(mine: readonly Line[], theirs: readonly Line[]) {
+  const matches = (own: Line, read: Line) =>
+    own.text === read.text ||
+    own.withFields === read.withFields ||
+    (own.mixedTyped !== undefined &&
+      orderedSubsequence(read.text, own.text) &&
+      figuresIn(read.text).join(",") === own.mixedTyped.join(","));
   let [at, other] = [0, 0];
   while (at < mine.length || other < theirs.length) {
     const [own, read] = [mine[at], theirs[other]];
-    if (own && read && (own.text === read.text || own.withFields === read.withFields)) {
+    if (own && read && matches(own, read)) {
       at += 1;
       other += 1;
     } else if (own?.text === "") at += 1;
@@ -150,8 +173,11 @@ function firstDifference(mine: readonly Line[], theirs: readonly Line[]) {
   return null;
 }
 
+const TABLE_NODE_TYPES = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
+const ADDED_CELL_WORDS = new Set(["East", "Notes"]);
+
 /** The Note's lines with every change accepted, and the figures the changes waiting strike and add. */
-function shown(client: MindClient) {
+function shown(client: MindClient, typed?: ReadonlySet<string>) {
   const stale = outOfDateProposals(client.blocks);
   const lines: Line[] = [];
   let struck = "";
@@ -161,25 +187,48 @@ function shown(client: MindClient) {
     const ref = mark?.attrs ?? node.attrs?.proposal;
     if (!ref) return around;
     const kind = mark ? (mark.type === "proposalDelete" ? "delete" : "insert") : ref.kind;
+    if (around === "delete" && kind === "insert") return "delete";
     if (!stale.has(ref.id) || String(ref.id).startsWith("word:")) return kind;
     return kind === "insert" ? "gone" : null;
   };
-  const visit = (node: JSONContent, around: string | null) => {
+  const visit = (node: JSONContent, around: string | null, staleWordDel: boolean) => {
     const kind = kindOf(node, around);
+    const ref = node.attrs?.proposal as { id?: string; kind?: string } | undefined;
+    const nextStaleWordDel =
+      staleWordDel ||
+      Boolean(
+        ref &&
+          ref.kind === "delete" &&
+          String(ref.id ?? "").startsWith("word:") &&
+          stale.has(String(ref.id)) &&
+          TABLE_NODE_TYPES.has(node.type ?? ""),
+      );
     if (node.type !== "paragraph" && node.type !== "heading") {
-      for (const each of node.content ?? []) visit(each, kind);
+      for (const each of node.content ?? []) visit(each, kind, nextStaleWordDel);
       return;
     }
     let line = "";
     let withFields = "";
+    let mixedDel = false;
     let last: string | null = null;
     for (const each of node.content ?? []) {
       const atom = each.type === "wordAtom" ? each.attrs?.kind : null;
-      const own =
+      let own =
         atom === "deletion" ? "delete" : atom === "insertion" ? "insert" : kindOf(each, kind);
       const held = /^(?:deletion|insertion|control)$/.test(atom ?? "") ? each.attrs?.label : "";
       const label = atom !== "control" || /[^\d\s]/.test(held) ? held : "";
       const text = each.type === "hardBreak" ? "\n" : (each.text ?? label);
+      if (
+        own === "delete" &&
+        nextStaleWordDel &&
+        each.type === "text" &&
+        !markOf(each, "proposalDelete") &&
+        (ADDED_CELL_WORDS.has(text.trim()) ||
+          (typed && figuresIn(text).some((fig) => typed.has(fig))))
+      ) {
+        if (typed && figuresIn(text).some((fig) => !typed.has(fig))) mixedDel = true;
+        own = null;
+      }
       const gap = own === last ? "" : " ";
       if (own === "delete") struck += gap + text;
       else if (own === "insert") added += gap + text;
@@ -192,10 +241,17 @@ function shown(client: MindClient) {
     struck += " ";
     added += " ";
     // The number of a contents list's line or a caption shows as text once its field stands alone.
-    if (withFields.trim() && !/(?:^|\t)1$/.test(line))
-      lines.push({ text: line.trim(), withFields: withFields.trim() });
+    if (withFields.trim() && !/(?:^|\t)1$/.test(line)) {
+      const mixedTyped =
+        mixedDel && typed ? figuresIn(line).filter((fig) => typed.has(fig)) : undefined;
+      lines.push({
+        text: line.trim(),
+        withFields: withFields.trim(),
+        ...(mixedTyped !== undefined && { mixedTyped }),
+      });
+    }
   };
-  for (const block of blocksOf(client)) visit(block, null);
+  for (const block of blocksOf(client)) visit(block, null, false);
   return {
     lines,
     struck: new Set(figuresIn(struck)),
@@ -231,12 +287,18 @@ export interface WordCase {
 }
 
 const EXTRA_TABLE_ACTS = new Set(["a row added", "a column added", "a column suggested"]);
+const TRACKED_TABLE_ACTS = new Set([
+  "words typed in a tracked row's change",
+  "part of struck words taken out",
+  "nested row change decided and cut",
+]);
 
 export class WordWalk {
   readonly steps: string[] = [];
   readonly faults: string[] = [];
   private readonly rng: ReturnType<typeof random>;
   private readonly legacyActs: boolean;
+  private readonly legacyParts: boolean;
   private readonly file: SentFile;
   private original: Parts;
   private core: Core;
@@ -265,10 +327,11 @@ export class WordWalk {
     return text;
   }
 
-  constructor(seed: number, legacyActs = false) {
+  constructor(seed: number, legacyActs = false, legacyParts = false) {
     this.rng = random(seed);
     this.legacyActs = legacyActs;
-    this.file = sentWordFile(this.rng);
+    this.legacyParts = legacyParts;
+    this.file = sentWordFile(this.rng, { legacyParts });
     this.original = unzip(this.file.bytes);
     this.people = new Set(this.file.people);
     this.core = undefined as never;
@@ -385,15 +448,21 @@ export class WordWalk {
       }),
     "a cell filled": () =>
       this.edit((blocks) => {
-        const cells: JSONContent[] = [];
-        const visit = (node: JSONContent) => {
-          if (node.type === "tableCell" || node.type === "tableHeader") cells.push(node);
-          else node.content?.forEach(visit);
+        const cells: { cell: JSONContent; inWordDel: boolean }[] = [];
+        const visit = (node: JSONContent, inWordDel: boolean) => {
+          const prop = node.attrs?.proposal as { id?: string; kind?: string } | undefined;
+          const nextDel =
+            inWordDel || (prop?.kind === "delete" && String(prop.id ?? "").startsWith("word:"));
+          if (node.type === "tableCell" || node.type === "tableHeader")
+            cells.push({ cell: node, inWordDel: nextDel });
+          else for (const child of node.content ?? []) visit(child, nextDel);
         };
-        blocks.forEach(visit);
+        for (const b of blocks) visit(b, false);
         if (cells.length === 0) return;
-        const paragraph = this.rng.pick(cells).content?.find((each) => each.type === "paragraph");
+        const picked = this.rng.pick(cells);
+        const paragraph = picked.cell.content?.find((each) => each.type === "paragraph");
         if (!paragraph) return;
+        if (picked.inWordDel) this.decidedTheirs = true;
         const old = (paragraph.content ?? []).map((each) => each.text ?? "").join("");
         const manner = this.rng.next() < 0.7 ? MANNERS.find((each) => each === mannerOf(old)) : "#";
         paragraph.content = [{ type: "text", text: inManner(manner ?? "#", this.write("figure")) }];
@@ -479,6 +548,120 @@ export class WordWalk {
     },
     "a change accepted": () => this.decide("accept"),
     "a change refused": () => this.decide("reject"),
+    "words typed in a tracked row's change": async () => {
+      const found = findNestedWordDeleteInTrackedRow(this.client.blocks);
+      if (!found) return;
+      const fig = this.write("figure");
+      const mid = Math.max(1, Math.floor(found.length / 2));
+      this.client.doc.transact(() => found.text.insert(found.offset + mid, ` ${fig} `), "editor");
+      await this.client.settled();
+      if (!outOfDateProposals(this.client.blocks).has(found.id)) {
+        this.faults.push(
+          `nested change ${found.id} inside a tracked row wasn't out of date after typing ${fig}`,
+        );
+      }
+      await resolveChanges(this.client, "accept");
+      this.decidedTheirs = true;
+      const afterNote = JSON.stringify(blocksOf(this.client));
+      if (!afterNote.includes(fig)) {
+        this.faults.push(
+          `Accept All deleted ${fig} typed inside another author's change in a tracked row`,
+        );
+      }
+      const { data } = await this.core.exportMind(this.mindId, { format: "docx" });
+      const exported = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      if (!exported.includes(fig)) {
+        this.faults.push(
+          `exported Word file lost ${fig} typed inside another author's change in a tracked row`,
+        );
+      }
+    },
+    "part of struck words taken out": async () => {
+      const candidates = findStruckWordsToTrim(this.client.blocks, this.typed);
+      if (candidates.length === 0) return;
+      const picked = this.rng.pick(candidates);
+      this.client.doc.transact(
+        () => picked.text.delete(picked.keepEnd, picked.text.length - picked.keepEnd),
+        "editor",
+      );
+      await this.client.settled();
+      for (const trackChanges of [false, true]) {
+        const { data } = await this.core.exportMind(this.mindId, {
+          format: "docx",
+          ...(trackChanges && { trackChanges: true }),
+        });
+        const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+        if (acceptedParagraphs(unfielded(xml)).some((p) => standsIn(p, picked.keptFigure))) {
+          this.faults.push(
+            `partial delete in struck ${picked.container} made ${picked.keptFigure} live (trackChanges=${trackChanges})`,
+          );
+        }
+        if (!rejectedParagraphs(unfielded(xml)).some((p) => standsIn(p, picked.keptFigure))) {
+          this.faults.push(
+            `partial delete in struck ${picked.container} dropped ${picked.keptFigure} on Reject (trackChanges=${trackChanges})`,
+          );
+        }
+        const insByUser = descendants(parseXml(xml), "w:ins").some(
+          (el) =>
+            el.attrs["w:author"] === USER &&
+            standsIn(plainText(xml.slice(el.start ?? 0, el.end ?? 0)), picked.keptFigure),
+        );
+        if (insByUser) {
+          this.faults.push(
+            `partial delete in struck ${picked.container} re-inserted ${picked.keptFigure} as ${USER} (trackChanges=${trackChanges})`,
+          );
+        }
+      }
+    },
+    "nested row change decided and cut": async () => {
+      const found = findNestedWordChangeInTrackedRow(this.client.blocks, this.typed);
+      if (!found) return;
+      const how = this.rng.pick(["accept", "reject"] as const);
+      this.decidedTheirs = true;
+      await resolveChanges(this.client, how, (id) => id === found.innerId);
+      const after = found.text.toString();
+      const figs = figuresIn(after);
+      if (figs.length >= 2 && after.length === found.text.length) {
+        const drop = figs[0] as string;
+        const at = after.indexOf(drop);
+        if (at >= 0) {
+          this.client.doc.transact(() => found.text.delete(at, drop.length), "editor");
+          await this.client.settled();
+        }
+      }
+      const surviving = figuresIn(found.text.toString()).filter((fig) => !this.typed.has(fig));
+      const keepFig = surviving[0];
+      if (!keepFig) return;
+      for (const trackChanges of [false, true]) {
+        const { data } = await this.core.exportMind(this.mindId, {
+          format: "docx",
+          ...(trackChanges && { trackChanges: true }),
+        });
+        const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+        const wantTag = found.rowKind === "delete" ? "w:del" : "w:ins";
+        const tr = descendants(parseXml(xml), "w:tr").find((each) =>
+          standsIn(plainText(xml.slice(each.start ?? 0, each.end ?? 0)), keepFig),
+        );
+        const trPr = tr && child(tr, "w:trPr");
+        if (!trPr || !child(trPr, wantTag)) {
+          this.faults.push(
+            `nested ${how} + cut in waiting ${found.rowKind} row lost its <w:trPr><${wantTag}/> (trackChanges=${trackChanges})`,
+          );
+        }
+        const acc = acceptedParagraphs(unfielded(xml)).some((p) => standsIn(p, keepFig));
+        const rej = rejectedParagraphs(unfielded(xml)).some((p) => standsIn(p, keepFig));
+        if (found.rowKind === "delete" && (acc || !rej)) {
+          this.faults.push(
+            `nested ${how} + cut in waiting deleted row failed acc=${acc} rej=${rej} for ${keepFig} (trackChanges=${trackChanges})`,
+          );
+        }
+        if (found.rowKind === "insert" && (!acc || rej)) {
+          this.faults.push(
+            `nested ${how} + cut in waiting inserted row failed acc=${acc} rej=${rej} for ${keepFig} (trackChanges=${trackChanges})`,
+          );
+        }
+      }
+    },
     undo: () => void this.undo.undo(),
     redo: () => void this.undo.redo(),
     "the original saved again elsewhere": () => writeFile(this.path, "something else now"),
@@ -597,9 +780,11 @@ export class WordWalk {
   }
 
   async step() {
-    const names = this.legacyActs
-      ? Object.keys(this.acts).filter((name) => !EXTRA_TABLE_ACTS.has(name))
-      : Object.keys(this.acts);
+    const names = Object.keys(this.acts).filter(
+      (name) =>
+        (!this.legacyActs || !EXTRA_TABLE_ACTS.has(name)) &&
+        (!this.legacyParts || !TRACKED_TABLE_ACTS.has(name)),
+    );
     const act = this.rng.pick(names);
     this.steps.push(act);
     await this.acts[act]?.();
@@ -630,7 +815,8 @@ export class WordWalk {
       if (!options.markAiText || !each.startsWith("word/comments.xml")) say(each);
     this.checkText(parts, sent, options, say);
     this.checkTables(parts, say);
-    this.checkUntouched(parts, options, say);
+    if (!options.cleanCopy) this.checkWaitingRowMarks(parts, say);
+    this.checkUntouched(parts, say);
     this.checkPeople(parts, sent, options, say);
     this.checkSums(parts, sent, say);
     if (options.trackChanges && !this.decidedTheirs && this.keepsTheirs())
@@ -646,7 +832,9 @@ export class WordWalk {
   ) {
     const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
     const blocks = blocksOf(this.client);
-    const note = shown(this.client).lines.flatMap(({ text }) => figuresIn(text));
+    const note = shown(this.client, this.typed).lines.flatMap(({ text, mixedTyped }) =>
+      mixedTyped !== undefined ? [...mixedTyped] : figuresIn(text),
+    );
     const inNote = new Set(note);
     const waiting = pendingProposals(this.client.blocks).length;
     if (!options.cleanCopy || waiting === 0) {
@@ -658,8 +846,7 @@ export class WordWalk {
       const body = acceptedParagraphs(unfielded(xml))
         .filter((each) => !/\t1$/.test(each))
         .flatMap(figuresIn);
-      const removed = figuresIn((xml.match(REMOVED_ROW) ?? []).map(plainText).join(" "));
-      const mine = note.filter((each) => !footnoted.has(each) && !removed.includes(each));
+      const mine = note.filter((each) => !footnoted.has(each));
       const theirs = body.filter((each) => inNote.has(each));
       const missing = mine.filter((each) => !theirs.includes(each));
       if (missing.length > 0) say(`the file lacks ${missing.join(" ")}`);
@@ -682,7 +869,7 @@ export class WordWalk {
   }
 
   /** A paragraph nobody touched is in the file as it was written, letter for letter. */
-  private checkUntouched(parts: Parts, options: ExportMindOptions, say: (line: string) => void) {
+  private checkUntouched(parts: Parts, say: (line: string) => void) {
     const now = paragraphsByFigure(blocksOf(this.client));
     for (const [name, data] of this.original) {
       if (!/^word\/(document|footnotes|endnotes|header1|footer1|comments)\.xml$/.test(name))
@@ -694,7 +881,14 @@ export class WordWalk {
         const held = figures.filter((each) => this.first.has(each));
         if (held.length === 0 || xml.includes("instrText") || xml.includes('"TOC1"')) continue;
         if (held.some((each) => this.first.get(each) !== now.get(each))) continue;
-        if (!uncommented(after).includes(uncommented(xml)))
+        const beforeClean = uncommented(xml);
+        if (!uncommented(after).includes(beforeClean)) {
+          const pushed = innermostParagraphs(after).find((each) => {
+            if (!held.some((figure) => plainText(each).includes(figure))) return false;
+            const { stripped, added } = stripAddedWrappers(uncommented(each), beforeClean);
+            return added > 0 && stripped === beforeClean;
+          });
+          if (pushed) continue;
           say(
             `${name}: an untouched paragraph changed: ${difference(
               xml,
@@ -703,6 +897,7 @@ export class WordWalk {
               ),
             )}`,
           );
+        }
       }
     }
     const written =
@@ -749,9 +944,24 @@ export class WordWalk {
     }
     const main = parts.get("word/document.xml")?.toString("utf8") ?? "";
     if (!options.cleanCopy && !this.people.has(USER)) {
+      const root = parseXml(main || "<a/>");
       const theirs = [
-        ...main.matchAll(/<w:ins\b[^>]*w:author="([^"]*)"[^/>]*>(.*?)<\/w:ins>/gs),
-      ].flatMap(([, author, words = ""]) => (author === USER ? [] : figuresIn(plainText(words))));
+        ...[...main.matchAll(/<w:ins\b[^>]*w:author="([^"]*)"[^/>]*>(.*?)<\/w:ins>/gs)].flatMap(
+          ([, author, words = ""]) => (author === USER ? [] : figuresIn(plainText(words))),
+        ),
+        ...descendants(root, "w:tr").flatMap((tr) => {
+          const ins = child(child(tr, "w:trPr") ?? tr, "w:ins");
+          return ins && ins.attrs["w:author"] !== USER
+            ? figuresIn(plainText(main.slice(tr.start ?? 0, tr.end ?? 0)))
+            : [];
+        }),
+        ...descendants(root, "w:tc").flatMap((tc) => {
+          const ins = child(child(tc, "w:tcPr") ?? tc, "w:cellIns");
+          return ins && ins.attrs["w:author"] !== USER
+            ? figuresIn(plainText(main.slice(tc.start ?? 0, tc.end ?? 0)))
+            : [];
+        }),
+      ];
       const standing = figuresIn(plainText(main));
       const unmarked = [...shown(this.client).added].filter(
         (each) => !this.typed.has(each) && standing.includes(each) && !theirs.includes(each),
@@ -798,6 +1008,56 @@ export class WordWalk {
   /** The file as it came already asks Word to work its totals out again, as the export before it said. */
   private get askedToUpdate() {
     return this.original.get("word/document.xml")?.includes("w:dirty=") ?? false;
+  }
+
+  /** While a Word row Proposal waits and nothing was typed in it, its `<w:trPr>` mark stays in the file. */
+  private checkWaitingRowMarks(parts: Parts, say: (line: string) => void) {
+    const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+    if (!xml.includes("<w:tbl")) return;
+    const root = parseXml(xml);
+    const trs = descendants(root, "w:tr").map((tr) => ({
+      tr,
+      text: plainText(xml.slice(tr.start ?? 0, tr.end ?? 0)),
+    }));
+    const nodeText = (node: JSONContent): string =>
+      (node.type === "text" ? (node.text ?? "") : "") +
+      (node.content ?? []).map(nodeText).join(" ");
+    const hasAiProposal = (node: JSONContent): boolean => {
+      const prop = node.attrs?.proposal as { id?: string } | undefined;
+      if (prop?.id && !String(prop.id).startsWith(WORD_CHANGE_ID)) return true;
+      if (
+        (node.marks ?? []).some((m) => {
+          if (m.type !== "proposalInsert" && m.type !== "proposalDelete") return false;
+          const id = String(m.attrs?.id ?? "");
+          return id !== "" && !id.startsWith(WORD_CHANGE_ID);
+        })
+      )
+        return true;
+      return (node.content ?? []).some(hasAiProposal);
+    };
+    for (const block of blocksOf(this.client)) {
+      if (block.type !== "table") continue;
+      for (const row of block.content ?? []) {
+        const prop = row.attrs?.proposal as { id?: string; kind?: string } | undefined;
+        if (!prop || !String(prop.id ?? "").startsWith(WORD_CHANGE_ID)) continue;
+        if (prop.kind !== "delete" && prop.kind !== "insert") continue;
+        if (hasAiProposal(row)) continue;
+        const text = nodeText(row);
+        const figs = figuresIn(text);
+        if (figs.length === 0) continue;
+        if (figs.some((fig) => this.typed.has(fig))) continue;
+        if ([...ADDED_CELL_WORDS].some((word) => text.includes(word))) continue;
+        const wantTag = prop.kind === "delete" ? "w:del" : "w:ins";
+        const matched = trs.find(({ text: trText }) => figs.some((fig) => standsIn(trText, fig)));
+        if (!matched) continue;
+        const trPr = child(matched.tr, "w:trPr");
+        if (!trPr || !child(trPr, wantTag)) {
+          say(
+            `waiting Word ${prop.kind} row lost <w:trPr><${wantTag}/> (figures ${figs.join(" ")})`,
+          );
+        }
+      }
+    }
   }
 
   /** Every table has the same row width whether tracked changes are accepted or rejected. */
@@ -911,21 +1171,29 @@ export class WordWalk {
       { name: "Sent.docx", origin: "own" },
     );
     if (!options.cleanCopy || pendingProposals(this.client.blocks).length === 0) {
-      const [mine, theirs] = [shown(this.client), shown(client)];
+      const [mine, theirs] = [shown(this.client, this.typed), shown(client)];
       const other = firstDifference(mine.lines, theirs.lines);
       if (other)
         say(
           `read again, line ${other.at}: ${JSON.stringify(other.read)} for ${JSON.stringify(other.own)}`,
         );
       if (options.trackChanges) return void (await this.core.deleteMind(mindId));
+      const document = unzip(sent.data).get("word/document.xml")?.toString("utf8") ?? "";
+      const delTextInXml = holdsWhole(client)
+        ? descendants(parseXml(document || "<a/>"), "w:del")
+            .map((el) => plainText(document.slice(el.start ?? 0, el.end ?? 0)))
+            .join("\n")
+        : "";
       for (const kind of ["struck", "added"] as const) {
         const not = [...mine[kind]].filter(
-          (each) => !theirs[kind].has(each) && !this.typed.has(each),
+          (each) =>
+            !theirs[kind].has(each) &&
+            !this.typed.has(each) &&
+            !(kind === "struck" && delTextInXml && standsIn(delTextInXml, each)),
         );
         if (not.length > 0) say(`read again, no longer ${kind}: ${not.join(" ")}`);
       }
       // A suggested paragraph the User emptied and wrote in is their words with its mark alone.
-      const document = unzip(sent.data).get("word/document.xml")?.toString("utf8") ?? "";
       const suggests = /<w:(?:ins|del) [^>]*w:author="Codex"[^>]*[^/]>/.test(document);
       const waiting = changesOf(this.client).filter((each) => suggests || !/^Codex /.test(each));
       const read = changesOf(client).join();
@@ -958,6 +1226,167 @@ export class WordWalk {
       this.faults.push(
         `everything undone, and other than it was: ${differ.map(([name, each]) => `${name} ${difference(each.toString("utf8"), now.get(name)?.toString("utf8"))}`).join(", ")}`,
       );
+    }
+  }
+
+  /**
+   * Checks that decisions made in alpha.14 (before #5192) on a tracked table survive both
+   * exporting before opening and opening/upgrading then exporting, without reviving cards or marks.
+   */
+  async checkPreUpgradeDecisions() {
+    const docXml = this.original.get("word/document.xml")?.toString("utf8") ?? "";
+    if (!/<w:trPr>[\s\S]*?<w:(?:del|ins)\b|<w:cell(?:Del|Ins)\b/.test(docXml)) return;
+    const dir = await createTempDataFolder();
+    let core: Core | null = startCore(dir);
+    try {
+      const { mindId, client } = await importLegacyWordBytes(core, dir, this.file.bytes, {
+        name: "Legacy.docx",
+        origin: "own",
+      });
+      const yTables = client.blocks
+        .toArray()
+        .filter((el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "table");
+      const xmlTables = descendants(parseXml(docXml), "w:tbl");
+      const sameAuthorInnerIds = (
+        tbl: Y.XmlElement,
+        xmlTbl: XmlElement | undefined,
+      ): Set<string> => {
+        const outerAuthors = new Set<string | null>();
+        if (xmlTbl) {
+          for (const el of descendants(xmlTbl, "w:trPr")) {
+            for (const ch of elements(el)) {
+              if (ch.name === "w:del" || ch.name === "w:ins")
+                outerAuthors.add(wordAuthor(ch.attrs["w:author"]));
+            }
+          }
+          for (const el of descendants(xmlTbl, "w:tcPr")) {
+            for (const ch of elements(el)) {
+              if (ch.name === "w:cellDel" || ch.name === "w:cellIns")
+                outerAuthors.add(wordAuthor(ch.attrs["w:author"]));
+            }
+          }
+        }
+        return new Set(
+          pendingProposals(tbl)
+            .filter((ref) => {
+              const req = proposalRequestOf(client.doc, ref.request);
+              return req?.source === "word-change" && outerAuthors.has(wordAuthor(req.author));
+            })
+            .map((ref) => ref.id),
+        );
+      };
+      const targetTableIndex = yTables.findIndex(
+        (tbl, idx) => sameAuthorInnerIds(tbl, xmlTables[idx]).size > 0,
+      );
+      const targetTable = targetTableIndex >= 0 ? yTables[targetTableIndex] : undefined;
+      if (!targetTable) return;
+      const before = pendingProposals(targetTable).filter((ref) =>
+        sameAuthorInnerIds(targetTable, xmlTables[targetTableIndex]).has(ref.id),
+      );
+      const how = this.rng.pick(["accept", "reject"] as const);
+      const partial = before.length > 1 && this.rng.next() < 0.4;
+      const picked = new Set((partial ? before.slice(0, 1) : before).map((ref) => ref.id));
+      const yRowsBefore = targetTable
+        .toArray()
+        .filter(
+          (el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "tableRow",
+        );
+      const decidedRows = new Map<number, boolean>();
+      const decidedCells = new Set<string>();
+      yRowsBefore.forEach((row, r) => {
+        const rowIds = pendingProposals(row).map((ref) => ref.id);
+        if (rowIds.some((id) => picked.has(id))) {
+          decidedRows.set(
+            r,
+            rowIds.every((id) => picked.has(id)),
+          );
+        }
+        const cells = row.toArray().filter((el): el is Y.XmlElement => el instanceof Y.XmlElement);
+        cells.forEach((cell, c) => {
+          if (pendingProposals(cell).some((ref) => picked.has(ref.id)))
+            decidedCells.add(`${r}:${c}`);
+        });
+      });
+      await resolveChanges(client, how, (id) => picked.has(id));
+      const readDoc = async (c: Core) =>
+        unzip((await c.exportMind(mindId, { format: "docx" })).data)
+          .get("word/document.xml")
+          ?.toString("utf8") ?? "";
+      const oldXml = await readDoc(core);
+      const oldAccepted = acceptedParagraphs(oldXml);
+      const oldRejected = rejectedParagraphs(oldXml);
+      const oldMarks = countTableTrackMarks(oldXml);
+      core.close();
+      core = null;
+
+      core = startCore(dir);
+      const beforeOpenXml = await readDoc(core);
+      if (
+        JSON.stringify(acceptedParagraphs(beforeOpenXml)) !== JSON.stringify(oldAccepted) ||
+        JSON.stringify(rejectedParagraphs(beforeOpenXml)) !== JSON.stringify(oldRejected) ||
+        countTableTrackMarks(beforeOpenXml) > oldMarks
+      ) {
+        this.faults.push(
+          `pre-upgrade ${how} (${partial ? "partial" : "all"}) changed when exported before open (marks ${countTableTrackMarks(beforeOpenXml)} vs ${oldMarks})`,
+        );
+      }
+
+      const upgraded = await connectToMind(core, mindId);
+      const upgradedTables = upgraded.blocks
+        .toArray()
+        .filter((el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "table");
+      const upgradedTarget = upgradedTables[targetTableIndex];
+      const stillOpen = new Set(pendingProposals(upgraded.blocks).map((ref) => ref.id));
+      for (const id of picked) {
+        if (stillOpen.has(id)) {
+          this.faults.push(`pre-upgrade ${how} revived decided change ${id}`);
+        }
+      }
+      if (upgradedTarget) {
+        if (upgradedTarget.getAttribute(PROPOSAL_ATTRIBUTE) !== undefined) {
+          this.faults.push(`pre-upgrade ${how} revived an outer table proposal after decision`);
+        }
+        const upgradedRows = upgradedTarget
+          .toArray()
+          .filter(
+            (el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "tableRow",
+          );
+        for (const [r, allDecided] of decidedRows) {
+          const row = upgradedRows[r];
+          if (!row) continue;
+          if (row.getAttribute(PROPOSAL_ATTRIBUTE) !== undefined) {
+            this.faults.push(`pre-upgrade ${how} revived a row proposal on row ${r}`);
+          }
+          const cells = row
+            .toArray()
+            .filter((el): el is Y.XmlElement => el instanceof Y.XmlElement);
+          cells.forEach((cell, c) => {
+            if (
+              decidedCells.has(`${r}:${c}`) &&
+              cell.getAttribute(PROPOSAL_ATTRIBUTE) !== undefined
+            ) {
+              this.faults.push(`pre-upgrade ${how} revived a cell proposal at ${r}:${c}`);
+            }
+          });
+          if (allDecided && pendingProposals(row).length > 0) {
+            this.faults.push(`pre-upgrade ${how} left cards on fully decided row ${r}`);
+          }
+        }
+      }
+
+      const afterOpenXml = await readDoc(core);
+      const cmp = (list: readonly string[]) => JSON.stringify(list.filter(Boolean));
+      if (
+        cmp(acceptedParagraphs(afterOpenXml)) !== cmp(oldAccepted) ||
+        cmp(rejectedParagraphs(afterOpenXml)) !== cmp(oldRejected) ||
+        countTableTrackMarks(afterOpenXml) > oldMarks
+      ) {
+        this.faults.push(
+          `pre-upgrade ${how} (${partial ? "partial" : "all"}) changed when exported after open (marks ${countTableTrackMarks(afterOpenXml)} vs ${oldMarks})`,
+        );
+      }
+    } finally {
+      core?.close();
     }
   }
 
@@ -1013,8 +1442,18 @@ function rejected(xml: string, people: readonly string[]): string {
   let text = "";
   const visit = (element: XmlElement) => {
     if (/^w:(?:ins|moveTo)$/.test(element.name)) return;
-    if (element.name === "w:tr" && child(child(element, "w:trPr") ?? element, "w:ins")) return;
-    if (element.name === "w:tc" && child(child(element, "w:tcPr") ?? element, "w:cellIns")) return;
+    if (element.name === "w:tr") {
+      const trPr = child(element, "w:trPr");
+      if (trPr && child(trPr, "w:ins")) return;
+      const trDel = trPr && child(trPr, "w:del");
+      if (trDel && people.includes(trDel.attrs["w:author"] ?? "")) return;
+    }
+    if (element.name === "w:tc") {
+      const tcPr = child(element, "w:tcPr");
+      if (tcPr && child(tcPr, "w:cellIns")) return;
+      const cellDel = tcPr && child(tcPr, "w:cellDel");
+      if (cellDel && people.includes(cellDel.attrs["w:author"] ?? "")) return;
+    }
     if (element.name === "w:del" && people.includes(element.attrs["w:author"] ?? "")) return;
     if (/^w:(?:t|delText|instrText|delInstrText)$/.test(element.name))
       text += element.children.join("");
@@ -1035,6 +1474,216 @@ const uncommented = (xml: string) =>
     .replace(/<w:commentRange(?:Start|End)[^>]*>/g, "")
     .replace(/<w:r>(?:<w:rPr>(?:(?!<\/w:rPr>).)*<\/w:rPr>)?<w:commentReference[^>]*><\/w:r>/g, "");
 
+/** Strips ONLY newly added `<w:del>`/`<w:ins>` wrappers, keeping pre-existing revision tags and metadata verbatim. */
+function stripAddedWrappers(
+  afterXml: string,
+  beforeXml: string,
+): { stripped: string; added: number } {
+  const wrapperKey = (open: string) => open.replace(/\bw:id="\d+"/, 'w:id=""');
+  const openTagsIn = (xml: string): string[] => {
+    const tags: string[] = [];
+    for (const el of walk(parseXml(xml))) {
+      if (
+        (el.name !== "w:del" && el.name !== "w:ins") ||
+        el.start === undefined ||
+        el.openEnd === undefined ||
+        el.end === undefined ||
+        el.openEnd === el.end
+      )
+        continue;
+      tags.push(xml.slice(el.start, el.openEnd));
+    }
+    return tags;
+  };
+  const afterCounts = new Map<string, number>();
+  for (const open of openTagsIn(afterXml)) afterCounts.set(open, (afterCounts.get(open) ?? 0) + 1);
+  // Reserve exact original tags still present in `afterXml` so a newly added wrapper with the
+  // same author/date cannot steal a later original tag's slot.
+  const exactKeep = new Map<string, number>();
+  const renumbered = new Map<string, string[]>();
+  for (const open of openTagsIn(beforeXml)) {
+    const left = afterCounts.get(open) ?? 0;
+    if (left > 0) {
+      afterCounts.set(open, left - 1);
+      exactKeep.set(open, (exactKeep.get(open) ?? 0) + 1);
+    } else {
+      const key = wrapperKey(open);
+      const list = renumbered.get(key) ?? [];
+      list.push(open);
+      renumbered.set(key, list);
+    }
+  }
+  let added = 0;
+  const renderChildren = (
+    el: XmlElement,
+    from: number,
+    to: number,
+    restoreDelText: boolean,
+  ): string => {
+    let out = "";
+    let cursor = from;
+    for (const ch of el.children) {
+      if (typeof ch === "string" || ch.start === undefined || ch.end === undefined) continue;
+      if (ch.start > cursor) out += afterXml.slice(cursor, ch.start);
+      out += render(ch, restoreDelText);
+      cursor = ch.end;
+    }
+    if (cursor < to) out += afterXml.slice(cursor, to);
+    return out;
+  };
+  const render = (el: XmlElement, restoreDelText: boolean): string => {
+    if (el.start === undefined || el.openEnd === undefined || el.end === undefined) return "";
+    const raw = afterXml.slice(el.start, el.end);
+    if (el.openEnd === el.end) return raw;
+    const openEnd = el.openEnd;
+    const closeStart = afterXml.lastIndexOf("</", el.end - 1);
+    if (closeStart < openEnd) return raw;
+    const open = afterXml.slice(el.start, openEnd);
+    const close = afterXml.slice(closeStart, el.end);
+    if (el.name === "w:del" || el.name === "w:ins") {
+      const exact = exactKeep.get(open) ?? 0;
+      if (exact > 0) {
+        exactKeep.set(open, exact - 1);
+        return open + renderChildren(el, openEnd, closeStart, false) + close;
+      }
+      const matchedOpen = renumbered.get(wrapperKey(open))?.shift();
+      if (matchedOpen !== undefined) {
+        return matchedOpen + renderChildren(el, openEnd, closeStart, false) + close;
+      }
+      added++;
+      return renderChildren(el, openEnd, closeStart, el.name === "w:del");
+    }
+    if (restoreDelText && el.name === "w:delText") {
+      return `${open.replace(/^<w:delText\b/, "<w:t")}${afterXml.slice(openEnd, closeStart)}</w:t>`;
+    }
+    return open + renderChildren(el, openEnd, closeStart, restoreDelText) + close;
+  };
+  return { stripped: render(parseXml(afterXml), false), added };
+}
+
+function findStruckWordsToTrim(
+  blocks: Y.XmlFragment,
+  typed: ReadonlySet<string>,
+): { text: Y.XmlText; keepEnd: number; keptFigure: string; container: string }[] {
+  const candidates: { text: Y.XmlText; keepEnd: number; keptFigure: string; container: string }[] =
+    [];
+  const visit = (parent: Y.XmlFragment | Y.XmlElement, container: string | null) => {
+    for (const ch of parent.toArray()) {
+      if (ch instanceof Y.XmlText && container) {
+        const delta = ch.toDelta() as {
+          insert: unknown;
+          attributes?: Record<string, unknown>;
+        }[];
+        const hasInlineChange = delta.some(
+          (run) =>
+            readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes)) !== null ||
+            readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes)) !== null,
+        );
+        if (hasInlineChange) continue;
+        const full = ch.toString();
+        if (full.length !== ch.length) continue;
+        const figs = figuresIn(full);
+        if (figs.length >= 2 && figs.every((fig) => !typed.has(fig))) {
+          const first = figs[0] as string;
+          const keepEnd = full.indexOf(first) + first.length;
+          if (keepEnd > 0 && keepEnd < full.length) {
+            candidates.push({ text: ch, keepEnd, keptFigure: first, container });
+          }
+        }
+      } else if (ch instanceof Y.XmlElement) {
+        const attr = readProposalAttribute(ch.getAttribute(PROPOSAL_ATTRIBUTE));
+        const nextContainer =
+          attr?.kind === "delete" && attr.id.startsWith(WORD_CHANGE_ID) ? ch.nodeName : container;
+        visit(ch, nextContainer);
+      }
+    }
+  };
+  visit(blocks, null);
+  return candidates;
+}
+
+const countTableTrackMarks = (xml: string): number =>
+  (xml.match(/<w:trPr>(?:(?!<\/w:trPr>).)*?<w:(?:del|ins)\b|<w:cell(?:Del|Ins)\b/gs) ?? []).length;
+
+function findNestedWordChangeInTrackedRow(
+  blocks: Y.XmlFragment,
+  typed: ReadonlySet<string>,
+): { text: Y.XmlText; innerId: string; rowKind: "delete" | "insert" } | null {
+  let found: { text: Y.XmlText; innerId: string; rowKind: "delete" | "insert" } | null = null;
+  const visit = (parent: Y.XmlFragment | Y.XmlElement, rowKind: "delete" | "insert" | null) => {
+    for (const ch of parent.toArray()) {
+      if (found) return;
+      if (ch instanceof Y.XmlText && rowKind) {
+        if (figuresIn(ch.toString()).some((fig) => typed.has(fig))) continue;
+        for (const run of ch.toDelta() as {
+          insert: unknown;
+          attributes?: Record<string, unknown>;
+        }[]) {
+          const ref =
+            readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes)) ??
+            readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
+          if (ref?.id.startsWith(WORD_CHANGE_ID)) {
+            found = { text: ch, innerId: ref.id, rowKind };
+            return;
+          }
+        }
+      } else if (ch instanceof Y.XmlElement) {
+        const attr = readProposalAttribute(ch.getAttribute(PROPOSAL_ATTRIBUTE));
+        const isTrackedRow =
+          ch.nodeName === "tableRow" &&
+          attr?.id.startsWith(WORD_CHANGE_ID) &&
+          (attr.kind === "delete" || attr.kind === "insert");
+        if (isTrackedRow) {
+          const rowText = ch.toString();
+          if (
+            figuresIn(rowText).some((fig) => typed.has(fig)) ||
+            [...ADDED_CELL_WORDS].some((word) => rowText.includes(word))
+          )
+            continue;
+        }
+        const nextKind = isTrackedRow && attr ? (attr.kind as "delete" | "insert") : rowKind;
+        visit(ch, nextKind);
+      }
+    }
+  };
+  visit(blocks, null);
+  return found;
+}
+
+function findNestedWordDeleteInTrackedRow(
+  blocks: Y.XmlFragment,
+): { text: Y.XmlText; offset: number; length: number; id: string } | null {
+  let found: { text: Y.XmlText; offset: number; length: number; id: string } | null = null;
+  const visit = (parent: Y.XmlFragment | Y.XmlElement, inTrackedRow: boolean) => {
+    for (const ch of parent.toArray()) {
+      if (found) return;
+      if (ch instanceof Y.XmlText && inTrackedRow) {
+        let offset = 0;
+        for (const run of ch.toDelta() as {
+          insert: unknown;
+          attributes?: Record<string, unknown>;
+        }[]) {
+          const len = typeof run.insert === "string" ? run.insert.length : 1;
+          const ref = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
+          if (ref?.id.startsWith(WORD_CHANGE_ID) && typeof run.insert === "string" && len >= 2) {
+            found = { text: ch, offset, length: len, id: ref.id };
+            return;
+          }
+          offset += len;
+        }
+      } else if (ch instanceof Y.XmlElement) {
+        const attr = readProposalAttribute(ch.getAttribute(PROPOSAL_ATTRIBUTE));
+        const trackedRow =
+          inTrackedRow ||
+          (ch.nodeName === "tableRow" && Boolean(attr?.id.startsWith(WORD_CHANGE_ID)));
+        visit(ch, trackedRow);
+      }
+    }
+  };
+  visit(blocks, false);
+  return found;
+}
+
 const plainText = (xml: string) =>
   xml.replace(/<\/(?:w:p|a:p|c:v|vt:lpstr|row|c|m:oMath)>/g, "\n").replace(/<[^>]*>/g, "");
 
@@ -1054,13 +1703,15 @@ const commentsIn = (parts: Parts) =>
 export async function walkWordFile(
   seed: number,
   look?: (walk: WordWalk) => void,
-  options?: { legacyActs?: boolean },
+  options?: { legacyActs?: boolean; legacyParts?: boolean; maxSteps?: number },
 ): Promise<WordCase> {
-  const each = new WordWalk(seed, options?.legacyActs === true);
+  const each = new WordWalk(seed, options?.legacyActs === true, options?.legacyParts === true);
+  const limit = options?.maxSteps ?? 14;
   try {
     await each.open();
+    if (!options?.legacyParts) await each.checkPreUpgradeDecisions();
     await each.check({ format: "docx" });
-    for (let at = 0; each.faults.length === 0 && at < 14 && each.more; at++) {
+    for (let at = 0; each.faults.length === 0 && at < limit && (limit > 14 || each.more); at++) {
       await each.step();
       await each.check(each.pickOptions());
     }

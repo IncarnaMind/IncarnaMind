@@ -16,6 +16,8 @@ import {
   toggled,
   wasLine,
 } from "./changeOriginals";
+import { cutVisibleSelectionPlugin, hiddenProposalEditPlugin } from "./hiddenProposalEdit";
+import { collectHiddenProposalRanges, type HiddenProposalRange } from "./hiddenProposalRanges";
 import { applyingIn, paragraphWrittenAnew, proposalsIn } from "./proposalReview";
 
 export { proposalRewritesKey };
@@ -70,13 +72,14 @@ export function changedBlocks(doc: ProseMirrorNode, applying: ReadonlySet<string
   return blocks;
 }
 
-function decorations(
+function buildRewrites(
   state: EditorState,
   shown: ReadonlySet<string>,
   applying: ReadonlySet<string>,
   t: Translate,
-): DecorationSet {
+): { decorations: DecorationSet; hidden: readonly HiddenProposalRange[] } {
   const { doc } = state;
+  const proposals = proposalsIn(doc);
   const blocks = changedBlocks(doc, applying);
   const sections = rewrittenSections(doc, blocks);
   const marks: Decoration[] = [];
@@ -113,14 +116,35 @@ function decorations(
       marks.push(Decoration.node(block.pos, block.pos + node.nodeSize, { class: "change-hidden" }));
     }
   }
-  return DecorationSet.create(doc, marks);
+  return {
+    decorations: DecorationSet.create(doc, marks),
+    hidden: collectHiddenProposalRanges(doc, blocks, sections, shown, applying, proposals),
+  };
 }
+
+/** The Proposal ranges hidden by `ProposalRewrites` in `state`. */
+export const hiddenProposalRanges = (state: EditorState): readonly HiddenProposalRange[] =>
+  proposalRewritesKey.getState(state)?.hidden ?? [];
+
+const HiddenProposalEdit = Extension.create({
+  name: "hiddenProposalEdit",
+  priority: 1050,
+
+  addProseMirrorPlugins() {
+    return [hiddenProposalEditPlugin(hiddenProposalRanges)];
+  },
+});
 
 export const ProposalRewrites = Extension.create<{ translate: Translate }>({
   name: "proposalRewrites",
+  priority: 90,
 
   addOptions() {
     return { translate: (key) => key };
+  },
+
+  addExtensions() {
+    return [HiddenProposalEdit];
   },
 
   addProseMirrorPlugins() {
@@ -134,7 +158,7 @@ export const ProposalRewrites = Extension.create<{ translate: Translate }>({
             return {
               shown: new Set(),
               applying,
-              decorations: decorations(state, new Set(), applying, t),
+              ...buildRewrites(state, new Set(), applying, t),
             };
           },
           apply: (tr, value, _before, state) => {
@@ -143,13 +167,14 @@ export const ProposalRewrites = Extension.create<{ translate: Translate }>({
             const shown =
               meta && "toggle" in meta ? toggled(value.shown, meta.toggle) : value.shown;
             if (!tr.docChanged && !meta && applying === value.applying) return value;
-            return { shown, applying, decorations: decorations(state, shown, applying, t) };
+            return { shown, applying, ...buildRewrites(state, shown, applying, t) };
           },
         },
         props: {
           decorations: (state) => proposalRewritesKey.getState(state)?.decorations ?? null,
         },
       }),
+      cutVisibleSelectionPlugin(hiddenProposalRanges),
     ];
   },
 });
