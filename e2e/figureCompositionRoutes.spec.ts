@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test, type TestInfo } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
 import { openFromAllByKey } from "./all";
 import { createDataFolder, dismissChatSetup, frontMind, launchApp, removeDataFolder } from "./app";
@@ -65,7 +65,10 @@ function otherBlocks(document: JSONContent) {
   return (document.content ?? []).filter((block) => block.attrs?.id !== "figure");
 }
 
-test("figure composition through user selection routes", async ({}, info) => {
+const allRoutes = ["click", "arrow-left", "arrow-right", "shift-left", "shift-right", "tab", "type-then-click", "drag-then-click"] as const;
+type Route = (typeof allRoutes)[number];
+
+async function runRoutes(info: TestInfo, routes: readonly Route[]) {
   test.setTimeout(300_000);
   const data = await createDataFolder();
   const home = await realpath(await createDataFolder());
@@ -82,7 +85,7 @@ test("figure composition through user selection routes", async ({}, info) => {
     const original = await stateOf(window, id);
     const originalEditor = await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON());
     const cdp = await window.context().newCDPSession(window);
-    for (const route of ["click", "arrow-left", "arrow-right", "shift-left", "shift-right", "tab", "type-then-click", "drag-then-click"] as const) {
+    for (const route of routes) {
       try {
         await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
         await window.keyboard.press("Escape");
@@ -126,16 +129,46 @@ test("figure composition through user selection routes", async ({}, info) => {
           const state = plugin?.getState(note.state) as { undoManager?: { clear(): void; stopCapturing(): void } } | undefined;
           state?.undoManager?.clear();
           state?.undoManager?.stopCapturing();
+          const events: unknown[] = [];
+          const handlers: { name: string; handler: EventListener; capture: boolean }[] = [];
+          for (const name of ["compositionstart", "compositionupdate", "compositionend", "beforeinput", "input"]) {
+            for (const capture of [true, false]) {
+              const handler: EventListener = (event) => {
+                const page = document.getSelection();
+                const position = (node: Node | null, offset: number) => {
+                  if (!node || !dom.contains(node)) return null;
+                  try { return note.view.posAtDOM(node, offset); } catch { return null; }
+                };
+                const input = event as InputEvent;
+                events.push({ name, capture, data: input.data, inputType: input.inputType,
+                  editor: { from: note.state.selection.from, to: note.state.selection.to },
+                  page: [position(page?.anchorNode ?? null, page?.anchorOffset ?? 0), position(page?.focusNode ?? null, page?.focusOffset ?? 0)],
+                  composing: note.view.composing });
+              };
+              document.addEventListener(name, handler, capture);
+              handlers.push({ name, handler, capture });
+            }
+          }
+          (dom as unknown as { figureTrace: { events: unknown[]; stop(): void } }).figureTrace = {
+            events,
+            stop: () => handlers.forEach(({ name, handler, capture }) => document.removeEventListener(name, handler, capture)),
+          };
         });
         await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
+        const candidateSelection = await selection(window);
         await cdp.send("Input.insertText", { text: "潮汐" });
         const after = await normalized(window, id);
         const afterSelection = await selection(window);
+        const events = await editor.evaluate((dom) => {
+          const trace = (dom as unknown as { figureTrace: { events: unknown[]; stop(): void } }).figureTrace;
+          trace.stop();
+          return trace.events;
+        });
         await window.keyboard.press("ControlOrMeta+z");
         const undone = await normalized(window, id);
         const unchanged = JSON.stringify(otherBlocks(before)) === JSON.stringify(otherBlocks(after));
         const undoRestored = JSON.stringify(before) === JSON.stringify(undone);
-        results.push({ route, drag, beforeSelection, afterSelection, unchanged, undoRestored, before, after, undone });
+        results.push({ route, drag, beforeSelection, candidateSelection, afterSelection, events, unchanged, undoRestored, before, after, undone });
         if (!unchanged) failures.push(`${route}: another Block changed`);
       } catch (error) {
         failures.push(`${route}: ${String(error)}`);
@@ -152,4 +185,8 @@ test("figure composition through user selection routes", async ({}, info) => {
     await removeDataFolder(home);
     await removeDataFolder(sources);
   }
-});
+}
+
+test("figure composition through user selection routes", async ({}, info) => runRoutes(info, allRoutes));
+test("figure composition after click", async ({}, info) => runRoutes(info, ["click"]));
+test("figure composition after drag and click", async ({}, info) => runRoutes(info, ["drag-then-click"]));
