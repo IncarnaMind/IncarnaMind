@@ -4,10 +4,12 @@ import * as Y from "yjs";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
+  CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
   COMMENT_MARK,
   type CoreBridge,
+  DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
   MIND_COMMENTS_FIELD,
@@ -15,14 +17,19 @@ import {
   MIND_PROPOSAL_REQUESTS_FIELD,
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
+  PICTURE_NODE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   QUESTION_BLOCK,
+  WORD_BLOCK_NODE,
   WORD_CHANGE_ID,
 } from "../../src/core/api";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { targetHash } from "../../src/shared/proposals";
+
+const PNG_1X1 =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 export function setProposalRequest(
   doc: Y.Doc,
@@ -110,12 +117,52 @@ export function rewrittenParagraph(
   return rewrittenBlock(doc, oldText, newText, { ...options, nodeName: "paragraph" });
 }
 
-/** A whole paragraph added or removed by a Proposal (`PROPOSAL_ATTRIBUTE`). */
+export function wordsChangedParagraph(
+  doc: Y.Doc,
+  before: string,
+  removed: string,
+  added: string,
+  after: string,
+  options: { id?: string; proposalId?: string; request?: string; wordChange?: boolean } = {},
+): Y.XmlElement {
+  const proposalId =
+    options.proposalId ?? `${options.wordChange ? WORD_CHANGE_ID : "prop-"}${randomUUID()}`;
+  const request = options.request ?? `req-${randomUUID()}`;
+  setProposalRequest(doc, request, { wordChange: options.wordChange });
+  const ref = { id: proposalId, request, target: targetHash(removed) };
+  const p = new Y.XmlElement("paragraph");
+  p.setAttribute(BLOCK_ID_ATTRIBUTE, options.id ?? randomUUID());
+  const t = new Y.XmlText();
+  let at = 0;
+  if (before) {
+    t.insert(at, before);
+    at += before.length;
+  }
+  t.insert(at, removed, { [markKeyOf(PROPOSAL_DELETE_MARK, proposalId)]: ref });
+  at += removed.length;
+  t.insert(at, added, {
+    [markKeyOf(PROPOSAL_INSERT_MARK, proposalId)]: ref,
+    ...(options.wordChange ? {} : { [GENERATED_MARK]: {} }),
+  });
+  at += added.length;
+  if (after) t.insert(at, after);
+  p.insert(0, [t]);
+  return p;
+}
+
+/** A whole paragraph or heading added or removed by a Proposal (`PROPOSAL_ATTRIBUTE`). */
 export function blockProposalParagraph(
   doc: Y.Doc,
   text: string,
   kind: "insert" | "delete",
-  options: { id?: string; proposalId?: string; request?: string; wordChange?: boolean } = {},
+  options: {
+    nodeName?: "paragraph" | "heading";
+    level?: number;
+    id?: string;
+    proposalId?: string;
+    request?: string;
+    wordChange?: boolean;
+  } = {},
 ): Y.XmlElement {
   const proposalId =
     options.proposalId ?? `${options.wordChange ? WORD_CHANGE_ID : "prop-"}${randomUUID()}`;
@@ -127,13 +174,16 @@ export function blockProposalParagraph(
     kind,
     target: targetHash(kind === "delete" ? text : ""),
   };
-  const p = new Y.XmlElement("paragraph");
-  p.setAttribute(BLOCK_ID_ATTRIBUTE, options.id ?? randomUUID());
-  p.setAttribute(PROPOSAL_ATTRIBUTE, attr as unknown as string);
+  const el = new Y.XmlElement(options.nodeName ?? "paragraph");
+  el.setAttribute(BLOCK_ID_ATTRIBUTE, options.id ?? randomUUID());
+  if (options.nodeName === "heading") {
+    el.setAttribute("level", (options.level ?? 2) as unknown as string);
+  }
+  el.setAttribute(PROPOSAL_ATTRIBUTE, attr as unknown as string);
   const t = new Y.XmlText();
   t.insert(0, text, kind === "insert" && !options.wordChange ? { [GENERATED_MARK]: {} } : {});
-  p.insert(0, [t]);
-  return p;
+  el.insert(0, [t]);
+  return el;
 }
 
 export function makeClaimCheck(sentence: string, state = "supported"): Record<string, unknown> {
@@ -181,6 +231,69 @@ export function makeFootnoteNode(text: string): Y.XmlElement {
   return node;
 }
 
+export function makeDocumentChipNode(documentId: string, label: string): Y.XmlElement {
+  const node = new Y.XmlElement(DOCUMENT_CHIP_NODE);
+  node.setAttribute("documentId", documentId);
+  node.setAttribute("label", label);
+  return node;
+}
+
+export function pictureBlock(
+  alt: string,
+  caption: string,
+  proposal?: { id: string; request: string; kind: "insert" | "delete" },
+): Y.XmlElement {
+  const node = new Y.XmlElement(PICTURE_NODE);
+  node.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+  node.setAttribute("src", PNG_1X1);
+  node.setAttribute("alt", alt);
+  node.setAttribute("caption", caption);
+  if (proposal) {
+    node.setAttribute(PROPOSAL_ATTRIBUTE, { ...proposal, target: "" } as unknown as string);
+  }
+  return node;
+}
+
+export function chartBlock(title: string): Y.XmlElement {
+  const node = new Y.XmlElement(CHART_NODE);
+  node.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+  node.setAttribute("kind", "bar");
+  node.setAttribute("title", title);
+  node.setAttribute("data", {
+    categories: ["Q1", "Q2"],
+    series: [{ name: "Ships", values: [{ value: 12 }, { value: 19 }] }],
+  } as unknown as string);
+  node.setAttribute("source", { kind: "table", blockId: null } as unknown as string);
+  return node;
+}
+
+export function wordBlockNode(label: string): Y.XmlElement {
+  const node = new Y.XmlElement(WORD_BLOCK_NODE);
+  node.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+  node.setAttribute("kind", "shape");
+  node.setAttribute("label", label);
+  node.setAttribute("xml", "<w:p/>");
+  return node;
+}
+
+export function nestedListBlock(
+  doc: Y.Doc,
+  outerText: string,
+  oldInner: string,
+  newInner: string,
+): Y.XmlElement {
+  const outer = new Y.XmlElement("bulletList");
+  outer.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+  const liOuter = new Y.XmlElement("listItem");
+  const innerList = new Y.XmlElement("bulletList");
+  const liInner = new Y.XmlElement("listItem");
+  liInner.insert(0, [rewrittenParagraph(doc, oldInner, newInner)]);
+  innerList.insert(0, [liInner]);
+  liOuter.insert(0, [plainParagraph(outerText), innerList]);
+  outer.insert(0, [liOuter]);
+  return outer;
+}
+
 export function richAnnotatedParagraph(
   doc: Y.Doc,
   options: {
@@ -193,6 +306,7 @@ export function richAnnotatedParagraph(
     contentHash?: string;
     citationQuote: string;
     footnoteText?: string;
+    includeChip?: boolean;
   },
 ): Y.XmlElement {
   const commentId = randomUUID();
@@ -227,6 +341,11 @@ export function richAnnotatedParagraph(
     ),
   ];
   if (options.footnoteText) children.push(makeFootnoteNode(options.footnoteText));
+  if (options.includeChip) {
+    children.push(
+      makeDocumentChipNode(options.documentId, options.documentName ?? "Harbour Report.txt"),
+    );
+  }
   p.insert(0, children);
   return p;
 }
@@ -257,7 +376,6 @@ export function questionAndAnswerBlocks(
   return [q, a];
 }
 
-/** A table with a merged header cell, a checked cell, a rewritten cell, and a removed row Proposal. */
 export function tableWithMergedAndProposal(
   doc: Y.Doc,
   options: {
@@ -330,6 +448,24 @@ export function tableWithMergedAndProposal(
   r3.insert(0, [c30, c31]);
 
   table.insert(0, [r0, r1, r2, r3]);
+  return table;
+}
+
+export function chartableTableBlock(): Y.XmlElement {
+  const table = new Y.XmlElement("table");
+  table.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+  const mkRow = (vals: [string, string], header = false) => {
+    const r = new Y.XmlElement("tableRow");
+    vals.forEach((v, idx) => {
+      const c = new Y.XmlElement(header ? "tableHeader" : "tableCell");
+      c.setAttribute("colspan", 1 as unknown as string);
+      c.setAttribute("rowspan", 1 as unknown as string);
+      c.insert(0, [plainParagraph(v)]);
+      r.insert(idx, [c]);
+    });
+    return r;
+  };
+  table.insert(0, [mkRow(["Quarter", "Ships"], true), mkRow(["Q1", "42"]), mkRow(["Q2", "58"])]);
   return table;
 }
 

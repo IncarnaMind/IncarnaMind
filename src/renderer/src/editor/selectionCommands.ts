@@ -1,14 +1,16 @@
-import type { Editor } from "@tiptap/core";
+import type { ChainedCommands, Editor } from "@tiptap/core";
 import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import {
   GENERATED_MARK,
   NOTE_BLOCK_TYPES,
+  PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
+import { readProposalAttribute } from "../../../shared/proposals";
 import { focusNow } from "./footnoteSchema";
 
 /** What the selection menu's "Text ›" turns the selected Blocks into. */
@@ -20,8 +22,57 @@ export interface TurnInto {
   run(editor: Editor): boolean;
 }
 
-/** Lifts the selection out of lists and quotes first, so a list item turned into a heading isn't nested. */
-const fresh = (editor: Editor) => editor.chain().focus().clearNodes();
+/**
+ * Lifts the selection out of lists and quotes first, then applies `apply`, preserving any block
+ * `PROPOSAL_ATTRIBUTE` that `clearNodes()` or `setBlockType()` would otherwise drop.
+ */
+function turnBlocks(
+  editor: Editor,
+  apply: (chain: ChainedCommands) => ChainedCommands = (chain) => chain,
+): boolean {
+  const saved: { inside: number; proposal: unknown }[] = [];
+  const seen = new Set<number>();
+  for (const { $from, $to } of editor.state.selection.ranges) {
+    editor.state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+      if (!node.isTextblock || seen.has(pos)) return !node.isTextblock;
+      seen.add(pos);
+      if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])) {
+        saved.push({ inside: pos + 1, proposal: node.attrs[PROPOSAL_ATTRIBUTE] });
+        return false;
+      }
+      const $at = editor.state.doc.resolve(pos + 1);
+      for (let d = $at.depth - 1; d >= 1; d--) {
+        const parentProp = $at.node(d).attrs[PROPOSAL_ATTRIBUTE];
+        if (readProposalAttribute(parentProp)) {
+          saved.push({ inside: pos + 1, proposal: parentProp });
+          break;
+        }
+      }
+      return false;
+    });
+  }
+  const chain = apply(editor.chain().focus().clearNodes());
+  if (saved.length === 0) return chain.run();
+  return chain
+    .command(({ tr }) => {
+      for (const { inside, proposal } of saved) {
+        const mapped = tr.mapping.map(inside, 1);
+        if (mapped < 0 || mapped > tr.doc.content.size) continue;
+        const $m = tr.doc.resolve(mapped);
+        if (!$m.parent.isTextblock || !(PROPOSAL_ATTRIBUTE in $m.parent.attrs)) continue;
+        let already = false;
+        for (let d = $m.depth; d >= 1; d--) {
+          if (readProposalAttribute($m.node(d).attrs[PROPOSAL_ATTRIBUTE])) {
+            already = true;
+            break;
+          }
+        }
+        if (!already) tr.setNodeAttribute($m.before(), PROPOSAL_ATTRIBUTE, proposal);
+      }
+      return true;
+    })
+    .run();
+}
 
 const BLOCK_KINDS: readonly TurnInto[] = [
   ...([1, 2, 3] as const).map(
@@ -29,26 +80,26 @@ const BLOCK_KINDS: readonly TurnInto[] = [
       id: `heading-${level}`,
       label: `editor.slash.heading${level}`,
       active: (editor) => editor.isActive("heading", { level }),
-      run: (editor) => fresh(editor).setHeading({ level }).run(),
+      run: (editor) => turnBlocks(editor, (chain) => chain.setHeading({ level })),
     }),
   ),
   {
     id: "bullet-list",
     label: "editor.turnInto.bulletList",
     active: (editor) => editor.isActive("bulletList"),
-    run: (editor) => fresh(editor).toggleBulletList().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.toggleBulletList()),
   },
   {
     id: "ordered-list",
     label: "editor.turnInto.orderedList",
     active: (editor) => editor.isActive("orderedList"),
-    run: (editor) => fresh(editor).toggleOrderedList().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.toggleOrderedList()),
   },
   {
     id: "quote",
     label: "editor.turnInto.quote",
     active: (editor) => editor.isActive("blockquote"),
-    run: (editor) => fresh(editor).setBlockquote().run(),
+    run: (editor) => turnBlocks(editor, (chain) => chain.setBlockquote()),
   },
   {
     id: "table",
@@ -117,7 +168,7 @@ const TEXT: TurnInto = {
   id: "text",
   label: "editor.slash.text",
   active: (editor) => !BLOCK_KINDS.some((kind) => kind.active(editor)),
-  run: (editor) => fresh(editor).run(),
+  run: (editor) => turnBlocks(editor),
 };
 
 export const TURN_INTO: readonly TurnInto[] = [TEXT, ...BLOCK_KINDS];
