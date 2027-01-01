@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Which suites to run (nightly = 7 nightly suites, all = all 8 including meetings:duration)
+        description: Which suites to run (all includes meetings:duration; run long-day separately)
         type: choice
         default: nightly
         options:

@@ -18,9 +18,9 @@ export interface SuiteRow {
   id: string;
   name: string;
   result: string;
-  passed: number;
-  failed: number;
-  skipped: number;
+  passed: number | null;
+  failed: number | null;
+  skipped: number | null;
   duration: string;
 }
 
@@ -57,6 +57,7 @@ export const STRESS_SUITES: readonly { id: string; name: string }[] = [
   { id: "stress-library", name: "stress:library" },
   { id: "stress-meetings", name: "stress:meetings" },
   { id: "stress-meetings-duration", name: "stress:meetings:duration" },
+  { id: "stress-long-day", name: "stress:long-day" },
 ];
 
 export type StressNeeds = Record<
@@ -69,6 +70,8 @@ export type StressNeeds = Record<
 
 export function rowsFromNeeds(needs: StressNeeds): SuiteRow[] {
   const rows: SuiteRow[] = [];
+  const count = (value: string | undefined) =>
+    value === undefined || !Number.isFinite(Number(value)) ? null : Number(value);
   for (const suite of STRESS_SUITES) {
     const need = needs[suite.id];
     if (!need || need.result === "skipped") continue;
@@ -76,9 +79,9 @@ export function rowsFromNeeds(needs: StressNeeds): SuiteRow[] {
       id: suite.id,
       name: suite.name,
       result: need.result,
-      passed: Number(need.outputs?.passed ?? 0) || 0,
-      failed: Number(need.outputs?.failed ?? 0) || 0,
-      skipped: Number(need.outputs?.skipped ?? 0) || 0,
+      passed: count(need.outputs?.passed),
+      failed: count(need.outputs?.failed),
+      skipped: count(need.outputs?.skipped),
       duration: need.outputs?.duration ?? "",
     });
   }
@@ -92,20 +95,23 @@ export function renderStressSummary(rows: readonly SuiteRow[]): string {
     "| Suite | Outcome | Passed | Failed | Skipped | Duration |",
     "|---|---|---:|---:|---:|---|",
   ];
-  let totalPassed = 0;
-  let totalFailed = 0;
-  let totalSkipped = 0;
+  let totalPassed: number | null = 0;
+  let totalFailed: number | null = 0;
+  let totalSkipped: number | null = 0;
+  const add = (total: number | null, value: number | null) =>
+    total === null || value === null ? null : total + value;
+  const show = (value: number | null) => value ?? "—";
   for (const row of rows) {
-    totalPassed += row.passed;
-    totalFailed += row.failed;
-    totalSkipped += row.skipped;
+    totalPassed = add(totalPassed, row.passed);
+    totalFailed = add(totalFailed, row.failed);
+    totalSkipped = add(totalSkipped, row.skipped);
     lines.push(
-      `| \`${row.name}\` | ${row.result} | ${row.passed} | ${row.failed} | ${row.skipped} | ${row.duration || "—"} |`,
+      `| \`${row.name}\` | ${row.result} | ${show(row.passed)} | ${show(row.failed)} | ${show(row.skipped)} | ${row.duration || "—"} |`,
     );
   }
   if (rows.length > 0) {
     lines.push(
-      `| **Total** | — | **${totalPassed}** | **${totalFailed}** | **${totalSkipped}** | — |`,
+      `| **Total** | — | **${show(totalPassed)}** | **${show(totalFailed)}** | **${show(totalSkipped)}** | — |`,
     );
   }
   return `${lines.join("\n")}\n`;
