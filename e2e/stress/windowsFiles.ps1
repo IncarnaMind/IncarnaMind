@@ -16,6 +16,7 @@ public static class LongDayOpenFiles
     {
         public string[] Names;
         public string[] Unresolved;
+        public string[] Samples;
         public int Visited, Duplicated, Disk;
     }
 
@@ -83,6 +84,7 @@ public static class LongDayOpenFiles
             Check(PssWalkMarkerCreate(IntPtr.Zero, out marker), "PssWalkMarkerCreate");
             var names = new List<string>();
             var unresolved = new List<string>();
+            var samples = new List<string>();
             int visited = 0, duplicated = 0, disk = 0;
             while (true)
             {
@@ -92,6 +94,7 @@ public static class LongDayOpenFiles
                 Check(code, "PssWalkSnapshot");
                 visited++;
                 string type = entry.TypeName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
+                if (samples.Count < 20) samples.Add("handle=" + entry.Handle.ToInt64().ToString("x") + " flags=" + entry.Flags + " object=" + entry.ObjectType + " type=" + type);
                 if (type.Length != 0 && !String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
                 IntPtr copy;
                 if (!DuplicateHandle(process, entry.Handle, GetCurrentProcess(), out copy, 0, false, 2))
@@ -128,7 +131,7 @@ public static class LongDayOpenFiles
                 finally { CloseHandle(copy); }
             }
             names.Sort(StringComparer.Ordinal);
-            return new Result { Names = names.ToArray(), Unresolved = unresolved.ToArray(), Visited = visited, Duplicated = duplicated, Disk = disk };
+            return new Result { Names = names.ToArray(), Unresolved = unresolved.ToArray(), Samples = samples.ToArray(), Visited = visited, Duplicated = duplicated, Disk = disk };
         }
         finally
         {
@@ -148,4 +151,4 @@ $names = @($measurement.Names)
 $unresolved = @($measurement.Unresolved)
 $target = Get-Process -Id $TargetPid -ErrorAction Stop
 $count = if ($unresolved.Count -eq 0) { $names.Count } else { $null }
-@{ count = $count; names = $names; handles = $target.HandleCount; unresolved = $unresolved; visited = $measurement.Visited; duplicated = $measurement.Duplicated; disk = $measurement.Disk } | ConvertTo-Json -Compress
+@{ count = $count; names = $names; handles = $target.HandleCount; unresolved = $unresolved; samples = @($measurement.Samples); visited = $measurement.Visited; duplicated = $measurement.Duplicated; disk = $measurement.Disk } | ConvertTo-Json -Compress
