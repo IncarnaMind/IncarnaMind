@@ -1,7 +1,7 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { updateYFragment } from "@tiptap/y-tiptap";
-import { describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -10,6 +10,10 @@ import {
   selectContentBlockKey,
 } from "../../src/renderer/src/editor/selectContentBlock";
 import { boundEditorTo, typeText } from "../helpers/editor";
+import { stubEditorDom } from "../helpers/editorDom";
+
+beforeAll(stubEditorDom);
+afterAll(() => vi.unstubAllGlobals());
 
 const schema = getSchema(noteExtensions());
 const line = (text: string): JSONContent => ({
