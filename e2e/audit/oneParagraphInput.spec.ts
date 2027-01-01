@@ -19,7 +19,7 @@ import {
   mindNode,
   removeDataFolder,
 } from "../app";
-import { makeNote } from "../stress/walkEngine";
+import { makeNote, PICTURE } from "../stress/walkEngine";
 
 async function reading(window: Page, id: string) {
   const state = await window.evaluate(async (mindId) => {
@@ -109,5 +109,47 @@ test("direct input beside waiting words in one paragraph", async ({
   } finally {
     await app.close();
     for (const folder of [data, home, sources]) await removeDataFolder(folder);
+  }
+});
+
+test("direct input on the only picture", async ({ browserName: _browserName }, info) => {
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    const id = await makeNote(window, "Only picture", [
+      mindNode("picture", { id: "target", src: PICTURE, alt: "Picture" }),
+    ]);
+    await openFromAllByKey(window, `mind:${id}`);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await editor.getByTestId("mind-picture").click();
+    await focusSettled(window, editor);
+    const before = await reading(window, id);
+    expect(before.selection.type).toBe("node");
+    const cdp = await window.context().newCDPSession(window);
+    await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
+    await cdp.send("Input.insertText", { text: "潮汐" });
+    await window.waitForTimeout(1000);
+    const after = await reading(window, id);
+    await window.keyboard.press("ControlOrMeta+z");
+    await window.waitForTimeout(1000);
+    const undo = await reading(window, id);
+    await editor.getByTestId("mind-picture").click();
+    await window.keyboard.press("ArrowRight");
+    await cdp.send("Input.imeSetComposition", { text: "hai", selectionStart: 3, selectionEnd: 3 });
+    await cdp.send("Input.insertText", { text: "海" });
+    await cdp.detach();
+    await window.waitForTimeout(1000);
+    const next = await reading(window, id);
+    const result = { before, after, undo, next };
+    console.log("ONLY_PICTURE_MAIN", JSON.stringify(result));
+    await info.attach("only-picture-main", {
+      body: JSON.stringify(result),
+      contentType: "application/json",
+    });
+  } finally {
+    await app.close();
+    for (const folder of [data, home]) await removeDataFolder(folder);
   }
 });
