@@ -66,7 +66,7 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 <a id="claude-code"></a>
 ### Claude Code
 
-在“本机已安装”下打开 Claude Code 的开关即可在笔记中提问。如需在 Claude Code 自身中使用 IncarnaMind，展开“也在 Claude Code 中直接使用 IncarnaMind”并点击“在 Claude Code 中配置…”（未检测到时点“连接”）：IncarnaMind 会写入 `~/.claude.json`（先在“详情”中预览），保留其余内容并在断开前留一份备份，同时安装技能。新开会话后 `/mcp` 即可看到 IncarnaMind；若文件无法修改，则复制终端命令。
+在“本机已安装”下打开 Claude Code 的开关即可在笔记中提问。如需在 Claude Code 自身中使用 IncarnaMind，展开“也在 Claude Code 中直接使用 IncarnaMind”并点击“在 Claude Code 中配置…”（尚未安装时先点击“安装”并点击“刷新”）：IncarnaMind 会写入 `~/.claude.json`（先在“详情”中预览），保留其余内容并在断开前留一份备份，同时安装技能。新开会话后 `/mcp` 即可看到 IncarnaMind；若文件无法修改，则复制终端命令。
 
 <a id="codex"></a>
 ### ChatGPT（桌面应用）和 Codex（命令行程序）

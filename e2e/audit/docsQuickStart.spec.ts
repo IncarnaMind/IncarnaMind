@@ -93,9 +93,15 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
         );
       }
 
-      // Pick one work option and check button labels.
+      // Pick one non-meeting work option (cards are shuffled, and Meetings adds a 3rd setup step).
       await setLanguage(window, "en");
-      await pointAndClick(window, window.getByTestId("setup-work").first());
+      await pointAndClick(
+        window,
+        window
+          .getByTestId("setup-work")
+          .filter({ hasNotText: /Meeting|会议/ })
+          .first(),
+      );
       const nextBtn = window.getByTestId("setup-next");
       const nextLabelEn = (await nextBtn.innerText()).trim();
       audit.check(
@@ -304,6 +310,7 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
         await expect(checkBtn).toBeVisible();
         await pointAndClick(window, checkBtn);
         const card = window.getByTestId("check-card");
+        await card.waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
         const cardShown = await card.isVisible().catch(() => false);
         const connectText = lang === "en" ? "Connect your AI" : "连接你的 AI";
         if (cardShown) {

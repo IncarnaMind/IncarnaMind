@@ -143,10 +143,10 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
     await pointAndClick(window, input);
     await input.fill(`Tell me about ${sentinelPhrase}`);
     await window.keyboard.press("Enter");
-    await expect(group).toContainText(sentinelPhrase, { timeout: 30_000 });
+    await expect(group).toContainText(`Noted: ${sentinelPhrase}`, { timeout: 30_000 });
 
     await pointAndClick(window, noteCheck(window));
-    await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking", {
+    await expect(noteCheck(window)).not.toHaveAttribute("data-state", /^(check|checking)$/, {
       timeout: 45_000,
     });
 
@@ -168,6 +168,10 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
     const tracesDir = join(dataDir, "request-traces");
     const jsonlTraces = async () =>
       (await listFilesRecursive(tracesDir)).filter((file) => file.endsWith(".jsonl"));
+    await expect
+      .poll(async () => (await jsonlTraces()).length, { timeout: 15_000 })
+      .toBeGreaterThan(0)
+      .catch(() => undefined);
     const tracesBefore = await jsonlTraces();
     audit.check(
       "where-your-data-goes:67",
@@ -253,8 +257,11 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
     if (await disconnectBtn.isVisible().catch(() => false)) {
       await pointAndClick(window, disconnectBtn);
     }
-    // Wait briefly for trace cleanup if disconnect removed the pairing.
-    await window.waitForTimeout(1_000);
+    // Wait for async trace cleanup after disconnecting the pairing.
+    await expect
+      .poll(async () => (await jsonlTraces()).length, { timeout: 15_000 })
+      .toBe(0)
+      .catch(() => undefined);
     const tracesAfter = await jsonlTraces();
     if (tracesBefore.length > 0 && tracesAfter.length > 0) {
       audit.record({

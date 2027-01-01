@@ -40,6 +40,7 @@ const SCANS_DIR = join(__dirname, "../../tests/fixtures/scans");
 
 let dataDir: string;
 let sources: string;
+let relocatedDir: string;
 let bin: string;
 let home: string;
 let scenario: string;
@@ -47,13 +48,14 @@ let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await realpath(await createDataFolder());
+  relocatedDir = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   scenario = await realpath(await createDataFolder());
 });
 
 test.afterEach(async () => {
-  for (const folder of [dataDir, sources, bin, home, scenario]) {
+  for (const folder of [dataDir, sources, relocatedDir, bin, home, scenario]) {
     await removeDataFolder(folder);
   }
 });
@@ -64,7 +66,7 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
 
   const pendingPath = join(sources, "PendingRead.txt");
   const movedOriginal = join(sources, "WillBeMoved.md");
-  const movedTarget = join(sources, "RelocatedElsewhere.md");
+  const movedTarget = join(relocatedDir, "RelocatedElsewhere.md");
   const lockedWordPath = join(sources, "SecretWord.docx");
   const emptyTxtPath = join(sources, "BlankFile.txt");
   const damagedPdfPath = join(sources, "CorruptDoc.pdf");

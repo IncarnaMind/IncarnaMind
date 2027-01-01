@@ -64,7 +64,7 @@ IncarnaMind keeps the file Claude installs until Claude has connected, so there 
 <a id="claude-code"></a>
 ### Claude Code
 
-Turn on the **Claude Code** switch under **On this computer** to ask in Notes. To also use IncarnaMind from Claude Code itself, expand **Also use IncarnaMind from Claude Code itself** and click **Set up in Claude Code…** (or **Connect** if not detected): IncarnaMind adds itself to `~/.claude.json`, shows first what it adds (under **Details**), keeps everything else intact with a backup until you disconnect, and installs its Skill. Start a new Claude Code session; `/mcp` lists IncarnaMind. If the file can't be read or changed, IncarnaMind leaves it alone and copies the terminal line instead.
+Turn on the **Claude Code** switch under **On this computer** to ask in Notes. To also use IncarnaMind from Claude Code itself, expand **Also use IncarnaMind from Claude Code itself** and click **Set up in Claude Code…** (if Claude Code isn't installed yet, click **Install** and **Refresh**): IncarnaMind adds itself to `~/.claude.json`, shows first what it adds (under **Details**), keeps everything else intact with a backup until you disconnect, and installs its Skill. Start a new Claude Code session; `/mcp` lists IncarnaMind. If the file can't be read or changed, IncarnaMind leaves it alone and copies the terminal line instead.
 
 <a id="codex"></a>
 ### ChatGPT (desktop app) and Codex (command-line program)

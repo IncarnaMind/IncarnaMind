@@ -576,8 +576,21 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
           "value",
         )?.set;
         await act(async () => {
-          setValue?.call(input, query);
-          input?.dispatchEvent(new view.Event("input", { bubbles: true }));
+          if (input) {
+            if (setValue) setValue.call(input, query);
+            else input.value = query;
+            const reactPropsKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"));
+            const props = reactPropsKey
+              ? (
+                  input as unknown as Record<
+                    string,
+                    { onChange?: (e: { target: HTMLInputElement }) => void }
+                  >
+                )[reactPropsKey]
+              : undefined;
+            if (props?.onChange) props.onChange({ target: input });
+            else input.dispatchEvent(new view.Event("input", { bubbles: true }));
+          }
         });
       };
       const idsOf = (selector: string) =>
@@ -596,8 +609,10 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
       expect(none.connectFor("codex")).not.toBeNull();
       await none.setQuery("ChatGPT");
       expect(none.connectFor("codex")).not.toBeNull();
+      expect(none.connectFor("opencode")).toBeNull();
       await none.setQuery("OpenCode");
       expect(none.connectFor("opencode")).not.toBeNull();
+      expect(none.connectFor("codex")).toBeNull();
     }
 
     // 2. One CLI program only (Claude Code): folded Connect another agent…, Available to install has uninstalled CLIs with Connect; search finds Connect in both lists.
@@ -615,10 +630,13 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
       expect(oneCli.connectFor("codex")).not.toBeNull();
       await oneCli.setQuery("ChatGPT");
       expect(oneCli.connectFor("codex")).not.toBeNull();
+      expect(oneCli.connectFor("cursor")).toBeNull();
       await oneCli.setQuery("Cursor");
       expect(oneCli.connectFor("cursor")).not.toBeNull();
+      expect(oneCli.connectFor("codex")).toBeNull();
       await oneCli.setQuery("OpenCode");
       expect(oneCli.connectFor("opencode")).not.toBeNull();
+      expect(oneCli.connectFor("cursor")).toBeNull();
     }
 
     // 3. One CLI program (Claude Code) + one desktop app (ChatGPT desktop without Codex CLI, plus Antigravity IDE without CLI):
@@ -643,8 +661,10 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
       expect(mixed.connectFor("opencode")).not.toBeNull();
       await mixed.setQuery("ChatGPT");
       expect(mixed.connectFor("codex")).not.toBeNull();
+      expect(mixed.connectFor("opencode")).toBeNull();
       await mixed.setQuery("OpenCode");
       expect(mixed.connectFor("opencode")).not.toBeNull();
+      expect(mixed.connectFor("codex")).toBeNull();
     }
 
     // 4. Desktop app only (ChatGPT desktop installed, no CLI): Connect list open, ChatGPT first, no Available to install; search finds Connect.
@@ -658,6 +678,7 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
       expect(desktopOnly.connectFor("codex")).not.toBeNull();
       await desktopOnly.setQuery("ChatGPT");
       expect(desktopOnly.connectFor("codex")).not.toBeNull();
+      expect(desktopOnly.connectFor("opencode")).toBeNull();
       await desktopOnly.setQuery("Cursor");
       expect(desktopOnly.connectFor("cursor")).not.toBeNull();
     }
