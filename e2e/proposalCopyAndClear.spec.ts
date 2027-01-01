@@ -521,7 +521,8 @@ for (const cfg of CASES) {
         }
       }
 
-      // 4. Copying drag (BlockHandle copy-drag of rewritten paragraph + text selection copy-drag of single changed words)
+      // 4. Copying drag (BlockHandle copy-drag with copy key pressed before AND during drag,
+      //    copy key released mid-drag becomes a plain move keeping the waiting change, plus text selection copy-drag)
       {
         const mindId = await seedNote(window, `CopyDrag-${cfg.language}`, (yDoc, blocks) => {
           blocks.push([
@@ -539,48 +540,96 @@ for (const cfg of CASES) {
         });
         try {
           const editor = await openAndClean(window, mindId);
-          // Hover the rewritten paragraph directly and wait for the handle to align with it before dragging.
-          const rewriteP = editor.locator(":scope > p").nth(1);
-          const rewriteBox = await rewriteP.boundingBox();
-          if (!rewriteBox) throw new Error("missing rewrite box");
-          await window.mouse.move(rewriteBox.x + 12, rewriteBox.y + rewriteBox.height / 2, {
-            steps: 6,
-          });
-          const handle = window.getByTestId("block-menu");
-          await expect(handle).toBeVisible();
-          await expect
-            .poll(async () => {
-              const box = await handle.boundingBox();
-              return box ? Math.abs(box.y - rewriteBox.y) : 999;
-            })
-            .toBeLessThan(24);
-          const grip = await handle.boundingBox();
-          const topBox = await editor.locator(":scope > p").first().boundingBox();
-          if (!grip || !topBox) throw new Error("missing drag box");
-          await window.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2, {
-            steps: 8,
-          });
-          await window.keyboard.down(COPY_DRAG_KEY);
-          await window.mouse.down();
-          await window.mouse.move(grip.x + grip.width / 2, topBox.y + 4, { steps: 12 });
-          await window.mouse.up();
-          await window.keyboard.up(COPY_DRAG_KEY);
+          const dragBlockHandle = async (
+            source: ReturnType<Page["locator"]>,
+            target: ReturnType<Page["locator"]>,
+            mode: "before" | "during" | "release-during",
+          ) => {
+            const sourceBox = await source.boundingBox();
+            const targetBox = await target.boundingBox();
+            if (!sourceBox || !targetBox) throw new Error("missing drag boxes");
+            await window.mouse.move(sourceBox.x + 12, sourceBox.y + sourceBox.height / 2, {
+              steps: 6,
+            });
+            const handle = window.getByTestId("block-menu");
+            await expect(handle).toBeVisible();
+            await expect
+              .poll(async () => {
+                const box = await handle.boundingBox();
+                return box ? Math.abs(box.y - sourceBox.y) : 999;
+              })
+              .toBeLessThan(24);
+            const grip = await handle.boundingBox();
+            if (!grip) throw new Error("missing handle box");
+            const gx = grip.x + grip.width / 2;
+            const gy = grip.y + grip.height / 2;
+            const midY = (gy + targetBox.y + 4) / 2;
+            await window.mouse.move(gx, gy, { steps: 8 });
+            if (mode === "before" || mode === "release-during") {
+              await window.keyboard.down(COPY_DRAG_KEY);
+            }
+            await window.mouse.down();
+            await window.mouse.move(gx, midY, { steps: 6 });
+            if (mode === "during") await window.keyboard.down(COPY_DRAG_KEY);
+            if (mode === "release-during") await window.keyboard.up(COPY_DRAG_KEY);
+            await window.mouse.move(gx, targetBox.y + 4, { steps: 6 });
+            await window.mouse.up();
+            if (mode === "before" || mode === "during") {
+              await window.keyboard.up(COPY_DRAG_KEY);
+            }
+          };
 
-          // Block 0 is now the copied rewritten paragraph: visible new text, no hidden original, no proposal marks.
+          // 4a. Copy key pressed BEFORE dragstart on Block handle -> drops NEW (AI-marked, no OLD, no proposal marks), source stays waiting.
+          await dragBlockHandle(
+            editor.locator(":scope > p").nth(1),
+            editor.locator(":scope > p").first(),
+            "before",
+          );
           await expect.poll(async () => (await inspectBlock(editor, 0)).text).toBe(cfg.rewriteNew);
-          const draggedCopy = await inspectBlock(editor, 0);
-          expect(draggedCopy.text).not.toContain(cfg.rewriteOld);
-          expect(draggedCopy.marks.some((m) => m.types.includes(GENERATED_MARK))).toBe(true);
+          const draggedBefore = await inspectBlock(editor, 0);
+          expect(draggedBefore.text).not.toContain(cfg.rewriteOld);
+          expect(draggedBefore.marks.some((m) => m.types.includes(GENERATED_MARK))).toBe(true);
           expect(
-            draggedCopy.marks.some(
+            draggedBefore.marks.some(
               (m) =>
                 m.types.includes(PROPOSAL_INSERT_MARK) || m.types.includes(PROPOSAL_DELETE_MARK),
             ),
           ).toBe(false);
+          await expect(editor.locator("p.change-rewritten")).toHaveCount(1);
+          await expect(editor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
 
-          // Text selection copying drag from single changed words paragraph into bottom anchor.
-          const wordsP = editor.locator(":scope > p").nth(3);
-          const bottomP = editor.locator(":scope > p").nth(4);
+          // 4b. Copy key pressed DURING the drag on Block handle -> also drops NEW (AI-marked, no OLD, no proposal marks), source stays waiting.
+          await dragBlockHandle(
+            editor.locator("p.change-rewritten").first(),
+            editor.locator(":scope > p").first(),
+            "during",
+          );
+          await expect.poll(async () => (await inspectBlock(editor, 0)).text).toBe(cfg.rewriteNew);
+          const draggedDuring = await inspectBlock(editor, 0);
+          expect(draggedDuring.text).not.toContain(cfg.rewriteOld);
+          expect(draggedDuring.marks.some((m) => m.types.includes(GENERATED_MARK))).toBe(true);
+          expect(
+            draggedDuring.marks.some(
+              (m) =>
+                m.types.includes(PROPOSAL_INSERT_MARK) || m.types.includes(PROPOSAL_DELETE_MARK),
+            ),
+          ).toBe(false);
+          await expect(editor.locator("p.change-rewritten")).toHaveCount(1);
+          await expect(editor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
+
+          // 4c. Copy key pressed BEFORE dragstart and RELEASED DURING drag -> plain move keeps the waiting change and hidden original intact.
+          await dragBlockHandle(
+            editor.locator("p.change-rewritten").first(),
+            editor.locator(":scope > p").first(),
+            "release-during",
+          );
+          await expect(editor.locator(":scope > p").first()).toHaveClass(/change-rewritten/);
+          await expect(editor.locator("p.change-rewritten")).toHaveCount(1);
+          await expect(editor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
+
+          // 4d. Text selection copying drag from single changed words paragraph into bottom anchor.
+          const wordsP = editor.locator(":scope > p").nth(4);
+          const bottomP = editor.locator(":scope > p").nth(5);
           await slideSelect(window, wordsP, cfg.wordsBefore.trim(), {
             line: wordsP,
             words: cfg.wordsNew,
@@ -595,9 +644,9 @@ for (const cfg of CASES) {
           await window.keyboard.up(COPY_DRAG_KEY);
 
           await expect
-            .poll(async () => (await inspectBlock(editor, 4)).text)
+            .poll(async () => (await inspectBlock(editor, 5)).text)
             .toContain(cfg.wordsNew);
-          const bottomInfo = await inspectBlock(editor, 4);
+          const bottomInfo = await inspectBlock(editor, 5);
           expect(bottomInfo.text).not.toContain(cfg.wordsOld);
           expect(
             bottomInfo.marks.some(

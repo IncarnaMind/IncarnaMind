@@ -427,8 +427,9 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
           };
           // ProseMirror's own dragstart populates `dataTransfer` with the sanitized slice from
           // `transformCopied` and stores that slice in `view.dragging`. Restore
-          // `view.dragging.slice` for same-editor moves so rearranging text inside one Note keeps
-          // figures intact, while external drags stay sanitized (#4059).
+          // `view.dragging.slice` for same-editor drags so move vs copy is decided at the drop
+          // (where the copy modifier may be pressed or released mid-drag), while external drags
+          // stay sanitized (#4059).
           const restoreInternalMove = (event: Event) => {
             const original = draggedOriginal;
             draggedOriginal = null;
@@ -438,7 +439,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               (event as DragEvent).dataTransfer?.setData("text/plain", restrictedPlain);
             }
             const dragging = view.dragging;
-            if (dragging?.move && original) dragging.slice = original;
+            if (dragging && original) dragging.slice = original;
           };
           view.dom.addEventListener("copy", rewrite);
           view.dom.addEventListener("cut", rewrite);

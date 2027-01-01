@@ -4989,5 +4989,46 @@ describe("comparison table cell copy under a wall", () => {
     const secondBlock = editor.state.doc.lastChild;
     expect(secondBlock?.textContent).toContain("Visible added claim");
     expect(secondBlock?.textContent).not.toContain("HIDDEN_WALLED_ORIGINAL");
+
+    // Dragstart with the copy modifier held (altKey/ctrlKey) still keeps the original slice on
+    // view.dragging so move vs copy can be decided at drop time, while dataTransfer stays sanitized.
+    editor.commands.setTextSelection({
+      from: 1,
+      to: (editor.state.doc.firstChild?.nodeSize ?? 1) - 1,
+    });
+    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+    editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
+    const dragged: Record<string, string> = {};
+    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEvent, "altKey", { value: true });
+    Object.defineProperty(dragEvent, "ctrlKey", { value: true });
+    Object.defineProperty(dragEvent, "clientX", { value: 1 });
+    Object.defineProperty(dragEvent, "clientY", { value: 1 });
+    Object.defineProperty(dragEvent, "dataTransfer", {
+      value: {
+        files: [],
+        items: [],
+        types: [],
+        clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+        },
+        setDragImage: () => {},
+      },
+    });
+    try {
+      editor.view.dom.dispatchEvent(dragEvent);
+    } finally {
+      editor.view.posAtCoords = origPosAtCoords;
+    }
+    const dragPayload = `${dragged["text/html"] ?? ""}\n${dragged[NOTE_HTML_TYPE] ?? ""}\n${dragged["text/plain"] ?? ""}`;
+    expect(dragPayload).toContain("Visible added claim");
+    expect(dragPayload).not.toContain("HIDDEN_WALLED_ORIGINAL");
+    expect(dragPayload).not.toContain(secretDoc.id);
+    const draggedSlice = editor.view.dragging?.slice;
+    expect(draggedSlice?.content.textBetween(0, draggedSlice.content.size)).toContain(
+      "HIDDEN_WALLED_ORIGINAL",
+    );
   });
 });
