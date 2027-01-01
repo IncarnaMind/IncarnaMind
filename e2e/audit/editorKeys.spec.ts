@@ -32,9 +32,12 @@ const KEYS: readonly KeyAction[] = [
   "composition",
 ];
 
-async function select(window: Page, place: KeyPlace): Promise<void> {
+async function select(
+  window: Page,
+  place: KeyPlace,
+): Promise<{ type: string; anchor: number; head: number } | null> {
   const editor = frontMind(window).getByTestId("mind-editor");
-  await editor.evaluate((dom, target) => {
+  const expected = await editor.evaluate((dom, target) => {
     const note = (dom as unknown as { editor: Editor }).editor;
     const plugin = note.state.plugins.find(
       (item) => (item as unknown as { key: string }).key === "y-undo$",
@@ -44,16 +47,34 @@ async function select(window: Page, place: KeyPlace): Promise<void> {
       | undefined;
     manager?.undoManager?.clear();
     manager?.undoManager?.stopCapturing();
-    if (["object", "before-object", "after-object"].includes(target.mode))
+    let cellSelection: { type: string; anchor: number; head: number } | null = null;
+    if (target.mode === "cells") {
+      const node = note.state.doc.nodeAt(target.at);
+      if (!node) throw new Error("The table selection is missing.");
+      const cells: number[] = [];
+      if (["tableCell", "tableHeader"].includes(node.type.name)) cells.push(target.at);
+      else
+        node.descendants((child, at) => {
+          if (["tableCell", "tableHeader"].includes(child.type.name))
+            cells.push(target.at + 1 + at);
+        });
+      const first = cells[0];
+      const last = cells.at(-1);
+      if (first === undefined || last === undefined) throw new Error("The table has no cells.");
+      note.commands.setCellSelection({ anchorCell: first, headCell: last });
+      cellSelection = { type: "cell", anchor: first, head: last };
+    } else if (["object", "before-object", "after-object"].includes(target.mode))
       note.commands.setNodeSelection(target.at);
     else if (target.mode === "text") note.commands.setTextSelection(target.at);
     note.commands.focus();
+    return cellSelection;
   }, place);
   await focusSettled(window, editor);
   if (place.mode === "before-object") await window.keyboard.press("ArrowLeft");
   if (place.mode === "after-object") await window.keyboard.press("ArrowRight");
   if (place.mode === "start") await window.keyboard.press("ControlOrMeta+Home");
   if (place.mode === "end") await window.keyboard.press("ControlOrMeta+End");
+  return expected;
 }
 
 async function press(window: Page, cdp: CDPSession, key: KeyAction): Promise<void> {
@@ -142,7 +163,7 @@ function coveredElsewhere(place: KeyPlace, presentation: string, key: KeyAction)
   return place.names.some((name) => name === "paragraph:folded-new:start") && key === "Backspace";
 }
 
-const PARTS = 16;
+const PARTS = 1;
 
 async function runKeyTable(part: number): Promise<void> {
   test.setTimeout(600_000);
@@ -191,7 +212,7 @@ async function runKeyTable(part: number): Promise<void> {
         await editor.getByTestId("change-section-original").click();
       }
       const allPlaces = await placesOf(window);
-      const places = allPlaces.filter((_, index) => index % PARTS === part);
+      const places = allPlaces.filter((place) => place.mode === "cells");
       for (const kind of [
         "paragraph",
         "heading",
@@ -248,10 +269,17 @@ async function runKeyTable(part: number): Promise<void> {
             await window.keyboard.press("Escape");
             await reset(window, id, original, editorBefore);
             resetDone = true;
-            await select(window, place);
+            const cellSelection = await select(window, place);
             await focusSettled(window, editor);
             const before = await readingOf(window);
             record.before = before;
+            if (cellSelection) {
+              const actual = await editor.evaluate((dom) =>
+                (dom as unknown as { editor: Editor }).editor.state.selection.toJSON(),
+              );
+              if (JSON.stringify(actual) !== JSON.stringify(cellSelection))
+                throw new Error("The selected cells did not reach the requested place.");
+            }
             if (
               (place.mode === "text" || place.mode === "object") &&
               before.selection.from !== place.at

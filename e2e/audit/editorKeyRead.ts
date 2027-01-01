@@ -4,7 +4,7 @@ import { frontMind } from "../app";
 
 export interface KeyPlace {
   at: number;
-  mode: "text" | "object" | "before-object" | "after-object" | "start" | "end";
+  mode: "text" | "object" | "cells" | "before-object" | "after-object" | "start" | "end";
   names: string[];
   inListOrTable: boolean;
 }
@@ -127,7 +127,14 @@ export function placesOf(window: Page): Promise<KeyPlace[]> {
         ) {
           add(at, "before-object", `${name}:before`, context);
           add(at, "after-object", `${name}:after`, context);
-          add(at, "object", `${name}:selected`, context);
+          add(
+            at,
+            ["table", "tableRow", "tableCell", "tableHeader"].includes(node.type.name)
+              ? "cells"
+              : "object",
+            `${name}:selected`,
+            context,
+          );
         }
         return true;
       });
