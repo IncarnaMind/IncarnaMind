@@ -2124,7 +2124,7 @@ export function createDocuments(options: DocumentsOptions) {
     contentHash: string,
     from: number | null,
     to: number | null,
-  ): PageText[] {
+  ): readonly PageText[] {
     return cachedPageTexts<UnitRow, PageText>(db, documentId, contentHash, from, to, toUnitText);
   }
 

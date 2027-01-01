@@ -1,5 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
-import { cachedLivePassage, cachedPageTexts } from "../../src/core/documents/readCache";
+import {
+  cachedLivePassage,
+  cachedPageTexts,
+  MAX_READ_CACHE_CHARS,
+  MAX_READ_CACHE_ENTRY_CHARS,
+} from "../../src/core/documents/readCache";
 import { migrate, openDatabase } from "../../src/core/storage";
 
 describe("document read cache", () => {
@@ -58,6 +63,65 @@ describe("document read cache", () => {
         "1:Updated page text.",
       ]);
       expect(mapRow).toHaveBeenCalledTimes(4);
+    } finally {
+      db.close();
+    }
+  });
+
+  // protects=read caches enforce a total character ceiling and refuse oversized entries so large Documents cannot hold hundreds of MB; fails_when=entries larger than a quarter of the bound stay cached or total retained characters grow unbounded
+  test("bounds retained characters and skips entries larger than a quarter of the ceiling", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    try {
+      const at = "2026-01-01T00:00:00.000Z";
+      const chunkSize = Math.floor(MAX_READ_CACHE_ENTRY_CHARS * 0.8);
+      const chunkText = "x".repeat(chunkSize);
+      const oversizedText = "y".repeat(MAX_READ_CACHE_ENTRY_CHARS + 100);
+      const count = Math.ceil(MAX_READ_CACHE_CHARS / chunkSize) + 2;
+      for (let i = 0; i < count; i += 1) {
+        db.run(
+          `INSERT INTO documents (id, name, path, kind, size, content_hash, status, processing_version, created_at, updated_at)
+           VALUES (?, ?, ?, 'pdf', 128, ?, 'ready', 1, ?, ?)`,
+          [`doc-${i}`, `Report-${i}.pdf`, `/tmp/r${i}.pdf`, `h-${i}`, at, at],
+        );
+        db.run(
+          `INSERT INTO document_pages (id, document_id, content_hash, page, text, kind, created_at, updated_at)
+           VALUES (?, ?, ?, 1, ?, 'text', ?, ?)`,
+          [`dp-${i}`, `doc-${i}`, `h-${i}`, chunkText, at, at],
+        );
+      }
+      db.run(
+        `INSERT INTO documents (id, name, path, kind, size, content_hash, status, processing_version, created_at, updated_at)
+         VALUES ('doc-huge', 'Huge.pdf', '/tmp/huge.pdf', 'pdf', 128, 'h-huge', 'ready', 1, ?, ?)`,
+        [at, at],
+      );
+      db.run(
+        `INSERT INTO document_pages (id, document_id, content_hash, page, text, kind, created_at, updated_at)
+         VALUES ('dp-huge', 'doc-huge', 'h-huge', 1, ?, 'text', ?, ?)`,
+        [oversizedText, at, at],
+      );
+
+      const mapPage = vi.fn((row: { page: number; text: string }) => ({
+        page: row.page,
+        text: row.text,
+      }));
+      // Entry larger than MAX_READ_CACHE_ENTRY_CHARS is never kept.
+      cachedPageTexts(db, "doc-huge", "h-huge", null, null, mapPage);
+      cachedPageTexts(db, "doc-huge", "h-huge", null, null, mapPage);
+      expect(mapPage).toHaveBeenCalledTimes(2);
+
+      // Filling beyond MAX_READ_CACHE_CHARS evicts the oldest entry (doc-0).
+      mapPage.mockClear();
+      for (let i = 0; i < count; i += 1) {
+        cachedPageTexts(db, `doc-${i}`, `h-${i}`, null, null, mapPage);
+      }
+      expect(mapPage).toHaveBeenCalledTimes(count);
+      // Most recent entry is still cached.
+      cachedPageTexts(db, `doc-${count - 1}`, `h-${count - 1}`, null, null, mapPage);
+      expect(mapPage).toHaveBeenCalledTimes(count);
+      // Oldest entry was evicted under the character bound.
+      cachedPageTexts(db, "doc-0", "h-0", null, null, mapPage);
+      expect(mapPage).toHaveBeenCalledTimes(count + 1);
     } finally {
       db.close();
     }

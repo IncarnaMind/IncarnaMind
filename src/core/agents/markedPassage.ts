@@ -9,7 +9,7 @@ import type { PassageReading } from "./passageWindowFormat";
 /** How a Passage's text is marked as an agent reads it (`PassageReading.marked`). */
 export function markedPassage(
   passage: WindowedPassage,
-  unitsFrom: (pageFrom: number, pageTo: number) => PageText[],
+  unitsFrom: (pageFrom: number, pageTo: number) => readonly PageText[],
 ): PassageReading["marked"] {
   const { pageFrom, pageTo, documentKind, text } = passage;
   if (pageFrom === null || pageTo === null) return undefined;

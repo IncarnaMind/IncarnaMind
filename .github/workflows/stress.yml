@@ -102,7 +102,7 @@ jobs:
   stress-note:
     name: "Stress: note"
     if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'note')) }}
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.os == 'linux' && 'ubuntu-latest' || github.event_name == 'workflow_dispatch' && inputs.os == 'windows' && 'windows-latest' || 'macos-latest' }}
     timeout-minutes: 15
     outputs:
       passed: ${{ steps.suite.outputs.passed }}

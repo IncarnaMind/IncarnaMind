@@ -1,12 +1,13 @@
 import * as Y from "yjs";
 import { FiguresNotRead, holdsFigures } from "../../../shared/figures";
-import { perBlockText, perElement } from "../../../shared/memo";
+import { perElement } from "../../../shared/memo";
 import { statesUnitOrScale } from "../../../shared/unitLines";
 import type { Verification } from "../../../shared/verification";
 import type { JudgedWith } from "../../api";
 import { isLeftOut, leftOut } from "../../leftOut";
 import { outerListOf, outsideTable, saysOfText } from "./figureOccurrences";
 import { isFootnote } from "./footnotes";
+import { isRemoved } from "./inlinePieces";
 import { type OutsideWallOmit, walledDetailOfSpan } from "./outsideWall";
 import { plainWords, readTextOf, sentenceSpansIn } from "./readText";
 import type { SelectedSentence } from "./sentences";
@@ -51,13 +52,11 @@ function computeUnitSpans(element: Y.XmlElement): readonly UnitSentenceSpan[] {
   return found.length > 0 ? found : EMPTY_SPANS;
 }
 
-const unitSpansPerBlock = perBlockText(computeUnitSpans);
 const unitSpansPerElement = perElement(computeUnitSpans);
 
 function unitSpansInBlock(element: Y.XmlElement): readonly UnitSentenceSpan[] {
-  return element.parent?.parent === null
-    ? unitSpansPerBlock(element)
-    : unitSpansPerElement(element);
+  if (isRemoved(element)) return EMPTY_SPANS;
+  return unitSpansPerElement(element);
 }
 
 /** Reuses one `UnitLinesCache` per `TableCache` so multi-sentence runs stay O(N) without extra plumbing. */

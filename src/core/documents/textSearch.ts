@@ -26,7 +26,7 @@ export function textSearch(
     contentHash: string,
     from: number | null,
     to: number | null,
-  ) => PageText[],
+  ) => readonly PageText[],
 ): DocumentTextMatch[] {
   const terms = searchTerms(query);
   if (terms.length === 0) return [];

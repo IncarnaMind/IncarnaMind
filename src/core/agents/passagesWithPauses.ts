@@ -75,19 +75,14 @@ export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
  */
 export async function inCheckTurn<T>(work: () => T): Promise<T> {
   const now = Date.now();
-  if (now - lastWorkEndedAt >= IDLE_GAP_MS) sliceBusyMs = 0;
-  const limit = isUserTyping(now) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
-  // Fast path when no other turn is waiting and the current slice budget still has room.
-  if (checkQueueDepth === 0 && !isUserTyping(now) && sliceBusyMs < limit) {
-    const start = Date.now();
-    try {
-      return work();
-    } finally {
-      const end = Date.now();
-      sliceBusyMs += Math.max(0, end - start);
-      lastWorkEndedAt = end;
-    }
+  // Fast path when the User is not typing and no typing turn is queued: run immediately so idle
+  // checks run at full speed without inserting a timer pause between landing marks and drawing.
+  if (checkQueueDepth === 0 && !isUserTyping(now)) {
+    sliceBusyMs = 0;
+    lastWorkEndedAt = now;
+    return work();
   }
+  if (now - lastWorkEndedAt >= IDLE_GAP_MS) sliceBusyMs = 0;
   checkQueueDepth += 1;
   const prev = checkTail;
   let release = () => {};

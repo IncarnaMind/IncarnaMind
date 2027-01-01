@@ -59,7 +59,9 @@ export interface AnalysisToolOptions {
    * A Passage the model was given, by its id ("P3"), and the Units of the Document version it is
    * of; or why its rows can't be read here.
    */
-  passage(id: string): { source: CitationSource; units: UnitText[] } | { problem: string } | null;
+  passage(
+    id: string,
+  ): { source: CitationSource; units: readonly UnitText[] } | { problem: string } | null;
   /** A number a Passage gives, its value confirmed by its digits in the quote; or why it can't be. */
   number(given: unknown): { input: FigureInput } | { problem: string };
   /** Records a figure the Analysis gave as one of the Answer's calculated figures: its marker. */

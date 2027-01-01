@@ -104,65 +104,78 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
     return gatedFirstLine(fragment, wallWriting, { emptyIfOnlyLabels: true });
   };
 
+  const run = (
+    mind: Mind,
+    blocks: Y.XmlFragment,
+    scope: SearchScope | null,
+    known?: KnownFigureScheduleVersions,
+    precomputed?: { basis: string; title: string; judged: ReadonlyMap<string, JudgedWith> },
+  ) => {
+    const language = deps.language();
+    const hasFigures =
+      figuresInMind(blocks).length > 0 ||
+      blocks
+        .toArray()
+        .some(
+          (b) =>
+            b instanceof Y.XmlElement &&
+            b.nodeName === "table" &&
+            b.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null,
+        );
+    const wallWriting =
+      mind.title === "" && mind.autoTitle !== ""
+        ? wallFigureWritingFor(mind.id, wallWording, known?.documents)
+        : null;
+    const resolvedTitle =
+      wallWriting && mind.title === ""
+        ? mind.autoTitle !== ""
+          ? firstLineOf(blocks, {
+              ...walledFirstLineOptions(wallWriting),
+            })
+          : ""
+        : mindName(mind);
+    const versions = !hasFigures
+      ? new Map<string, string>()
+      : known
+        ? versionsWithLibrary(known.documents, known.libraryVersion)
+        : deps.versionsFor(mind.id);
+    const basis = fingerprintOfBlocks(blocks);
+    const validJudged =
+      precomputed && precomputed.basis === basis && precomputed.title === resolvedTitle
+        ? precomputed.judged
+        : undefined;
+    return figureSchedule({
+      mindId: mind.id,
+      name: resolvedTitle || translate(language, "mind.untitled"),
+      title: resolvedTitle,
+      basis,
+      blocks,
+      versions,
+      folderId: mind.folderId,
+      scope,
+      personId: deps.personId(),
+      language,
+      keptInside: (documentId) =>
+        deps.mayRecheckIn(mind.id, documentId)
+          ? null
+          : (deps.walledFolderName(documentId) ?? documentId),
+      documents: deps.scheduleDocuments,
+      ...(validJudged && { judged: validJudged }),
+    });
+  };
+
   function readFigureSchedule(mindId: string, known?: KnownFigureScheduleVersions) {
     const mind = deps.getMind(mindId);
-    const language = deps.language();
-    const run = (
-      blocks: Y.XmlFragment,
-      scope: SearchScope | null,
-      judged?: ReadonlyMap<string, JudgedWith>,
-    ) => {
-      const hasFigures =
-        figuresInMind(blocks).length > 0 ||
-        blocks
-          .toArray()
-          .some(
-            (b) =>
-              b instanceof Y.XmlElement &&
-              b.nodeName === "table" &&
-              b.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null,
-          );
-      const wallWriting =
-        mind.title === "" && mind.autoTitle !== ""
-          ? wallFigureWritingFor(mind.id, wallWording, known?.documents)
-          : null;
-      const resolvedTitle =
-        wallWriting && mind.title === ""
-          ? mind.autoTitle !== ""
-            ? firstLineOf(blocks, {
-                ...walledFirstLineOptions(wallWriting),
-              })
-            : ""
-          : mindName(mind);
-      const versions = !hasFigures
-        ? new Map<string, string>()
-        : known
-          ? versionsWithLibrary(known.documents, known.libraryVersion)
-          : deps.versionsFor(mind.id);
-      return figureSchedule({
-        mindId: mind.id,
-        name: resolvedTitle || translate(language, "mind.untitled"),
-        title: resolvedTitle,
-        basis: fingerprintOfBlocks(blocks),
-        blocks,
-        versions,
-        folderId: mind.folderId,
-        scope,
-        personId: deps.personId(),
-        language,
-        keptInside: (documentId) =>
-          deps.mayRecheckIn(mind.id, documentId)
-            ? null
-            : (deps.walledFolderName(documentId) ?? documentId),
-        documents: deps.scheduleDocuments,
-        ...(judged && { judged }),
-      });
-    };
     if (known?.blocks) {
-      return run(known.blocks, known.blocks.doc ? mindScopeOf(known.blocks.doc) : null);
+      return run(
+        mind,
+        known.blocks,
+        known.blocks.doc ? mindScopeOf(known.blocks.doc) : null,
+        known,
+      );
     }
     const scope = deps.readMindScope(mind.id);
-    return deps.readBlocks(mind.id, (blocks) => run(blocks, scope));
+    return deps.readBlocks(mind.id, (blocks) => run(mind, blocks, scope, known));
   }
 
   async function readFigureScheduleAsync(mindId: string) {
@@ -184,50 +197,9 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
       );
       if (judged !== null) break;
     }
-    return deps.readBlocks(mind.id, (blocks) => {
-      const nowBasis = fingerprintOfBlocks(blocks);
-      const validJudged = judged !== null && nowBasis === basis ? judged : undefined;
-      const language = deps.language();
-      const hasFigures =
-        figuresInMind(blocks).length > 0 ||
-        blocks
-          .toArray()
-          .some(
-            (b) =>
-              b instanceof Y.XmlElement &&
-              b.nodeName === "table" &&
-              b.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null,
-          );
-      const wallWriting =
-        mind.title === "" && mind.autoTitle !== ""
-          ? wallFigureWritingFor(mind.id, wallWording)
-          : null;
-      const resolvedTitle =
-        wallWriting && mind.title === ""
-          ? mind.autoTitle !== ""
-            ? firstLineOf(blocks, { ...walledFirstLineOptions(wallWriting) })
-            : ""
-          : title;
-      const versions = !hasFigures ? new Map<string, string>() : deps.versionsFor(mind.id);
-      return figureSchedule({
-        mindId: mind.id,
-        name: resolvedTitle || translate(language, "mind.untitled"),
-        title: resolvedTitle,
-        basis: nowBasis,
-        blocks,
-        versions,
-        folderId: mind.folderId,
-        scope,
-        personId: deps.personId(),
-        language,
-        keptInside: (documentId) =>
-          deps.mayRecheckIn(mind.id, documentId)
-            ? null
-            : (deps.walledFolderName(documentId) ?? documentId),
-        documents: deps.scheduleDocuments,
-        ...(validJudged && resolvedTitle === title && { judged: validJudged }),
-      });
-    });
+    return deps.readBlocks(mind.id, (blocks) =>
+      run(mind, blocks, scope, undefined, judged ? { basis, title, judged } : undefined),
+    );
   }
 
   return {

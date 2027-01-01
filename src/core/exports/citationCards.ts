@@ -96,7 +96,7 @@ export interface CardSources {
   documents: readonly SourceDocument[];
   kept: readonly KeptCitationText[];
   /** The stored text of the Units a Citation cites, of the version it quotes; empty once it is gone. */
-  units(attributes: Partial<CitationAttributes>): UnitText[];
+  units(attributes: Partial<CitationAttributes>): readonly UnitText[];
   /**
    * The Citation checked again against the current version of `documentId`, its live Document,
    * as the Note checks it; "failed" when it couldn't be.

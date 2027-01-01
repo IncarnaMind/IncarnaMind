@@ -54,6 +54,8 @@ export async function reframedNowSliced(
 }
 
 const WARM_SLICE_MS = 6;
+const warmedFragments = new WeakSet<Y.XmlFragment>();
+const observedFragments = new WeakSet<Y.XmlFragment>();
 
 /**
  * Warms per-block figure caches for a loaded Mind in short slices so the first `checkTask` on a
@@ -65,29 +67,58 @@ export async function warmMindForCheck(
   yieldTurn: () => Promise<void> = yieldMacrotask,
 ): Promise<void> {
   if (!content.isLoaded?.(mindId)) return;
-  const elements = content.read(mindId, (blocks) =>
-    blocks.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement),
-  );
-  if (elements.length < 12) return;
-  const { paragraphsOf, partsFigureContext, figuresOfBlock } = figureBlockWarmers;
-  let sliceStart = Date.now();
-  const maybeYield = async (): Promise<boolean> => {
-    if (Date.now() - sliceStart < WARM_SLICE_MS) return true;
-    await yieldTurn();
-    sliceStart = Date.now();
-    return Boolean(content.isLoaded?.(mindId));
-  };
-  const paragraphs = [];
-  for (const el of elements) {
-    if (!el.doc) continue;
-    paragraphs.push(paragraphsOf(el));
-    if (!(await maybeYield())) return;
+  const read = content.read(mindId, (blocks) => {
+    if (warmedFragments.has(blocks)) return null;
+    if (!observedFragments.has(blocks)) {
+      observedFragments.add(blocks);
+      blocks.observeDeep(() => {
+        warmedFragments.delete(blocks);
+      });
+    }
+    return {
+      blocks,
+      elements: blocks
+        .toArray()
+        .filter((child): child is Y.XmlElement => child instanceof Y.XmlElement),
+    };
+  });
+  if (!read) return;
+  const { blocks, elements } = read;
+  if (elements.length < 12) {
+    warmedFragments.add(blocks);
+    return;
   }
-  const note = partsFigureContext(paragraphs);
-  const noteKey = JSON.stringify(note);
-  for (const el of elements) {
-    if (!el.doc) continue;
-    figuresOfBlock(el, note, noteKey);
-    if (!(await maybeYield())) return;
+  const { paragraphsOf, partsFigureContext, figuresOfBlock } = figureBlockWarmers;
+  let changedDuringWarm = false;
+  const onChange = () => {
+    changedDuringWarm = true;
+  };
+  blocks.observeDeep(onChange);
+  try {
+    let sliceStart = Date.now();
+    const maybeYield = async (): Promise<boolean> => {
+      if (Date.now() - sliceStart < WARM_SLICE_MS) return true;
+      await yieldTurn();
+      sliceStart = Date.now();
+      return Boolean(content.isLoaded?.(mindId));
+    };
+    const paragraphs = [];
+    for (const el of elements) {
+      if (!el.doc) continue;
+      paragraphs.push(paragraphsOf(el));
+      if (!(await maybeYield())) return;
+    }
+    const note = partsFigureContext(paragraphs);
+    const noteKey = JSON.stringify(note);
+    for (const el of elements) {
+      if (!el.doc) continue;
+      figuresOfBlock(el, note, noteKey);
+      if (!(await maybeYield())) return;
+    }
+    if (!changedDuringWarm && content.isLoaded?.(mindId)) {
+      warmedFragments.add(blocks);
+    }
+  } finally {
+    blocks.unobserveDeep(onChange);
   }
 }

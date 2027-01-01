@@ -2,10 +2,19 @@ import type { Database } from "../storage";
 import { documentDataStamp } from "./searchCatalog";
 
 const MAX_ENTRIES = 512;
+/** Character ceiling per read cache (~8 MB); entries larger than a quarter aren't kept. */
+export const MAX_READ_CACHE_CHARS = 4_000_000;
+export const MAX_READ_CACHE_ENTRY_CHARS = MAX_READ_CACHE_CHARS / 4;
+
+interface CacheEntry<V> {
+  readonly value: V;
+  readonly chars: number;
+}
 
 interface CacheState<V> {
   stamp: string;
-  entries: Map<string, V>;
+  totalChars: number;
+  entries: Map<string, CacheEntry<V>>;
 }
 
 const passageCaches = new WeakMap<Database, CacheState<unknown>>();
@@ -55,26 +64,58 @@ function getLru<V>(
   stamp: string | null,
   key: string,
   compute: () => V,
+  measure: (value: V) => number,
 ): V {
   if (stamp === null) return compute();
   let state = weak.get(db) as CacheState<V> | undefined;
   if (!state || state.stamp !== stamp) {
-    state = { stamp, entries: new Map() };
+    state = { stamp, totalChars: 0, entries: new Map() };
     weak.set(db, state);
   }
-  if (state.entries.has(key)) {
-    const hit = state.entries.get(key) as V;
+  const hit = state.entries.get(key);
+  if (hit !== undefined) {
     state.entries.delete(key);
     state.entries.set(key, hit);
-    return hit;
+    return hit.value;
   }
   const value = compute();
-  if (state.entries.size >= MAX_ENTRIES) {
-    const oldest = state.entries.keys().next().value;
-    if (oldest !== undefined) state.entries.delete(oldest);
+  const chars = Math.max(0, measure(value));
+  if (chars > MAX_READ_CACHE_ENTRY_CHARS) return value;
+  while (
+    state.entries.size > 0 &&
+    (state.entries.size >= MAX_ENTRIES || state.totalChars + chars > MAX_READ_CACHE_CHARS)
+  ) {
+    const oldest = state.entries.entries().next().value;
+    if (!oldest) break;
+    state.entries.delete(oldest[0]);
+    state.totalChars -= oldest[1].chars;
   }
-  state.entries.set(key, value);
+  state.entries.set(key, { value, chars });
+  state.totalChars += chars;
   return value;
+}
+
+function measurePassage(value: unknown): number {
+  if (!value || typeof value !== "object") return 64;
+  const text = (value as { text?: unknown }).text;
+  return (typeof text === "string" ? text.length : 0) + 128;
+}
+
+function measurePages(pages: readonly unknown[]): number {
+  let total = 64;
+  for (const page of pages) {
+    if (!page || typeof page !== "object") {
+      total += 64;
+      continue;
+    }
+    const item = page as { text?: unknown; label?: unknown; scaleMarker?: unknown };
+    total +=
+      (typeof item.text === "string" ? item.text.length : 0) +
+      (typeof item.label === "string" ? item.label.length : 0) +
+      (typeof item.scaleMarker === "string" ? item.scaleMarker.length : 0) +
+      64;
+  }
+  return total;
 }
 
 /** Caches `livePassage(db, passageId)` while `documents`/`passages` are unchanged. */
@@ -85,7 +126,7 @@ export function cachedLivePassage<V>(db: Database, passageId: string, compute: (
   } catch {
     stamp = null;
   }
-  return getLru(passageCaches, db, stamp, passageId, compute);
+  return getLru(passageCaches, db, stamp, passageId, compute, measurePassage);
 }
 
 /** Caches `pageTexts(docId, hash, from, to)` while `documents`/`document_pages` are unchanged. */
@@ -96,21 +137,28 @@ export function cachedPageTexts<Row, V>(
   from: number | null,
   to: number | null,
   mapRow: (row: Row) => V,
-): V[] {
+): readonly V[] {
   const key = `${documentId}\u0000${contentHash}\u0000${from ?? ""}\u0000${to ?? ""}`;
-  return getLru(pageCaches, db, pagesDataStamp(db), key, () => {
-    const range = from === null || to === null ? "" : "AND dp.page BETWEEN ? AND ?";
-    const params = from === null || to === null ? [] : [BigInt(from), BigInt(to)];
-    return db
-      .all<Row>(
-        `SELECT dp.page, dp.text, dp.kind, dp.label, dp.anchors, dp.scale_marker
+  return getLru(
+    pageCaches,
+    db,
+    pagesDataStamp(db),
+    key,
+    () => {
+      const range = from === null || to === null ? "" : "AND dp.page BETWEEN ? AND ?";
+      const params = from === null || to === null ? [] : [BigInt(from), BigInt(to)];
+      return db
+        .all<Row>(
+          `SELECT dp.page, dp.text, dp.kind, dp.label, dp.anchors, dp.scale_marker
          FROM document_pages dp
          JOIN documents d ON d.id = dp.document_id
          WHERE dp.document_id = ? AND dp.content_hash = ? AND dp.deleted_at IS NULL
            AND d.deleted_at IS NULL AND d.processing_version != 0 ${range}
          ORDER BY dp.page`,
-        [documentId, contentHash, ...params],
-      )
-      .map(mapRow);
-  });
+          [documentId, contentHash, ...params],
+        )
+        .map(mapRow);
+    },
+    measurePages,
+  );
 }

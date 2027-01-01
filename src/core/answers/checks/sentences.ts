@@ -82,7 +82,7 @@ import {
 } from "./figureOccurrences";
 import { isFootnote, notedWords } from "./footnotes";
 import {
-  ancestorChangeState,
+  changeAround,
   inlinePieces,
   isInText,
   type Run,
@@ -354,9 +354,6 @@ const citationNodesOf = (element: Y.XmlElement) =>
       : [],
   );
 
-const isTableCellParagraph = (element: Y.XmlElement): boolean =>
-  cellAround(element)?.nodeName === "tableCell";
-
 /** The sentences a mark from `from` to `to` lies on, and their words as a check reads them. */
 function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: number) {
   const touched = frame.spans.filter((span) => span.from < to && span.to > from);
@@ -399,19 +396,21 @@ function buildClaimFrame(element: Y.XmlElement, inWorkbookCell: boolean) {
 }
 
 const claimFramesByElement = perElement(
-  (_element: Y.XmlElement) => new Map<number, ReturnType<typeof buildClaimFrame>>(),
+  (_element: Y.XmlElement) => new Map<string, ReturnType<typeof buildClaimFrame>>(),
 );
 
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
+  const cell = cellAround(element);
+  const inCell = cell !== null;
   const inWorkbookCell =
-    isTableCellParagraph(element) &&
+    cell?.nodeName === "tableCell" &&
     (isPerCellWorkbook ? isPerCellWorkbook() : tableReading(element.doc).perCellWorkbook());
-  const variant = (inWorkbookCell ? 1 : 0) | (ancestorChangeState(element) << 1);
-  const byVariant = claimFramesByElement(element);
-  let frame = byVariant.get(variant);
+  const key = `${inWorkbookCell ? 1 : 0}:${inCell ? 1 : 0}:${changeAround(element) ?? ""}`;
+  const byKey = claimFramesByElement(element);
+  let frame = byKey.get(key);
   if (!frame) {
     frame = buildClaimFrame(element, inWorkbookCell);
-    byVariant.set(variant, frame);
+    byKey.set(key, frame);
   }
   return frame;
 }

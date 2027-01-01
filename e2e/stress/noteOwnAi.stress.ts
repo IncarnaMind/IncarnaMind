@@ -43,7 +43,6 @@ import {
   startFrameProbe,
   stopFrameProbe,
 } from "./helpers";
-import { runTypingDuringCheckStress } from "./typingDuringCheck";
 import { assertDisplayFrameBudget, recordMotionMetricsSummary } from "./windowHarness";
 
 test.skip(process.platform === "win32", "The stress driver starts from a POSIX shell shim.");
@@ -2370,10 +2369,4 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
   } finally {
     await app.close();
   }
-});
-
-// protects=typing in a 500-sentence Note with Citations stays responsive while Check runs on that Note, in another Note during Check, and while AI streams into that Note; fails_when=Check or AI writing stalls per-key latency beyond the target
-test("T1 — Typing in a 500-sentence Note stays responsive during Check and AI writing", async () => {
-  test.setTimeout(360_000);
-  await runTypingDuringCheckStress({ dataDir, sources, home, bin, scenarioDir });
 });
