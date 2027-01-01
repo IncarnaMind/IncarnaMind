@@ -204,7 +204,7 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
       (want) =>
         new Promise<void>((resolve) => {
           const check = () => {
-            const selNode = window.getSelection()?.anchorNode;
+            const selNode = document.getSelection()?.anchorNode;
             const para = selNode instanceof Element ? selNode : (selNode?.parentElement ?? null);
             const found =
               para?.textContent?.includes(want) ||
@@ -352,6 +352,7 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
     home,
     ownAi,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    keepArtifacts: false,
   });
 
   try {

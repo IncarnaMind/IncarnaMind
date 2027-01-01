@@ -360,6 +360,8 @@ export interface LaunchOptions {
   extraArgs?: readonly string[];
   /** Keeps the app's trace at `tracePath` when it closes, as INCARNAMIND_KEEP_ARTIFACTS does, without the video. */
   trace?: boolean;
+  /** Overrides `INCARNAMIND_KEEP_ARTIFACTS` (e.g. `false` for latency benchmarks so trace snapshots and screencasts do not skew timings). */
+  keepArtifacts?: boolean;
   /** Chromium switches the app starts with, such as a proxy that stands in for the network. */
   switches?: readonly string[];
   /**
@@ -474,6 +476,7 @@ export async function launchApp(
     extraEnv,
     extraArgs = [],
     trace = false,
+    keepArtifacts = KEEP_ARTIFACTS,
     switches = [],
     systemColours = false,
     agentApps = [],
@@ -557,7 +560,7 @@ export async function launchApp(
     ...(systemColours && { colorScheme: null }),
     chromiumSandbox: sandboxed || sandboxNotice === "environment" || sandboxNotice === "on",
   });
-  if (KEEP_ARTIFACTS || trace) await keepOnClose(app, dataDir);
+  if (keepArtifacts || trace) await keepOnClose(app, dataDir);
   openApps.set(app, dataDir);
   watchExit(app, dataDir);
   app.on("close", () => {

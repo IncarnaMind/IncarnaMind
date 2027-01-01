@@ -2,6 +2,7 @@ import { AllSelection, TextSelection, type Transaction } from "@tiptap/pm/state"
 import type { Editor } from "@tiptap/react";
 import {
   type CSSProperties,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -112,8 +113,10 @@ export const INLINE_GAP = 4;
 
 export { endOfSentence, type SentenceBox } from "./marginMarks";
 
+const REVEAL_ZERO_STYLE = { "--reveal-delay": "0ms" } as CSSProperties;
+
 /** A sentence checked before its run marks it (#1624): the checking mark alone, with no card yet. */
-function EarlyMark({ style }: { style: CSSProperties }) {
+const EarlyMark = memo(function EarlyMark({ top, left }: { top: number; left: number }) {
   const t = useT();
   const label = t("claim.mark.label", { state: t("claim.state.checking") });
   return (
@@ -121,7 +124,7 @@ function EarlyMark({ style }: { style: CSSProperties }) {
       data-testid="claim-mark-early"
       data-check="checking"
       className="margin-check claim-mark"
-      style={{ ...style, pointerEvents: "none" }}
+      style={{ top, left, pointerEvents: "none" }}
       role="img"
       aria-label={label}
       title={label}
@@ -129,7 +132,7 @@ function EarlyMark({ style }: { style: CSSProperties }) {
       <ClaimMarkIcon state="checking" className="margin-check-icon" />
     </span>
   );
-}
+});
 
 /** A mark as measured, before its row places it. */
 interface Measured {
@@ -1488,7 +1491,7 @@ export function MarginChecks({
 
   const markElement = (mark: Mark) => {
     if (mark.claim === null) {
-      return <EarlyMark key={mark.key} style={{ top: mark.top, left: mark.left }} />;
+      return <EarlyMark key={mark.key} top={mark.top} left={mark.left} />;
     }
     const id = mark.key.slice("claim:".length);
     const isOpen = mark.claim.kind !== "chart" && (openId === id || peekingId === id);
@@ -1505,9 +1508,11 @@ export function MarginChecks({
         t={t}
         reveal={mark.delay !== null}
         style={
-          mark.delay !== null
-            ? ({ "--reveal-delay": `${mark.delay}ms` } as CSSProperties)
-            : undefined
+          mark.delay === null
+            ? undefined
+            : mark.delay === 0
+              ? REVEAL_ZERO_STYLE
+              : ({ "--reveal-delay": `${mark.delay}ms` } as CSSProperties)
         }
         inline={mark.inline}
         shown={mark.shown}
