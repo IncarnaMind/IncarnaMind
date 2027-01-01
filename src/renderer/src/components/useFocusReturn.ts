@@ -26,6 +26,46 @@ export interface FocusReturn {
   giveBack(overlay: Element | null, fallback?: HTMLElement | null): boolean;
 }
 
+const CLOSING_MENU_MS = 500;
+const FOCUSABLE =
+  'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+
+const menuOpeners = new WeakMap<HTMLElement, () => HTMLElement | null>();
+let recentMenuOpener: { element: HTMLElement; at: number } | null = null;
+
+/** Records the control that opened a popover menu or submenu, so overlays opened from it return there. */
+export function registerMenuOpener(menu: HTMLElement, opener: () => HTMLElement | null): void {
+  menuOpeners.set(menu, opener);
+}
+
+/** Walks up enclosing registered menus to the control outside them that opened the chain. */
+export function resolveMenuOpener(start: HTMLElement): HTMLElement | null {
+  let current: HTMLElement | null = start;
+  let resolved: HTMLElement | null = null;
+  const seen = new Set<HTMLElement>();
+  while (current) {
+    const menu: HTMLElement | null = current.closest?.<HTMLElement>('[role="menu"]') ?? null;
+    if (!menu || seen.has(menu)) break;
+    seen.add(menu);
+    const opener: HTMLElement | null = menuOpeners.get(menu)?.() ?? null;
+    if (!opener) break;
+    resolved = opener;
+    current = opener;
+  }
+  return resolved;
+}
+
+/** Holds a closing menu's opener briefly for an overlay opened right after the menu closes. */
+export function noteClosingMenu(menu: HTMLElement | null): void {
+  if (!menu) return;
+  const opener = resolveMenuOpener(menu);
+  if (opener) recentMenuOpener = { element: opener, at: Date.now() };
+}
+
+export function clearClosingMenu(): void {
+  recentMenuOpener = null;
+}
+
 const caretOf = (field: HTMLElement): readonly [number, number] | null => {
   if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return null;
   const start = field.selectionStart;
@@ -34,17 +74,59 @@ const caretOf = (field: HTMLElement): readonly [number, number] | null => {
   return start === null || end === null ? null : [start, end];
 };
 
+const usable = (element: HTMLElement | null): element is HTMLElement => {
+  if (
+    element === null ||
+    element === document.body ||
+    !element.isConnected ||
+    element.hasAttribute("aria-hidden")
+  ) {
+    return false;
+  }
+  if (element.closest?.('[aria-hidden="true"], [inert]') != null) return false;
+  if (typeof element.checkVisibility === "function") {
+    return element.checkVisibility({ opacityProperty: false, visibilityProperty: true });
+  }
+  return true;
+};
+
 /** The element that had the focus as an overlay opened, and the caret it had. */
 export function rememberFocus(): Remembered | null {
-  const focused = document.activeElement;
-  return focused instanceof HTMLElement ? { element: focused, caret: caretOf(focused) } : null;
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (focused && focused !== document.body) {
+    const opener = resolveMenuOpener(focused);
+    recentMenuOpener = null;
+    if (opener) return usable(opener) ? { element: opener, caret: caretOf(opener) } : null;
+    return { element: focused, caret: caretOf(focused) };
+  }
+  const held = recentMenuOpener;
+  recentMenuOpener = null;
+  if (held && Date.now() - held.at <= CLOSING_MENU_MS && usable(held.element)) {
+    return { element: held.element, caret: caretOf(held.element) };
+  }
+  return focused ? { element: focused, caret: caretOf(focused) } : null;
 }
 
-const usable = (element: HTMLElement | null): element is HTMLElement =>
-  element !== null &&
-  element !== document.body &&
-  element.isConnected &&
-  !element.hasAttribute("aria-hidden");
+/** Moves focus to a sensible visible control on the page when an overlay's opener is gone. */
+export function focusPageFallback(overlay: Element | null): boolean {
+  if (typeof document.querySelector !== "function") return false;
+  const regions = [
+    document.querySelector('[data-testid="tab-group"][data-focused]'),
+    document.querySelector("main"),
+    document.body,
+  ];
+  for (const region of regions) {
+    if (!region || typeof region.querySelectorAll !== "function") continue;
+    for (const candidate of region.querySelectorAll<HTMLElement>(FOCUSABLE)) {
+      if (overlay?.contains(candidate)) continue;
+      if (candidate.closest?.("dialog:not([open]), [popover]:not(:popover-open)")) continue;
+      if (!usable(candidate)) continue;
+      candidate.focus();
+      if (document.activeElement === candidate) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Gives the focus back to what had it as an overlay opened, as the overlay

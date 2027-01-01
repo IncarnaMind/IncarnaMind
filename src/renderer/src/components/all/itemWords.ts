@@ -177,23 +177,23 @@ export function fitPathSegments(
 
 /** The list's columns: decided from the whole list so scrolling never shifts Name or Folder (#4226). */
 export const LIST_COLUMNS =
-  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_minmax(0,96px)_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_minmax(0,96px)_112px_28px]";
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_minmax(0,96px)_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_minmax(0,96px)_112px_28px] @max-[480px]/all:grid-cols-[26px_minmax(120px,1fr)_minmax(0,96px)_28px]";
 
 export const LIST_COLUMNS_QUIET =
-  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_52px_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_52px_112px_28px]";
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_52px_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_52px_112px_28px] @max-[480px]/all:grid-cols-[26px_minmax(120px,1fr)_52px_28px]";
 
 const LIST_COLUMNS_NO_FOLDER =
-  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,96px)_112px_28px] items-center gap-2.5";
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,96px)_112px_28px] items-center gap-2.5 @max-[480px]/all:grid-cols-[26px_minmax(120px,1fr)_minmax(0,96px)_28px]";
 
 const LIST_COLUMNS_NO_FOLDER_QUIET =
-  "grid grid-cols-[26px_minmax(0,1fr)_52px_112px_28px] items-center gap-2.5";
+  "grid grid-cols-[26px_minmax(0,1fr)_52px_112px_28px] items-center gap-2.5 @max-[480px]/all:grid-cols-[26px_minmax(120px,1fr)_52px_28px]";
 
 // A PDF's status while its scanned pages are read, "Ready · reading 12/120", needs its room (#3289).
 const LIST_COLUMNS_READING =
-  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_160px_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_160px_112px_28px]";
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_160px_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_160px_112px_28px] @max-[480px]/all:grid-cols-[26px_minmax(120px,1fr)_minmax(0,160px)_28px]";
 
 const LIST_COLUMNS_NO_FOLDER_READING =
-  "grid grid-cols-[26px_minmax(0,1fr)_160px_112px_28px] items-center gap-2.5";
+  "grid grid-cols-[26px_minmax(0,1fr)_160px_112px_28px] items-center gap-2.5 @max-[480px]/all:grid-cols-[26px_minmax(120px,1fr)_minmax(0,160px)_28px]";
 
 export function listColumnsClass(showFolder: boolean, wideCheck: boolean, reading = false): string {
   if (reading) return showFolder ? LIST_COLUMNS_READING : LIST_COLUMNS_NO_FOLDER_READING;

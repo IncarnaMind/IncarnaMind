@@ -1060,7 +1060,7 @@
     font-size: var(--text-small);
     font-weight: 400;
     font-variant-numeric: tabular-nums;
-    color: var(--color-ink-meta);
+    color: var(--color-ink-secondary);
   }
   .tab-title {
     flex: 1 1 auto;

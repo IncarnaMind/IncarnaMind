@@ -1,12 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { allItems, openAll } from "./all";
+import { allItem, allItems, openAll, showAllAs } from "./all";
 import {
+  coreOf,
   createDataFolder,
   dismissChatSetup,
   enterContent,
   frontMind,
   launchApp,
   newMind,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -122,6 +124,72 @@ test("Esc out of a ⋯ menu gives the focus back to the row it was opened from, 
     await expect(menu).toBeVisible();
     await window.keyboard.press("Escape");
     await expect(menu).toBeHidden();
+    await app.close();
+  }
+});
+
+test("Esc out of dialogs opened from a menu returns focus to the menu opener, or a visible page control if that opener is gone", async () => {
+  test.setTimeout(90_000);
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1280, 720);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    const mindId = await (await coreOf(window)).evaluate(async (core) => {
+      const mind = await core.createMind({ title: "Harbour brief", headed: true });
+      return mind.id;
+    });
+
+    // 1. Add a web page opened from + › More returns focus to + on Escape.
+    const plus = window.getByTestId("plus-menu");
+    await pointAndClick(window, plus);
+    const more = window.getByTestId("plus-more");
+    await expect(more).toBeVisible();
+    await more.click();
+    const webItem = window.getByTestId("plus-add-web-page");
+    await expect(webItem).toBeVisible();
+    await webItem.click();
+    const webDialog = window.getByTestId("add-web-page-dialog");
+    await expect(webDialog).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(webDialog).toBeHidden();
+    await expect(plus).toBeFocused();
+
+    // 2. Export options opened from a row's ⋯ menu in All returns focus to that row's ⋯ button on Escape.
+    await openAll(window);
+    await showAllAs(window, "list");
+    const row = allItem(window, "Harbour brief");
+    const moreButton = row.getByTestId("mind-menu");
+    await row.hover();
+    await pointAndClick(window, moreButton);
+    const rowMenu = window.getByTestId("mind-actions").filter({ visible: true });
+    await expect(rowMenu).toBeVisible();
+    await pointAndClick(window, rowMenu.getByTestId("mind.export"));
+    const exportDialog = window.getByTestId("export-dialog");
+    await expect(exportDialog).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(exportDialog).toBeHidden();
+    await expect(moreButton).toBeFocused();
+
+    // 3. If the menu opener disappears before Escape, focus lands on a visible page control, never body.
+    await row.hover();
+    await pointAndClick(window, moreButton);
+    await expect(rowMenu).toBeVisible();
+    await pointAndClick(window, rowMenu.getByTestId("mind.export"));
+    await expect(exportDialog).toBeVisible();
+    await (await coreOf(window)).evaluate((core, id) => core.deleteMind(id), mindId);
+    await expect(row).toHaveCount(0);
+    await window.keyboard.press("Escape");
+    await expect(exportDialog).toBeHidden();
+    const landed = await window.evaluate(() => {
+      const el = document.activeElement;
+      return {
+        isBody: el === document.body || el === document.documentElement || el === null,
+        connected: el?.isConnected ?? false,
+      };
+    });
+    expect(landed).toEqual({ isBody: false, connected: true });
+  } finally {
     await app.close();
   }
 });

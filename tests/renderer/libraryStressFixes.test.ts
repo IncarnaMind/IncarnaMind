@@ -69,6 +69,22 @@ describe("Library stress pass defect regressions (#4226)", () => {
     expect(trackCount(withFolderQuiet)).toBe(trackCount(noFolderQuiet) + 1);
     expect(withFolderWide).not.toBe(withFolderQuiet);
     expect(noFolderWide).not.toBe(noFolderQuiet);
+
+    // Narrow list (@max-[480px]/all) drops Last opened while keeping Check and at least 120px for Name.
+    for (const showFolder of [true, false]) {
+      for (const [wideCheck, reading] of [
+        [false, false],
+        [true, false],
+        [false, true],
+      ] as const) {
+        const cls = listColumnsClass(showFolder, wideCheck, reading);
+        const narrow = cls.match(/@max-\[480px\]\/all:grid-cols-\[([^\]]+)\]/)?.[1] ?? "";
+        const tracks = narrow.split("_").filter(Boolean);
+        expect(tracks).toHaveLength(4);
+        expect(tracks[1]).toBe("minmax(120px,1fr)");
+        if (reading) expect(tracks[2]).toBe("minmax(0,160px)");
+      }
+    }
   });
 
   test("placeSegments strips the already-filtered Folder or Linked folder prefix and keeps full tooltip path", () => {

@@ -314,6 +314,8 @@ export function SearchPicker<Id>({
       .filter(Boolean)
       .join(" ");
     const detail = option.disabledReason ?? option.detail;
+    const indent = Math.min(Math.max(0, option.indent ?? 0), 4);
+    const rowStyle = indent > 0 ? { ...place, paddingLeft: 8 + indent * 16 } : place;
     return (
       // biome-ignore lint/a11y/useKeyWithClickEvents: the field owns the keys (aria-activedescendant).
       <div
@@ -328,7 +330,7 @@ export function SearchPicker<Id>({
         aria-description={description || undefined}
         data-current={here ? "true" : undefined}
         title={option.disabledReason}
-        style={place}
+        style={rowStyle}
         // Choosing with the pointer keeps the focus in the field until it closes.
         onMouseDown={(event) => event.preventDefault()}
         // Moving, not entering: rows drawn under a resting pointer, as the list changes, would
@@ -344,7 +346,7 @@ export function SearchPicker<Id>({
           data-testid={`${testId}-option-label`}
           className="min-w-0 flex-1 truncate"
           title={option.label}
-          style={{ ...option.labelStyle, paddingLeft: (option.indent ?? 0) * 16 }}
+          style={option.labelStyle}
         >
           {option.label}
         </span>

@@ -93,12 +93,14 @@ export function DocumentStatusLabel({ item }: { item: Document }) {
     <span
       data-testid="document-status"
       title={title}
-      className="flex shrink-0 items-center gap-1.5 text-small text-ink-meta"
+      className="flex min-w-0 shrink items-center gap-1.5 text-small text-ink-meta"
     >
       {item.status === "failed" && !unread && (
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-attention" />
       )}
-      <span aria-hidden="true">{short}</span>
+      <span aria-hidden="true" className="truncate">
+        {short}
+      </span>
       <span className="sr-only">{full}</span>
     </span>
   );

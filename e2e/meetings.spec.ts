@@ -192,7 +192,19 @@ test("a meeting records from the + menu, after one sheet the first time, turning
     "background-color",
     "rgb(180, 35, 24)",
   );
-  await expect(tab.locator("..").getByTestId("mind-tab-time")).toHaveText(/^0:\d\d$/);
+  const tabTime = tab.locator("..").getByTestId("mind-tab-time");
+  await expect(tabTime).toHaveText(/^0:\d\d$/);
+  await expect(tabTime).toHaveCSS(
+    "color",
+    await window.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--color-ink-secondary)";
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    }),
+  );
   await shot(window, "meeting-foot-en");
 
   // Notes written above scroll over the control, which stays in view at the foot; the last line

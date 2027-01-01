@@ -1,7 +1,14 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import { endLeavingCopies } from "../motion";
-import { useFocusReturn } from "./useFocusReturn";
+import { focusPageFallback, useFocusReturn } from "./useFocusReturn";
 
 /** The native modal dialogs that are open, the one opened last on top. */
 const openModals: HTMLDialogElement[] = [];
@@ -122,7 +129,16 @@ export function useModal(
   }: { focusDialog?: boolean; initialFocus?: RefObject<HTMLElement | null> } = {},
 ) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const opened = useRef(false);
   const focus = useFocusReturn();
+  const restoreFocus = useCallback(
+    (element: HTMLDialogElement) => {
+      if (!opened.current) return;
+      opened.current = false;
+      if (!focus.giveBack(element)) focusPageFallback(element);
+    },
+    [focus],
+  );
   // Not a layout effect: its cleanup runs while the modal is still on the page, where what
   // it opened from is inert and can't take the focus.
   useEffect(() => {
@@ -133,18 +149,19 @@ export function useModal(
     // it would. Not `close()`: React runs this once more in development, and a close would be
     // the store's answer, taking the dialog with it.
     return () => {
-      focus.giveBack(element);
+      restoreFocus(element);
     };
-  }, [focus]);
+  }, [restoreFocus]);
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
-    return watchEscClose(element, () => focus.giveBack(element));
-  }, [focus]);
+    return watchEscClose(element, () => restoreFocus(element));
+  }, [restoreFocus]);
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
+      opened.current = true;
       focus.remember();
       element.showModal();
       endLeavingCopies();
@@ -153,13 +170,13 @@ export function useModal(
     }
     if (!open && element.open) {
       element.close();
-      focus.giveBack(element);
+      restoreFocus(element);
     }
     if (!open) return;
     // A close the browser made has already untracked it, so an ask that shows it again must
     // track it again: the list holds what is on top now.
     return trackModal(element);
-  }, [open, focusDialog, initialFocus, focus]);
+  }, [open, focusDialog, initialFocus, focus, restoreFocus]);
   return dialog;
 }
 

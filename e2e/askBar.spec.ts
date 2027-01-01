@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -271,4 +271,139 @@ test("ask bar: a prompt pressed twice quickly leaves one answer, finished, with 
   await expect(suggestion).toHaveAttribute("data-status", "done", { timeout: 20_000 });
   await expect(panel.getByTestId("help-outline")).toHaveCount(0);
   await app.close();
+});
+
+async function clickViewZoom(
+  app: ElectronApplication,
+  mainWindow: Page,
+  role: "zoomin" | "zoomout" | "resetzoom",
+): Promise<number> {
+  const mainWin = await app.browserWindow(mainWindow);
+  const webContentsId = await mainWin.evaluate((win) => win.webContents.id);
+  return await app.evaluate(
+    ({ BrowserWindow, Menu }, { id, wanted }) => {
+      const target = BrowserWindow.getAllWindows().find(
+        (win) => !win.isDestroyed() && win.webContents.id === id,
+      );
+      if (!target) throw new Error("App window not found.");
+      for (const top of Menu.getApplicationMenu()?.items ?? []) {
+        const found = top.submenu?.items.find((item) => item.role?.toLowerCase() === wanted);
+        if (found) {
+          found.click({}, target, target.webContents);
+          return target.webContents.getZoomFactor();
+        }
+      }
+      throw new Error(`View menu item ${wanted} not found.`);
+    },
+    { id: webContentsId, wanted: role },
+  );
+}
+
+async function zoomThroughViewMenu(
+  app: ElectronApplication,
+  mainWindow: Page,
+  target: "80" | "150" | "100",
+): Promise<number> {
+  let factor = await clickViewZoom(app, mainWindow, "resetzoom");
+  if (target === "100") return factor;
+  for (let step = 0; step < 8; step++) {
+    if (target === "80" && factor <= 0.85) return factor;
+    if (target === "150" && factor >= 1.44) return factor;
+    factor = await clickViewZoom(app, mainWindow, target === "80" ? "zoomout" : "zoomin");
+  }
+  return factor;
+}
+
+async function assertPanelFitsAtZoom(
+  app: ElectronApplication,
+  panel: Page,
+  expectedZoom: number,
+  expectedRight?: number,
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  const panelWin = await app.browserWindow(panel);
+  await expect
+    .poll(() => panelWin.evaluate((win) => win.webContents.getZoomFactor()), { timeout: 10_000 })
+    .toBeCloseTo(expectedZoom, 2);
+  await expect
+    .poll(
+      async () => {
+        const fit = await panel.evaluate(() => {
+          const frame = document.querySelector<HTMLElement>("[data-testid=meeting-panel]");
+          if (!frame) return false;
+          const viewportW = document.documentElement.clientWidth;
+          const viewportH = document.documentElement.clientHeight;
+          const controls = ["panel-collapse", "panel-close", "help-more"].map((id) =>
+            document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.getBoundingClientRect(),
+          );
+          return (
+            frame.scrollWidth <= viewportW + 2 &&
+            controls.every(
+              (box) =>
+                box != null &&
+                box.left >= -1 &&
+                box.right <= viewportW + 2 &&
+                box.bottom <= viewportH + 2,
+            )
+          );
+        });
+        return fit;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+  const bounds = await panelWin.evaluate((win) => win.getBounds());
+  const workArea = await app.evaluate(
+    ({ screen }, rect) => screen.getDisplayMatching(rect).workArea,
+    bounds,
+  );
+  expect(bounds.x).toBeGreaterThanOrEqual(workArea.x - 1);
+  expect(bounds.y).toBeGreaterThanOrEqual(workArea.y - 1);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(workArea.x + workArea.width + 1);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(workArea.y + workArea.height + 1);
+  if (expectedRight !== undefined && bounds.x > workArea.x + 1) {
+    expect(Math.abs(bounds.x + bounds.width - expectedRight)).toBeLessThanOrEqual(2);
+  }
+  return bounds;
+}
+
+test("call window follows the View menu zoom at 80%, 150% and back to 100%, while open and when opened after", async () => {
+  test.setTimeout(90_000);
+  const { app, window, panel } = await openPanel();
+  try {
+    const at100 = await assertPanelFitsAtZoom(app, panel, 1);
+    const right = at100.x + at100.width;
+
+    const factor80 = await zoomThroughViewMenu(app, window, "80");
+    const at80 = await assertPanelFitsAtZoom(app, panel, factor80, right);
+    expect(at80.width).toBeLessThan(at100.width);
+
+    const factor150 = await zoomThroughViewMenu(app, window, "150");
+    const at150 = await assertPanelFitsAtZoom(app, panel, factor150, right);
+    expect(at150.width).toBeGreaterThan(at100.width);
+
+    await zoomThroughViewMenu(app, window, "100");
+    const back100 = await assertPanelFitsAtZoom(app, panel, 1, right);
+    expect(Math.abs(back100.width - at100.width)).toBeLessThanOrEqual(2);
+
+    // Close the call window, zoom via the View menu first, then open it again.
+    await pointAndClick(panel, panel.getByTestId("panel-close"));
+    await expect.poll(() => app.windows().length).toBe(1);
+
+    const zoomedBeforeOpen = await zoomThroughViewMenu(app, window, "150");
+    await pressKeys(app, "panel");
+    const reopened = await panelOf(app);
+    const opened150 = await assertPanelFitsAtZoom(app, reopened, zoomedBeforeOpen);
+    expect(opened150.width).toBeGreaterThan(at100.width);
+
+    await zoomThroughViewMenu(app, window, "100");
+    const reopened100 = await assertPanelFitsAtZoom(
+      app,
+      reopened,
+      1,
+      opened150.x + opened150.width,
+    );
+    expect(Math.abs(reopened100.width - at100.width)).toBeLessThanOrEqual(2);
+  } finally {
+    await app.close();
+  }
 });

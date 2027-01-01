@@ -148,9 +148,8 @@ export function MeetingPanel() {
 
   const hasMeeting = Boolean(meeting);
   useLayoutEffect(() => {
-    if (!hasMeeting) return;
     const element = root.current;
-    if (!element) return;
+    if (!hasMeeting || !element) return;
     const tell = () => {
       const box = element.getBoundingClientRect();
       bridge.resize(box.width, box.height);
@@ -158,7 +157,11 @@ export function MeetingPanel() {
     tell();
     const observer = new ResizeObserver(tell);
     observer.observe(element);
-    return () => observer.disconnect();
+    window.addEventListener("resize", tell);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", tell);
+    };
   }, [hasMeeting]);
 
   const togglePin = useCallback(
