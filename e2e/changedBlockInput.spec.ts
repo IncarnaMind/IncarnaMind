@@ -75,6 +75,26 @@ for (const kind of ["insert", "delete"] as const)
                 } else await window.keyboard.press(action);
                 const after = await savedAsShown(window, id);
                 if (action === "Enter") {
+                  const split = await editor.evaluate((dom) => {
+                    const note = (dom as unknown as { editor: Editor }).editor;
+                    const { doc, selection } = note.state;
+                    let empty = -1;
+                    doc.descendants((node, pos) => {
+                      if (node.isTextblock && node.content.size === 0 && empty < 0) empty = pos + 1;
+                    });
+                    if (empty < 0) throw new Error("The new empty Block is missing.");
+                    const inside = doc.resolve(empty);
+                    return {
+                      changes: Array.from({ length: inside.depth }, (_, i) =>
+                        inside.node(i + 1).attrs.proposal ?? null,
+                      ),
+                      caretText: selection.$from.parent.textContent,
+                      caretOffset: selection.$from.parentOffset,
+                    };
+                  });
+                  expect(split.changes.every((change) => change === null)).toBe(true);
+                  expect(split.caretText).toBe(position === "start" ? "Old words." : "");
+                  expect(split.caretOffset).toBe(0);
                   await window.keyboard.press("ControlOrMeta+z");
                   expect(await savedAsShown(window, id)).toEqual(before);
                   await window.keyboard.press("ControlOrMeta+Shift+z");
