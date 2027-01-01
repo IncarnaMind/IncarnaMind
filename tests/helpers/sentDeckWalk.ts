@@ -17,6 +17,7 @@ import {
   boxAt,
   type Changed,
   editedOf,
+  fitAt,
   type Letter,
   type Line,
   linesAt,
@@ -450,13 +451,14 @@ export class DeckWalk {
     this.suggestions.push({ id: proposalId, expect, had: this.standing(expect) });
   }
 
-  /** The words, box, notes or chart a suggestion is about, as the deck has them. */
+  /** The words with their fit, box, notes or chart a suggestion is about, as the deck has them. */
   private standing({ lines, notes, chart }: Expected): string {
     const parts = unzip(this.bytes);
     return JSON.stringify([
       lines.map(({ place }) => [
         linesAt(this.xml(place.slide), place),
         boxAt(this.xml(place.slide), place),
+        fitAt(this.xml(place.slide), place),
       ]),
       notes && notesAt(parts, notes.slide),
       chart && xmlOf(parts, `ppt/charts/chart${chart.slide}.xml`),
