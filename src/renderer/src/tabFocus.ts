@@ -84,6 +84,11 @@ interface TabReturnTarget {
 }
 const returnTargets = new Map<string, TabReturnTarget>();
 
+export function forgetClosedTabReturns(layout: WindowLayout): void {
+  const open = new Set(layout.groups.flatMap((group) => group.tabs.map((tab) => tab.id)));
+  for (const tabId of returnTargets.keys()) if (!open.has(tabId)) returnTargets.delete(tabId);
+}
+
 function selectorFor(element: Element | null): string | null {
   if (!(element instanceof HTMLElement)) return null;
   const item = element.closest<HTMLElement>('[data-testid="all-page"] [data-item]');

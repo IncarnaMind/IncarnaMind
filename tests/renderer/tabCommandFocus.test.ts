@@ -89,3 +89,69 @@ describe("a tab shown by a command", () => {
     expect(window.taken).toEqual([wanted]);
   });
 });
+
+test.each(["tab.closeOthers", "group.close"] as const)(
+  "%s forgets closed tabs' old focus returns when they reopen",
+  async (command) => {
+    const windowState = await threeNotes();
+    const closed = windowState.tab(0);
+    const kept = windowState.tab(2);
+    const origin = document.createElement("button");
+    const closedTab = document.createElement("button");
+    const remaining = document.createElement("button");
+    closedTab.dataset.tabId = closed;
+    if (command === "tab.closeOthers") remaining.dataset.tabId = kept;
+    else remaining.dataset.testid = "new-tab";
+    const group = document.createElement("section");
+    group.dataset.testid = "tab-group";
+    group.dataset.groupId = store.useAppStore.getState().layout?.groups[0]?.id;
+    group.append(remaining);
+    document.body.append(origin, closedTab, group);
+    const oldFocus = vi.fn();
+    const remainingFocus = vi.fn();
+    origin.focus = oldFocus;
+    remaining.focus = remainingFocus;
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    let focused: Element = origin;
+    Object.defineProperty(document, "activeElement", { configurable: true, get: () => focused });
+    tabFocus.rememberTabReturn(closed, origin);
+
+    await registry.commands.run(command, NOWHERE);
+    expect(store.useAppStore.getState().layout?.groups[0]?.tabs.map(({ id }) => id)).toEqual(
+      command === "tab.closeOthers" ? [kept] : [],
+    );
+    await registry.commands.run("tab.reopen", NOWHERE);
+    await vi.waitFor(() => expect(windowState.shown()).toBe(closed));
+
+    focused = closedTab;
+    store.useAppStore.getState().closeTab(closed);
+    focused = document.body;
+    await vi.waitFor(() =>
+      expect(windowState.shown()).toBe(command === "tab.closeOthers" ? kept : undefined),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(oldFocus).not.toHaveBeenCalled();
+    expect(remainingFocus).toHaveBeenCalledOnce();
+  },
+);
+
+test("a layout change keeps the focus return of a tab that remains open", async () => {
+  const windowState = await threeNotes();
+  const tabId = windowState.tab(0);
+  const origin = document.createElement("button");
+  const tab = document.createElement("button");
+  tab.dataset.tabId = tabId;
+  document.body.append(origin, tab);
+  const returned = vi.fn();
+  origin.focus = returned;
+  let focused: Element = origin;
+  Object.defineProperty(document, "activeElement", { configurable: true, get: () => focused });
+  tabFocus.rememberTabReturn(tabId, origin);
+
+  await store.useAppStore.getState().changeLayout({ type: "show", tabId });
+  focused = tab;
+  store.useAppStore.getState().closeTab(tabId);
+  focused = document.body;
+  await vi.waitFor(() => expect(windowState.shown()).not.toBe(tabId));
+  await vi.waitFor(() => expect(returned).toHaveBeenCalledOnce());
+});

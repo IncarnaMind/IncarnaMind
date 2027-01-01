@@ -114,7 +114,12 @@ import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
 import { saveSpeakers } from "./speakersInNotes";
 import { preloadTabCopy } from "./tabCopies";
-import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
+import {
+  focusTabContent,
+  forgetClosedTabReturns,
+  rememberTabReturn,
+  returnFocusAfterTabClose,
+} from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
@@ -2101,6 +2106,10 @@ export const useAppStore = create<AppState>()((set, get) => {
         await core.restoreBuiltInSkills({ meetingTemplatesOnly: true });
       }),
   };
+});
+
+useAppStore.subscribe(({ layout }, before) => {
+  if (layout && layout !== before.layout) forgetClosedTabReturns(layout);
 });
 
 /** The first open starts with the example Mind on a first run: the shell stays quiet while it is the one open. */
