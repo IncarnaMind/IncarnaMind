@@ -60,6 +60,7 @@ export async function measureScaling(
           element.getAttribute("data-testid") ??
           element.getAttribute("aria-label") ??
           ((element.textContent ?? "").trim().slice(0, 100) || element.tagName);
+        const modal = [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")].at(-1);
         const items = [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => {
           const style = getComputedStyle(element);
           const r = element.getBoundingClientRect();
@@ -69,6 +70,7 @@ export async function measureScaling(
             Number(style.opacity) > 0 &&
             r.width > 0 &&
             r.height > 0 &&
+            (!modal || modal.contains(element)) &&
             !element.closest('[aria-hidden="true"], [inert]')
           );
         });
@@ -124,7 +126,7 @@ export async function measureScaling(
         const overlaps: { first: string; second: string; area: number }[] = [];
         const layer = (element: Element) =>
           element.closest(
-            '[role="dialog"], [role="menu"], [data-testid="claim-card"], [data-testid="own-ask-card"], [data-testid="settings"]',
+            'dialog, [role="dialog"], [role="menu"], [data-testid="claim-card"], [data-testid="own-ask-card"], [data-testid="settings"]',
           );
         for (let i = 0; i < visible.length; i++)
           for (let j = i + 1; j < visible.length; j++) {
@@ -140,6 +142,7 @@ export async function measureScaling(
           }
         const clipped = [...document.querySelectorAll<HTMLElement>("body *")].flatMap((element) => {
           if (
+            (modal && !modal.contains(element)) ||
             !element.childNodes.length ||
             ![...element.childNodes].some(
               (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
