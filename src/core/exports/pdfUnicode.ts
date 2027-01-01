@@ -127,6 +127,32 @@ export function unifyIdeographs(pdf: Uint8Array): Uint8Array {
   }
 }
 
+const decodePdfName = (name: string): string =>
+  name.replace(/#([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+
+/**
+ * A font dictionary's name: `/BaseFont` for Type0/Type1/TrueType, or `/FontName` / `/FontFamily`
+ * on its `/FontDescriptor` for Chromium/Skia Type3 fonts (used for CFF OpenType fonts such as
+ * Noto CJK on Linux, which carry no `/BaseFont` and put `/FontDescriptor` after `/ToUnicode`).
+ */
+function fontNameOf(body: string, text: string, entries: ReadonlyMap<number, Entry>): string {
+  const direct = /\/(?:BaseFont|FontName)\s*\/([^\s/<>()[\]{}%]+)/.exec(body);
+  if (direct?.[1]) return decodePdfName(direct[1]);
+  const descriptorRef = /\/FontDescriptor\s+(\d+)\s+0\s+R/.exec(body);
+  if (!descriptorRef) return "";
+  const descEntry = entries.get(Number(descriptorRef[1]));
+  if (!descEntry?.used) return "";
+  const descEnd = text.indexOf("endobj", descEntry.offset);
+  if (descEnd < 0) return "";
+  const desc = text.slice(descEntry.offset, descEnd);
+  const name = /\/FontName\s*\/([^\s/<>()[\]{}%]+)/.exec(desc);
+  if (name?.[1]) return decodePdfName(name[1]);
+  const family = /\/FontFamily\s*\(([^)]+)\)/.exec(desc);
+  return family?.[1] ?? "";
+}
+
 function unify(pdf: Uint8Array): Uint8Array | null {
   const bytes = Buffer.from(pdf.buffer, pdf.byteOffset, pdf.byteLength);
   const text = bytes.toString("latin1");
@@ -159,11 +185,18 @@ function unify(pdf: Uint8Array): Uint8Array | null {
   }
 
   const replaced: { from: number; to: number; with: Buffer }[] = [];
-  const maps = new Map(
-    [...text.matchAll(/(?:\/BaseFont\s*\/([^\s/<>]+)[^<>]*)?\/ToUnicode\s+(\d+)\s+0\s+R/g)].map(
-      ([, font = "", map]) => [Number(map), font] as const,
-    ),
-  );
+  const maps = new Map<number, string>();
+  for (const [number, entry] of entries) {
+    if (!entry.used || !text.startsWith(`${number} 0 obj`, entry.offset)) continue;
+    const end = text.indexOf("endobj", entry.offset);
+    if (end < 0) continue;
+    const head = text.slice(entry.offset, Math.min(end, entry.offset + 1024));
+    if (/>>\s*stream(?:\r\n|\n|\r)/.test(head)) continue;
+    const body = text.slice(entry.offset, end);
+    const toUnicode = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(body);
+    if (!toUnicode) continue;
+    maps.set(Number(toUnicode[1]), fontNameOf(body, text, entries));
+  }
   for (const [number, font] of maps) {
     const entry = entries.get(number);
     if (!entry?.used || !text.startsWith(`${number} 0 obj`, entry.offset)) continue;
