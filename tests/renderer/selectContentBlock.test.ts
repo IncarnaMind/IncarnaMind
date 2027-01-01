@@ -132,8 +132,9 @@ describe("a content Block next to a paragraph", () => {
       .sort();
     expect(types).toEqual(atoms.map((atom) => atom.type).sort());
   });
-  test("does not select or remove a hidden Block", () => {
+  test("does not select or remove a hidden Block", async () => {
     const editor = noteWith(atoms[0] as JSONContent, "body", "before", "Kept text.");
+    await expect.poll(() => editor.isInitialized).toBe(true);
     const target = editor.view.nodeDOM(0);
     if (!(target instanceof HTMLElement)) throw new Error("The Block has no element.");
     target.hidden = true;
