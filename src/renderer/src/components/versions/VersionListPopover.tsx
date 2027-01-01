@@ -165,14 +165,6 @@ export function VersionListPopover({
             onSelect(version);
             onClose();
           }}
-          onDoubleClick={
-            version.canRename
-              ? (event) => {
-                  event.stopPropagation();
-                  setRenamingId(version.id);
-                }
-              : undefined
-          }
         >
           <span className="version-row-title">{title}</span>
           <span className="version-row-meta" title={meta}>

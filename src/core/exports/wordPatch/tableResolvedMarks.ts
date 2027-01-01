@@ -15,6 +15,7 @@ export type RowTrackTag = "w:ins" | "w:del";
 export interface ResolvedTableMarks {
   rows: Map<XmlElement, Set<RowTrackTag>>;
   cells: Map<XmlElement, Set<CellTrackTag>>;
+  resolvedCols: Map<number, CellTrackTag>;
 }
 
 const addTag = <T extends string>(map: Map<XmlElement, Set<T>>, el: XmlElement, tag: T) => {
@@ -114,13 +115,15 @@ export function resolvedTableMarks(
     }
   }
 
+  const resolvedCols = new Map<number, CellTrackTag>();
   for (const col of colResolved) {
     const tag = colTrack.get(col);
     if (!tag) continue;
+    resolvedCols.set(col, tag);
     for (const item of colTcs.get(col) ?? [])
       addCellWithContinued(cells, item.tc, item.continued, tag);
   }
-  return { rows, cells };
+  return { rows, cells, resolvedCols };
 }
 
 /** Splices `<w:trPr>` and `<w:tcPr>` in place on a `sameShape` table to strip resolved marks. */
@@ -262,6 +265,20 @@ export function sameShapeTableSplices(
     baseRows.some((row, r) => {
       const tr = origins.get(row);
       return Boolean(pendings[r]?.deleted && tr && resolvedMarks.rows.get(tr)?.has("w:del"));
+    })
+  ) {
+    return null;
+  }
+  // If stripping a resolved `<w:cellIns>` column leaves an unresolved deleted row narrower in
+  // the base XML, rebuild so that deleted row gets its padded empty cell.
+  if (
+    [...resolvedMarks.resolvedCols.values()].includes("w:cellIns") &&
+    baseRows.some((baseRow) => {
+      const tr = origins.get(baseRow);
+      if (!tr) return false;
+      const trPr = child(tr, "w:trPr");
+      if (!trPr || !child(trPr, "w:del") || resolvedMarks.rows.get(tr)?.has("w:del")) return false;
+      return (baseRow.content ?? []).some((cell) => !origins.get(cell));
     })
   ) {
     return null;
