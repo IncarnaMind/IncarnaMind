@@ -187,6 +187,8 @@ const comparisonViews = {
   cell: comparisonCellView,
 };
 
+const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Alt", "Control", "Meta", "Shift"]);
+
 function blockDragHandleExtension(host: MindEditorHost) {
   return Extension.create({
     name: "blockDragHandle",
@@ -207,6 +209,12 @@ function blockDragHandleExtension(host: MindEditorHost) {
         getReferencedVirtualElement: () => host.dragHandle?.getReferencedVirtualElement() ?? null,
         onNodeChange: (data) => host.dragHandle?.onNodeChange(data),
       });
+      // Tiptap hides the handle at any key, so the copy key pressed before a drag took it away.
+      const events = plugin.props.handleDOMEvents;
+      const hideAtKey = events?.keydown;
+      if (events && hideAtKey)
+        events.keydown = (view, event) =>
+          !MODIFIER_KEYS.has(event.key) && hideAtKey.call(plugin, view, event);
       return [plugin];
     },
   });
