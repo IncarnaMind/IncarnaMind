@@ -453,6 +453,30 @@ jobs:
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
           INPUT_COUNT: ${{ inputs.count }}
 
+      - name: PDF life
+        run: |
+          COUNT="${INPUT_COUNT:-150}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[0-9]+$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            BASE="$INPUT_FIRST_SEED"
+          else
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 5000))
+          fi
+          START=$((BASE + (SHARD - 1) * COUNT))
+          echo "Running PDF_WALK=${START}:${COUNT}"
+          PDF_WALK="${START}:${COUNT}" npx vitest run tests/core/pdfWalk.test.ts tests/core/pdfWalkChecks.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
   # Seeded random walk of kept-inside Folders across moves, renames, versions, deletes and wall
   # toggles. A failure names its seeds: KEPT_INSIDE="<seed>:1" runs one again.
   kept-inside:
