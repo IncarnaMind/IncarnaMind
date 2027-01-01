@@ -12,6 +12,12 @@ using System.Text;
 
 public static class LongDayOpenFiles
 {
+    public sealed class Result
+    {
+        public string[] Names;
+        public string[] Unresolved;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct Entry
     {
@@ -65,7 +71,7 @@ public static class LongDayOpenFiles
         if (code != 0) throw new Win32Exception((int)code, action);
     }
 
-    public static string[] Read(int processId)
+    public static Result Read(int processId)
     {
         IntPtr process = OpenProcess(0x1440, false, processId);
         if (process == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcess");
@@ -75,6 +81,7 @@ public static class LongDayOpenFiles
             Check(PssCaptureSnapshot(process, 0x0c, 0, out snapshot), "PssCaptureSnapshot");
             Check(PssWalkMarkerCreate(IntPtr.Zero, out marker), "PssWalkMarkerCreate");
             var names = new List<string>();
+            var unresolved = new List<string>();
             while (true)
             {
                 Entry entry;
@@ -91,7 +98,8 @@ public static class LongDayOpenFiles
                 {
                     int error = Marshal.GetLastWin32Error();
                     if (error == 6) continue;
-                    throw new Win32Exception(error, "DuplicateHandle " + error);
+                    unresolved.Add("DuplicateHandle " + error);
+                    continue;
                 }
                 try
                 {
@@ -99,12 +107,15 @@ public static class LongDayOpenFiles
                     if (fileType == 0)
                     {
                         int error = Marshal.GetLastWin32Error();
-                        if (error != 0 && error != 6) throw new Win32Exception(error, "GetFileType");
+                        if (error != 0 && error != 6) unresolved.Add("GetFileType " + error);
                     }
                     if (fileType != 1) continue;
                     FileInfo info;
                     if (!GetFileInformationByHandle(copy, out info))
-                        throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileInformationByHandle");
+                    {
+                        unresolved.Add("GetFileInformationByHandle " + Marshal.GetLastWin32Error());
+                        continue;
+                    }
                     if ((info.Attributes & 0x10) != 0) continue;
                     var path = new StringBuilder(32768);
                     uint length = GetFinalPathNameByHandle(copy, path, (uint)path.Capacity, 0);
@@ -115,7 +126,7 @@ public static class LongDayOpenFiles
                 finally { CloseHandle(copy); }
             }
             names.Sort(StringComparer.Ordinal);
-            return names.ToArray();
+            return new Result { Names = names.ToArray(), Unresolved = unresolved.ToArray() };
         }
         finally
         {
@@ -130,6 +141,9 @@ public static class LongDayOpenFiles
 }
 '@
 
-$names = @([LongDayOpenFiles]::Read($TargetPid))
+$measurement = [LongDayOpenFiles]::Read($TargetPid)
+$names = @($measurement.Names)
+$unresolved = @($measurement.Unresolved)
 $target = Get-Process -Id $TargetPid -ErrorAction Stop
-@{ count = $names.Count; names = $names; handles = $target.HandleCount } | ConvertTo-Json -Compress
+$count = if ($unresolved.Count -eq 0) { $names.Count } else { $null }
+@{ count = $count; names = $names; handles = $target.HandleCount; unresolved = $unresolved } | ConvertTo-Json -Compress

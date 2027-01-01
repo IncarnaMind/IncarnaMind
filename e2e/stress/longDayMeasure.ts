@@ -113,7 +113,7 @@ async function processName(pid: number): Promise<string | null> {
 
 export async function openFiles(
   pid: number,
-): Promise<{ count: number | null; names: string[]; handles?: number }> {
+): Promise<{ count: number | null; names: string[]; handles?: number; unresolved?: string[] }> {
   if (process.platform === "linux") {
     const folder = `/proc/${pid}/fd`;
     const names: string[] = [];
@@ -148,18 +148,30 @@ export async function openFiles(
     ],
     { timeout: 30_000 },
   );
-  const result = JSON.parse(stdout) as { count?: unknown; names?: unknown; handles?: unknown };
+  const result = JSON.parse(stdout) as {
+    count?: unknown;
+    names?: unknown;
+    handles?: unknown;
+    unresolved?: unknown;
+  };
   if (
-    typeof result.count !== "number" ||
-    !Number.isSafeInteger(result.count) ||
     !Array.isArray(result.names) ||
     !result.names.every((name: unknown) => typeof name === "string") ||
-    result.count !== result.names.length ||
+    !Array.isArray(result.unresolved) ||
+    !result.unresolved.every((reason: unknown) => typeof reason === "string") ||
+    (result.unresolved.length === 0
+      ? result.count !== result.names.length
+      : result.count !== null) ||
     typeof result.handles !== "number" ||
     !Number.isSafeInteger(result.handles)
   )
     throw new Error(`Open files could not be measured for ${pid}.`);
-  return { count: result.count, names: result.names, handles: result.handles };
+  return {
+    count: result.unresolved.length === 0 ? result.names.length : null,
+    names: result.names,
+    handles: result.handles,
+    unresolved: result.unresolved,
+  };
 }
 
 const bytesAt = async (file: string) =>
