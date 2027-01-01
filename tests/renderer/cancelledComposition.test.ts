@@ -881,6 +881,34 @@ describe("a composition over a whole Note", () => {
 });
 
 describe("selections left to the editor's existing composition handling", () => {
+  it("cancels at the page's caret after an arrow, not over the earlier selection", async () => {
+    const { editor } = note(["Before words."]);
+    const before = editor.getJSON();
+    const start = at(editor, "Before words.", 7);
+    select(editor, start, at(editor, "Before words.", 12));
+    const observer = (
+      editor.view as unknown as {
+        domObserver: { forceFlush(): void; flush(): void };
+      }
+    ).domObserver;
+    const force = vi.spyOn(observer, "forceFlush").mockImplementation(() => select(editor, start));
+    const flush = vi.spyOn(observer, "flush").mockImplementation(() => undefined);
+    try {
+      const ime = compose(editor);
+      ime.show("chao");
+      await ime.cancel();
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.state.selection.empty).toBe(true);
+      expect(editor.state.selection.from).toBe(start);
+      type(editor, start, "x");
+      await undoInNote(editor);
+      expect(editor.getJSON()).toEqual(before);
+    } finally {
+      force.mockRestore();
+      flush.mockRestore();
+    }
+  });
+
   for (const kind of ["equation", "table", "table-block"] as const)
     it(`does not prepare ${kind}`, () => {
       const { editor, other } =

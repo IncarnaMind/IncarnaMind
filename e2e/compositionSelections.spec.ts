@@ -428,12 +428,18 @@ for (const language of ["en", "zh-CN"] as const)
           await selectTarget();
           await window.keyboard.press(direction);
           await cdp.send("Input.imeSetComposition", {
-            text: "chao", selectionStart: 4, selectionEnd: 4,
+            text: "chao",
+            selectionStart: 4,
+            selectionEnd: 4,
           });
           await cdp.send("Input.insertText", { text: "潮汐" });
-          await expect.poll(() => editor.evaluate(
-            (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
-          )).toBe(false);
+          await expect
+            .poll(() =>
+              editor.evaluate(
+                (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
+              ),
+            )
+            .toBe(false);
           const composed = await savedAsShown(window, id);
           expect(comparable(composed)).toEqual(comparable(letter, true));
           await window.keyboard.press("ControlOrMeta+z");
@@ -467,12 +473,18 @@ for (const language of ["en", "zh-CN"] as const)
             .toBe(false);
           await expect.poll(() => saved(window, id)).toEqual(before);
           await cdp.send("Input.imeSetComposition", {
-            text: "chao", selectionStart: 4, selectionEnd: 4,
+            text: "chao",
+            selectionStart: 4,
+            selectionEnd: 4,
           });
           await cdp.send("Input.insertText", { text: "潮汐" });
-          await expect.poll(() => editor.evaluate(
-            (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
-          )).toBe(false);
+          await expect
+            .poll(() =>
+              editor.evaluate(
+                (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
+              ),
+            )
+            .toBe(false);
           expect(comparable(await savedAsShown(window, id))).toEqual(comparable(letter, true));
         } finally {
           await cdp?.detach();

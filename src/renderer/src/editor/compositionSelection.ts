@@ -39,7 +39,6 @@ export function compositionSelectionPlugin(editor: Editor): Plugin {
             (selected instanceof NodeSelection && selected.node.type.name === "blockMath")
           )
             return false;
-          if (view.hasFocus()) view.focus();
           const { state } = view;
           if (!needsPreparation(state)) return false;
           const { selection } = state;
