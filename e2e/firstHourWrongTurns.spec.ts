@@ -526,7 +526,7 @@ test("quitting mid-file-read, mid-file-check, and mid-Note-check recovers cleanl
         translate("zh-CN", "checks.head.partly"),
       );
       await openDocumentFromAll(window, "Draft");
-      const { button, card } = fileCheckParts(window);
+      const { button } = fileCheckParts(window);
       await expect(button).not.toHaveAttribute("data-state", "checking");
       await expect
         .poll(async () => (await claimResults(window)).length, { timeout: 15_000 })
@@ -534,18 +534,15 @@ test("quitting mid-file-read, mid-file-check, and mid-Note-check recovers cleanl
       const kept = await claimResults(window);
       expect(kept.length).toBeLessThan(LINES.length);
 
-      await pointAndClick(window, button);
-      const rest = card.getByTestId("file-check-again");
       for (const language of ["zh-CN", "en"] as const) {
         await setLanguage(window, language);
-        await expect(button).toContainText(translate(language, "checks.head.partly"));
-        await expect(rest).toHaveText(translate(language, "steps.check.checkTheRest"));
+        await expect(button).toHaveText(translate(language, "checkButton.checkAgain"));
       }
-      await pointAndClick(window, rest);
+      await pointAndClick(window, button);
       await expect
         .poll(async () => (await claimResults(window)).length, { timeout: 60_000 })
         .toBe(LINES.length);
-      await expect(button).not.toContainText(translate("en", "checks.head.partly"));
+      await expect(button).toHaveAttribute("data-state", "checked", { timeout: 15_000 });
     } finally {
       await app.close();
     }
