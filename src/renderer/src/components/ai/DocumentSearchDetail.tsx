@@ -59,7 +59,7 @@ export function DocumentSearchDetail({
         </span>
       )}
       {error && (
-        <span role="alert" className={`block ${errorTextClass}`} title={error.message}>
+        <span role="alert" className={`block ${errorTextClass}`}>
           <ProblemMark />
           {t("embeddingProviders.settings.error", { reason: t(testErrorKey(error.kind)) })}
         </span>

@@ -19,7 +19,6 @@ export function UnreadPagesLine({ document }: { document: Document }) {
     <div className="shrink-0 border-b border-rule px-4 py-1.5">
       <ProblemLine
         testId={forms ? "forms-unread" : "scan-unread"}
-        title={failure.message}
         action={
           forms
             ? {

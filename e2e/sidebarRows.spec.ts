@@ -374,7 +374,7 @@ test("Retry on a failed model download, in the sidebar and in Settings, download
         await fail();
         const line = window.getByTestId(row);
         await expect(line).toBeVisible();
-        await expect(line).toHaveAttribute("title", /The connection was lost\./);
+        await expect(line).not.toHaveAttribute("title", /The connection was lost\./);
         await expect(line.getByTestId(button)).toHaveText(retry);
         await pointAndClick(window, line.getByTestId(button));
         await expect(line).toHaveCount(0);

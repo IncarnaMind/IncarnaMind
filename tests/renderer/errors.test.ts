@@ -249,7 +249,7 @@ describe("a failure of the system's", () => {
 });
 
 describe("a provider's error", () => {
-  test("says its wording in the interface language, and its message when the core gave none", () => {
+  test("says its wording in the interface language, and localizes by kind when the core gave none", () => {
     const worded = {
       kind: "unknown",
       message: "Enter a model name.",
@@ -258,7 +258,14 @@ describe("a provider's error", () => {
     expect(providerErrorText(worded, words("zh-CN"))).toBe("输入模型名称。");
     expect(providerErrorText(worded, english)).toBe(worded.message);
     const plain = { kind: "rate-limit", message: "Too many requests" } as const;
-    expect(providerErrorText(plain, words("zh-CN"))).toBe("Too many requests");
+    expect(providerErrorText(plain, words("zh-CN"))).toBe(
+      translate("zh-CN", "providers.test.rate-limit"),
+    );
+    expect(providerErrorText(plain, english)).toBe(translate("en", "providers.test.rate-limit"));
+    const unknown = { kind: "unknown", message: "Unexpected upstream body" } as const;
+    expect(providerErrorText(unknown, words("zh-CN"))).toBe(
+      translate("zh-CN", "error.action.plain"),
+    );
   });
 });
 

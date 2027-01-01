@@ -453,8 +453,6 @@ export function AnswerError({
               }
             : undefined
         }
-        // The provider's own words, for whoever wants them.
-        title={details ?? undefined}
         className="mt-1 select-none"
       >
         {t(line, { model: modelId ? shownModel.name : t("answer.error.thisModel"), service })}

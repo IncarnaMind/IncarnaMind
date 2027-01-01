@@ -259,7 +259,6 @@ export function PdfView({
           {banner}
           <DocumentFix
             document={document}
-            message={loaded.message}
             reload={reopen}
             fallback={
               <ViewerMessage
@@ -270,7 +269,7 @@ export function PdfView({
                   onClick: retry,
                 }}
               >
-                <span title={loaded.message}>{t("viewer.pdf.failed")}</span>
+                <span>{t("viewer.pdf.failed")}</span>
               </ViewerMessage>
             }
           />

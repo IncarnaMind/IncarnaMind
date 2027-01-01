@@ -183,16 +183,10 @@ export function TextView({ document, target }: { document: Document; target: Vie
       ) : loaded.kind === "missing" ? (
         <FileGone quote={target.quote} />
       ) : tooLarge ? (
-        <DocumentFix
-          document={document}
-          message={loaded.kind === "too-large" ? loaded.message : ""}
-          reload={reload}
-          fallback={<TooLargeToDraw />}
-        />
+        <DocumentFix document={document} reload={reload} fallback={<TooLargeToDraw />} />
       ) : loaded.kind === "failed" ? (
         <DocumentFix
           document={document}
-          message={loaded.message}
           reload={reload}
           fallback={
             <ViewerMessage

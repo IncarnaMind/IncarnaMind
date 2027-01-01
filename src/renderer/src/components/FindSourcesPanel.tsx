@@ -276,12 +276,7 @@ function ProviderProblem({ provider }: { provider: SourceProviderOutcome }) {
           ? { label: t("sources.key.change"), onClick: openKey }
           : { label: t("sources.retry"), onClick: () => void useFindSources.getState().search() };
   return (
-    <ProblemLine
-      testId="find-sources-problem"
-      title={failure.message}
-      action={action}
-      className="mt-1"
-    >
+    <ProblemLine testId="find-sources-problem" action={action} className="mt-1">
       {t(`sources.problem.${failure.reason}`, { provider: provider.name })}
     </ProblemLine>
   );
@@ -443,7 +438,7 @@ function AddLine({ work, add }: { work: FoundSource; add: AddState | undefined }
   if (add.status === "adding") return null;
   if (add.status === "failed") {
     return (
-      <ProblemLine className="mt-1" testId="find-sources-added" title={add.message}>
+      <ProblemLine className="mt-1" testId="find-sources-added">
         {t("sources.failed")}
       </ProblemLine>
     );
@@ -522,12 +517,7 @@ function AddedLine({
           ? { label: t("sources.retry"), onClick: () => void findSources.add(work) }
           : { label: t("sources.search"), onClick: () => void findSources.search() };
   return (
-    <ProblemLine
-      className="mt-1"
-      testId="find-sources-added"
-      title={result.message}
-      action={action}
-    >
+    <ProblemLine className="mt-1" testId="find-sources-added" action={action}>
       {t(`sources.failed.${result.reason}`)}
     </ProblemLine>
   );

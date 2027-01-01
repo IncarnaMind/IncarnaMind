@@ -11,13 +11,12 @@ import { useOllamaStatus } from "./OllamaCard";
 
 function AnswerProblem({
   kind,
-  details,
   action,
   also,
   children,
 }: {
   kind: ProviderErrorKind;
-  details: string | null;
+  details?: string | null;
   action: ProblemAction | undefined;
   also?: ProblemAction;
   children: ReactNode;
@@ -27,7 +26,6 @@ function AnswerProblem({
       <ProblemLine
         action={action && { ...action, testId: "answer-error-action" }}
         {...(also && { also: { ...also, testId: "answer-error-also" } })}
-        title={details ?? undefined}
         className="mt-1 select-none"
       >
         {children}

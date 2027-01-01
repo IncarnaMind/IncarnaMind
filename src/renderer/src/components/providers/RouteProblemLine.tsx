@@ -19,7 +19,6 @@ export function RouteProblemLine({
   words,
   kind,
   resetsAt,
-  details,
   onRetry,
   onOpenSettings,
 }: {
@@ -27,7 +26,7 @@ export function RouteProblemLine({
   words: RouteProblemWords;
   kind: ProviderErrorKind;
   resetsAt: string | null;
-  details: string | null;
+  details?: string | null;
   onRetry?: (() => void) | undefined;
   onOpenSettings(page: SettingsPage, at?: SettingsTarget): void;
 }) {
@@ -45,12 +44,7 @@ export function RouteProblemLine({
       : t(words.line);
   return (
     <div contentEditable={false} data-testid="answer-error" data-error-kind={kind}>
-      <ProblemLine
-        action={first}
-        also={second}
-        title={details ?? undefined}
-        className="mt-1 select-none"
-      >
+      <ProblemLine action={first} also={second} className="mt-1 select-none">
         {line}
       </ProblemLine>
     </div>

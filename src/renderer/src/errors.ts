@@ -1,4 +1,4 @@
-import type { ProviderError } from "../../core/api";
+import type { ProviderError, ProviderErrorKind } from "../../core/api";
 import {
   type ErrorWording,
   InvalidInputError,
@@ -184,10 +184,29 @@ export function settingSaveMessage(
     : t("settings.saveFailed.plain", { setting });
 }
 
-/** What a provider's error says, in the interface language when the core worded it. */
+function providerErrorKindKey(kind: ProviderErrorKind): MessageKey {
+  switch (kind) {
+    case "unknown":
+      return "error.action.plain";
+    case "not-signed-in":
+    case "plan-limit":
+    case "blocked":
+      return `chatgpt.test.${kind}`;
+    case "window-too-small":
+      return "providers.test.too-long";
+    case "cut-short-small-window":
+      return "providers.test.cut-short";
+    default:
+      return `providers.test.${kind}`;
+  }
+}
+
+/** What a provider's error says, always in the interface language. */
 export function providerErrorText(
   error: ProviderError,
   t: (key: MessageKey, params?: MessageParams) => string,
 ): string {
-  return error.wording ? t(error.wording.key, error.wording.values) : error.message;
+  return error.wording
+    ? t(error.wording.key, error.wording.values)
+    : t(providerErrorKindKey(error.kind));
 }

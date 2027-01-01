@@ -100,7 +100,7 @@ export function editProblemParts(
       };
     case "failed":
       return {
-        text: t("edit.problem.failed", { message: problem.message }),
+        text: t("edit.problem.failed", { message: providerErrorText(problem.error, t) }),
         action: {
           label: t("edit.problem.retry"),
           run: () => {

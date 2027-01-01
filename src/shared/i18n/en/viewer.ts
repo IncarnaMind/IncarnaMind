@@ -82,6 +82,7 @@ export const messages = {
   "viewer.deck.tryAgain": "Try again",
   "viewer.deck.undoRefused": "The deck has changed since, so this can’t be undone.",
   "viewer.deck.waiting.undo": "Not undone: the file can’t be written now.",
+  "viewer.cantShow": "This Document couldn’t be shown.",
   "viewer.docx.comment": "Comment by {author}",
   "viewer.docx.renderFailed": "Couldn’t display this Word file.",
   "viewer.failed": "This Document couldn’t be shown: {message}",

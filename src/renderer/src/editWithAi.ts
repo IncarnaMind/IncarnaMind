@@ -68,7 +68,7 @@ export type EditProblem = (
   | { kind: "unchanged"; said?: string }
   | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
   | { kind: "kept-inside"; detail: string }
-  | { kind: "failed"; message: string; retry: () => void }
+  | { kind: "failed"; error: ProviderError; retry: () => void }
   | { kind: "consent-revoked"; error: ProviderError }
 ) & {
   menu?: MenuEdit;

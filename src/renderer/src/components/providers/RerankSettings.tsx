@@ -68,9 +68,9 @@ export function BuiltInModelState({ model }: { model: RerankingModelStatus }) {
     );
   }
   if (model.state === "failed" && model.error) {
-    const { kind, message } = model.error;
+    const { kind } = model.error;
     return (
-      <p role="alert" data-testid="rerank-model-state" className={errorTextClass} title={message}>
+      <p role="alert" data-testid="rerank-model-state" className={errorTextClass}>
         <ProblemMark />
         {kind === "load"
           ? t("rerank.settings.loadFailed")

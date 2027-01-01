@@ -128,7 +128,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(viewer.getByTestId("viewer-fix-open")).toHaveText(
           language === "en" ? "Open in default app" : "用默认应用打开",
         );
-        await expect(problem.locator("[title]")).toHaveAttribute("title", /Invalid PDF structure/);
+        await expect(problem.locator("[title]")).toHaveCount(0);
         expect(await bridge.evaluate((core, id) => core.readDocumentText(id), original.id)).toEqual(
           indexed,
         );

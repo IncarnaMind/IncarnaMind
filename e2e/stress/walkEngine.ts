@@ -29,6 +29,7 @@ import {
   stopMeeting,
   transcriptSaved,
 } from "../app";
+import { scanInterfaceLanguages } from "../interfaceLanguageDetector";
 import {
   askNoteOwnAi,
   connectOwnAiStandIn,
@@ -542,7 +543,7 @@ function installLook(strings: [string, string, string][]): void {
     });
     for (let node = read.nextNode(); node; node = read.nextNode()) {
       const element = node as HTMLElement;
-      for (const name of ["aria-label", "title", "placeholder"]) {
+      for (const name of ["aria-label", "title", "placeholder", "alt"]) {
         const value = element.getAttribute(name);
         if (value) spoken(element, value);
       }
@@ -1276,9 +1277,40 @@ export class Walk {
     if (step?.kind === "language")
       for (const each of this.windows()) this.oldWords.set(each, (await this.look(each)).layers);
     let now = await this.look(page);
+    const shouldScanLanguage =
+      step === null ||
+      step.n % 5 === 0 ||
+      now.layers.length > 0 ||
+      (await page
+        .evaluate(
+          () =>
+            document.querySelector(
+              '[role="alert"], [data-state="failed"], [data-testid*="problem"], [data-testid*="error"]',
+            ) !== null,
+        )
+        .catch(() => false));
+    const languageWrong = async (look: Look): Promise<Wrong[]> => {
+      if (!shouldScanLanguage) return [];
+      const scanned = await scanInterfaceLanguages(page).catch(() => []);
+      return scanned
+        .filter(
+          ({ kind, where }) =>
+            kind !== "in the other language" ||
+            (!keepsOld(look) &&
+              !(
+                /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
+                this.steps.some((each) => each.kind === "language")
+              )),
+        )
+        .map(({ kind, where, attr, text }) => ({
+          kind,
+          where: attr === "text" ? where : `${where}[${attr}]`,
+          text,
+        }));
+    };
     const keepsOld = (look: Look) =>
       look.layers.some((each) => this.oldWords.get(page)?.includes(each));
-    const reading = (look: Look): Wrong[] => [
+    const reading = (look: Look, extra: Wrong[] = []): Wrong[] => [
       // A menu or ⌘K left open as another window changes the language keeps its words until it
       // closes, and what had failed by then stays as it was said until the next try.
       ...look.wrong.filter(
@@ -1290,6 +1322,7 @@ export class Walk {
               this.steps.some((each) => each.kind === "language")
             )),
       ),
+      ...extra,
       ...look.marks.flatMap((mark) => {
         const first = this.judged.get(mark.id);
         return !UNSETTLED.test(mark.state) && first !== undefined && first !== mark.sentence
@@ -1318,11 +1351,13 @@ export class Walk {
             .map((each) => ({ kind: "news behind the dialog", where: each, text: "" }))
         : []),
     ];
-    const first = reading(now).filter((each) => !this.faults.has(signature(each)));
+    const first = reading(now, await languageWrong(now)).filter(
+      (each) => !this.faults.has(signature(each)),
+    );
     if (first.length > 0) {
       await page.waitForTimeout(900);
       now = await this.look(page);
-      const still = new Set(reading(now).map(signature));
+      const still = new Set(reading(now, await languageWrong(now)).map(signature));
       for (const each of first) if (still.has(signature(each))) this.found(each);
     }
     if (!keepsOld(now)) this.oldWords.delete(page);

@@ -62,11 +62,3 @@ export function documentStatusText(
   const percent = Math.floor((item.progress ?? 0) * 100);
   return scanning ?? t(statusMessages[item.status], { percent });
 }
-
-/** Whether a failed Document's reader message adds detail beyond its localized reason. */
-export function showsFailureMessage(
-  item: Pick<Document, "status" | "failure"> & { size?: number },
-): boolean {
-  if (item.status !== "failed" || !item.failure?.message) return false;
-  return item.size !== 0 && item.failure.reason !== "password-protected";
-}

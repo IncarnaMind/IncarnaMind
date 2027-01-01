@@ -338,7 +338,6 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
       <ProblemLine
         testId="meeting-fill-line"
         role={filled ? "status" : "alert"}
-        title={!filled && fill.problem?.kind === "model" ? fill.problem.message : undefined}
         details={[
           ...(filled ? telling : []),
           ...(omitted > 0 && counted
@@ -422,7 +421,6 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
     <ProblemLine
       testId="meeting-fill-line"
       role={stoppedByUser ? "status" : "alert"}
-      title={fill.problem?.kind === "model" ? fill.problem.message : undefined}
       action={allow ?? connectAi ?? provider?.fix ?? again(t("meetings.fill.tryAgain"))}
       also={allow || connectAi ? undefined : provider?.fix && again(t("meetings.fill.tryAgain"))}
     >
