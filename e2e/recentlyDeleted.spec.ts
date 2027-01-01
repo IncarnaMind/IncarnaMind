@@ -103,6 +103,30 @@ const nothingDeleted = (window: Page) =>
 
 const TIDE_NOTES = "# Tide notes\n\nSpring tides happen at new moon and at full moon.\n";
 
+test("Undo skips a Note deleted for good and restores the previous one", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await read(window, async (core) => {
+      await core.createMind({ title: "Earlier note" });
+      await core.createMind({ title: "Gone note" });
+    });
+    await openAll(window);
+    await fromAllItemMenu(window, allItem(window, "Earlier note"), "mind.delete");
+    await fromAllItemMenu(window, allItem(window, "Gone note"), "mind.delete");
+    await openDeleted(window);
+    await row(window, "Gone note").hover();
+    await row(window, "Gone note").getByTestId("deleted-delete").click();
+    await window.getByTestId("confirm-delete-permanently").click();
+    await expect(row(window, "Gone note")).toHaveCount(0);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(allItem(window, "Earlier note")).toBeVisible();
+    await expect(allItem(window, "Gone note")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
 // Where the old layout (before ADR-0010) kept a Document's copy: the data folder's documents
 // folder, named by its content's hash.
 async function addOldLayoutCopy(window: Page): Promise<string> {

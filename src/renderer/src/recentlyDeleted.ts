@@ -213,6 +213,21 @@ export async function deleteItemsPermanently(items: readonly DeletedItem[]): Pro
   if (items.length === 0) return;
   try {
     await core.deletePermanently(refsOf(items));
+    const deleted = new Set(items.map(({ kind, id }) => `${kind}:${id}`));
+    const undo = useUndo.getState();
+    const changes = new Set([
+      ...undo.done,
+      ...undo.undone,
+      ...undo.aside,
+      ...(undo.running ? [undo.running.change] : []),
+    ]);
+    for (const change of changes) {
+      if (
+        change.deletedRefs?.length &&
+        change.deletedRefs.every(({ kind, id }) => deleted.has(`${kind}:${id}`))
+      )
+        undo.withdraw(change);
+    }
   } finally {
     // Gone even when a file of theirs couldn't be removed yet, which the problem then says.
     await refresh();

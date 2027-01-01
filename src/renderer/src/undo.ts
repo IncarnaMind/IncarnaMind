@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { DeletedRef } from "../../core/api";
 import type { CommandId } from "../../shared/commands";
 import { translate } from "../../shared/i18n";
 import type { BroughtIn } from "./addedDraft";
@@ -12,6 +13,7 @@ import { undid, type Words, type WordsInLine } from "./lineNames";
  * ⌘Z / Ctrl+Z outside text, which ⇧⌘Z / Ctrl+Shift+Z (or Ctrl+Y) does again.
  */
 export interface Undoable extends BroughtIn {
+  deletedRefs?: readonly DeletedRef[];
   /**
    * What happened, said plainly, in the words of the interface language when it is shown, so a
    * switch of language reaches a line already showing. A long name in it is cut in the middle.

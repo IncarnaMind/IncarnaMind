@@ -54,6 +54,7 @@ export function deleted(
     audio = await core.restore(refs, { reopen: true });
   };
   return {
+    deletedRefs: refs,
     said: (t) =>
       count > 1
         ? t("object.deleted.documents", { count: counted() })

@@ -948,6 +948,93 @@ describe("changes the User can take back", () => {
     );
   });
 
+  test("a Note deleted permanently is no longer offered as an Undo", async () => {
+    const { deleteItemsPermanently } = await import("../../src/renderer/src/recentlyDeleted");
+    method("listDeleted").mockResolvedValue([]);
+    const earlier = { said: () => "Earlier", undo: vi.fn(async () => {}) };
+    useUndo.getState().push(earlier);
+    await useAppStore.getState().deleteMind("m");
+    expect(useUndo.getState().done).toHaveLength(2);
+    await deleteItemsPermanently([
+      {
+        kind: "mind",
+        id: "m",
+        name: "Plan",
+        deletedAt: "2026-10-06T09:00:00.000Z",
+        documentKind: null,
+        groupId: null,
+        linkedFolderId: null,
+      },
+    ]);
+    expect(useUndo.getState().done).toEqual([earlier]);
+    await useUndo.getState().undo();
+    expect(earlier.undo).toHaveBeenCalledOnce();
+  });
+
+  test("a different deleted Note still has its Undo after one is deleted permanently", async () => {
+    const { deleteItemsPermanently } = await import("../../src/renderer/src/recentlyDeleted");
+    method("listDeleted").mockResolvedValue([]);
+    useAppStore.setState({ minds: [mind, { ...mind, id: "n", title: "Budget" }] });
+    await useAppStore.getState().deleteMind("m");
+    await useAppStore.getState().deleteMind("n");
+    const other = top();
+    await deleteItemsPermanently([
+      {
+        kind: "mind",
+        id: "m",
+        name: "Plan",
+        deletedAt: "2026-10-06T09:00:00.000Z",
+        documentKind: null,
+        groupId: null,
+        linkedFolderId: null,
+      },
+    ]);
+    expect(useUndo.getState().done).toEqual([other]);
+    await useUndo.getState().undo();
+    expect(method("restore")).toHaveBeenCalledWith([{ kind: "mind", id: "n" }], { reopen: true });
+  });
+
+  test("a refused permanent deletion keeps the Note's Undo", async () => {
+    const { deleteItemsPermanently } = await import("../../src/renderer/src/recentlyDeleted");
+    method("listDeleted").mockResolvedValue([]);
+    method("deletePermanently").mockRejectedValue(new Error("Refused"));
+    await useAppStore.getState().deleteMind("m");
+    const deletion = top();
+    await expect(
+      deleteItemsPermanently([
+        {
+          kind: "mind",
+          id: "m",
+          name: "Plan",
+          deletedAt: "2026-10-06T09:00:00.000Z",
+          documentKind: null,
+          groupId: null,
+          linkedFolderId: null,
+        },
+      ]),
+    ).rejects.toThrow("Refused");
+    expect(useUndo.getState().done).toContain(deletion);
+  });
+
+  test("a batch is no longer offered when all its Documents are deleted permanently", async () => {
+    const { deleteItemsPermanently } = await import("../../src/renderer/src/recentlyDeleted");
+    method("listDeleted").mockResolvedValue([]);
+    await useAppStore.getState().deleteDocuments(["a", "b"]);
+    expect(useUndo.getState().done).toHaveLength(1);
+    await deleteItemsPermanently(
+      ["a", "b"].map((id) => ({
+        kind: "document" as const,
+        id,
+        name: id,
+        deletedAt: "2026-10-06T09:00:00.000Z",
+        documentKind: "pdf" as const,
+        groupId: null,
+        linkedFolderId: null,
+      })),
+    );
+    expect(useUndo.getState().done).toEqual([]);
+  });
+
   // protects=Delete permanently that couldn't remove a file of a Meeting's still refreshes Recently deleted, and passes the plain-words problem on (#1253); fails_when=the list keeps showing what was deleted, or the problem is swallowed; no_claim=the problem's own wording, which the core test reads.
   test("Delete permanently that couldn't remove a recording still shows what is left, and says why", async () => {
     const { deleteItemsPermanently } = await import("../../src/renderer/src/recentlyDeleted");

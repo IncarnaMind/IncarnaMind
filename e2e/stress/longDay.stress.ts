@@ -598,10 +598,14 @@ test("a long day of work and hidden idle", async () => {
       }
       await openAll(window);
       await fromAllItemMenu(window, allItemByKey(window, `mind:${tempId}`), "mind.delete");
-      await window.evaluate(async (mindId) => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await core.deletePermanently([{ kind: "mind", id: mindId }]);
-      }, tempId);
+      const deleted = window.getByTestId("recently-deleted");
+      const heading = deleted.getByTestId("deleted-heading");
+      if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.click();
+      const row = deleted.locator(`[data-testid="deleted-item"][data-deleted-id="${tempId}"]`);
+      await row.hover();
+      await pointAndClick(window, row.getByTestId("deleted-delete"));
+      await pointAndClick(window, window.getByTestId("confirm-delete-permanently"));
+      await expect(row).toHaveCount(0);
       await restoreTabs(window, before.tabIds);
       expect(await reading(window)).toEqual(before);
       expect(failures).toEqual([]);
