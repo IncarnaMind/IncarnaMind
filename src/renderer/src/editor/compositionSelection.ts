@@ -1,10 +1,24 @@
 import type { Editor } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
-import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
-import { CellSelection } from "@tiptap/pm/tables";
-import { BLOCK_ID_ATTRIBUTE } from "../../../core/api";
+import { AllSelection, NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+} from "../../../core/api";
+import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 
 const placeholders = new WeakMap<Editor, ReadonlySet<string>>();
+const PREPARED_KINDS = new Set([
+  "documentChip",
+  "picture",
+  "chart",
+  "tableOfContents",
+  "wordBlock",
+  "bulletList",
+]);
 
 export function takeCompositionPlaceholders(editor: Editor): ReadonlySet<string> {
   const ids = placeholders.get(editor) ?? new Set<string>();
@@ -12,17 +26,66 @@ export function takeCompositionPlaceholders(editor: Editor): ReadonlySet<string>
   return ids;
 }
 
+function hasWaiting(node: ProseMirrorNode): boolean {
+  let found = false;
+  const check = (each: ProseMirrorNode) => {
+    if (
+      readProposalAttribute(each.attrs[PROPOSAL_ATTRIBUTE]) ||
+      each.marks.some(
+        (mark) =>
+          (mark.type.name === PROPOSAL_INSERT_MARK || mark.type.name === PROPOSAL_DELETE_MARK) &&
+          readProposalRef(mark.attrs),
+      )
+    )
+      found = true;
+    return !found;
+  };
+  if (check(node)) node.descendants(check);
+  return found;
+}
+
 function needsPreparation(state: EditorState): boolean {
   const { selection, doc } = state;
   if (selection.empty) return false;
-  if (!(selection instanceof TextSelection) || !selection.$from.sameParent(selection.$to))
-    return true;
+  const { $from, $to } = selection;
+  if (
+    ($from.parent.isTextblock && hasWaiting($from.parent)) ||
+    ($from.nodeBefore?.isBlock && hasWaiting($from.nodeBefore)) ||
+    ($to.nodeAfter?.isBlock && hasWaiting($to.nodeAfter))
+  )
+    return false;
+  let waiting = false;
+  doc.nodesBetween(
+    Math.max(0, selection.from - 1),
+    Math.min(doc.content.size, selection.to + 1),
+    (node) => {
+      if (hasWaiting(node)) waiting = true;
+      return !waiting;
+    },
+  );
+  if (waiting) return false;
+  if (selection instanceof NodeSelection) return PREPARED_KINDS.has(selection.node.type.name);
+  if (!(selection instanceof TextSelection) && !(selection instanceof AllSelection)) return false;
   let atom = false;
+  let unsupported = false;
   doc.nodesBetween(selection.from, selection.to, (node) => {
-    if (node.isAtom && !node.isText) atom = true;
-    return !atom;
+    if (node.isAtom && !node.isText) {
+      if (PREPARED_KINDS.has(node.type.name)) atom = true;
+      else unsupported = true;
+    } else if (
+      node.isBlock &&
+      !node.isTextblock &&
+      node.type.name !== "listItem" &&
+      !PREPARED_KINDS.has(node.type.name)
+    ) {
+      unsupported = true;
+    }
+    return !unsupported;
   });
-  return atom;
+  return (
+    !unsupported &&
+    (selection instanceof AllSelection || atom || !selection.$from.sameParent(selection.$to))
+  );
 }
 
 export function compositionSelectionPlugin(editor: Editor): Plugin {
@@ -32,13 +95,6 @@ export function compositionSelectionPlugin(editor: Editor): Plugin {
       handleDOMEvents: {
         compositionstart(view) {
           if (!view.editable || view.composing) return false;
-          const selected = view.state.selection;
-          // These selections keep their existing handling until their native redraw is stable.
-          if (
-            selected instanceof CellSelection ||
-            (selected instanceof NodeSelection && selected.node.type.name === "blockMath")
-          )
-            return false;
           const { state } = view;
           if (!needsPreparation(state)) return false;
           const { selection } = state;
