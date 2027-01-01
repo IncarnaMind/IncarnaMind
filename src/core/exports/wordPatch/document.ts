@@ -82,6 +82,7 @@ import {
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import { patchTableXml } from "./tablePatch";
+import { carriedRanges } from "./tokenDiff";
 import {
   applyCarriedPending,
   applyPushDownInPlace,
@@ -763,14 +764,20 @@ export class DocumentPatch {
       }
       let at = own.length;
       const pushDown = this.strippedMarks.get(based.element);
+      const splitTargets = after.map((each, which) =>
+        each.pending.inserted || each.pending.deleted ? [] : (theirs[which] ?? []),
+      );
+      const ranges =
+        isWordChange(head.pending.inserted) || isWordChange(head.pending.deleted)
+          ? carriedRanges(base, own, splitTargets, this.context.waitingWordChanges)
+          : [];
       after.forEach((each, which) => {
         at += 1;
         const tokens = theirs[which] ?? [];
         const carried = from.slice(at, at + tokens.length);
-        if (carried.some((token) => token !== null)) {
-          this.carried.set(each, carried);
-          applyCarriedPending(tokens, carried, head.pending, pushDown);
-        }
+        if (carried.some((token) => token !== null)) this.carried.set(each, carried);
+        const range = ranges[which];
+        if (range) applyCarriedPending(tokens, range, head.pending, pushDown);
         at += tokens.length;
       });
     });

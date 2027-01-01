@@ -703,4 +703,31 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
       }
     }
   });
+
+  test("an unrelated new paragraph after a trimmed deleted paragraph keeps every letter intact", async () => {
+    const body = `<w:p><w:pPr><w:rPr><w:del w:id="29" ${DANA}/></w:rPr></w:pPr><w:del w:id="30" ${DANA}><w:r><w:delText>Old clause in March.</w:delText></w:r></w:del></w:p>`;
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      client.doc.transact(() => {
+        const first = client.blocks.get(0) as Y.XmlElement;
+        const text = first.get(0) as Y.XmlText;
+        text.delete(10, text.length - 10);
+        const added = new Y.XmlElement("paragraph");
+        added.setAttribute("id", crypto.randomUUID());
+        added.insert(0, [
+          new Y.XmlText("Harbour staff costs came to 55,709. Freight income rose in March."),
+        ]);
+        client.blocks.insert(1, [added]);
+      }, "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
+        "Harbour staff costs came to 55,709. Freight income rose in March.",
+      ]);
+    } finally {
+      core.close();
+    }
+  });
 });
