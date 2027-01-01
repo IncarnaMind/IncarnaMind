@@ -395,6 +395,29 @@ test("a long day of work and hidden idle", async () => {
               (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
                 Date;
             });
+            const mainTime = await app.evaluate(() => {
+              const realDate = Date;
+              (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
+                realDate;
+              globalThis.Date = new Proxy(realDate, {
+                construct(target, args) {
+                  return Reflect.construct(
+                    target,
+                    args.length ? args : [realDate.now() + 86_400_000],
+                  );
+                },
+                apply() {
+                  return new realDate(realDate.now() + 86_400_000).toString();
+                },
+                get(target, property, receiver) {
+                  if (property === "now") return () => realDate.now() + 86_400_000;
+                  return Reflect.get(target, property, receiver);
+                },
+              });
+              return { now: Date.now(), constructed: Number(new Date()) };
+            });
+            expect(Math.abs(mainTime.now - Date.now() - 86_400_000)).toBeLessThan(60_000);
+            expect(Math.abs(mainTime.constructed - mainTime.now)).toBeLessThan(1000);
             const nextDay = Date.now() + 86_400_000;
             await window.clock.setFixedTime(new Date(nextDay));
             expect(await window.evaluate(() => Date.now())).toBe(nextDay);
@@ -406,6 +429,14 @@ test("a long day of work and hidden idle", async () => {
             expect(await app.evaluate(({ powerMonitor }) => powerMonitor.emit("resume"))).toBe(
               true,
             );
+            const restoredMainTime = await app.evaluate(() => {
+              const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
+              if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
+              globalThis.Date = saved.longDayRealDate;
+              delete saved.longDayRealDate;
+              return Date.now();
+            });
+            expect(Math.abs(restoredMainTime - Date.now())).toBeLessThan(60_000);
             await window.evaluate(() => {
               const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
               if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
