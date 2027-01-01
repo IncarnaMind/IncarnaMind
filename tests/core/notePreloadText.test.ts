@@ -1318,7 +1318,7 @@ describe("Send the Note's text with a request from it (#4852)", () => {
     const emptyMind = await core.createMind({ title: "Empty", folderId: folder.id });
     await askAndWait({ mindId: emptyMind.id, pairingId: pairing.id, words: "Draft a memo" });
     expect(extractPreloadedNote(prompts[0] ?? "")).toBeNull();
-    expect(prompts[0]).toContain("This note is empty.");
+    expect(prompts[0]).toContain("This note is empty (no version needed).");
 
     // 2. Table + chart + picture: preloaded markdown matches read_mind(named: true) verbatim.
     const richMind = await core.createMind({ title: "Rich Note", folderId: folder.id });

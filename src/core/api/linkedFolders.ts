@@ -168,6 +168,7 @@ export interface UnsupportedFile {
  * - "password": password-protected: a PDF is unlocked with its password
  *   (`unlockDocument`, #763); another kind needs its password removed;
  * - "damaged": the file is broken, or couldn't be read;
+ * - "not-saved": its reading couldn't be saved;
  * - "too-large": too large to open;
  * - "pages": a PDF with page content that couldn't be read;
  * - "parts": read in part (`UnreadFile.parts` says what wasn't): a workbook's hidden sheets or
@@ -189,6 +190,7 @@ export type UnreadReason =
   | "picture"
   | "password"
   | "damaged"
+  | "not-saved"
   | "too-large"
   | "pages"
   | "parts"

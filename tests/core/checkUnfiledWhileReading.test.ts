@@ -8,16 +8,19 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { Core, Document, TextRecognizer } from "../../src/core";
+import { type Core, DATABASE_FILE, type Document, type TextRecognizer } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { NOT_IN_A_FOLDER_ID, type OwnAiCheckEnd } from "../../src/core/api";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
+import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkedScope } from "../../src/shared/claimChecks";
 import { setMindScope } from "../../src/shared/mindScope";
+import { checkUnreadOf } from "../../src/shared/unreadFiles";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { fillDisk } from "../helpers/fullDisk";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
@@ -121,10 +124,61 @@ async function setup(pdfOutOfReach = false) {
   await core.updateAgent(pairing.id, { folderIds: [NOT_IN_A_FOLDER_ID] });
   const ended: OwnAiCheckEnd[] = [];
   core.on("agents.ownCheck", (end) => ended.push(end));
-  return { core, pairing, blank, harbour, ended };
+  return { core, pairing, blank, harbour, ended, dataDir };
 }
 
 describe("a Check on a Note in no Folder while a PDF it was given is still read (#4292, #3289)", () => {
+  it("keeps a refused source beside the results after reopening", async () => {
+    const env = await setup(true);
+    const mind = await env.core.createMind({ title: "Unfiled plan" });
+    const client = await connectToMind(env.core, mind.id);
+    writeMind(client, [note(CLAIM)]);
+    await client.settled();
+    const free = fillDisk(env.dataDir, ["passages"]);
+    const db = openDatabase(join(env.dataDir, DATABASE_FILE));
+    db.run(`CREATE TRIGGER refuse_failure BEFORE UPDATE ON documents
+      WHEN NEW.status = 'failed' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    let request = "";
+    try {
+      const sources = await createSourceFolder();
+      const [source] = (
+        await env.core.addDocuments([
+          await writeSourceFile(sources, "Island.md", `# Island\n\n${CLAIM}`),
+        ])
+      ).documents;
+      if (!source) throw new Error("The source was not added.");
+      await waitFor(env.core, (documents) =>
+        documents.some((each) => each.id === source.id && each.status === "failed"),
+      );
+      expect((await env.core.checkWithOwnAi(mind.id)).kind).toBe("started");
+      await expect.poll(() => env.ended.some((end) => end.mindId === mind.id)).toBe(true);
+      await client.settled();
+      const [mark] = claimSpans(readMind(client), null).map((span) => span.check);
+      expect(mark?.state).toBe("unsupported");
+      request = mark?.request ?? "";
+      expect(checkUnreadOf(client.doc, [request])).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            documentId: source.id,
+            name: "Island.md",
+            reason: "not-saved",
+          }),
+        ]),
+      );
+    } finally {
+      db.run("DROP TRIGGER refuse_failure");
+      db.close();
+      free();
+    }
+    await env.core.close();
+    const reopened = startCore(env.dataDir);
+    onTestFinished(() => reopened.close());
+    const again = await connectToMind(reopened, mind.id);
+    expect(claimSpans(readMind(again), null)[0]?.check.state).toBe("unsupported");
+    expect(checkUnreadOf(again.doc, [request])).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "Island.md", reason: "not-saved" })]),
+    );
+  }, 60_000);
   // protects=the part-read PDF counts as given and read, and the sentence it might back is held Not checked yet naming it; fails_when=the PDF is named as not read, left out of what was searched, or the sentence is Not found; no_claim=the renderer's chip, whose rule is status-based and tested in noteAskScopeChip.
   it.each([
     ["with no Search scope of its own", false],

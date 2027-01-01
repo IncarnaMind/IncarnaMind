@@ -386,7 +386,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
     expect(enAfter).toBe(zhAfter);
     expect(enAfter).toContain("library/INDEX.txt");
     expect(promptEnAfter).toBe(
-      "In their note “Q3 Summary” (mindId: mind-1), the User's request: Summarize the folder.\nThis note is empty.",
+      "In their note “Q3 Summary” (mindId: mind-1), the User's request: Summarize the folder.\nThis note is empty (no version needed).",
     );
     expect(withheldConversationToolLine("search")).toContain("library/INDEX.txt");
     expect(withheldConversationToolLine("propose_changes")).toBeNull();

@@ -93,6 +93,44 @@ describe("Opening a Citation from a step, a chart point or a check card", () => 
 });
 
 describe("Open the current version, out of the cited one's view", () => {
+  test("opens a moved PDF quote at its new page without marking the old Citation found", async () => {
+    const citation = { ...CITED, location: { kind: "page", from: 2, to: 2 } } as const;
+    recheckCitation.mockResolvedValue(
+      recheckOf({
+        check: "not-found",
+        checkReason: "quote-not-on-pages",
+        location: { kind: "page", from: 2, to: 2 },
+        elsewhere: { location: { kind: "page", from: 3, to: 3 } },
+      }),
+    );
+    await opened.openCurrentVersion(citation, HOW);
+    expect(recheckCitation).toHaveBeenCalledWith(expect.objectContaining({ lookElsewhere: true }));
+    expect(openDocument.mock.calls[0]?.[0]).toMatchObject({
+      pageFrom: 3,
+      pageTo: 3,
+      currentVersion: true,
+      citation: { location: { kind: "page", from: 3, to: 3 } },
+    });
+  });
+
+  test("does not guess a new page when the quote is repeated or gone", async () => {
+    const citation = { ...CITED, location: { kind: "page", from: 2, to: 2 } } as const;
+    for (const elsewhere of [{ location: null }, null]) {
+      openDocument.mockClear();
+      recheckCitation.mockResolvedValue(
+        recheckOf({
+          check: "not-found",
+          checkReason: "quote-not-on-pages",
+          location: { kind: "page", from: 2, to: 2 },
+          elsewhere,
+        }),
+      );
+      await opened.openCurrentVersion(citation, HOW);
+      expect(openDocument).toHaveBeenCalledOnce();
+      expect(openDocument.mock.calls.at(-1)?.[0]).toMatchObject({ pageFrom: 2, pageTo: 2 });
+    }
+  });
+
   test("forwards a Transcript Citation's exact stored cue to the rechecker", async () => {
     const location = { kind: "time", from: 7000, to: 10_000, speaker: "Dana" } as const;
     recheckCitation.mockResolvedValue(recheckOf({ location }));
