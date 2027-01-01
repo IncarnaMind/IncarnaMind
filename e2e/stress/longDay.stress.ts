@@ -108,7 +108,7 @@ function trends(rows: readonly Round[]) {
         : row.memory.processes.reduce((sum, item) => sum + (item.count ?? 0), 0),
     dataBytes: (row) => row.memory.dataBytes,
     logBytes: (row) => row.memory.logBytes,
-    databaseBytes: (row) => row.memory.databaseBytes,
+    databaseBytes: (row) => row.memory.databaseBytes + row.memory.walBytes,
     idleCpu: (row) => median(row.idle.samples.map((sample) => sample.totalCpuPercent)),
     keyMs: (row) => row.keyMs,
     searchMs: (row) => row.searchMs,
@@ -141,7 +141,7 @@ function summary(row: Round): string {
   const files = row.memory.processes.some((item) => item.count === null)
     ? "not measured"
     : String(row.memory.processes.reduce((sum, item) => sum + (item.count ?? 0), 0));
-  return `| ${row.round} | ${(row.elapsedMs / 60_000).toFixed(1)} | ${(row.hiddenMs / 60_000).toFixed(1)} | ${mb(row.memory.main.rss)} | ${windowMb} | ${row.memory.memory.totalMB} | ${heap} | ${row.memory.dom.nodes} | ${row.memory.dom.jsEventListeners} | ${row.memory.processes.length} | ${files} | ${mb(row.memory.dataBytes)} | ${mb(row.memory.logBytes)} | ${mb(row.memory.databaseBytes)} | ${median(row.idle.samples.map((sample) => sample.totalCpuPercent))} | ${row.keyMs} | ${row.searchMs} | ${row.noteOpenMs} | ${row.pdfOpenMs} |`;
+  return `| ${row.round} | ${(row.elapsedMs / 60_000).toFixed(1)} | ${(row.hiddenMs / 60_000).toFixed(1)} | ${mb(row.memory.main.rss)} | ${windowMb} | ${row.memory.memory.totalMB} | ${heap} | ${row.memory.dom.nodes} | ${row.memory.dom.jsEventListeners} | ${row.memory.processes.length} | ${files} | ${mb(row.memory.dataBytes)} | ${mb(row.memory.logBytes)} | ${mb(row.memory.databaseBytes + row.memory.walBytes)} | ${median(row.idle.samples.map((sample) => sample.totalCpuPercent))} | ${row.keyMs} | ${row.searchMs} | ${row.noteOpenMs} | ${row.pdfOpenMs} |`;
 }
 
 test("a long day of work and hidden idle", async () => {
@@ -290,6 +290,15 @@ test("a long day of work and hidden idle", async () => {
         }
       }
       const pdfOpenMs = median(pdfOpenTimes);
+      const activeTab = window.locator(
+        '[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]',
+      );
+      const closingTab = await activeTab.getAttribute("data-tab-id");
+      if (!closingTab || before.tabIds.includes(closingTab))
+        throw new Error("The Document tab was not opened for this round.");
+      await activeTab.focus();
+      await window.keyboard.press("ControlOrMeta+w");
+      await expect(window.locator(`[data-tab-id="${closingTab}"]`)).toHaveCount(0);
       const searchTimes = [];
       for (let i = 0; i < 3; i += 1) {
         await window.keyboard.press("ControlOrMeta+k");
@@ -298,7 +307,9 @@ test("a long day of work and hidden idle", async () => {
         searchTimes.push(
           await timed(async () => {
             await search.fill("Harbour");
-            await expect(window.getByTestId("palette-item").first()).toBeVisible();
+            await expect(
+              window.getByTestId("palette-item").filter({ hasText: "Harbour reference" }).first(),
+            ).toBeVisible();
           }),
         );
         await window.keyboard.press("Escape");
@@ -375,7 +386,9 @@ test("a long day of work and hidden idle", async () => {
           })(),
         ]);
         await expect(tempEditor).toContainText("Mid-run update 11");
-        const contents = (await tempEditor.textContent()) ?? "";
+        const contents = await tempEditor.evaluate(
+          (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.textContent,
+        );
         expect(contents.split("Mid-run update 11")).toHaveLength(2);
       }
       await checkNote(window);
@@ -454,7 +467,7 @@ test("a long day of work and hidden idle", async () => {
       if (summaryPath) {
         const header =
           round === 1
-            ? "## Long day\n\n| Round | Minutes | Hidden min | Main MB | Window MB | Electron MB | Heap MB | Nodes | Listeners | Processes | Open files | Data MB | Log MB | DB MB | Idle CPU % | Key ms | Search ms | Note ms | PDF ms |\n| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+            ? "## Long day\n\n| Round | Minutes | Hidden min | Main MB | Window MB | Electron MB | Heap MB | Nodes | Listeners | Processes | Open files | Data MB | Log MB | DB + WAL MB | Idle CPU % | Key ms | Search ms | Note ms | PDF ms |\n| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
             : "";
         await appendFile(summaryPath, `${header}${summary(measured)}\n`);
       }

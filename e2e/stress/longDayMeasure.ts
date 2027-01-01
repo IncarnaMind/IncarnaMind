@@ -178,7 +178,12 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     })),
   );
   const dataBytes = await folderSize(data);
-  if (!Number.isFinite(dataBytes)) throw new Error("The data folder could not be measured.");
+  const logs = join(data, "logs");
+  if (!(await stat(logs)).isDirectory()) throw new Error("The log folder is not a directory.");
+  const logBytes = await folderSize(logs);
+  const databaseBytes = await bytesAt(join(data, "incarnamind.db"));
+  if (!Number.isFinite(dataBytes) || !Number.isFinite(logBytes) || databaseBytes === 0)
+    throw new Error("The data folder, log, or database could not be measured.");
   return {
     main,
     memory: await measureMemory(app),
@@ -187,8 +192,8 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     dom,
     heapBytes: performanceMetrics.JSHeapUsedSize ?? null,
     dataBytes,
-    logBytes: await bytesAt(join(data, "logs", "incarnamind.log")),
-    databaseBytes: await bytesAt(join(data, "incarnamind.db")),
+    logBytes,
+    databaseBytes,
     walBytes: await bytesAt(join(data, "incarnamind.db-wal")),
   };
 }
