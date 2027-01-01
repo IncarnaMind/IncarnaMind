@@ -685,3 +685,124 @@ describe("A short stretch read on this computer (#1031)", () => {
     warned.mockRestore();
   });
 });
+
+describe("a collapsed reading in a bilingual stream", () => {
+  const freight = "The cold chain freight volume grew with the last quarter.";
+  const chinese = "我们先讨论这个季度的安排，然后确认下一步的计划。";
+  const live = ["the", "cold", "chain", "freight", "volume", "with", "the", "team"].map(
+    (text, at) => ({ text, ms: at * 400 }),
+  );
+
+  async function bilingual() {
+    const engine = await createSherpaEngine(model);
+    let index = 0;
+    answer = () => [ENGLISH, CHINESE][index++] ?? CHINESE;
+    await engine.recognizer.decode(audio(5), "mixed", []);
+    await engine.recognizer.decode(audio(5), "mixed", []);
+    READINGS.length = 0;
+    return engine;
+  }
+
+  test("recovers English using its live words", async () => {
+    const engine = await bilingual();
+    answer = (_seconds, options) => (options.language === "English" ? freight : "提供建议");
+    expect(await engine.recognizer.decode(audio(5.3), "mixed", [], live)).toBe(freight);
+    expect(READINGS.map((each) => each.language)[1]).toBe("English");
+  });
+
+  test("recovers English using recent languages when there are no live words", async () => {
+    const engine = await bilingual();
+    answer = (_seconds, options) => (options.language === "English" ? freight : "提供建议");
+    expect(await engine.recognizer.decode(audio(5.3), "mixed", [])).toBe(freight);
+    expect(READINGS.length).toBeLessThanOrEqual(3);
+  });
+
+  test("recovers a collapsed Chinese reading", async () => {
+    const engine = await bilingual();
+    answer = (_seconds, options) => (options.language === "Chinese" ? chinese : "提纲：");
+    const speech = audio(7);
+    speech.fill(0.2);
+    expect(await engine.recognizer.decode(speech, "mixed", [])).toBe(chinese);
+  });
+
+  test("keeps the first reading if retries fail", async () => {
+    const engine = await bilingual();
+    answer = (_seconds, options) => {
+      if (options.language) throw new Error("retry failed");
+      return "提供建议";
+    };
+    expect(await engine.recognizer.decode(audio(5.3), "mixed", [])).toBe("提供建议");
+    expect(READINGS.length).toBeLessThanOrEqual(3);
+  });
+
+  test("prefers the retry that agrees with the live words over a fluent translation", async () => {
+    const engine = await bilingual();
+    answer = (_seconds, options) =>
+      options.language === "English"
+        ? freight
+        : options.language === "Chinese"
+          ? chinese
+          : "提供建议";
+    expect(await engine.recognizer.decode(audio(5.3), "mixed", [], live)).toBe(freight);
+    expect(READINGS.map((each) => each.language)).toEqual([undefined, "English", "Chinese"]);
+  });
+
+  test("keeps the first reading when no retry shares a word with English live words", async () => {
+    const engine = await bilingual();
+    answer = (_seconds, options) => (options.language === "Chinese" ? chinese : "提供建议");
+    expect(await engine.recognizer.decode(audio(5.3), "mixed", [], live)).toBe("提供建议");
+    expect(READINGS.map((each) => each.language)).toEqual([undefined, "English", "Chinese"]);
+  });
+
+  test("tries the two newest languages of the last three readings", async () => {
+    const engine = await createSherpaEngine(model);
+    const japanese = "今日は予定を確認してから次の作業を話し合います。";
+    let index = 0;
+    answer = () => [ENGLISH, CHINESE, japanese][index++] ?? "";
+    await engine.recognizer.decode(audio(5), "three", []);
+    await engine.recognizer.decode(audio(5), "three", []);
+    await engine.recognizer.decode(audio(5), "three", []);
+    READINGS.length = 0;
+    answer = (_seconds, options) => (options.language === "Japanese" ? japanese : "提供建议");
+    expect(await engine.recognizer.decode(audio(5.3), "three", [])).toBe(japanese);
+    expect(READINGS.map((each) => each.language)).toEqual([undefined, "Japanese", "Chinese"]);
+  });
+
+  test.each(["好的", "KPI", "okay"])("keeps a short real answer %s", async (said) => {
+    const engine = await bilingual();
+    answer = (_seconds, options) => (options.language === "English" ? freight : said);
+    const short = audio(5);
+    short.fill(0.2, 0, MEETING_SAMPLE_RATE / 2);
+    expect(await engine.recognizer.decode(short, "mixed", [])).toBe(said);
+  });
+
+  test("keeps another language when the retry recovers no more words", async () => {
+    const engine = await bilingual();
+    answer = () => "Guten Morgen";
+    const speech = audio(5.3);
+    speech.fill(0.2);
+    expect(await engine.recognizer.decode(speech, "mixed", [], live)).toBe("Guten Morgen");
+  });
+
+  test("does not learn a collapsed reading as the stream's language", async () => {
+    const engine = await bilingual();
+    answer = (seconds) => (seconds < 3 ? "untold" : "提供建议");
+    await engine.recognizer.decode(audio(5.3), "mixed", []);
+    await engine.recognizer.decode(audio(5.3), "mixed", []);
+    READINGS.length = 0;
+    expect(await engine.recognizer.decode(audio(1), "mixed", [])).toBe("untold");
+    expect(READINGS[0]?.language).toBeUndefined();
+  });
+
+  test("a collapsed reading does not replace a stream's known language", async () => {
+    const engine = await createSherpaEngine(model);
+    answer = () => ENGLISH;
+    await engine.recognizer.decode(audio(5), "known", []);
+    await engine.recognizer.decode(audio(5), "known", []);
+    answer = (seconds, options) =>
+      seconds < 3 ? (options.language === "English" ? "Yeah." : "对。") : "提供建议";
+    await engine.recognizer.decode(audio(5.3), "known", []);
+    await engine.recognizer.decode(audio(5.3), "known", []);
+    expect(await engine.recognizer.decode(audio(1), "known", [])).toBe("Yeah.");
+  });
+});

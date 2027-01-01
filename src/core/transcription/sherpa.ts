@@ -25,6 +25,7 @@ import {
   skippedSpeechSpan,
   timedWords,
 } from "./speechRecovery";
+import { retryUnknownLanguage } from "./speechRetry";
 import {
   onlyPromptWord,
   repeatedTail,
@@ -305,8 +306,8 @@ export async function createSherpaEngine(
    * Whether an untold long reading collapsed into a sparse prompt/header misfire or "\uFFFD"
    * (too sparse to be real speech, #1031). Empty stretches and borrowed words are not retried.
    */
-  function collapsed(text: string, samples: Float32Array, streamLanguage: string): boolean {
-    if (!text.trim() || borrowedInto(text, streamLanguage)) return false;
+  function collapsed(text: string, samples: Float32Array, streamLanguage?: string): boolean {
+    if (!text.trim() || (streamLanguage && borrowedInto(text, streamLanguage))) return false;
     const seconds = samples.length / MEETING_SAMPLE_RATE;
     return seconds > 0 && spokenUnits(text) / seconds < COLLAPSED_UNITS_PER_SECOND;
   }
@@ -358,6 +359,14 @@ export async function createSherpaEngine(
         }
       }
     }
+    if (!language && !streamLanguage && collapsed(plain, samples))
+      plain = await retryUnknownLanguage(
+        plain,
+        samples,
+        heard.get(stream) ?? [],
+        heardWords,
+        (name) => read(samples, [], name),
+      );
     if (
       !language &&
       inParts &&
@@ -376,7 +385,11 @@ export async function createSherpaEngine(
     // A stream not yet known to be English counts as not English: a word left out is the
     // smaller harm than one written that nobody said (#1031).
     if (onlyPromptWord(plain) && languageOf(stream) !== "English") return "";
-    if (samples.length >= (LANGUAGE_FROM_MS * MEETING_SAMPLE_RATE) / 1000) learn(stream, plain);
+    if (
+      samples.length >= (LANGUAGE_FROM_MS * MEETING_SAMPLE_RATE) / 1000 &&
+      !collapsed(plain, samples, streamLanguage)
+    )
+      learn(stream, plain);
     const outside = language && writtenOutside(plain, language) && !borrowedInto(plain, language);
     if (outside || (language && onlyPromptWord(plain))) {
       // Told the call's language, it still wrote another, or wrote only "system", as it also
