@@ -79,7 +79,7 @@ export function createMindIndex(options: {
   now: () => string;
   content: Pick<MindContent, "peek">;
   /** A Mind stored to was read again: its Blocks' text is the Mind's as typed a moment ago. */
-  readAgain?(mindId: string): void;
+  readAgain?(mindId: string, closing?: boolean): void;
   reportError(error: unknown): void;
 }) {
   const { db, now, content } = options;
@@ -206,7 +206,7 @@ export function createMindIndex(options: {
   };
 
   /** Reads the Minds stored to since they were last read, so what was just typed is found. */
-  const readChanged = () => {
+  const readChanged = (closing = false) => {
     clearTimeout(quiet);
     clearTimeout(longest);
     quiet = undefined;
@@ -214,7 +214,7 @@ export function createMindIndex(options: {
     for (const mindId of [...dirty]) {
       if (!index(mindId)) return;
       dirty.delete(mindId);
-      safely(() => options.readAgain?.(mindId));
+      safely(() => options.readAgain?.(mindId, closing));
     }
   };
 
@@ -340,7 +340,7 @@ export function createMindIndex(options: {
       if (closed) return;
       clearTimeout(walking);
       unread = [];
-      readChanged();
+      readChanged(true);
       rest.end();
       closed = true;
     },

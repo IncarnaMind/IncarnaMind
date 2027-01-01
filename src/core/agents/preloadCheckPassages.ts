@@ -46,6 +46,26 @@ export const searchTextForSentence = (
     .join(" ");
 };
 
+/** Resolves one sentence's cited Passages and `[cite:…]` tokens (#3946, #4213). */
+export function resolveCitedOne<P>(
+  sentence: AgentCheckSentence,
+  drawnQuotes: readonly CitedQuote[] | undefined,
+  resolver: CitedPassageResolver<P>,
+): CitedSentencePassages {
+  const quotes = (drawnQuotes ?? []).flatMap((quote) => {
+    const passage = quote.passageId ? resolver.findPassage(quote.passageId) : null;
+    return passage ? [{ quote, passage }] : [];
+  });
+  const cited = quotes.map(({ quote, passage }) => resolver.formatPassage(passage, quote.quote));
+  const cites = quotes.flatMap(({ quote, passage }, index) => {
+    const shown = cited[index];
+    if (!shown) return [];
+    const token = resolver.mintCiteToken(passage, quote.quote);
+    return token ? [{ token, passage: shown }] : [];
+  });
+  return { sentence, cited, cites };
+}
+
 /**
  * Resolves each sentence's cited Passages and `[cite:…]` tokens using the same quote-centered
  * lookup as the sealed Check button run (#3946, #4213).
@@ -55,20 +75,7 @@ export function resolveCitedForTask<P>(
   drawnCited: readonly (readonly CitedQuote[])[] | undefined,
   resolver: CitedPassageResolver<P>,
 ): CitedSentencePassages[] {
-  return sentences.map((sentence, at) => {
-    const quotes = (drawnCited?.[at] ?? []).flatMap((quote) => {
-      const passage = quote.passageId ? resolver.findPassage(quote.passageId) : null;
-      return passage ? [{ quote, passage }] : [];
-    });
-    const cited = quotes.map(({ quote, passage }) => resolver.formatPassage(passage, quote.quote));
-    const cites = quotes.flatMap(({ quote, passage }, index) => {
-      const shown = cited[index];
-      if (!shown) return [];
-      const token = resolver.mintCiteToken(passage, quote.quote);
-      return token ? [{ token, passage: shown }] : [];
-    });
-    return { sentence, cited, cites };
-  });
+  return sentences.map((sentence, at) => resolveCitedOne(sentence, drawnCited?.[at], resolver));
 }
 
 function assignPassageRefs(
@@ -141,6 +148,36 @@ export function fitCheckPassages(
   const sentFrames = new Set<number>();
   const tooLong: number[] = [];
   let consumed = 0;
+
+  if (found.length > 1) {
+    const first = found[0];
+    const firstFrame =
+      first && first.sentence.frame !== undefined ? frameById.get(first.sentence.frame) : undefined;
+    if (first && alone({ ...first.sentence, passages: [] }, firstFrame ? [firstFrame] : [])) {
+      const packed = packOfferPassages(found);
+      const seen = new Set<number>();
+      const allFrames: AgentCheckFrame[] = [];
+      for (const { sentence } of found) {
+        const frame =
+          sentence.frame !== undefined && !seen.has(sentence.frame)
+            ? frameById.get(sentence.frame)
+            : undefined;
+        if (frame) {
+          seen.add(frame.id);
+          allFrames.push(frame);
+        }
+      }
+      if (fits(build(packed.sentences, packed.passages, allFrames))) {
+        return {
+          ...packed,
+          tooLong,
+          consumed: found.length,
+          ...(allFrames.length > 0 && { frames: allFrames }),
+        };
+      }
+    }
+  }
+
   for (const { sentence, passages: read, cites } of found) {
     const { added, named, refOf } = assignPassageRefs(read, refs);
     const nextFrame =

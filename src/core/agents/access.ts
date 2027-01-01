@@ -306,6 +306,7 @@ import { areMonthsOfOne } from "./ownPeriodPassages";
 import { workedFrom } from "./ownWorking";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
+import { inCheckTurn } from "./passagesWithPauses";
 import {
   createPassageWindowFormatter,
   excerpt,
@@ -2724,12 +2725,11 @@ export function createAgentAccess(
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
       const { taskLimits, rollback } = claimSharedDraw(share, draws, deps);
-      const drawn = deps.checkTask(
-        mindId,
-        checkReach(pairing),
-        every,
-        libraryVersionOf(pairing, mindId),
-        { ...sharedTask, ...taskLimits },
+      const drawn = await inCheckTurn(() =>
+        deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
+          ...sharedTask,
+          ...taskLimits,
+        }),
       );
       if (!drawn.ok || drawn.value.sentences.length === 0) {
         rollback();
@@ -6802,28 +6802,30 @@ export function createAgentAccess(
           const landed: Judged<LandedCheck> =
             held && !holder
               ? { ok: false, reason: "unknown-task" }
-              : deps.landJudged(
-                  mind.id,
-                  inScope,
-                  pairing.name,
-                  task,
-                  [
-                    ...judged.flatMap((each) =>
-                      passHolds.has(each.n)
-                        ? []
-                        : sentBefore.has(each.n)
-                          ? [{ ...each, sentBack: "before" as const }]
-                          : [each],
-                    ),
-                    ...sentBack,
-                  ],
-                  libraryVersionOf(pairing, scopeMindId),
-                  share,
-                  reportRunKey,
-                  reportedReadIds,
-                  only?.narrow ?? narrowCheck.narrowOf(grant),
-                  grant?.reportedModel?.() ?? null,
-                  allDocumentsOfGrant(grant),
+              : await inCheckTurn(() =>
+                  deps.landJudged(
+                    mind.id,
+                    inScope,
+                    pairing.name,
+                    task,
+                    [
+                      ...judged.flatMap((each) =>
+                        passHolds.has(each.n)
+                          ? []
+                          : sentBefore.has(each.n)
+                            ? [{ ...each, sentBack: "before" as const }]
+                            : [each],
+                      ),
+                      ...sentBack,
+                    ],
+                    libraryVersionOf(pairing, scopeMindId),
+                    share,
+                    reportRunKey,
+                    reportedReadIds,
+                    only?.narrow ?? narrowCheck.narrowOf(grant),
+                    grant?.reportedModel?.() ?? null,
+                    allDocumentsOfGrant(grant),
+                  ),
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.

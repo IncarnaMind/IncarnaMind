@@ -1,5 +1,7 @@
 import { fingerprintOfBlocks } from "../../shared/mindState";
 import { confirmCheckQuote } from "../answers/checks/confirmQuote";
+import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { judgedNowSliced } from "../answers/checks/judgedNowAsync";
 import { judgedNow } from "../answers/checks/standing";
 import { InvalidInputError, isRecord } from "../errors";
 import { inFlow } from "../timing/flows";
@@ -70,6 +72,7 @@ export function apiChecks(
     checkItems,
     checkTargets,
     checks,
+    content,
     decisionChoice,
     decisionHosts,
     decisionsChanged,
@@ -150,6 +153,18 @@ export function apiChecks(
     getFigureScheduleChange: async (mindId, since) => figureScheduleChangeFor(mindId, since),
     judgedWithNow: async (mindId) => {
       const title = checkTargets.title(mindId);
+      if (fileCheckIdOf(mindId) === null && content.isLoaded(mindId)) {
+        const live = content.read(mindId, (fragment) => ({
+          fragment,
+          basis: fingerprintOfBlocks(fragment),
+        }));
+        const sliced = await judgedNowSliced(live.fragment, title, live.basis, () =>
+          content.isLoaded(mindId),
+        );
+        if (sliced !== null) {
+          return { mindId, basis: live.basis, lines: Object.fromEntries(sliced) };
+        }
+      }
       return checkTargets.peek(mindId, (fragment) => ({
         mindId,
         basis: fingerprintOfBlocks(fragment),

@@ -1,8 +1,7 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import type { Citation, CoreBridge } from "../src/core/api";
-import { createFakeCalendars } from "../tests/helpers/fakeCalendars";
+import type { Citation } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openFromAllByKey } from "./all";
 import {
@@ -19,8 +18,6 @@ import {
   takeKeyLatency,
 } from "./app";
 import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiScenario } from "./ownAiStandIn";
-import { calendarsOf, launch, type Places, savedNotes } from "./stress/walkEngine";
-import { makeLargeLibrary } from "./stress/walkLargeLibrary";
 import { citationsOf, documentsSettled } from "./upgrade/cited";
 import { writeCorpus } from "./upgrade/corpus";
 import { viaCore } from "./upgrade/layout";
@@ -499,64 +496,5 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
     if (await stopBtn.isVisible().catch(() => false)) await stopBtn.click().catch(() => undefined);
   } finally {
     await app.close();
-  }
-});
-
-// protects=measures stopping, starting, and walk waiting time on a large Library; fails_when=restart breakdown cannot be collected.
-test("measure restart split on large Library (Linux)", async () => {
-  test.skip(process.platform !== "linux", "Step 5 restart split is for Linux");
-  test.setTimeout(360_000);
-  const out = await realpath(await createDataFolder());
-  const linked = await realpath(await createDataFolder());
-  const fakeCalendars = await createFakeCalendars(calendarsOf());
-  const places: Places = {
-    data: dataDir,
-    sources,
-    home,
-    bin,
-    script: scenarioDir,
-    out,
-    calendars: fakeCalendars.origin,
-  };
-  try {
-    const counts = await makeLargeLibrary(places, linked, "en");
-    console.log("MEASURE Step 5 built large Library:", JSON.stringify(counts));
-    const splits: Record<string, number>[] = [];
-    for (let round = 1; round <= 2; round += 1) {
-      const tLaunchStart = Date.now();
-      const { app, window } = await launch(places);
-      const startMs = Date.now() - tLaunchStart;
-
-      const tPostStart = Date.now();
-      const mindIds = await window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        return (await core.listMinds()).map((each) => each.id);
-      });
-      await savedNotes(window, mindIds);
-      const postStartSavedNotesMs = Date.now() - tPostStart;
-
-      // Mirror Walk.restart(): pre-quit savedNotes(all), then app.close(), then next launch.
-      const tPreQuit = Date.now();
-      await savedNotes(window);
-      const preQuitSavedNotesMs = Date.now() - tPreQuit;
-
-      const tStop = Date.now();
-      await app.close();
-      const stopMs = Date.now() - tStop;
-
-      splits.push({
-        round,
-        startMs,
-        stopMs,
-        preQuitSavedNotesMs,
-        postStartSavedNotesMs,
-        totalLikeWalkMs: preQuitSavedNotesMs + stopMs + startMs,
-      });
-    }
-    console.log("MEASURE Step 5 restart splits:", JSON.stringify(splits));
-  } finally {
-    await fakeCalendars.close();
-    await removeDataFolder(out);
-    await removeDataFolder(linked);
   }
 });

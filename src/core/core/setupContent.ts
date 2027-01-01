@@ -62,9 +62,9 @@ export function setupContent(ctx: Stage1) {
     },
     {
       unsaved: unsaved.mindUnsaved,
-      persisted: (mindId) => {
-        late.rebuildFigureRetention(mindId);
-        late.retainCheckEvidence?.(mindId);
+      persisted: (mindId, touched) => {
+        if (touched.figures) late.rebuildFigureRetention(mindId);
+        if (touched.checkMarks) late.retainCheckEvidence?.(mindId);
       },
       compacted: (mindId, keys) => {
         try {
@@ -130,11 +130,11 @@ export function setupContent(ctx: Stage1) {
     db,
     now,
     content,
-    readAgain: (mindId) => {
+    readAgain: (mindId, closing) => {
       try {
         late.noteReadAgain?.(mindId);
       } finally {
-        reframed.keep(mindId);
+        reframed.keep(mindId, closing);
         citedIn.read(mindId);
       }
     },

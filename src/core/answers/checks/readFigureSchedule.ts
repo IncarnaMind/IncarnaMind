@@ -4,7 +4,7 @@ import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { mindScopeOf } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { mindName } from "../../../shared/naming";
-import { ANALYSIS_TABLE_ATTRIBUTE, type Mind, type SearchScope } from "../../api";
+import { ANALYSIS_TABLE_ATTRIBUTE, type JudgedWith, type Mind, type SearchScope } from "../../api";
 import { walledFirstLineOptions } from "../../checkRecord/firstLineWall";
 import { createWallGate, type WallGate } from "../../checkRecord/wallGate";
 import { agentWallWording, type WallWording, wallWording } from "../../checkRecord/wallWording";
@@ -12,6 +12,7 @@ import { figureSchedule } from "../../figureSchedule";
 import { leavesOut } from "../../leftOut";
 import { firstLineOf } from "../../mindText";
 import { figuresInMind } from "./figureOccurrences";
+import { judgedNowSliced } from "./judgedNowAsync";
 
 const LABEL_ONLY_PUNCTUATION = /[\s,.;:·•—–\-/|()[\]{}…，。；：、（）【】]+/gu;
 
@@ -54,6 +55,7 @@ export interface FigureScheduleReaderDeps {
   personId(): string | null;
   peekBlocks<T>(mindId: string, fn: (fragment: Y.XmlFragment) => T): T;
   readBlocks<T>(mindId: string, fn: (blocks: Y.XmlFragment) => T): T;
+  isLoadedBlock?(mindId: string): boolean;
   versionsFor(mindId: string | null): ReadonlyMap<string, string>;
   scheduleDocuments: Parameters<typeof figureSchedule>[0]["documents"];
 }
@@ -105,7 +107,11 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
   function readFigureSchedule(mindId: string, known?: KnownFigureScheduleVersions) {
     const mind = deps.getMind(mindId);
     const language = deps.language();
-    const run = (blocks: Y.XmlFragment, scope: SearchScope | null) => {
+    const run = (
+      blocks: Y.XmlFragment,
+      scope: SearchScope | null,
+      judged?: ReadonlyMap<string, JudgedWith>,
+    ) => {
       const hasFigures =
         figuresInMind(blocks).length > 0 ||
         blocks
@@ -149,6 +155,7 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
             ? null
             : (deps.walledFolderName(documentId) ?? documentId),
         documents: deps.scheduleDocuments,
+        ...(judged && { judged }),
       });
     };
     if (known?.blocks) {
@@ -158,5 +165,69 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
     return deps.readBlocks(mind.id, (blocks) => run(blocks, scope));
   }
 
-  return { wallFigureWritingFor, gatedAutoTitle, givenFirstLine, readFigureSchedule };
+  async function readFigureScheduleAsync(mindId: string) {
+    if (!deps.isLoadedBlock?.(mindId)) return readFigureSchedule(mindId);
+    const mind = deps.getMind(mindId);
+    const title = mindName(mind);
+    const scope = deps.readMindScope(mind.id);
+    const slice = deps.readBlocks(mind.id, (blocks) => ({
+      blocks,
+      basis: fingerprintOfBlocks(blocks),
+    }));
+    const judged = await judgedNowSliced(slice.blocks, title, slice.basis, () =>
+      Boolean(deps.isLoadedBlock?.(mindId)),
+    );
+    if (judged === null) return readFigureSchedule(mindId);
+    return deps.readBlocks(mind.id, (blocks) => {
+      if (fingerprintOfBlocks(blocks) !== slice.basis) return readFigureSchedule(mindId);
+      const language = deps.language();
+      const hasFigures =
+        figuresInMind(blocks).length > 0 ||
+        blocks
+          .toArray()
+          .some(
+            (b) =>
+              b instanceof Y.XmlElement &&
+              b.nodeName === "table" &&
+              b.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null,
+          );
+      const wallWriting =
+        mind.title === "" && mind.autoTitle !== ""
+          ? wallFigureWritingFor(mind.id, wallWording)
+          : null;
+      const resolvedTitle =
+        wallWriting && mind.title === ""
+          ? mind.autoTitle !== ""
+            ? firstLineOf(blocks, { ...walledFirstLineOptions(wallWriting) })
+            : ""
+          : title;
+      const versions = !hasFigures ? new Map<string, string>() : deps.versionsFor(mind.id);
+      return figureSchedule({
+        mindId: mind.id,
+        name: resolvedTitle || translate(language, "mind.untitled"),
+        title: resolvedTitle,
+        basis: slice.basis,
+        blocks,
+        versions,
+        folderId: mind.folderId,
+        scope,
+        personId: deps.personId(),
+        language,
+        keptInside: (documentId) =>
+          deps.mayRecheckIn(mind.id, documentId)
+            ? null
+            : (deps.walledFolderName(documentId) ?? documentId),
+        documents: deps.scheduleDocuments,
+        ...(resolvedTitle === title && { judged }),
+      });
+    });
+  }
+
+  return {
+    wallFigureWritingFor,
+    gatedAutoTitle,
+    givenFirstLine,
+    readFigureSchedule,
+    readFigureScheduleAsync,
+  };
 }
