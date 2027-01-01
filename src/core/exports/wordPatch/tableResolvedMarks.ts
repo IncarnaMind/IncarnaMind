@@ -20,12 +20,9 @@ export interface ResolvedTableMarks {
 }
 
 const addTag = <T extends string>(map: Map<XmlElement, Set<T>>, el: XmlElement, tag: T) => {
-  let set = map.get(el);
-  if (!set) {
-    set = new Set();
-    map.set(el, set);
-  }
+  const set = map.get(el) ?? new Set<T>();
   set.add(tag);
+  map.set(el, set);
 };
 
 const hasCellTag = (tc: XmlElement, tag: CellTrackTag): boolean => {
@@ -73,9 +70,9 @@ export function resolvedTableMarks(
     cells: readonly {
       col: number;
       span: number;
-      tc: XmlElement;
+      tc: XmlElement | null;
       continued?: readonly XmlElement[];
-      baseCell: NodeJSON;
+      baseCell?: NodeJSON;
       cell: NodeJSON;
     }[];
   }[],
@@ -85,7 +82,7 @@ export function resolvedTableMarks(
   const cells = new Map<XmlElement, Set<CellTrackTag>>();
   const colTrack = new Map<number, CellTrackTag | null>();
   const colTcs = new Map<number, { tc: XmlElement; continued?: readonly XmlElement[] }[]>();
-  const colResolved = new Set<number>();
+  const colResolved = new Map<number, CellTrackTag | "any">();
 
   for (const entry of entries) {
     let rowDeletedAndWaiting = false;
@@ -146,6 +143,11 @@ export function resolvedTableMarks(
     const waitingDel = rowDeletedAndWaiting || Boolean(tableResolved?.waitingDel);
     const waitingIns = rowInsertedAndWaiting || Boolean(tableResolved?.waitingIns);
     for (const each of entry.cells) {
+      if (!each.tc || !each.baseCell) {
+        if (each.span === 1 && cellTyped(each.cell) && !colResolved.has(each.col))
+          colResolved.set(each.col, "w:cellDel");
+        continue;
+      }
       const tcPr = child(each.tc, "w:tcPr");
       const cellDel = tcPr && child(tcPr, "w:cellDel");
       const cellIns = tcPr && child(tcPr, "w:cellIns");
@@ -181,15 +183,15 @@ export function resolvedTableMarks(
         const list = colTcs.get(each.col) ?? [];
         list.push({ tc: each.tc, continued: each.continued });
         colTcs.set(each.col, list);
-        if (cellResolved) colResolved.add(each.col);
+        if (cellResolved) colResolved.set(each.col, "any");
       }
     }
   }
 
   const resolvedCols = new Map<number, CellTrackTag>();
-  for (const col of colResolved) {
+  for (const [col, only] of colResolved) {
     const tag = colTrack.get(col);
-    if (!tag) continue;
+    if (!tag || (only !== "any" && tag !== only)) continue;
     resolvedCols.set(col, tag);
     for (const item of colTcs.get(col) ?? [])
       addCellWithContinued(cells, item.tc, item.continued, tag);
@@ -285,21 +287,21 @@ export function rebuiltResolvedMarks(
         const span = slot.cell?.colspan ?? 1;
         const start = col;
         col += span;
-        if (!slot.cell || slot.continued) return [];
-        const cell = nodeOf.get(slot.cell);
-        const origin = cell ? originOf(cell) : null;
-        return cell && origin
-          ? [
-              {
+        const cell = slot.cell && !slot.continued ? nodeOf.get(slot.cell) : undefined;
+        if (!cell) return [];
+        const origin = originOf(cell);
+        return [
+          origin
+            ? {
                 col: start,
                 span,
                 tc: origin.tc,
                 continued: merged.get(origin.node),
                 baseCell: origin.node,
                 cell,
-              },
-            ]
-          : [];
+              }
+            : { col: start, span, tc: null, cell },
+        ];
       });
       return { tr, baseRow, row: rows[r] as NodeJSON, cells };
     }),
