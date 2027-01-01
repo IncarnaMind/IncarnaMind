@@ -303,7 +303,7 @@ function installLook(strings: [string, string, string][]): void {
     'button, a[href], input, textarea, select, summary, [role="button"], [role^="menuitem"], [role="option"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="treeitem"], [role="link"]';
   /** The User's own content, whose words and lay-out are theirs. */
   const OWN =
-    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"]';
+    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"], [data-testid="all-preview"]';
   /** What floats over the page for a while and goes by itself or by its own button. */
   const FLOATS =
     '[role="status"], [role="alert"], [role="tooltip"], .sidebar-panel[data-hidden], [data-testid="find-bar"], [data-testid="export-result"], [data-testid="meeting-sheet"], .change-card-narrow, .note-ask[data-upward-open]';

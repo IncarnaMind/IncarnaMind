@@ -91,12 +91,13 @@ export const USER_CONTENT_CONTAINERS = [
   '[data-testid="viewer-web"]',
   '[data-testid="transcript-line"]',
   '[data-testid="version-note-readonly"]',
+  '[data-testid="all-preview"]',
   '[data-testid="skill-item"][data-built-in="false"]',
 ].join(", ");
 
-/** Elements whose own text is User-owned (titles, replies, commands, quotes, model/font names). */
+/** Elements whose own text is User-owned (titles, file/folder names, replies, commands, quotes, model/font names). */
 export const USER_OWNED_TESTID_RE =
-  /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
+  /^(?:all-open|tab-title|tab-rename|mind-tab|document-tab|note-ask-note-chip|home-recent-open|row-text|show-all-tabs-row|folder-name|viewer-title|note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
 
 export interface CompiledMatchers {
   /** Indexed by `shown`: 0 = English UI (look for Chinese), 1 = Chinese UI (look for English). */
@@ -134,48 +135,60 @@ export function buildLanguageMatchers(
       const text = triple[2 - shown] ?? "";
       if (!text || mine.has(text)) continue;
       const literal = text.replace(/\{\w+\}/g, "");
-      if (shown === 1 ? !/[a-z]{3}/i.test(literal) : !han.test(literal)) continue;
-
-      if (literal === text) {
-        exact.add(text);
-      } else {
-        const start = text.slice(0, 3);
-        if (!start.includes("{") && literal.length >= (shown === 1 ? 12 : 5)) {
-          const pattern = new RegExp(
-            `^${text
-              .split(/\{\w+\}/)
-              .map(escapeRe)
-              .join(".+?")}$`,
-            "s",
-          );
-          filled.set(start, [...(filled.get(start) ?? []), pattern]);
-        }
-      }
-
-      // Substring phrase index for English interface strings of 3+ words (shown === 1: zh-CN UI).
       if (shown === 1) {
         const words = literal.match(enWordRe) ?? [];
-        if (words.length >= 3) {
-          // Use the longest literal run (between placeholders) that has at least 3 English words,
-          // or the full template pattern anchored by its first two literal words.
-          const firstSegment = text.split(/\{\w+\}/)[0] ?? "";
-          const firstWords = firstSegment.match(enWordRe) ?? [];
-          if (firstWords.length >= 2) {
-            const key = `${firstWords[0]?.toLowerCase()} ${firstWords[1]?.toLowerCase()}`;
+        if (words.length < 3) continue;
+        if (literal === text) {
+          exact.add(text);
+        } else {
+          const start = text.slice(0, 3);
+          if (!start.includes("{") && literal.length >= 12) {
             const pattern = new RegExp(
-              `(?<![A-Za-z])${text
+              `^${text
                 .split(/\{\w+\}/)
                 .map(escapeRe)
-                .join(".+?")}(?![A-Za-z])`,
+                .join(".+?")}$`,
+              "s",
             );
-            phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
+            filled.set(start, [...(filled.get(start) ?? []), pattern]);
           }
         }
-      } else if (literal === text && text.length >= 2 && han.test(text)) {
-        // Substring phrase index for Chinese interface strings in an English UI (by first 2 chars).
-        const key = text.slice(0, 2);
-        const pattern = new RegExp(escapeRe(text));
-        phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
+        const firstSegment = text.split(/\{\w+\}/)[0] ?? "";
+        const firstWords = firstSegment.match(enWordRe) ?? [];
+        if (firstWords.length >= 2) {
+          const key = `${firstWords[0]?.toLowerCase()} ${firstWords[1]?.toLowerCase()}`;
+          const pattern = new RegExp(
+            `(?<![A-Za-z])${text
+              .split(/\{\w+\}/)
+              .map(escapeRe)
+              .join(".+?")}(?![A-Za-z])`,
+          );
+          phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
+        }
+      } else {
+        if (!han.test(literal)) continue;
+        if (literal === text) {
+          exact.add(text);
+          if (text.length >= 2) {
+            const key = text.slice(0, 2);
+            phrases.set(key, [
+              ...(phrases.get(key) ?? []),
+              { raw: text, pattern: new RegExp(escapeRe(text)) },
+            ]);
+          }
+        } else {
+          const start = text.slice(0, 3);
+          if (!start.includes("{") && literal.length >= 5) {
+            const pattern = new RegExp(
+              `^${text
+                .split(/\{\w+\}/)
+                .map(escapeRe)
+                .join(".+?")}$`,
+              "s",
+            );
+            filled.set(start, [...(filled.get(start) ?? []), pattern]);
+          }
+        }
       }
     }
     return { exact, filled, phrases };
@@ -265,9 +278,7 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
         const pairRe = /([A-Za-z][A-Za-z'’-]*)\s+(?=([A-Za-z][A-Za-z'’-]*))/g;
         const selfName = /^(?:简体中文|中文|English)$/;
         const userTestId =
-          /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
-        const shortUserItem =
-          /^(?:mind-tab|document-tab|tab-title|tab-rename|note-ask-note-chip|palette-item|home-recent-open|row-text|show-all-tabs-row|all-open|all-card)$/;
+          /^(?:all-open|tab-title|tab-rename|mind-tab|document-tab|note-ask-note-chip|home-recent-open|row-text|show-all-tabs-row|folder-name|viewer-title|note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading|mind-style-font-option-label|citation-quote|claim-text|claim-quote|claim-explanation|claim-source-quote|note-ask-reply|note-ask-quote|own-ask-command|own-ask-code|palette-snippet|search-snippet|provider-model-id|model-option-name)$/;
         const techRe = new RegExp(techSource);
 
         const buildOne = (shown: 0 | 1) => {
@@ -279,42 +290,60 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
             const text = triple[2 - shown] ?? "";
             if (!text || mine.has(text)) continue;
             const literal = text.replace(/\{\w+\}/g, "");
-            if (shown === 1 ? !/[a-z]{3}/i.test(literal) : !han.test(literal)) continue;
-            if (literal === text) {
-              exact.add(text);
-            } else {
-              const start = text.slice(0, 3);
-              if (!start.includes("{") && literal.length >= (shown === 1 ? 12 : 5)) {
-                const pattern = new RegExp(
-                  `^${text
-                    .split(/\{\w+\}/)
-                    .map(escapeText)
-                    .join(".+?")}$`,
-                  "s",
-                );
-                filled.set(start, [...(filled.get(start) ?? []), pattern]);
-              }
-            }
             if (shown === 1) {
               const words = literal.match(enWordRe) ?? [];
-              if (words.length >= 3) {
-                const firstSegment = text.split(/\{\w+\}/)[0] ?? "";
-                const firstWords = firstSegment.match(enWordRe) ?? [];
-                if (firstWords.length >= 2) {
-                  const key = `${firstWords[0]?.toLowerCase()} ${firstWords[1]?.toLowerCase()}`;
+              if (words.length < 3) continue;
+              if (literal === text) {
+                exact.add(text);
+              } else {
+                const start = text.slice(0, 3);
+                if (!start.includes("{") && literal.length >= 12) {
                   const pattern = new RegExp(
-                    `(?<![A-Za-z])${text
+                    `^${text
                       .split(/\{\w+\}/)
                       .map(escapeText)
-                      .join(".+?")}(?![A-Za-z])`,
+                      .join(".+?")}$`,
+                    "s",
                   );
-                  phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
+                  filled.set(start, [...(filled.get(start) ?? []), pattern]);
                 }
               }
-            } else if (literal === text && text.length >= 2 && han.test(text)) {
-              const key = text.slice(0, 2);
-              const pattern = new RegExp(escapeText(text));
-              phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
+              const firstSegment = text.split(/\{\w+\}/)[0] ?? "";
+              const firstWords = firstSegment.match(enWordRe) ?? [];
+              if (firstWords.length >= 2) {
+                const key = `${firstWords[0]?.toLowerCase()} ${firstWords[1]?.toLowerCase()}`;
+                const pattern = new RegExp(
+                  `(?<![A-Za-z])${text
+                    .split(/\{\w+\}/)
+                    .map(escapeText)
+                    .join(".+?")}(?![A-Za-z])`,
+                );
+                phrases.set(key, [...(phrases.get(key) ?? []), { raw: text, pattern }]);
+              }
+            } else {
+              if (!han.test(literal)) continue;
+              if (literal === text) {
+                exact.add(text);
+                if (text.length >= 2) {
+                  const key = text.slice(0, 2);
+                  phrases.set(key, [
+                    ...(phrases.get(key) ?? []),
+                    { raw: text, pattern: new RegExp(escapeText(text)) },
+                  ]);
+                }
+              } else {
+                const start = text.slice(0, 3);
+                if (!start.includes("{") && literal.length >= 5) {
+                  const pattern = new RegExp(
+                    `^${text
+                      .split(/\{\w+\}/)
+                      .map(escapeText)
+                      .join(".+?")}$`,
+                    "s",
+                  );
+                  filled.set(start, [...(filled.get(start) ?? []), pattern]);
+                }
+              }
             }
           }
           return { exact, filled, phrases };
@@ -340,7 +369,6 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
             if (!/[\p{L}\p{N}]/u.test(said) || selfName.test(said)) return;
             const where = named(el);
             if (userTestId.test(where)) return;
-            if (/^(?:Done|Transcript|转写稿)$/.test(said) && shortUserItem.test(where)) return;
             if (el.closest(detailsAllowedSelector)) return;
             if (
               el.closest(
