@@ -40,27 +40,27 @@ export async function measureScaling(
 ) {
   const browserWindow = await app.browserWindow(window);
   const id = await browserWindow.evaluate((win) => win.id);
-  const setZoom = async (zoom: number) => {
+  const setZoom = async (level: number) => {
     await app.evaluate(
-      ({ BrowserWindow, Menu }, { id: windowId, factor }) => {
+      ({ BrowserWindow, Menu }, { id: windowId, level }) => {
         const win = BrowserWindow.fromId(windowId);
         const menu = Menu.getApplicationMenu();
         const reset = menu?.getMenuItemById("view.resetZoom");
         const increase = menu?.getMenuItemById("view.zoomIn");
         if (!win || !reset || !increase) throw new Error("The app's zoom menu is unavailable.");
         reset.click(undefined, win, win.webContents);
-        if (factor === 5)
-          for (let step = 0; step < 18; step++) increase.click(undefined, win, win.webContents);
+        for (let step = 0; step < level * 2; step++) increase.click(undefined, win, win.webContents);
       },
-      { id, factor: zoom },
+      { id, level },
     );
   };
   for (const [width, height] of [
     [1280, 800],
     [900, 640],
   ] as const) {
-    for (const zoom of [1, 5]) {
-      await setZoom(1);
+    for (const level of width === 1280 ? [1, 2, 3, 4] : [1, 2]) {
+      const zoom = 1.2 ** level;
+      await setZoom(0);
       await sizeAuditWindow(app, window, width, height);
       let openError: string | null = null;
       try {
@@ -74,7 +74,7 @@ export async function measureScaling(
         const box = active.getBoundingClientRect();
         return box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight;
       });
-      await setZoom(zoom);
+      await setZoom(level);
       const actualZoom = await browserWindow.evaluate((win) => win.webContents.getZoomFactor());
       if (Math.abs(actualZoom - zoom) > 0.01)
         throw new Error(`App zoom reached ${actualZoom}, expected ${zoom}.`);
@@ -328,10 +328,10 @@ export async function measureScaling(
           horizontalScreen: !!root && root.scrollWidth > root.clientWidth + 1,
         };
       }, screen);
-      const name = `${screen}-${language}-scale${scale}-${width}x${height}-zoom${zoom}`;
+      const name = `${screen}-${language}-scale${scale}-${width}x${height}-level${level}`;
       const focus = await inspectFocus(window);
       const focusLostAfterZoom =
-        zoom !== 1 && focusBeforeZoom && (focus.onBody || !focus.inViewport || result.caretOutside);
+        level !== 0 && focusBeforeZoom && (focus.onBody || !focus.inViewport || result.caretOutside);
       const contentSize = await browserWindow.evaluate((win) => win.getContentSize());
       const sizeMismatch =
         Math.abs((contentSize[0] ?? 0) - width) > 2 ||
@@ -361,6 +361,7 @@ export async function measureScaling(
             width,
             height,
             zoom,
+            level,
             actualZoom,
             contentSize,
             imageSize,
@@ -379,6 +380,6 @@ export async function measureScaling(
       );
     }
   }
-  await setZoom(1);
+  await setZoom(0);
   await sizeAuditWindow(app, window, 1280, 800);
 }

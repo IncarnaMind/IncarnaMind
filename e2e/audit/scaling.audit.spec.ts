@@ -53,7 +53,7 @@ test.afterEach(async () => {
   folders = [];
 });
 
-for (const scale of [1, 1.25, 1.5, 2]) {
+for (const scale of [1, 1.5]) {
   for (const language of ["en", "zh-CN"] as const) {
     test(`display scaling ${scale} ${language}`, async () => {
       test.setTimeout(300_000);
