@@ -74,7 +74,9 @@ test("composition over selected inline pieces", async ({ browserName: _browserNa
                 const line = editor.locator(`p[data-id="${place.paragraph}"]`);
                 await line.scrollIntoViewIfNeeded();
                 await line.click({ position: { x: 15, y: 8 } });
-                await window.keyboard.press("Home");
+                await window.keyboard.press(
+                  process.platform === "darwin" ? "Meta+ArrowLeft" : "Home",
+                );
                 for (let step = 0; step < place.prefix.length; step++)
                   await window.keyboard.press("ArrowRight");
                 for (let step = 0; step < place.count; step++)
