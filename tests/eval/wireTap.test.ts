@@ -16,10 +16,12 @@ afterEach(async () => {
 });
 
 /** The tap around a stand-in program that prints `BYTES` bytes and exits with code 7. */
-async function startTap(): Promise<ChildProcessByStdio<Writable, Readable, null>> {
+async function startTap(
+  source = `process.stdout.write("x".repeat(${BYTES}), () => process.exit(7));\n`,
+): Promise<ChildProcessByStdio<Writable, Readable, null>> {
   folder = await mkdtemp(join(tmpdir(), "wire-tap-"));
   const program = join(folder, "program.mjs");
-  await writeFile(program, `process.stdout.write("x".repeat(${BYTES}), () => process.exit(7));\n`);
+  await writeFile(program, source);
   const config = join(folder, "tap.json");
   await writeFile(
     config,
@@ -34,6 +36,34 @@ const ended = (tap: ChildProcessByStdio<Writable, Readable, null>) =>
   new Promise<number | null>((done) => tap.once("close", (code) => done(code)));
 
 describe("the measuring program's wire tap", () => {
+  test.skipIf(process.platform === "win32")(
+    "stops its program even if it ignores termination",
+    async () => {
+      const tap = await startTap(
+        'process.on("SIGTERM", () => {}); process.stdout.write(String(process.pid) + "\\n"); setInterval(() => {}, 1000);',
+      );
+      const childPid = await new Promise<number>((resolve) =>
+        tap.stdout.once("data", (chunk: Buffer) => resolve(Number(chunk.toString().trim()))),
+      );
+      const closed = ended(tap);
+      tap.kill("SIGTERM");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stopped = await Promise.race([
+        closed.then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), 8000);
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      if (!stopped) {
+        process.kill(childPid, "SIGKILL");
+        tap.kill("SIGKILL");
+        await closed;
+      }
+      expect(stopped).toBe(true);
+    },
+    15_000,
+  );
   test("a reader that stops after the first chunk for a second gets every byte and the program's own exit code", async () => {
     const tap = await startTap();
     tap.stdin.end();

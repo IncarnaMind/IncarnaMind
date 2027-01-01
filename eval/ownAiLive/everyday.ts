@@ -11,7 +11,7 @@
  * Computes exact code-checked scores for every request beside the standard per-stretch timing and
  * Tool columns (`first words`, `on screen`, `total`, `model turns`, `our Tools`, `errors`).
  */
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import crossSpawn from "cross-spawn";
 import type {
@@ -50,6 +50,7 @@ import {
   type LiveCoreHost,
   toNoteMode,
 } from "./hostTypes";
+import { type NativePermissionAsk, runNativeStandalone } from "./nativeStandalone";
 import {
   buildAcceptProposalsUpdate,
   buildSeedNoteUpdate,
@@ -87,6 +88,7 @@ export interface EverydayRunResult {
   readonly questionScore?: EverydayQuestionScore;
   readonly summaryScore?: EverydaySummaryScore;
   readonly editScore?: EverydayEditScore;
+  readonly permissionAsks?: readonly NativePermissionAsk[];
   readonly reply: string;
   readonly noteText: string | null;
   readonly profile: RequestProfile;
@@ -286,12 +288,9 @@ async function executeNoteTurn(options: {
     const matched = modelInfo.models.find(
       (m) => m.value === options.model || m.resolvedModel === options.model,
     );
-    if (matched) {
-      requestModel = matched.value;
-      modelUsed = matched.value;
-    } else {
-      modelUsed = modelInfo.chosenModel ?? modelInfo.models[0]?.value ?? null;
-    }
+    if (!matched) throw new Error(`Model "${options.model}" is not available in the app.`);
+    requestModel = matched.value;
+    modelUsed = matched.value;
   } else if (modelInfo.chosenModel) {
     modelUsed ??= modelInfo.chosenModel;
   }
@@ -471,6 +470,7 @@ interface StandaloneTurnRun {
   reply: string;
   toolCalls: StandaloneToolRecord[];
   wireEvents: WireEvent[];
+  permissionAsks?: NativePermissionAsk[];
   errors: string[];
 }
 
@@ -1116,6 +1116,16 @@ async function runNoteEverydayRequest(options: {
   }
 }
 
+async function otherFilesIn(dir: string, allowedFile: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...(await otherFilesIn(path, allowedFile)));
+    else if (path !== allowedFile || !entry.isFile()) found.push(path);
+  }
+  return found;
+}
+
 async function runStandaloneEverydayRequest(options: {
   repeat: number;
   lang: PromptLang;
@@ -1136,19 +1146,30 @@ async function runStandaloneEverydayRequest(options: {
     options;
   const cwd = join(workspaceDir, `standalone-everyday-${kind}-${lang}-r${repeat}`);
   await mkdir(cwd, { recursive: true });
+  const execute = (prompt: string) =>
+    programId === "claude-code" || programId === "codex"
+      ? runNativeStandalone({
+          program: programId,
+          command: tapShim,
+          cwd,
+          prompt,
+          timeoutMs,
+          ...(options.model ? { model: options.model } : {}),
+        })
+      : executeStandaloneTurn({
+          programId,
+          ...(options.model ? { model: options.model } : {}),
+          tapCommand: tapShim,
+          acpArgs,
+          cwd,
+          wireOut,
+          prompt,
+          timeoutMs,
+        });
 
   if (kind === "question") {
     await writeFile(join(cwd, options.largePdf.filename), options.largePdf.pdfBytes);
-    const turn = await executeStandaloneTurn({
-      programId,
-      ...(options.model ? { model: options.model } : {}),
-      tapCommand: tapShim,
-      acpArgs,
-      cwd,
-      wireOut,
-      prompt: options.largePdf.prompt,
-      timeoutMs,
-    });
+    const turn = await execute(options.largePdf.prompt);
     const failed = turn.errors.length > 0;
     const openedDocuments = extractOpenedDocumentsFromStandaloneTools(turn.toolCalls, [
       options.largePdf.filename,
@@ -1204,6 +1225,7 @@ async function runStandaloneEverydayRequest(options: {
       ourToolsByName: {},
       ourHandlingMs: 0,
       ...(questionScore ? { questionScore } : {}),
+      ...(turn.permissionAsks ? { permissionAsks: turn.permissionAsks } : {}),
       reply: turn.reply,
       noteText: null,
       profile,
@@ -1215,16 +1237,7 @@ async function runStandaloneEverydayRequest(options: {
     for (const doc of options.folder.documents) {
       await writeFile(join(cwd, doc.filename), doc.content);
     }
-    const turn = await executeStandaloneTurn({
-      programId,
-      ...(options.model ? { model: options.model } : {}),
-      tapCommand: tapShim,
-      acpArgs,
-      cwd,
-      wireOut,
-      prompt: options.folder.prompt,
-      timeoutMs,
-    });
+    const turn = await execute(options.folder.prompt);
     const failed = turn.errors.length > 0;
     const knownDocuments = options.folder.documents.map((d) => d.filename);
     const openedDocuments = extractOpenedDocumentsFromStandaloneTools(
@@ -1282,6 +1295,7 @@ async function runStandaloneEverydayRequest(options: {
       ourToolsByName: {},
       ourHandlingMs: 0,
       ...(summaryScore ? { summaryScore } : {}),
+      ...(turn.permissionAsks ? { permissionAsks: turn.permissionAsks } : {}),
       reply: turn.reply,
       noteText: null,
       profile,
@@ -1292,19 +1306,12 @@ async function runStandaloneEverydayRequest(options: {
   // kind === "edit"
   const noteFilePath = join(cwd, options.edit.standaloneFilename);
   await writeFile(noteFilePath, `${options.edit.paragraphs.join("\n\n")}\n`, "utf8");
-  const turn = await executeStandaloneTurn({
-    programId,
-    ...(options.model ? { model: options.model } : {}),
-    tapCommand: tapShim,
-    acpArgs,
-    cwd,
-    wireOut,
-    prompt: options.edit.prompt,
-    timeoutMs,
-  });
+  const turn = await execute(options.edit.prompt);
   let afterText = "";
+  let otherFilesUnchanged = false;
   try {
     afterText = await readFile(noteFilePath, "utf8");
+    otherFilesUnchanged = (await otherFilesIn(cwd, noteFilePath)).length === 0;
   } catch (err) {
     turn.errors.push(
       `Read edited file failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -1317,6 +1324,7 @@ async function runStandaloneEverydayRequest(options: {
         beforeParagraphs: options.edit.paragraphs,
         afterParagraphs: splitMarkdownParagraphs(afterText),
         targetIndex: options.edit.targetIndex,
+        otherFilesUnchanged,
       });
   const label = "3: Edit (3rd paragraph)";
   const profile = buildRequestProfile({
@@ -1361,6 +1369,7 @@ async function runStandaloneEverydayRequest(options: {
     ourToolsByName: {},
     ourHandlingMs: 0,
     ...(editScore ? { editScore } : {}),
+    ...(turn.permissionAsks ? { permissionAsks: turn.permissionAsks } : {}),
     reply: turn.reply,
     noteText: afterText,
     profile,
@@ -1397,10 +1406,15 @@ export async function runEveryday(options: {
 }): Promise<EverydayReport> {
   const { spec, programId, programTitle, hostKind, dryRun, conversationFiles, repeats, langs } =
     options;
-  const standaloneSupported = spec.id === "custom-acp" || spec.acpArgs.length > 0;
+  const standaloneSupported =
+    spec.id === "custom-acp" ||
+    spec.id === "claude-code" ||
+    spec.id === "codex" ||
+    spec.acpArgs.length > 0;
   const standaloneArgs: readonly string[] = spec.id === "custom-acp" ? [] : spec.acpArgs;
   const results: EverydayRunResult[] = [];
   let modelUsed: string | null = options.model ?? null;
+  const modelByRequest = new Map<string, string>();
 
   const fixturesByLang = new Map<
     PromptLang,
@@ -1444,8 +1458,16 @@ export async function runEveryday(options: {
               ...fx,
             });
             results.push(noteRun.result);
-            if (noteRun.modelUsed) modelUsed = noteRun.modelUsed;
+            if (noteRun.modelUsed) {
+              modelUsed = noteRun.modelUsed;
+              modelByRequest.set(`${lang}:${kind}`, noteRun.modelUsed);
+            }
           } else {
+            const standaloneModel =
+              options.model ??
+              (programId === "claude-code" || programId === "codex"
+                ? (modelByRequest.get(`${lang}:${kind}`) ?? null)
+                : null);
             const standaloneResult = await runStandaloneEverydayRequest({
               repeat,
               lang,
@@ -1455,7 +1477,7 @@ export async function runEveryday(options: {
               acpArgs: standaloneArgs,
               wireOut: options.wireOut,
               programId,
-              ...(options.model ? { model: options.model } : {}),
+              ...(standaloneModel ? { model: standaloneModel } : {}),
               timeoutMs: options.timeoutMs,
               ...(options.repliesFile ? { repliesFile: options.repliesFile } : {}),
               ...fx,
@@ -1580,7 +1602,7 @@ function formatScoreCell(row: EverydayRunResult): string {
   if (row.editScore) {
     const e = row.editScore;
     const kept = e.expectedNumbers.length - e.missingNumbers.length;
-    return `only3rd:${e.onlyThirdChanged ? "yes" : "no"} · shorter:${e.beforeChars}->${e.afterChars} (${e.isShorter ? "yes" : "no"}) · nums:${kept}/${e.expectedNumbers.length} (${e.allNumbersKept ? "yes" : "no"})`;
+    return `only3rd:${e.onlyThirdChanged ? "yes" : "no"}${e.otherFilesUnchanged === undefined ? "" : ` · other-files:${e.otherFilesUnchanged ? "unchanged" : "changed"}`} · shorter:${e.beforeChars}->${e.afterChars} (${e.isShorter ? "yes" : "no"}) · nums:${kept}/${e.expectedNumbers.length} (${e.allNumbersKept ? "yes" : "no"})`;
   }
   return "—";
 }
@@ -1695,19 +1717,21 @@ export function renderEverydayMarkdown(report: EverydayReport): string {
       "",
       "## Edit scores (third paragraph)",
       "",
-      "| Repeat | Arm | Lang | Only 3rd changed | Shorter (chars) | Numbers kept | Missing numbers |",
-      "| ---: | --- | --- | --- | --- | --- | --- |",
+      "| Repeat | Arm | Lang | Only 3rd changed | Other files unchanged | Shorter (chars) | Numbers kept | Missing numbers |",
+      "| ---: | --- | --- | --- | --- | --- | --- | --- |",
     );
     for (const r of editRows) {
       const armLabel = r.arm === "note" ? "Note" : "Alone";
       if (isEverydayRowFailed(r) || !r.editScore) {
-        lines.push(`| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | failed | — | — | — |`);
+        lines.push(
+          `| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | failed | — | — | — | — |`,
+        );
         continue;
       }
       const e = r.editScore;
       const kept = e.expectedNumbers.length - e.missingNumbers.length;
       lines.push(
-        `| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | ${e.onlyThirdChanged ? "yes" : "no"} | ${e.isShorter ? "yes" : "no"} (${e.beforeChars} -> ${e.afterChars}) | ${e.allNumbersKept ? "yes" : "no"} (${kept}/${e.expectedNumbers.length}) | ${esc(e.missingNumbers.join(", ") || "none")} |`,
+        `| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | ${e.onlyThirdChanged ? "yes" : "no"} | ${e.otherFilesUnchanged === undefined ? "—" : e.otherFilesUnchanged ? "yes" : "no"} | ${e.isShorter ? "yes" : "no"} (${e.beforeChars} -> ${e.afterChars}) | ${e.allNumbersKept ? "yes" : "no"} (${kept}/${e.expectedNumbers.length}) | ${esc(e.missingNumbers.join(", ") || "none")} |`,
       );
     }
   }
