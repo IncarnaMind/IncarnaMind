@@ -35,7 +35,7 @@ import {
   seedSpeechModels,
   waitForMeetingSaved,
 } from "./harness";
-import { meetingGrowth } from "./meetingGrowth";
+import { meetingGrowth, meetingHeapLimit } from "./meetingGrowth";
 import { visibleTranscriptLines } from "./visibleTranscript";
 
 const MINUTES = Number(process.env.MEETING_REAL_MINUTES ?? "5");
@@ -444,7 +444,8 @@ test("M7: a Meeting in real time", async () => {
         },
       ];
     });
-    const growth = MINUTES >= 180 ? meetingGrowth(samples, processIds) : null;
+    const heapLimit = meetingHeapLimit(MINUTES, process.platform);
+    const growth = heapLimit === null ? null : meetingGrowth(samples, processIds);
     await save({
       minutes: MINUTES,
       processIds,
@@ -507,11 +508,12 @@ test("M7: a Meeting in real time", async () => {
         .toBeLessThanOrEqual(2000);
       expect.soft(growth?.mainMbPerHour, "main RSS growth per hour").toBeLessThanOrEqual(150);
       expect.soft(growth?.windowMbPerHour, "window RSS growth per hour").toBeLessThanOrEqual(150);
-      expect
-        .soft(growth?.heapBytesPerLine, "collected heap bytes per line")
-        .toBeLessThanOrEqual(220_000);
       expect.soft(growth?.nodesPerLine, "DOM nodes per line").toBeLessThanOrEqual(15);
     }
+    if (heapLimit !== null)
+      expect
+        .soft(growth?.heapBytesPerLine, "collected heap bytes per line")
+        .toBeLessThanOrEqual(heapLimit);
     await app.close();
     reopened = await launchMeetingApp(dataDir, { home });
     await dismissChatSetup(reopened.window);
