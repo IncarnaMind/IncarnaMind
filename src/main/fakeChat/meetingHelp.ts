@@ -382,14 +382,11 @@ function citationFor(asked: string, sentence: string) {
   const said = wordsIn(sentence);
   const lines = [...asked.matchAll(/<passage id="([^"]+)">\n([\s\S]*?)\n<\/passage>/g)].flatMap(
     ([, passage = "", text = ""]) =>
-      text
-        .split("\n")
-        .map((line) => line.replace(UNIT_MARK, "").trim())
-        .filter((quote) => !/[?？]$/u.test(quote))
-        .map((quote) => {
-          const shared = [...wordsIn(quote)].filter((word) => said.has(word)).length;
-          return { passage, quote, shared };
-        }),
+      text.split("\n").flatMap((line) => {
+        const quote = line.replace(UNIT_MARK, "").trim();
+        if (/[?？]$/u.test(quote)) return [];
+        return [{ passage, quote, shared: [...wordsIn(quote)].filter((w) => said.has(w)).length }];
+      }),
   );
   const best = lines.reduce<(typeof lines)[number] | null>(
     (top, each) => (each.shared > (top?.shared ?? 0) ? each : top),
