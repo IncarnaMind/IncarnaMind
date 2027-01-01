@@ -10,7 +10,7 @@ import type {
 const IDLE_TURN_YIELD_MS = 12;
 const TYPING_TURN_YIELD_MS = 4;
 const TYPING_WINDOW_MS = 250;
-const TYPING_PAUSE_MS = 12;
+const TYPING_PAUSE_MS = 40;
 
 let lastInteractiveAt = 0;
 let sliceBudgetStarted = 0;
