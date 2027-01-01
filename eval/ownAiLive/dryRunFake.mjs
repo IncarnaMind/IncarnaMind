@@ -17,7 +17,8 @@ import { loadDryRunHandlers } from "./dryRunShapes.mjs";
 
 const rawArgs = process.argv.slice(2);
 const claudeCliMode = rawArgs.includes("--claude-cli");
-const cliArgs = rawArgs.filter((a) => a !== "--claude-cli");
+const codexCliMode = rawArgs.includes("--codex-cli");
+const cliArgs = rawArgs.filter((a) => a !== "--claude-cli" && a !== "--codex-cli");
 
 if (cliArgs.includes("--version") || cliArgs.includes("-V") || cliArgs.includes("version")) {
   process.stdout.write(claudeCliMode ? "2.1.331 (Claude Code)\n" : "2099.12.31\n");
@@ -28,6 +29,10 @@ if (claudeCliMode && cliArgs[0] === "auth") {
   process.exit(0);
 }
 if (claudeCliMode && cliArgs[0] === "purge") {
+  process.exit(0);
+}
+if (codexCliMode && cliArgs[0] === "login" && cliArgs[1] === "status") {
+  process.stdout.write("Logged in\n");
   process.exit(0);
 }
 
@@ -569,6 +574,12 @@ function makeDryRunHelpers() {
       }),
     reportFileAction: (sessionId, kind, filePath, isClaudeCli = false) => {
       const toolCallId = `file-${nextReqId++}`;
+      if (codexCliMode) {
+        const item = { id: toolCallId, type: "commandExecution", command: `cat '${filePath}'`, cwd: process.cwd(), commandActions: [{ type: "read", path: filePath, command: `cat '${filePath}'` }], status: "completed", exitCode: 0 };
+        sendAcp({ method: "item/started", params: { threadId: "dry-thread", item } });
+        sendAcp({ method: "item/completed", params: { threadId: "dry-thread", item } });
+        return;
+      }
       if (isClaudeCli) {
         const name = kind === "edit" ? "Edit" : "Read";
         sendAcp({
@@ -653,9 +664,34 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
   emitReply("ok");
 }
 
-async function handleStandalonePrompt(session, sessionId, promptText) {
+async function handleStandalonePrompt(session, sessionId, promptText, native = false) {
+  const hold = process.env.INCARNAMIND_DRY_PROMPT_HOLD_FILE;
+  while (native && hold && existsSync(hold)) await new Promise((resolve) => setTimeout(resolve, 100));
   const handlers = await dryRunHandlers();
   const helpers = makeDryRunHelpers();
+  let reply = "";
+  if (native) {
+    const expectedModel = process.env.EVAL_EXPECT_STANDALONE_MODEL;
+    const modelIndex = cliArgs.indexOf("--model");
+    const model = codexCliMode ? session.model : cliArgs[modelIndex + 1];
+    if (expectedModel && model !== expectedModel) throw new Error("Standalone model does not match the Note model");
+    const id = `native-permission-${nextReqId++}`;
+    const permission = new Promise((resolve) => pendingClientReplies.set(id, resolve));
+    if (codexCliMode) sendAcp({ id, method: "item/commandExecution/requestApproval", params: { threadId: "dry-thread", itemId: "read", command: "ls", cwd: session.cwd, availableDecisions: ["accept", "decline"] } });
+    else sendAcp({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "Read", input: { file_path: session.cwd } } });
+    const answer = await permission;
+    if (codexCliMode ? answer?.decision !== "accept" : answer?.behavior !== "allow") throw new Error("Permission denied");
+    helpers.sendStandaloneReply = (_id, value) => {
+      reply = value;
+      if (codexCliMode) sendAcp({ method: "item/agentMessage/delta", params: { threadId: "dry-thread", itemId: "answer", delta: value } });
+      else sendAcp({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: value } } });
+    };
+    helpers.reportFileAction = (_id, kind, path) => {
+      const id = `file-${nextReqId++}`;
+      if (codexCliMode) sendAcp({ method: "item/started", params: { threadId: "dry-thread", item: { id, type: "commandExecution", commandActions: [{ type: kind, path }] } } });
+      else helpersClaudeFile(id, kind, path);
+    };
+  }
   const zh = isChinese(promptText);
   for (const handler of handlers) {
     if (handler.handleStandalone && (!handler.matchStandalone || handler.matchStandalone(promptText))) {
@@ -666,10 +702,15 @@ async function handleStandalonePrompt(session, sessionId, promptText) {
         zh,
         helpers,
       });
-      return;
+      return reply;
     }
   }
   helpers.sendStandaloneReply(sessionId, "ok");
+  return reply;
+}
+
+function helpersClaudeFile(id, kind, path) {
+  sendAcp({ type: "assistant", message: { content: [{ type: "tool_use", id, name: kind === "edit" ? "Edit" : "Read", input: { file_path: path } }] } });
 }
 
 let claudePermission = "default";
@@ -726,7 +767,7 @@ async function runClaudeUserMessage(msg) {
         replyText = text;
       });
     } else {
-      replyText = "ok";
+      replyText = await handleStandalonePrompt(session, "claude", promptText, true);
     }
     if (session.stopReason && session.stopReason !== "end_turn") {
       sendAcp({
@@ -746,6 +787,12 @@ async function runClaudeUserMessage(msg) {
 }
 
 async function onClaudeMessage(msg) {
+  if (msg.type === "control_response") {
+    const id = msg.response?.request_id;
+    const pending = pendingClientReplies.get(id);
+    if (pending) { pendingClientReplies.delete(id); pending(msg.response?.response); }
+    return;
+  }
   if (msg.type === "control_request") {
     if (msg.request?.subtype === "initialize") {
       sendAcp({
@@ -809,6 +856,49 @@ async function onClaudeMessage(msg) {
   }
 }
 
+let codexSession = null;
+async function onCodexMessage(msg) {
+  if (msg.method === undefined && pendingClientReplies.has(msg.id)) {
+    const pending = pendingClientReplies.get(msg.id);
+    pendingClientReplies.delete(msg.id);
+    pending(msg.result);
+    return;
+  }
+  const params = msg.params ?? {};
+  const respond = (result) => sendAcp({ id: msg.id, result });
+  if (msg.method === "initialize") return respond({ userAgent: "codex/0.170.0", codexHome: "" });
+  if (msg.method === "config/read") return respond({ config: { model: null, model_provider: null, model_providers: {} } });
+  if (msg.method === "model/list") return respond({ data: [{ id: "dry-model", model: "dry-model", displayName: "Dry model", hidden: false, isDefault: true }] });
+  if (msg.method === "thread/start") {
+    const server = params.config?.mcp_servers?.incarnamind_note;
+    let mcp = null;
+    if (server?.command) {
+      const env = (server.env_vars ?? []).map((name) => ({ name, value: process.env[name] ?? "" }));
+      mcp = new StdioMcpClient({ command: server.command, args: server.args, env });
+      await mcp.start();
+    }
+    codexSession = { cwd: params.cwd ?? process.cwd(), mcp, lastMindId: "", model: params.model };
+    return respond({ thread: { id: "dry-thread" }, model: params.model ?? "dry-model", approvalPolicy: "on-request", sandbox: { type: "readOnly", networkAccess: false } });
+  }
+  if (msg.method === "thread/memoryMode/set") return respond({});
+  if (msg.method !== "turn/start") return;
+  const session = codexSession ?? { cwd: process.cwd(), mcp: null, lastMindId: "" };
+  const prompt = params.input?.[0]?.text ?? "";
+  respond({ turn: { id: "dry-turn", status: "inProgress", items: [] } });
+  sendAcp({ method: "turn/started", params: { threadId: "dry-thread", turn: { id: "dry-turn", status: "inProgress" } } });
+  sendAcp({ method: "item/started", params: { threadId: "dry-thread", item: { type: "userMessage", id: "user", content: [{ type: "text", text: prompt }] } } });
+  let reply = "";
+  try {
+    if (session.mcp) await handleNotePrompt(session, "codex", prompt, (value) => { reply = value; });
+    else reply = await handleStandalonePrompt(session, "codex", prompt, true);
+    if (session.mcp) sendAcp({ method: "item/agentMessage/delta", params: { threadId: "dry-thread", itemId: "answer", delta: reply } });
+    sendAcp({ method: "item/completed", params: { threadId: "dry-thread", item: { id: "answer", type: "agentMessage", text: reply } } });
+    sendAcp({ method: "turn/completed", params: { threadId: "dry-thread", turn: { id: "dry-turn", status: session.stopReason ? "failed" : "completed", error: session.stopReason ? { message: reply } : null } } });
+  } catch (error) {
+    sendAcp({ method: "turn/completed", params: { threadId: "dry-thread", turn: { id: "dry-turn", status: "failed", error: { message: error instanceof Error ? error.message : String(error) } } } });
+  }
+}
+
 let inBuf = "";
 process.stdin.on("data", (chunk) => {
   inBuf += chunk.toString("utf8");
@@ -818,7 +908,7 @@ process.stdin.on("data", (chunk) => {
     inBuf = inBuf.slice(nl + 1);
     if (line) {
       const parsed = JSON.parse(line);
-      void (claudeCliMode ? onClaudeMessage(parsed) : onMessage(parsed));
+      void (claudeCliMode ? onClaudeMessage(parsed) : codexCliMode ? onCodexMessage(parsed) : onMessage(parsed));
     }
     nl = inBuf.indexOf("\n");
   }

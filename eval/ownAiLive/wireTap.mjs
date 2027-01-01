@@ -136,6 +136,15 @@ const child = crossSpawn(config.command, targetArgs, {
   stdio: ["pipe", "pipe", "pipe"],
 });
 child.stdin?.on("error", () => {});
+let killTimer;
+const terminateChild = () => {
+  child.kill("SIGTERM");
+  killTimer ??= setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }, 2000);
+  killTimer.unref();
+};
+process.on("SIGTERM", terminateChild);
 
 logWire({
   tsMs: spawnTsMs,
@@ -542,11 +551,15 @@ child.on("error", (error) => {
   process.exit(127);
 });
 child.on("close", (code, signal) => {
+  if (killTimer) clearTimeout(killTimer);
   logWire({ kind: "proc.close", code: code ?? null, signal: signal ?? null });
   // Exiting drops what a slow reader hasn't taken yet: a pipe holds 64 KB, a model catalog is 900.
   process.stdout.write(unfinishedLine, () => {
     process.stderr.write("", () => {
-      if (signal) process.kill(process.pid, signal);
+      if (signal) {
+        process.removeListener("SIGTERM", terminateChild);
+        process.kill(process.pid, signal);
+      }
       else process.exit(code ?? 1);
     });
   });

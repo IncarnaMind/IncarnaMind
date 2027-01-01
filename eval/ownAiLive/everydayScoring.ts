@@ -318,6 +318,7 @@ export interface EverydayEditScore {
   readonly expectedNumbers: readonly string[];
   readonly missingNumbers: readonly string[];
   readonly allNumbersKept: boolean;
+  readonly otherFilesUnchanged?: boolean;
   readonly passed: boolean;
 }
 
@@ -328,6 +329,7 @@ export function scoreEverydayEdit(input: {
   readonly beforeParagraphs: readonly string[];
   readonly afterParagraphs: readonly string[];
   readonly targetIndex?: number;
+  readonly otherFilesUnchanged?: boolean;
 }): EverydayEditScore {
   const targetIndex = input.targetIndex ?? 2;
   const before = input.beforeParagraphs.map(normalizeParagraph);
@@ -367,6 +369,9 @@ export function scoreEverydayEdit(input: {
     expectedNumbers,
     missingNumbers,
     allNumbersKept,
-    passed: onlyThirdChanged && isShorter && allNumbersKept,
+    ...(input.otherFilesUnchanged !== undefined
+      ? { otherFilesUnchanged: input.otherFilesUnchanged }
+      : {}),
+    passed: onlyThirdChanged && isShorter && allNumbersKept && input.otherFilesUnchanged !== false,
   };
 }
