@@ -1,5 +1,12 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import { outOfDateProposals, pendingProposals } from "../../src/shared/proposals";
+import {
+  WORD_TABLE_CHANGES_VERSION,
+  wordTableChangesVersionOf,
+} from "../../src/shared/wordTableVersion";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { acceptedParagraphs, rejectedParagraphs, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
@@ -214,4 +221,40 @@ describe("tracked Word table decisions made before #5192 upgrade", () => {
       }
     }
   }
+
+  test("opening a pre-upgrade Word Note without tables succeeds while the database is locked and stamps the version on a later open", async () => {
+    const dir = await createTempDataFolder();
+    let core: ReturnType<typeof startCore> | null = startCore(dir);
+    let locker: DatabaseSync | null = null;
+    try {
+      const { mindId } = await importLegacyWordBytes(
+        core,
+        dir,
+        wordFile({ body: paragraph(run("Plain note without tables.")) }),
+        { name: "Plain.docx", origin: "own" },
+      );
+      core.close();
+      core = null;
+
+      core = startCore(dir);
+      locker = new DatabaseSync(join(dir, DATABASE_FILE));
+      locker.exec("BEGIN IMMEDIATE");
+
+      const whileLocked = await connectToMind(core, mindId);
+      expect(whileLocked.blocks.toString()).toContain("Plain note without tables.");
+      expect(wordTableChangesVersionOf(whileLocked.doc)).toBe(0);
+
+      locker.close();
+      locker = null;
+      core.close();
+      core = null;
+
+      core = startCore(dir);
+      const afterUnlock = await connectToMind(core, mindId);
+      expect(wordTableChangesVersionOf(afterUnlock.doc)).toBe(WORD_TABLE_CHANGES_VERSION);
+    } finally {
+      locker?.close();
+      core?.close();
+    }
+  });
 });

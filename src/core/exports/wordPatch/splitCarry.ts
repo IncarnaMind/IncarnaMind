@@ -6,6 +6,9 @@ import { applyPushDownInPlace, wordChangeTokens } from "./wholeChanges";
 const isWordChar = (token: Token | undefined): boolean =>
   token?.kind === "char" && /[\p{L}\p{N}_]/u.test(token.char);
 
+const FIGURE_PART = String.raw`\p{Sc}?(?:\d+(?:[.,:/]\d+)*|[０-９]+(?:[．，：／][０-９]+)*)(?:\s?(?:%|％|‰|×|[kKmMbB]n?))?`;
+const FIGURE_TOKEN = new RegExp(`^${FIGURE_PART}(?:\\s?[—–~～-]\\s?${FIGURE_PART})*$`, "u");
+
 /** Largest word/figure boundary of `tokens` (using `splitWords` via `tokenWords`) at or before `limit`. */
 function wordBoundaryAtOrBefore(tokens: readonly Token[], limit: number): number {
   let at = 0;
@@ -14,6 +17,20 @@ function wordBoundaryAtOrBefore(tokens: readonly Token[], limit: number): number
     at += word.length;
   }
   return at;
+}
+
+/** The `tokenWords` entry starting at `offset`, with its end index, or null if none starts there. */
+function wordStartingAt(
+  tokens: readonly Token[],
+  offset: number,
+): { key: string; end: number } | null {
+  let at = 0;
+  for (const word of tokenWords(tokens)) {
+    if (at === offset) return { key: word.key, end: at + word.length };
+    at += word.length;
+    if (at > offset) return null;
+  }
+  return null;
 }
 
 /**
@@ -60,8 +77,16 @@ export function carriedRanges(
     let len = 0;
     while (len < rem.length && len < tokens.length && rem[len]?.key === tokens[len]?.key) len++;
     const end = wordBoundaryAtOrBefore(tokens, len);
+    const remWord = len > end ? wordStartingAt(rem, end) : null;
+    const tokWord = len > end ? wordStartingAt(tokens, end) : null;
+    const editedFigure =
+      remWord !== null &&
+      tokWord !== null &&
+      FIGURE_TOKEN.test(remWord.key) &&
+      FIGURE_TOKEN.test(tokWord.key);
+    if (editedFigure) pos += remWord.end;
     if (end > 0 && tokens.slice(0, end).some((t) => t.kind !== "char" || t.char.trim() !== "")) {
-      pos += end;
+      if (!editedFigure) pos += end;
       return { from: 0, to: end };
     }
     return null;

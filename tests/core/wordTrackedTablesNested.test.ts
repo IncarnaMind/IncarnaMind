@@ -2,9 +2,17 @@ import { getSchema } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { descendants, parseXml } from "../../src/core/documents/formats/xml";
+import { NO_MARKS } from "../../src/core/exports/wordPatch/mind";
+import type { Token } from "../../src/core/exports/wordPatch/paragraph";
+import { carriedRanges } from "../../src/core/exports/wordPatch/splitCarry";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { proposalsIn } from "../../src/renderer/src/editor/proposalReview";
-import { outOfDateProposals, pendingProposals } from "../../src/shared/proposals";
+import {
+  outOfDateProposals,
+  pendingProposals,
+  proposalRequestOf,
+} from "../../src/shared/proposals";
+import { withProposalUndo } from "../../src/shared/proposalUndo";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { acceptedParagraphs, rejectedParagraphs, unzip } from "../helpers/docx";
 import type { MindClient } from "../helpers/mindClient";
@@ -877,5 +885,164 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
     } finally {
       core.close();
     }
+  });
+
+  test("editing a carried figure consumes its source text so a separately typed third paragraph with the original figure survives Accept All", async () => {
+    const body = tbl(2, [
+      plainRow("Item", "Cur"),
+      `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(paragraph(run("Cable 450")))}${cell(paragraph(run("EUR")))}</w:tr>`,
+      plainRow("Rope", "GBP"),
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      client.doc.transact(() => {
+        const table = client.blocks
+          .toArray()
+          .find((el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "table");
+        const row = table?.toArray()[1] as Y.XmlElement | undefined;
+        const firstCell = row?.toArray()[0] as Y.XmlElement | undefined;
+        const para = firstCell?.toArray()[0] as Y.XmlElement | undefined;
+        const text = para?.toArray()[0] as Y.XmlText | undefined;
+        if (!firstCell || !text) throw new Error("missing cell");
+        text.delete(2, text.length - 2);
+        const second = new Y.XmlElement("paragraph");
+        second.setAttribute("id", crypto.randomUUID());
+        second.insert(0, [new Y.XmlText("ble 4500")]);
+        const third = new Y.XmlElement("paragraph");
+        third.setAttribute("id", crypto.randomUUID());
+        third.insert(0, [new Y.XmlText("450")]);
+        firstCell.insert(1, [second, third]);
+      }, "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(false);
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
+        "Item",
+        "Cur",
+        "4500",
+        "450",
+        "Rope",
+        "GBP",
+      ]);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("whole removed table stays decidable after Bob's inner change is accepted or refused, and supports Undo", async () => {
+    for (const bobDecision of ["accept", "reject"] as const) {
+      for (const danaDecision of ["accept", "reject"] as const) {
+        const body =
+          paragraph(run("Intro")) +
+          tbl(2, [
+            `<w:tr><w:trPr><w:del w:id="20" ${DANA}/></w:trPr>${cell(paragraph(run("Item")))}${cell(paragraph(run("Cost")))}</w:tr>`,
+            `<w:tr><w:trPr><w:del w:id="21" ${DANA}/></w:trPr>${cell(paragraph(run("Cable ") + tracked("del", 30, "Bob Lee", "old ") + run("450")))}${cell(paragraph(run("EUR")))}</w:tr>`,
+          ]) +
+          paragraph(run("Outro"));
+        const { core, mindId, client } = await openWordBody(body);
+        try {
+          const undo = withProposalUndo(
+            new Y.UndoManager(client.blocks, { trackedOrigins: new Set(["editor"]) }),
+          );
+          const initial = pendingProposals(client.blocks);
+          expect(initial).toHaveLength(2);
+          const byAuthor = (name: string) =>
+            initial.find((ref) => {
+              const req = proposalRequestOf(client.doc, ref.request);
+              return req !== null && "author" in req && req.author === name;
+            });
+          const bob = byAuthor("Bob Lee");
+          const dana = byAuthor("Dana Kim");
+          expect(bob).toBeDefined();
+          expect(dana).toBeDefined();
+
+          await resolveChanges(client, bobDecision, (id) => id === bob?.id);
+          expect([...outOfDateProposals(client.blocks)]).toEqual([]);
+          expect(pendingProposals(client.blocks).map((ref) => ref.id)).toEqual([dana?.id]);
+
+          undo.stopCapturing();
+          const resolved = await resolveChanges(client, danaDecision, (id) => id === dana?.id);
+          expect(resolved).toHaveLength(1);
+          expect(pendingProposals(client.blocks)).toEqual([]);
+
+          const { data: afterDana } = await core.exportMind(mindId, { format: "docx" });
+          const xmlAfterDana = unzip(afterDana).get("word/document.xml")?.toString("utf8") ?? "";
+          const expectedCable = bobDecision === "accept" ? "Cable 450" : "Cable old 450";
+          if (danaDecision === "accept") {
+            expect(acceptedParagraphs(xmlAfterDana).filter(Boolean)).toEqual(["Intro", "Outro"]);
+          } else {
+            expect(/<w:trPr>.*?<w:del\b/.test(xmlAfterDana)).toBe(false);
+            expect(acceptedParagraphs(xmlAfterDana).filter(Boolean)).toEqual([
+              "Intro",
+              "Item",
+              "Cost",
+              expectedCable,
+              "EUR",
+              "Outro",
+            ]);
+          }
+
+          undo.undo();
+          await client.settled();
+          expect(pendingProposals(client.blocks).map((ref) => ref.id)).toEqual([dana?.id]);
+          expect([...outOfDateProposals(client.blocks)]).toEqual([]);
+          const { data: afterUndo } = await core.exportMind(mindId, { format: "docx" });
+          const xmlAfterUndo = unzip(afterUndo).get("word/document.xml")?.toString("utf8") ?? "";
+          expect(acceptedParagraphs(xmlAfterUndo).filter(Boolean)).toEqual(["Intro", "Outro"]);
+          expect(rejectedParagraphs(xmlAfterUndo).filter(Boolean)).toEqual([
+            "Intro",
+            "Item",
+            "Cost",
+            expectedCable,
+            "EUR",
+            "Outro",
+          ]);
+        } finally {
+          core.close();
+        }
+      }
+    }
+  });
+
+  test("carriedRanges consumes a differing source token only when both tokens are figures", () => {
+    const tokensOf = (text: string): Token[] =>
+      Array.from(text, (ch) => ({
+        kind: "char",
+        key: ch,
+        char: ch,
+        marks: NO_MARKS,
+        run: null,
+        source: null,
+        inline: null,
+        pending: {},
+        ai: false,
+      }));
+    const runCase = (base: string, own: string, after: readonly string[]) =>
+      carriedRanges(
+        tokensOf(base),
+        tokensOf(own),
+        after.map((each) => tokensOf(each)),
+      );
+
+    expect(runCase("Intro. cats sleep well", "Intro. ", ["cars", "cats sleep well"])).toEqual([
+      null,
+      { from: 0, to: 15 },
+    ]);
+    expect(
+      runCase("Intro. The fee is 12 euros", "Intro. ", ["Then we met", "The fee is 12 euros"]),
+    ).toEqual([null, { from: 0, to: 19 }]);
+    expect(runCase("Intro. 合同金额为十万元", "Intro. ", ["合计如下", "合同金额为十万元"])).toEqual(
+      [null, { from: 0, to: 8 }],
+    );
+    expect(runCase("Intro. costs 12 euros", "Intro. ", ["costs 15", "12"])).toEqual([
+      { from: 0, to: 6 },
+      null,
+    ]);
+    expect(runCase("Intro. 12 euros due", "Intro. ", ["15 euros due", "12"])).toEqual([null, null]);
+    expect(runCase("Cable 450", "Ca", ["ble 4500", "450"])).toEqual([{ from: 0, to: 4 }, null]);
+    expect(runCase("Cable 450", "Cable ", ["450%", "450"])).toEqual([null, null]);
+    expect(runCase("Cable 450", "Cable ", ["450/2", "450"])).toEqual([null, null]);
   });
 });
