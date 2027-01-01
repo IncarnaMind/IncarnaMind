@@ -1024,6 +1024,7 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
     input.personId ?? null,
   );
   let judged: ReadonlyMap<string, JudgedWith> | undefined = input.judged;
+  const wholeByOwner = new Map<Owner, ClaimCheckShown>();
   const rows = occurrences.map((occurrence, index): FigureScheduleRow => {
     const state = states[index];
     const existing = state?.finding ?? emptyFinding(occurrence);
@@ -1065,7 +1066,11 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
       if (owner) shown = judgedShown(owner, shown, now);
     } else if (now && state?.owner) {
       const parent = state.owner.check;
-      const whole = claimCheckShown({ ...parent, figures: undefined }, now);
+      let whole = wholeByOwner.get(state.owner);
+      if (!whole) {
+        whole = claimCheckShown({ ...parent, figures: undefined }, now);
+        wholeByOwner.set(state.owner, whole);
+      }
       if (
         !parent.figures?.length ||
         whole.state === "needs-recheck" ||
