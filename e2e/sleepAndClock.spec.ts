@@ -13,7 +13,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
-import { expectDocumentStatus, openAll, openRecentlyDeleted } from "./all";
+import { expectDocumentStatus, openAll, openFromAllByKey, openRecentlyDeleted } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -390,11 +390,8 @@ test("crossing midnight into a new year and setting the clock back by a day upda
     await expect(window.getByTestId("home-line")).toHaveText("Friday 1 January");
 
     // Note conversation sent time updates to include "31 Dec 2026".
-    const noteTab = window
-      .locator('[data-testid="tab"]')
-      .filter({ hasText: "Year-end Note" })
-      .first();
-    await pointAndClick(window, noteTab);
+    await openFromAllByKey(window, `mind:${noteId}`);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteId);
     const panel = group.getByTestId("note-ask-panel");
     if ((await panel.count()) === 0) await toggleConversationFromPageMenu(window);
     await expect(panel).toBeVisible();
@@ -422,7 +419,8 @@ test("crossing midnight into a new year and setting the clock back by a day upda
     await expect(window.getByTestId("home-greeting")).toHaveText("早上好");
     await expect(window.getByTestId("home-line")).toHaveText("1月1日 星期五");
 
-    await pointAndClick(window, noteTab);
+    await openFromAllByKey(window, `mind:${noteId}`);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteId);
     if ((await panel.count()) === 0) await toggleConversationFromPageMenu(window);
     await expect(panel).toBeVisible();
     await expect(panel.locator(".note-column-sent-time").first()).toContainText("2026年12月31日");
