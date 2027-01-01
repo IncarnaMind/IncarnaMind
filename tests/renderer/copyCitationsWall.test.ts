@@ -28,7 +28,11 @@ import {
   COMPARISON_TABLE_NODE,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
+  GENERATED_MARK,
   MIND_FIGURE_RUNS_FIELD,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
   QUESTION_BLOCK,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
@@ -57,6 +61,7 @@ import { footnoteTextExtensions } from "../../src/renderer/src/editor/FootnoteTe
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
 import { NOTE_HTML_TYPE, shownHtml } from "../../src/renderer/src/editor/noteClipboard";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
 import { rendererWallGate } from "../../src/renderer/src/walls";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 
@@ -4897,5 +4902,92 @@ describe("comparison table cell copy under a wall", () => {
       expect(out).not.toContain("SECRET_ANALYSIS_CHART");
       expect(out).not.toContain("888777");
     }
+  });
+
+  test("pending added Citations behind a Folder wall stay withheld and walled same-Note copy never leaks hidden originals", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en", user: { authorName: null } };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const ref = { id: "prop-wall-1", request: "req-wall-1" };
+    const editor = mountEditor({
+      extraExtensions: [ProposalReview],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: "HIDDEN_WALLED_ORIGINAL",
+                marks: [{ type: PROPOSAL_DELETE_MARK, attrs: ref }],
+              },
+              {
+                type: "text",
+                text: "Visible added claim ",
+                marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }, { type: GENERATED_MARK }],
+              },
+              {
+                type: CITATION_NODE,
+                attrs: {
+                  id: "cite-added-walled",
+                  ...secretCitation,
+                  [PROPOSAL_ATTRIBUTE]: { ...ref, kind: "insert" },
+                },
+              },
+            ],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "Target." }] },
+        ],
+      },
+    });
+
+    editor.commands.setTextSelection({
+      from: 1,
+      to: (editor.state.doc.firstChild?.nodeSize ?? 1) - 1,
+    });
+    const copied: Record<string, string> = {};
+    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+    const copyEvent = new ViewEvent("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(copyEvent, "clipboardData", {
+      value: {
+        types: [],
+        clearData: () => {},
+        getData: (type: string) => copied[type] ?? "",
+        setData: (type: string, value: string) => {
+          copied[type] = value;
+        },
+      },
+    });
+    editor.view.dom.dispatchEvent(copyEvent);
+
+    const payload = `${copied["text/html"] ?? ""}\n${copied[NOTE_HTML_TYPE] ?? ""}\n${copied["text/plain"] ?? ""}`;
+    expect(payload).toContain("Visible added claim");
+    expect(payload).not.toContain("HIDDEN_WALLED_ORIGINAL");
+    expect(payload).not.toContain(secretDoc.id);
+    expect(payload).not.toContain("Secret Ledger");
+    expect(payload).not.toContain("Secret revenue was");
+
+    // Paste into the same Note (triggers internal walled copy restore): still never leaks hidden original.
+    const end = editor.state.doc.content.size - 1;
+    editor.commands.setTextSelection(end);
+    const pasteEvent = new ViewEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+    }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: {
+        types: Object.keys(copied),
+        getData: (type: string) => copied[type] ?? "",
+      },
+    });
+    editor.view.dom.dispatchEvent(pasteEvent);
+    const secondBlock = editor.state.doc.lastChild;
+    expect(secondBlock?.textContent).toContain("Visible added claim");
+    expect(secondBlock?.textContent).not.toContain("HIDDEN_WALLED_ORIGINAL");
   });
 });

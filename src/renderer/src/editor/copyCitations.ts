@@ -58,6 +58,7 @@ import {
 } from "./lastInternalCopy";
 import { withListText } from "./listText";
 import { NOTE_HTML_TYPE } from "./noteClipboard";
+import { hiddenRemovedIds, shownCopySlice } from "./proposalReview";
 import { titlePaste } from "./titleLine";
 import { wordFootnoteHtml } from "./wordFootnoteMarks";
 
@@ -334,9 +335,10 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
         return false;
       }
       const raw = view.state.selection.content();
+      const base = cellsAsTheirTable(view.state, raw) ?? raw;
       const ctx = sanitizeContext(view.state, this.options);
       pendingCopy = {
-        slice: cellsAsTheirTable(view.state, raw) ?? raw,
+        slice: shownCopySlice(base, hiddenRemovedIds(view.state)),
         noteKey: noteKeyOf(view, this.options),
         folderId: this.options.folderId?.() ?? null,
         restricted: !ctx.libraryLoaded || !ctx.gate.seesAllDocuments,
