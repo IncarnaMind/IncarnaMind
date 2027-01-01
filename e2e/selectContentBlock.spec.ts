@@ -1,0 +1,150 @@
+import { realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
+import * as Y from "yjs";
+import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
+import { paragraph, wordFile } from "../tests/helpers/word";
+import { openFromAllByKey } from "./all";
+import {
+  createDataFolder,
+  dismissChatSetup,
+  frontMind,
+  launchApp,
+  mindNode,
+  removeDataFolder,
+} from "./app";
+import { makeNote, PICTURE } from "./stress/walkEngine";
+
+const chart = () =>
+  mindNode("chart", {
+    id: "chart",
+    kind: "bar",
+    title: "Tides",
+    data: { labelHeading: "Month", series: ["2026"], rows: [] },
+    source: { kind: "figures" },
+  });
+
+async function wordNote(
+  window: Page,
+  path: string,
+  before: boolean,
+  text: string,
+): Promise<string> {
+  const opened = await window.evaluate(async (file) => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const imported = await core.importWordFile({ path: file, origin: "own" });
+    if (!imported.ok) throw new Error(`Word import refused: ${imported.refusal}`);
+    const note = await core.openMind(imported.mind.id);
+    await core.closeMind(imported.mind.id);
+    return { id: imported.mind.id, state: Array.from(note.state) };
+  }, path);
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, new Uint8Array(opened.state));
+  const version = Y.encodeStateVector(doc);
+  const content = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  content.insert(before ? 0 : content.length, [
+    mindNode("paragraph", { id: "line" }, text ? [text] : []),
+  ]);
+  const update = Array.from(Y.encodeStateAsUpdate(doc, version));
+  doc.destroy();
+  await window.evaluate(
+    async ({ id, update }) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await core.applyMindUpdate(id, new Uint8Array(update));
+    },
+    { id: opened.id, update },
+  );
+  return opened.id;
+}
+
+test("a key selects the Block next to a paragraph before removing it", async () => {
+  test.setTimeout(180_000);
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const sources = await realpath(await createDataFolder());
+  const word = join(sources, "Kept.docx");
+  await writeFile(
+    word,
+    wordFile({
+      body: `<w:sdt><w:sdtPr><w:lock w:val="sdtContentLocked"/></w:sdtPr><w:sdtContent>${paragraph("Kept Word paragraph.")}</w:sdtContent></w:sdt>`,
+    }),
+  );
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    for (const kind of ["picture", "chart", "wordBlock"] as const) {
+      for (const side of ["before", "after"] as const) {
+        for (const text of ["", "Ordinary paragraph."]) {
+          const line = () => mindNode("paragraph", { id: "line" }, text ? [text] : []);
+          let id: string;
+          if (kind === "wordBlock") {
+            id = await wordNote(window, word, side === "after", text);
+          } else {
+            const object =
+              kind === "picture"
+                ? mindNode("picture", {
+                    id: "picture",
+                    src: PICTURE,
+                    alt: "Picture caption",
+                    width: 240,
+                    height: 120,
+                  })
+                : chart();
+            id = await makeNote(
+              window,
+              `Block ${kind} ${side} ${text}`,
+              side === "before" ? [object, line()] : [line(), object],
+            );
+          }
+          await openFromAllByKey(window, `mind:${id}`);
+          const editor = frontMind(window).getByTestId("mind-editor");
+          const target = editor.getByTestId(
+            kind === "wordBlock" ? "word-block" : kind === "picture" ? "mind-picture" : "chart",
+          );
+          await expect(target).toBeVisible();
+          await editor.evaluate((dom, direction) => {
+            const note = (dom as unknown as { editor: Editor }).editor;
+            let at = -1;
+            note.state.doc.descendants((node, pos) => {
+              if (node.isTextblock && node.attrs.id === "line")
+                at = pos + 1 + (direction === "after" ? node.content.size : 0);
+            });
+            if (at < 0) throw new Error("The paragraph is missing.");
+            note.commands.focus(at);
+          }, side);
+          const before = await editor.evaluate((dom) =>
+            (dom as unknown as { editor: Editor }).editor.getJSON(),
+          );
+          const key = side === "before" ? "Backspace" : "Delete";
+          await window.keyboard.press(key);
+          await expect(target).toHaveClass(/ProseMirror-selectednode/);
+          const outline =
+            kind === "picture"
+              ? target.getByTestId("mind-picture-image")
+              : kind === "chart"
+                ? target.getByTestId("chart-body")
+                : target;
+          await expect
+            .poll(() => outline.evaluate((el) => getComputedStyle(el).outlineStyle))
+            .toBe("solid");
+          expect(
+            await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
+          ).toEqual(before);
+          await window.keyboard.press(key);
+          await expect(target).toHaveCount(0);
+          await window.keyboard.press("ControlOrMeta+z");
+          await expect(target).toBeVisible();
+          await expect
+            .poll(() =>
+              editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
+            )
+            .toEqual(before);
+        }
+      }
+    }
+  } finally {
+    await app.close();
+    for (const folder of [data, home, sources]) await removeDataFolder(folder);
+  }
+});
