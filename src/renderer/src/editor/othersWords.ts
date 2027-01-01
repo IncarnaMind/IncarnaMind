@@ -10,6 +10,7 @@
  */
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../../core/api";
+import { textEventChangedContent } from "../../../shared/yTextEvent";
 import { FROM_CORE } from "../mindCopies";
 import type { UndoStack, UndoStep } from "./editorUndo";
 import { takeOutOfHistory } from "./takenOut";
@@ -84,13 +85,13 @@ export function stepsWrittenIn(
     }
   };
   for (const event of events) {
-    // A text's own changes come as its delta: a mark is a retain with attributes.
-    if (event.target instanceof Y.Text) {
-      if (event.delta.some((op) => op.insert !== undefined || op.delete !== undefined)) {
+    if (event instanceof Y.YTextEvent) {
+      if (textEventChangedContent(event)) {
         from(event.target._item);
       }
       continue;
     }
+    if (!(event instanceof Y.YXmlEvent)) continue;
     const { added, deleted } = event.changes;
     for (const item of [...added, ...deleted]) from(item);
   }

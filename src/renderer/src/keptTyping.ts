@@ -197,6 +197,7 @@ export function putsBack(
 ): boolean {
   const added = new Set<unknown>();
   for (const event of events) {
+    if (!(event instanceof Y.YXmlEvent)) continue;
     for (const item of event.changes.added) {
       if (item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlElement)
         added.add(blockIdOf(item.content.type));
