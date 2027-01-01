@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import { inspectFocus } from "../a11yAudit";
 import { setWindowSize } from "../app";
 
 export async function measureScaling(
@@ -10,27 +11,41 @@ export async function measureScaling(
   scale: number,
   language: string,
 ) {
+  const browserWindow = await app.browserWindow(window);
+  const id = await browserWindow.evaluate((win) => win.id);
+  const setZoom = async (zoom: number) => {
+    await app.evaluate(
+      ({ BrowserWindow, Menu }, { id: windowId, factor }) => {
+        const win = BrowserWindow.fromId(windowId);
+        const menu = Menu.getApplicationMenu();
+        const reset = menu?.getMenuItemById("view.resetZoom");
+        const increase = menu?.getMenuItemById("view.zoomIn");
+        if (!win || !reset || !increase) throw new Error("The app's zoom menu is unavailable.");
+        reset.click(undefined, win, win.webContents);
+        if (factor === 5)
+          for (let step = 0; step < 18; step++) increase.click(undefined, win, win.webContents);
+      },
+      { id, factor: zoom },
+    );
+  };
   for (const [width, height] of [
     [1280, 800],
     [900, 640],
   ] as const) {
-    await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1),
-    );
+    await setZoom(1);
     await setWindowSize(app, window, width, height);
     for (const zoom of [1, 5]) {
-      await app.evaluate(
-        ({ BrowserWindow }, factor) =>
-          BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(factor),
-        zoom,
-      );
+      await setZoom(zoom);
+      const actualZoom = await browserWindow.evaluate((win) => win.webContents.getZoomFactor());
+      if (Math.abs(actualZoom - zoom) > 0.01)
+        throw new Error(`App zoom reached ${actualZoom}, expected ${zoom}.`);
       await window.evaluate(
         () =>
           new Promise<void>((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
-      const result = await window.evaluate(() => {
+      const result = await window.evaluate((screenName) => {
         const viewport = { width: innerWidth, height: innerHeight, deviceScale: devicePixelRatio };
         const selector =
           'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="checkbox"], [role="switch"]';
@@ -78,8 +93,20 @@ export async function measureScaling(
           const box = rect(element);
           return box.width < 24 || box.height < 24 ? [{ label: label(element), box }] : [];
         });
-        const outside = visible.flatMap((element) => {
+        const outside = items.flatMap((element) => {
           const box = rect(element);
+          let parent = element.parentElement;
+          while (parent) {
+            const style = getComputedStyle(parent);
+            if (
+              (["auto", "scroll"].includes(style.overflowX) &&
+                parent.scrollWidth > parent.clientWidth) ||
+              (["auto", "scroll"].includes(style.overflowY) &&
+                parent.scrollHeight > parent.clientHeight)
+            )
+              return [];
+            parent = parent.parentElement;
+          }
           return box.x < -1 ||
             box.y < -1 ||
             box.x + box.width > innerWidth + 1 ||
@@ -140,7 +167,77 @@ export async function measureScaling(
             focus.y < 0 ||
             focus.x + focus.width > innerWidth ||
             focus.y + focus.height > innerHeight);
+        const selection = globalThis.getSelection();
+        const caret =
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.isContentEditable &&
+          selection?.rangeCount
+            ? selection.getRangeAt(0).getBoundingClientRect()
+            : null;
+        const caretOutside =
+          caret !== null &&
+          (caret.left < 0 ||
+            caret.top < 0 ||
+            caret.right > innerWidth ||
+            caret.bottom > innerHeight);
         const root = document.scrollingElement;
+        const expected = screenName.startsWith("settings-")
+          ? '[data-testid="settings"]'
+          : (
+              {
+                home: '[data-testid="home"]',
+                "all-50": '[data-testid="all-page"]',
+                "note-table-picture-change": '[data-testid="mind-editor"]',
+                find: '[data-testid="find-bar"]',
+                "lower-right-menu": '[role="menu"]',
+                "export-dialog": '[data-testid="export-dialog"]',
+                "pdf-beside-note": '[data-testid="viewer"]',
+                "word-beside-note": '[data-testid="viewer"]',
+                "note-conversation-ask": '[data-testid="own-ask-card"]',
+                "checked-file-partly-supported": '[data-testid="claim-card"]',
+                "meeting-recording": '[data-testid="meeting-sheet"]',
+                "meeting-stopped": '[data-testid="meeting-sheet"]',
+              } as Record<string, string>
+            )[screenName];
+        const surface = expected
+          ? [...document.querySelectorAll<HTMLElement>(expected)].find((element) =>
+              element.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+            )
+          : null;
+        const surfaceBox = surface?.getBoundingClientRect();
+        const surfaceMissing =
+          expected !== undefined &&
+          (!surfaceBox ||
+            surfaceBox.right <= 0 ||
+            surfaceBox.bottom <= 0 ||
+            surfaceBox.left >= innerWidth ||
+            surfaceBox.top >= innerHeight);
+        const unreachable = surface
+          ? [...surface.querySelectorAll<HTMLElement>(selector)].flatMap((element) => {
+              if (
+                !element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+                element.matches(":disabled, [aria-disabled=true]")
+              )
+                return [];
+              const bounds = element.getBoundingClientRect();
+              if (!bounds.width || !bounds.height) return [];
+              let canX = false;
+              let canY = false;
+              for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+                const style = getComputedStyle(parent);
+                canX ||=
+                  /auto|scroll/.test(style.overflowX) &&
+                  parent.scrollWidth > parent.clientWidth + 1;
+                canY ||=
+                  /auto|scroll/.test(style.overflowY) &&
+                  parent.scrollHeight > parent.clientHeight + 1;
+                if (parent === surface) break;
+              }
+              const badX = (bounds.left < 0 || bounds.right > innerWidth) && !canX;
+              const badY = (bounds.top < 0 || bounds.bottom > innerHeight) && !canY;
+              return badX || badY ? [{ label: label(element), box: rect(element) }] : [];
+            })
+          : [];
         return {
           viewport,
           small,
@@ -148,19 +245,25 @@ export async function measureScaling(
           overlaps,
           clipped,
           focusOutside,
+          caretOutside,
+          surfaceMissing,
+          unreachable,
           horizontalScreen: !!root && root.scrollWidth > root.clientWidth + 1,
         };
-      });
+      }, screen);
       const name = `${screen}-${language}-scale${scale}-${width}x${height}-zoom${zoom}`;
+      const focus = await inspectFocus(window);
       await window.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" });
       await writeFile(
         info.outputPath(`${name}.json`),
-        JSON.stringify({ screen, language, scale, width, height, zoom, ...result }, null, 2),
+        JSON.stringify(
+          { screen, language, scale, width, height, zoom, actualZoom, ...result, focus },
+          null,
+          2,
+        ),
       );
     }
   }
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1),
-  );
+  await setZoom(1);
   await setWindowSize(app, window, 1280, 800);
 }
