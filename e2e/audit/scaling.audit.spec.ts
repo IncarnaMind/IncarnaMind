@@ -6,7 +6,14 @@ import { settingsPages } from "../../src/renderer/src/settingsPages";
 import { translate } from "../../src/shared/i18n";
 import { docxOf } from "../../tests/helpers/office";
 import { buildPdf } from "../../tests/helpers/pdf";
-import { allItems, openAll, openAllItemMenu, openDocumentFromAll, openFromAllByKey } from "../all";
+import {
+  allItems,
+  openAll,
+  openAllItemMenu,
+  openDocumentFromAll,
+  openFromAllByKey,
+  searchAll,
+} from "../all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -77,10 +84,20 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         await setLanguage(window, language);
         const capture = (name: string, probe?: Parameters<typeof measureScaling>[6]) =>
           measureScaling(app, window, info, name, scale, language, probe);
+        await window.getByTestId("sidebar-home").click();
+        await expect(window.getByTestId("home")).toBeVisible();
         await capture("home");
+        const note = await seedNote(window, "Harbour notes", (doc, blocks) => {
+          blocks.insert(0, [
+            plainParagraph("The harbour carried 412 passengers."),
+            chartableTableBlock(),
+            pictureBlock("Harbour", "Ferry"),
+            rewrittenParagraph(doc, "The old plan.", "The updated plan."),
+          ]);
+        });
         await window.evaluate(async () => {
           const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          for (let index = 0; index < 50; index++) {
+          for (let index = 0; index < 49; index++) {
             const note = await core.createMind({ title: `Harbour record ${index + 1}` });
             await core.closeMind(note.id);
           }
@@ -99,12 +116,27 @@ for (const scale of [1, 1.25, 1.5, 2]) {
           .toBeGreaterThanOrEqual(50);
         await openAll(window);
         await capture("all-50");
-        const lastItem = allItems(window).last();
-        await lastItem.scrollIntoViewIfNeeded();
-        const menu = await openAllItemMenu(window, lastItem);
+        await allItems(window).last().scrollIntoViewIfNeeded();
+        const nearestCorner = async () => {
+          const index = await allItems(window).evaluateAll(
+            (items) =>
+              items.reduce(
+                (best, item, at) => {
+                  const r = item.getBoundingClientRect();
+                  const score = r.right / innerWidth + r.bottom / innerHeight;
+                  return r.top >= 0 && r.bottom <= innerHeight && score > best.score
+                    ? { at, score }
+                    : best;
+                },
+                { at: 0, score: -1 },
+              ).at,
+          );
+          return allItems(window).nth(index);
+        };
+        const menu = await openAllItemMenu(window, await nearestCorner());
         await capture("lower-right-menu", {
           open: async () => {
-            if (!(await menu.isVisible())) await openAllItemMenu(window, allItems(window).last());
+            if (!(await menu.isVisible())) await openAllItemMenu(window, await nearestCorner());
           },
           close: async () => {
             await window.keyboard.press("Escape");
@@ -112,14 +144,7 @@ for (const scale of [1, 1.25, 1.5, 2]) {
           },
         });
         await expect(menu).toBeHidden();
-        const note = await seedNote(window, "Harbour notes", (doc, blocks) => {
-          blocks.insert(0, [
-            plainParagraph("The harbour carried 412 passengers."),
-            chartableTableBlock(),
-            pictureBlock("Harbour", "Ferry"),
-            rewrittenParagraph(doc, "The old plan.", "The updated plan."),
-          ]);
-        });
+        await searchAll(window, "Harbour notes");
         await openFromAllByKey(window, `mind:${note}`);
         await window.getByTestId("mind-editor").first().click();
         await capture("note-table-picture-change");
@@ -173,6 +198,8 @@ for (const scale of [1, 1.25, 1.5, 2]) {
           [{ text: "The ferry is late most days." }],
           { folderId },
         );
+        await openAll(window);
+        await searchAll(window, "Ferry plans");
         await openFromAllByKey(window, `mind:${askNote}`);
         await writeFile(join(bin, "mode"), "ask-twenty");
         const group = window.locator('[data-testid="tab-group"][data-focused]');
