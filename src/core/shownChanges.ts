@@ -89,15 +89,17 @@ function acceptedInline(content: readonly Inline[]): Inline[] {
 
 function acceptedTableRows(rows: readonly TableCell[][]): TableCell[][] {
   const rowKept = rows.map(
-    (row) => row.length > 0 && !row.every((cell) => someoneElses(cell.deleted)),
+    (row) =>
+      row.length > 0 &&
+      !row.every((cell) => someoneElses(cell.deleted) || someoneElses(cell.cellChange?.deleted)),
   );
   const taken = rows.map(() => new Set<number>());
-  const injected = new Map<number, { col: number; cell: TableCell }[]>();
-  const kept: TableCell[][] = [];
-
+  const placedRaw: { col: number; across: number; down: number; cell: TableCell }[][] = rows.map(
+    () => [],
+  );
+  const colDeleted = new Map<number, boolean>();
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r] as TableCell[];
-    const placed: { col: number; cell: TableCell }[] = [];
     let col = 0;
     for (const cell of row) {
       while (taken[r]?.has(col)) col++;
@@ -107,8 +109,32 @@ function acceptedTableRows(rows: readonly TableCell[][]): TableCell[][] {
       for (let rr = r; rr < r + down; rr++) {
         for (let cc = startCol; cc < startCol + across; cc++) taken[rr]?.add(cc);
       }
+      placedRaw[r]?.push({ col: startCol, across, down, cell });
+      if (rowKept[r] && across === 1) {
+        const del = Boolean(someoneElses(cell.cellChange?.deleted));
+        const prev = colDeleted.get(startCol);
+        colDeleted.set(startCol, prev === undefined ? del : prev && del);
+      }
       col += across;
+    }
+  }
+  const deletedCols = new Set<number>();
+  for (const [c, del] of colDeleted) if (del) deletedCols.add(c);
+
+  const injected = new Map<number, { col: number; cell: TableCell }[]>();
+  const kept: TableCell[][] = [];
+
+  for (let r = 0; r < rows.length; r++) {
+    const placed: { col: number; cell: TableCell }[] = [];
+    for (const { col: startCol, across, down, cell } of placedRaw[r] ?? []) {
+      const droppedSpan =
+        across > 1
+          ? Array.from({ length: across }, (_, i) => startCol + i).filter((c) => deletedCols.has(c))
+              .length
+          : 0;
+      const narrowedAcross = across - droppedSpan;
       if (!rowKept[r]) {
+        if (narrowedAcross < 1) continue;
         let firstKept = -1;
         let staying = 0;
         for (let rr = r + 1; rr < r + down; rr++) {
@@ -123,7 +149,7 @@ function acceptedTableRows(rows: readonly TableCell[][]): TableCell[][] {
             col: startCol,
             cell: {
               header: cell.header,
-              colspan: across,
+              colspan: narrowedAcross,
               rowspan: staying,
               align: cell.align,
               content: [{ kind: "paragraph", content: [] }],
@@ -133,7 +159,7 @@ function acceptedTableRows(rows: readonly TableCell[][]): TableCell[][] {
         }
         continue;
       }
-      if (someoneElses(cell.cellChange?.deleted)) continue;
+      if (someoneElses(cell.cellChange?.deleted) || narrowedAcross < 1) continue;
       let rowspan = down;
       if (down > 1) {
         rowspan = 0;
@@ -149,6 +175,7 @@ function acceptedTableRows(rows: readonly TableCell[][]): TableCell[][] {
         col: startCol,
         cell: {
           ...rest,
+          colspan: narrowedAcross,
           rowspan,
           ...(!someoneElses(cell.inserted) && cell.inserted && { inserted: cell.inserted }),
           ...(!someoneElses(cell.deleted) && cell.deleted && { deleted: cell.deleted }),

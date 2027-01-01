@@ -349,8 +349,8 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       proposal.blockEnd = lineAfter(doc, node, pos);
       if (node.isBlock && proposal.block !== "insert") proposal.block = attribute.kind;
       noteCitations(node, attribute.request, attribute.kind, attribute.id);
-      // A whole Block's words are its own: nothing inside it is another Proposal.
-      return false;
+      // A table, row, or cell Proposal may still enclose another author's change inside it (#5192).
+      return node.type.name === "table" || TABLE_PARTS.has(node.type.name);
     }
     if (!node.isText) return true;
     for (const mark of node.marks) {

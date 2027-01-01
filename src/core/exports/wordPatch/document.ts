@@ -180,6 +180,8 @@ export class DocumentPatch {
   private readonly context: ParagraphContext;
   /** Paragraphs and tables holding something kept as is that is no longer written there. */
   private readonly forced = new Set<XmlElement>();
+  /** Cell paragraphs whose enclosing row/cell revision mark was stripped while still pending. */
+  private readonly strippedMarks = new Map<XmlElement, { del?: boolean; ins?: boolean }>();
   /** New paragraphs' characters that Enter carried out of an imported paragraph (`carry`). */
   private readonly carried = new Map<Counterpart, (Token | null)[]>();
   private readonly waitingWordChanges: ReadonlySet<string>;
@@ -983,9 +985,16 @@ export class DocumentPatch {
   /** A paragraph's text as imported, with someone's changes to it in the file. */
   private baseTokensOf(based: Based): Token[] {
     if (based.counterpart.node.type === "blockMath") return baseBlockMathTokens(based);
+    const stripped = this.strippedMarks.get(based.element);
+    const pending: Pendings = stripped
+      ? {
+          ...(stripped.ins ? {} : { inserted: based.counterpart.pending.inserted }),
+          ...(stripped.del ? {} : { deleted: based.counterpart.pending.deleted }),
+        }
+      : based.counterpart.pending;
     return withWordChanges(
       baseTokens(based.counterpart.node.content ?? [], this.input.base.origins, this.baseReading),
-      based.counterpart.pending,
+      pending,
     );
   }
 
@@ -1311,8 +1320,8 @@ export class DocumentPatch {
         ids: this.input.ids,
         legacyTableChanges: this.input.legacyTableChanges === true,
         currentOf: (blocks) => this.currentOf(blocks),
-        cell: (tc, baseCell, cell, baseRowPending, curRowPending, extra) =>
-          this.cell(tc, baseCell, cell, baseRowPending, curRowPending, extra),
+        cell: (tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped) =>
+          this.cell(tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped),
         counterpartXml: (each) =>
           this.counterpartXml(each, scopeOf(this.input.base.root, this.parents), () => []),
         removedCopy: (el, sources, extra) => this.removedCopy(el, sources, false, extra),
@@ -1332,12 +1341,20 @@ export class DocumentPatch {
     baseRowPending: Pendings = {},
     curRowPending: Pendings = {},
     extra: readonly XmlElement[] = this.input.base.merged.get(baseCell) ?? [],
+    stripped?: { del?: boolean; ins?: boolean },
   ): Splice[] {
     const tcPr = child(tc, "w:tcPr");
     const basePending = this.input.legacyTableChanges
       ? {}
       : { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
     const curPending = { ...curRowPending, ...nodePendings(cell, this.input.reading) };
+    const pushDown =
+      (stripped?.del && curPending.deleted) || (stripped?.ins && curPending.inserted)
+        ? {
+            del: Boolean(stripped?.del && curPending.deleted),
+            ins: Boolean(stripped?.ins && curPending.inserted),
+          }
+        : null;
     const inCells = (counterpart: Counterpart) => {
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
       return (
@@ -1346,6 +1363,34 @@ export class DocumentPatch {
         extra.some((each) => isWithin(based.element, each, this.parents))
       );
     };
+    const current = this.currentOf(cell.content ?? []).map((each) =>
+      each.key && this.based.has(each.key)
+        ? { ...each, pending: { ...curPending, ...each.pending } }
+        : each,
+    );
+    if (pushDown) {
+      const hasUnwrappedRun = (p: XmlElement, wrapper: "w:del" | "w:ins"): boolean => {
+        const visit = (el: XmlElement, wrapped: boolean): boolean => {
+          const nowWrapped = wrapped || el.name === wrapper;
+          if (el.name === "w:r") return !nowWrapped;
+          for (const ch of elements(el)) {
+            if (ch.name === "w:pPr") continue;
+            if (visit(ch, nowWrapped)) return true;
+          }
+          return false;
+        };
+        return visit(p, false);
+      };
+      for (const each of current) {
+        const based = each.key ? this.based.get(each.key) : undefined;
+        if (!based) continue;
+        const needDel = pushDown.del && hasUnwrappedRun(based.element, "w:del");
+        const needIns = pushDown.ins && hasUnwrappedRun(based.element, "w:ins");
+        if (!needDel && !needIns) continue;
+        this.forced.add(based.element);
+        this.strippedMarks.set(based.element, { del: needDel, ins: needIns });
+      }
+    }
     return this.container({
       element: tc,
       contentStart: tcPr ? endOf(tcPr) : (tc.openEnd ?? startOf(tc)),
@@ -1355,11 +1400,7 @@ export class DocumentPatch {
           ...each,
           pending: { ...basePending, ...each.pending },
         })),
-      current: this.currentOf(cell.content ?? []).map((each) =>
-        each.key && this.based.has(each.key)
-          ? { ...each, pending: { ...curPending, ...each.pending } }
-          : each,
-      ),
+      current,
       extra,
     });
   }

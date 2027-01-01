@@ -1409,7 +1409,7 @@ class Reader {
         const tcPr = child(cell, "w:tcPr");
         col += Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
       }
-      return col;
+      return col + gridCount(trPr && child(trPr, "w:gridAfter"), 0);
     });
     const maxRawWidth = Math.max(gridColumns, ...rawWidths);
 

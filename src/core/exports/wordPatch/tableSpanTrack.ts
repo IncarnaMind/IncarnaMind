@@ -1,6 +1,6 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { child, type XmlElement } from "../../documents/formats/xml";
-import type { TableCell } from "../../mindText";
+import { isWordChange, type TableCell } from "../../mindText";
 import {
   applySplices,
   closeTag,
@@ -206,28 +206,27 @@ export function buildContinuedSlotXml(input: {
   if (colspan > 1) properties.set("w:gridSpan", `<w:gridSpan w:val="${colspan}"/>`);
   if (slot.continued) properties.set("w:vMerge", "<w:vMerge/>");
 
-  const alreadyInserted =
-    Boolean(originContTc && tcPr && child(tcPr, "w:cellIns")) &&
-    !ctx.resolvedCells?.get(originContTc as XmlElement)?.has("w:cellIns") &&
-    contPending?.inserted?.id === baseContPending?.inserted?.id;
-  const alreadyDeleted =
-    Boolean(originContTc && tcPr && child(tcPr, "w:cellDel")) &&
-    !ctx.resolvedCells?.get(originContTc as XmlElement)?.has("w:cellDel") &&
-    contPending?.deleted?.id === baseContPending?.deleted?.id;
+  const colResolved = ctx.resolvedCols?.get(ctx.col);
+  const newIns =
+    contPending?.inserted &&
+    contPending.inserted.id !== baseContPending?.inserted?.id &&
+    !(colResolved === "w:cellIns" && isWordChange(contPending.inserted))
+      ? contPending.inserted
+      : undefined;
+  const newDel =
+    contPending?.deleted &&
+    contPending.deleted.id !== baseContPending?.deleted?.id &&
+    !(colResolved === "w:cellDel" && isWordChange(contPending.deleted))
+      ? contPending.deleted
+      : undefined;
 
   const userInsert = ctx.review.user("insert");
-  if (contPending?.inserted && !alreadyInserted) {
+  if (newIns) {
     properties.remove("w:cellIns", "w:cellDel", "w:cellMerge");
-    properties.set(
-      "w:cellIns",
-      cellChangeXml(ctx.review, ctx.ids, { inserted: contPending.inserted }),
-    );
-  } else if (contPending?.deleted && !alreadyDeleted) {
+    properties.set("w:cellIns", cellChangeXml(ctx.review, ctx.ids, { inserted: newIns }));
+  } else if (newDel) {
     properties.remove("w:cellIns", "w:cellDel", "w:cellMerge");
-    properties.set(
-      "w:cellDel",
-      cellChangeXml(ctx.review, ctx.ids, { deleted: contPending.deleted }),
-    );
+    properties.set("w:cellDel", cellChangeXml(ctx.review, ctx.ids, { deleted: newDel }));
   } else if (!hasOrigin && !contPending?.inserted && !contPending?.deleted) {
     if (ctx.baseCol) {
       properties.set(

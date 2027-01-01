@@ -8,6 +8,7 @@ import { extractDocx } from "../../src/core/documents/formats/docx";
 import { child, descendants, elements, parseXml } from "../../src/core/documents/formats/xml";
 import { searchableBlockText } from "../../src/core/mindSearchText";
 import { reviewReading } from "../../src/core/mindText";
+import { withTheirChangesAccepted } from "../../src/core/shownChanges";
 import { gridOf, outOfDateProposals, pendingProposals } from "../../src/shared/proposals";
 import { cellsInColumnsOf } from "../../src/shared/tableRows";
 import { setWordSource, wordFingerprint, wordSourceOf } from "../../src/shared/wordFiles";
@@ -653,6 +654,170 @@ describe("Word tracked table changes (#5192)", () => {
       expect(paraSearch.includes("999")).toBe(tableSearch.includes("888"));
     } finally {
       core.close();
+    }
+  });
+
+  test("narrowed spans align on extraction, gridAfter stays intact, other authors' cell marks survive whole-table reject, and clean copies stay uniform", async () => {
+    // 1. Narrowed gridSpan + w:cellDel keeps column alignment in extractDocx.
+    const narrowedBody = tblXml(3, [
+      `<w:tr>${cellXml(
+        paragraph(run("Group")),
+        `<w:tcPrChange w:id="1" ${DANA}><w:tcPr><w:tcW w:w="4800" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr></w:tcPrChange>`,
+      )}${cellXml(paragraph(run("Net")))}</w:tr>`,
+      `<w:tr>${cellXml(paragraph(run("A1")))}${cellXml(
+        paragraph(tracked("del", 2, "Dana Kim", "Old")),
+        `<w:cellDel w:id="3" ${DANA}/>`,
+      )}${cellXml(paragraph(run("99")))}</w:tr>`,
+    ]);
+    const extracted = await extractDocx(wordFile({ body: narrowedBody }));
+    const tableText = extracted.units.map((u) => u.text).join("\n");
+    expect(tableText).toContain("Net");
+    expect(tableText).toContain("99");
+    expect(tableText).not.toContain("Old");
+
+    // 2. Explicit w:gridAfter is not consumed as slack to expand an unrelated tcPrChange.
+    const gridAfterBody = tblXml(3, [
+      `<w:tr><w:trPr><w:gridAfter w:val="1"/></w:trPr>${cellXml(
+        paragraph(run("A")),
+        `<w:tcPrChange w:id="10" ${DANA}><w:tcPr><w:tcW w:w="4800" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr></w:tcPrChange>`,
+      )}${cellXml(paragraph(run("B")))}</w:tr>`,
+      `<w:tr>${cellXml(paragraph(run("C")))}${cellXml(paragraph(run("D")))}${cellXml(
+        paragraph(tracked("del", 11, "Dana Kim", "E")),
+        `<w:cellDel w:id="12" ${DANA}/>`,
+      )}</w:tr>`,
+    ]);
+    const gridAfter = await openWordBody(gridAfterBody);
+    try {
+      const yTable = gridAfter.client.blocks.get(0) as Y.XmlElement;
+      const firstRow = yTable.get(0) as Y.XmlElement;
+      const cellA = firstRow.get(0) as Y.XmlElement;
+      expect(cellA.getAttribute("colspan")).toBe(1);
+    } finally {
+      gridAfter.core.close();
+    }
+
+    // 3. Rejecting Dana's whole-table deletion preserves Alex's independent w:cellDel.
+    const ALEX = 'w:author="Alex Chen" w:date="2026-10-03T09:00:00Z"';
+    const mixedBody = tblXml(2, [
+      `<w:tr><w:trPr><w:del w:id="20" ${DANA}/></w:trPr>${cellXml(
+        paragraph(run("H1")),
+        `<w:cellDel w:id="21" ${ALEX}/>`,
+      )}${cellXml(paragraph(run("H2")))}</w:tr>`,
+      `<w:tr><w:trPr><w:del w:id="22" ${DANA}/></w:trPr>${cellXml(
+        paragraph(run("D1")),
+      )}${cellXml(paragraph(run("D2")))}</w:tr>`,
+    ]);
+    const mixed = await openWordBody(mixedBody);
+    try {
+      await resolveChanges(mixed.client, "reject");
+      const out = await exportDocx(mixed.core, mixed.mindId, { format: "docx" });
+      expect(out.document).not.toContain('w:author="Dana Kim"');
+      expect(out.document).toContain('w:cellDel w:id="21" w:author="Alex Chen"');
+    } finally {
+      mixed.core.close();
+    }
+
+    // 4. withTheirChangesAccepted narrows colspan over deleted column and shrinks rowspan over dropped rows.
+    const delByDana = { id: `${WORD_CHANGE_ID}w:cellDel#1`, at: null, by: "Dana Kim" };
+    const [cleaned] = withTheirChangesAccepted([
+      {
+        kind: "table",
+        rows: [
+          [
+            {
+              header: true,
+              colspan: 2,
+              rowspan: 1,
+              align: null,
+              content: [
+                {
+                  kind: "paragraph",
+                  content: [{ kind: "text", text: "Group", marks: {} as never }],
+                },
+              ],
+            },
+            {
+              header: true,
+              colspan: 1,
+              rowspan: 1,
+              align: null,
+              content: [
+                {
+                  kind: "paragraph",
+                  content: [{ kind: "text", text: "Total", marks: {} as never }],
+                },
+              ],
+            },
+          ],
+          [
+            {
+              header: false,
+              colspan: 1,
+              rowspan: 2,
+              align: null,
+              content: [
+                {
+                  kind: "paragraph",
+                  content: [{ kind: "text", text: "North", marks: {} as never }],
+                },
+              ],
+            },
+            {
+              header: false,
+              colspan: 1,
+              rowspan: 1,
+              align: null,
+              cellChange: { deleted: delByDana },
+              content: [
+                { kind: "paragraph", content: [{ kind: "text", text: "Old", marks: {} as never }] },
+              ],
+            },
+            {
+              header: false,
+              colspan: 1,
+              rowspan: 1,
+              align: null,
+              content: [
+                { kind: "paragraph", content: [{ kind: "text", text: "500", marks: {} as never }] },
+              ],
+            },
+          ],
+          [
+            {
+              header: false,
+              colspan: 1,
+              rowspan: 1,
+              align: null,
+              cellChange: { deleted: delByDana },
+              content: [
+                {
+                  kind: "paragraph",
+                  content: [{ kind: "text", text: "Old2", marks: {} as never }],
+                },
+              ],
+            },
+            {
+              header: false,
+              colspan: 1,
+              rowspan: 1,
+              align: null,
+              cellChange: { deleted: delByDana },
+              content: [
+                {
+                  kind: "paragraph",
+                  content: [{ kind: "text", text: "Drop", marks: {} as never }],
+                },
+              ],
+            },
+          ],
+        ],
+      },
+    ]);
+    expect(cleaned?.kind).toBe("table");
+    if (cleaned?.kind === "table") {
+      expect(cleaned.rows).toHaveLength(2);
+      expect(cleaned.rows[0]?.[0]?.colspan).toBe(1);
+      expect(cleaned.rows[1]?.[0]?.rowspan).toBe(1);
     }
   });
 });

@@ -1,20 +1,12 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { child, type XmlElement } from "../../documents/formats/xml";
-import type { Pendings, TableCell } from "../../mindText";
-import {
-  applySplices,
-  closeTag,
-  endOf,
-  openTag,
-  type Splice,
-  selfClosing,
-  sliceOf,
-  startOf,
-} from "../packagePatch/text";
+import type { Pendings } from "../../mindText";
+import { closeTag, openTag, type Splice, sliceOf } from "../packagePatch/text";
 import { trackBlocks } from "../wordReview";
 import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
 import * as tableChanges from "./tableChanges";
 import { isHeaderRow, type TablePatchHost, Wrapping } from "./tablePatch";
+import { rebuiltCell } from "./tableRebuildCell";
 import type { TableResolvedFlags } from "./tableResolvedMarks";
 import { rebuiltRowProperties, rebuiltTableProperties } from "./tableSize";
 
@@ -207,6 +199,15 @@ export function rebuiltTable(
       if (origin) cellChain = chainOf(origin.tc, origin.tr);
       const baseCellPending =
         !legacy && fresh ? nodePendings(fresh.node, host.baseReading) : undefined;
+      const rowStripped = tr ? resolved.rows.get(tr) : undefined;
+      const cellStripped = fresh ? resolved.cells.get(fresh.tc) : undefined;
+      const stripped =
+        rowStripped || cellStripped
+          ? {
+              del: Boolean(rowStripped?.has("w:del") || cellStripped?.has("w:cellDel")),
+              ins: Boolean(rowStripped?.has("w:ins") || cellStripped?.has("w:cellIns")),
+            }
+          : undefined;
       rowXml +=
         cellWrappers.to(cellChain) +
         rebuiltCell(
@@ -220,6 +221,7 @@ export function rebuiltTable(
           rowPending,
           fresh ? emittedContsOf.get(fresh.node) : undefined,
           continuedSplices,
+          stripped,
         );
     }
     rowXml += deletedAt(tr, column);
@@ -238,67 +240,4 @@ export function rebuiltTable(
   });
   xml += removedRows(baseRows.length);
   return `${xml}${rowWrappers.to([])}${closeTag(element)}`;
-}
-
-function rebuiltCell(
-  host: TablePatchHost,
-  node: NodeJSON,
-  origin: { tc: XmlElement; node: NodeJSON } | null,
-  shape: TableCell,
-  width: number,
-  tracking: tableChanges.CellTrackingContext,
-  baseRowPending: Pendings,
-  curRowPending: Pendings,
-  emittedConts: ReadonlySet<XmlElement> | undefined,
-  continuedSplices: Map<XmlElement, Splice[]>,
-): string {
-  const { text } = host;
-  const { tcPrXml, wrapUserBody } = tableChanges.rebuiltCellProperties(
-    text,
-    node,
-    origin,
-    shape,
-    width,
-    tracking,
-  );
-  let content: string;
-  if (origin) {
-    const { tc } = origin;
-    const activeExtra = (host.merged.get(origin.node) ?? []).filter((each) =>
-      emittedConts?.has(each),
-    );
-    const allSplices = host.cell(tc, origin.node, node, baseRowPending, curRowPending, activeExtra);
-    const start = startOf(tc);
-    const end = endOf(tc);
-    const ownSplices: Splice[] = [];
-    for (const splice of allSplices) {
-      if (splice.from >= start && splice.to <= end) {
-        ownSplices.push({ ...splice, from: splice.from - start, to: splice.to - start });
-      } else {
-        const target = activeExtra.find(
-          (contTc) => splice.from >= startOf(contTc) && splice.to <= endOf(contTc),
-        );
-        if (target) {
-          const list = continuedSplices.get(target) ?? [];
-          list.push(splice);
-          continuedSplices.set(target, list);
-        }
-      }
-    }
-    const patched = applySplices(sliceOf(text, tc), ownSplices);
-    const own = child(tc, "w:tcPr");
-    const from = (own ? endOf(own) : (tc.openEnd ?? start)) - start;
-    content = selfClosing(tc) ? "" : patched.slice(from, patched.length - closeTag(tc).length);
-  } else {
-    content = host
-      .currentOf(node.content ?? [])
-      .map((counterpart) => host.counterpartXml(counterpart))
-      .join("");
-  }
-  if (!content.trimEnd().endsWith("</w:p>") && !content.trimEnd().endsWith("<w:p/>"))
-    content += "<w:p/>";
-  const userInsert = wrapUserBody ? host.review.user("insert") : null;
-  if (userInsert) content = trackBlocks(content, userInsert, host.ids);
-  const open = origin ? openTag(text, origin.tc) : "<w:tc>";
-  return `${open}${tcPrXml}${content}</w:tc>`;
 }

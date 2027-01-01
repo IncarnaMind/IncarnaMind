@@ -153,10 +153,9 @@ function stripAbsorbedInlineMarks(
           offset += len;
         }
       } else if (child instanceof Y.XmlElement && child.nodeName !== "table") {
-        if (child.nodeName === "hardBreak") {
-          const attr = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
-          if (attr?.kind === kind && absorbed(attr.request))
-            child.removeAttribute(PROPOSAL_ATTRIBUTE);
+        const attr = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+        if (attr?.kind === kind && absorbed(attr.request)) {
+          child.removeAttribute(PROPOSAL_ATTRIBUTE);
         }
         strip(child);
       }

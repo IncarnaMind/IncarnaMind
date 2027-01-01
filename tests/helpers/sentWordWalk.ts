@@ -719,7 +719,15 @@ export class WordWalk {
         const held = figures.filter((each) => this.first.has(each));
         if (held.length === 0 || xml.includes("instrText") || xml.includes('"TOC1"')) continue;
         if (held.some((each) => this.first.get(each) !== now.get(each))) continue;
-        if (!uncommented(after).includes(uncommented(xml)))
+        if (!uncommented(after).includes(uncommented(xml))) {
+          const pushed = innermostParagraphs(after).find(
+            (each) =>
+              held.some((figure) => plainText(each).includes(figure)) &&
+              plainText(each) === plainText(xml) &&
+              /<w:(?:del|ins)\b/.test(each) &&
+              !/<w:(?:del|ins)\b/.test(xml),
+          );
+          if (pushed) continue;
           say(
             `${name}: an untouched paragraph changed: ${difference(
               xml,
@@ -728,6 +736,7 @@ export class WordWalk {
               ),
             )}`,
           );
+        }
       }
     }
     const written =
@@ -1038,8 +1047,18 @@ function rejected(xml: string, people: readonly string[]): string {
   let text = "";
   const visit = (element: XmlElement) => {
     if (/^w:(?:ins|moveTo)$/.test(element.name)) return;
-    if (element.name === "w:tr" && child(child(element, "w:trPr") ?? element, "w:ins")) return;
-    if (element.name === "w:tc" && child(child(element, "w:tcPr") ?? element, "w:cellIns")) return;
+    if (element.name === "w:tr") {
+      const trPr = child(element, "w:trPr");
+      if (trPr && child(trPr, "w:ins")) return;
+      const trDel = trPr && child(trPr, "w:del");
+      if (trDel && people.includes(trDel.attrs["w:author"] ?? "")) return;
+    }
+    if (element.name === "w:tc") {
+      const tcPr = child(element, "w:tcPr");
+      if (tcPr && child(tcPr, "w:cellIns")) return;
+      const cellDel = tcPr && child(tcPr, "w:cellDel");
+      if (cellDel && people.includes(cellDel.attrs["w:author"] ?? "")) return;
+    }
     if (element.name === "w:del" && people.includes(element.attrs["w:author"] ?? "")) return;
     if (/^w:(?:t|delText|instrText|delInstrText)$/.test(element.name))
       text += element.children.join("");

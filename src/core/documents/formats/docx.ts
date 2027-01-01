@@ -155,6 +155,7 @@ function readBlocks(
             const tcPr = child(cell, "w:tcPr");
             const cellDeleted =
               deleted || (tcPr !== undefined && child(tcPr, "w:cellDel") !== undefined);
+            if (cellDeleted && !deleted) continue;
             const inner: Paragraph[] = [];
             if (!cellDeleted) readBlocks(cell, styles, inner);
             for (const paragraph of inner) {

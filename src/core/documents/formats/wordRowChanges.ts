@@ -1,5 +1,5 @@
 import type { NodeJSON } from "../../../shared/blockJson";
-import { type TargetReading, targetHash, targetTextIn } from "../../../shared/proposals";
+import { recordedTarget, type TargetReading, targetTextIn } from "../../../shared/proposals";
 import { spanOf } from "../../../shared/tableRows";
 import {
   PROPOSAL_ATTRIBUTE,
@@ -82,7 +82,7 @@ function stripInnerMarks(
       });
       if (rest.length > 0) node.marks = rest;
       else delete node.marks;
-    } else if (node.type === "hardBreak" && node.attrs) {
+    } else if (node.attrs?.[PROPOSAL_ATTRIBUTE]) {
       const attr = node.attrs[PROPOSAL_ATTRIBUTE] as Record<string, unknown> | undefined;
       const req = typeof attr?.request === "string" ? attr.request : null;
       if (attr?.kind === kind && canStrip(req)) {
@@ -176,7 +176,7 @@ export function absorbTableChanges(input: {
       tableNode,
       id,
       firstRow.kind,
-      targetHash(firstRow.kind === "delete" ? nodeTargetText(tableNode) : ""),
+      recordedTarget(firstRow.kind === "delete" ? nodeTargetText(tableNode) : ""),
     );
     for (const mark of rowMarks) if (mark) absorbed.add(mark.mark);
     for (const row of tableRows) {
@@ -198,7 +198,7 @@ export function absorbTableChanges(input: {
       rowNode,
       id,
       mark.kind,
-      targetHash(mark.kind === "delete" ? nodeTargetText(rowNode) : ""),
+      recordedTarget(mark.kind === "delete" ? nodeTargetText(rowNode) : ""),
     );
     absorbed.add(mark.mark);
     absorbedRows.add(r);
@@ -266,7 +266,7 @@ export function absorbTableChanges(input: {
     for (const entry of slot.entries)
       stripInnerMarks(entry.cellNode.content ?? [], first.kind, first.req.author, changes);
     changes.set(id, first.req);
-    const target = targetHash(
+    const target = recordedTarget(
       first.kind === "delete" ? slot.entries.map((e) => nodeTargetText(e.cellNode)).join("") : "",
     );
     for (const entry of slot.entries) {
@@ -293,7 +293,7 @@ export function absorbTableChanges(input: {
       entry.cellNode,
       id,
       entry.kind,
-      targetHash(entry.kind === "delete" ? nodeTargetText(entry.cellNode) : ""),
+      recordedTarget(entry.kind === "delete" ? nodeTargetText(entry.cellNode) : ""),
     );
     absorbCellMarks(
       entry.cellNode,

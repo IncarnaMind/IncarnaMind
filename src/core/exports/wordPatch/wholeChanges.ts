@@ -90,13 +90,21 @@ export function withWordChanges(
   const baseList = base();
   // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
   // without a space, while word-level alignTokens prevents a replaced figure from inheriting
-  // scattered digits' deletion marks from the old figure (#5192).
+  // scattered digits' deletion marks from the old figure (#5192). Exclude tokens that already
+  // carry a pending insertion (e.g. an AI insertion) so they cannot steal the original mark.
   if (baseList.length > 0 && changed.length > baseList.length) {
-    if (baseList.every((token, at) => changed[at]?.key === token.key)) {
+    if (
+      baseList.every((token, at) => !tokens[at]?.pending.inserted && changed[at]?.key === token.key)
+    ) {
       return changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token)));
     }
     const shift = changed.length - baseList.length;
-    if (baseList.every((token, at) => changed[shift + at]?.key === token.key)) {
+    if (
+      baseList.every(
+        (token, at) =>
+          !tokens[shift + at]?.pending.inserted && changed[shift + at]?.key === token.key,
+      )
+    ) {
       return changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token)));
     }
   }
@@ -186,5 +194,9 @@ export function importedChangeResolved(
   }
   const before = liveContent(baseNode, kind);
   const now = liveContent(currentNode, kind);
-  return kind === "delete" ? now !== "" && now !== before : before === "" && now !== "";
+  const absorbedOwn =
+    !legacyTableMark && readProposalAttribute(baseNode.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === kind;
+  return kind === "delete" || absorbedOwn
+    ? now !== "" && now !== before
+    : before === "" && now !== "";
 }

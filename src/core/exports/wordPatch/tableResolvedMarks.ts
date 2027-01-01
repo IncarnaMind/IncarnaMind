@@ -49,9 +49,14 @@ const addCellWithContinued = (
  * remaining cell in that column drops the mark too so Word's table widths stay uniform.
  */
 export interface TableResolvedFlags {
-  del: boolean;
-  ins: boolean;
+  del?: { author: string | null };
+  ins?: { author: string | null };
 }
+
+const matchesResolvedAuthor = (
+  mark: XmlElement | undefined,
+  flag: { author: string | null } | undefined,
+): boolean => Boolean(flag && mark && (mark.attrs["w:author"] || null) === flag.author);
 
 export function resolvedTableMarks(
   entries: readonly {
@@ -81,9 +86,10 @@ export function resolvedTableMarks(
     if (entry.tr && entry.baseRow) {
       const trPr = child(entry.tr, "w:trPr");
       if (trPr) {
-        if (child(trPr, "w:del")) {
+        const trDel = child(trPr, "w:del");
+        if (trDel) {
           if (
-            tableResolved?.del ||
+            matchesResolvedAuthor(trDel, tableResolved?.del) ||
             importedChangeResolved(entry.baseRow, entry.row, "delete", legacyTableChanges)
           ) {
             addTag(rows, entry.tr, "w:del");
@@ -91,9 +97,10 @@ export function resolvedTableMarks(
             rowDeletedAndWaiting = true;
           }
         }
+        const trIns = child(trPr, "w:ins");
         if (
-          child(trPr, "w:ins") &&
-          (tableResolved?.ins ||
+          trIns &&
+          (matchesResolvedAuthor(trIns, tableResolved?.ins) ||
             importedChangeResolved(entry.baseRow, entry.row, "insert", legacyTableChanges))
         ) {
           addTag(rows, entry.tr, "w:ins");
@@ -101,12 +108,15 @@ export function resolvedTableMarks(
       }
     }
     for (const each of entry.cells) {
-      const hasDel = hasCellTag(each.tc, "w:cellDel");
-      const hasIns = hasCellTag(each.tc, "w:cellIns");
+      const tcPr = child(each.tc, "w:tcPr");
+      const cellDel = tcPr && child(tcPr, "w:cellDel");
+      const cellIns = tcPr && child(tcPr, "w:cellIns");
+      const hasDel = Boolean(cellDel);
+      const hasIns = Boolean(cellIns);
       let cellResolved = false;
       if (
         hasDel &&
-        (tableResolved?.del ||
+        (matchesResolvedAuthor(cellDel, tableResolved?.del) ||
           importedChangeResolved(each.baseCell, each.cell, "delete", legacyTableChanges))
       ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellDel");
@@ -114,7 +124,7 @@ export function resolvedTableMarks(
       }
       if (
         hasIns &&
-        (tableResolved?.ins ||
+        (matchesResolvedAuthor(cellIns, tableResolved?.ins) ||
           importedChangeResolved(each.baseCell, each.cell, "insert", legacyTableChanges))
       ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellIns");

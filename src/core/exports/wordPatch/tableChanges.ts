@@ -1,7 +1,13 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { pxToTwips } from "../../../shared/lengthUnits";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
-import { type Pendings, type ReviewReading, type TableCell, tableLayout } from "../../mindText";
+import {
+  isWordChange,
+  type Pendings,
+  type ReviewReading,
+  type TableCell,
+  tableLayout,
+} from "../../mindText";
 import { sliceOf } from "../packagePatch/text";
 import type { WordIds } from "../wordml";
 import { changedBy, type Review, type Tracking } from "../wordReview";
@@ -253,14 +259,19 @@ export function rebuiltCellProperties(
   if (shape.colspan > 1) properties.set("w:gridSpan", `<w:gridSpan w:val="${shape.colspan}"/>`);
   if (shape.rowspan > 1) properties.set("w:vMerge", '<w:vMerge w:val="restart"/>');
   const cellPending = cellOnlyPending(nodePendings(node, ctx.reading), ctx.rowPending);
-  const alreadyIns =
-    Boolean(origin && tcPr && child(tcPr, "w:cellIns")) &&
-    !ctx.resolvedCells?.get(origin?.tc as XmlElement)?.has("w:cellIns") &&
-    cellPending.inserted?.id === ctx.baseCellPending?.inserted?.id;
-  const alreadyDel =
-    Boolean(origin && tcPr && child(tcPr, "w:cellDel")) &&
-    !ctx.resolvedCells?.get(origin?.tc as XmlElement)?.has("w:cellDel") &&
-    cellPending.deleted?.id === ctx.baseCellPending?.deleted?.id;
+  const colResolved = ctx.resolvedCols?.get(ctx.col);
+  const newIns =
+    cellPending.inserted &&
+    cellPending.inserted.id !== ctx.baseCellPending?.inserted?.id &&
+    !(colResolved === "w:cellIns" && isWordChange(cellPending.inserted))
+      ? cellPending.inserted
+      : undefined;
+  const newDel =
+    cellPending.deleted &&
+    cellPending.deleted.id !== ctx.baseCellPending?.deleted?.id &&
+    !(colResolved === "w:cellDel" && isWordChange(cellPending.deleted))
+      ? cellPending.deleted
+      : undefined;
   const userInsert = ctx.review.user("insert");
   const trackNewUserCell =
     !origin &&
@@ -274,11 +285,7 @@ export function rebuiltCellProperties(
     properties.remove("w:cellIns", "w:cellDel", "w:cellMerge");
     properties.set(tag, xml);
   };
-  if (cellPending.inserted && !alreadyIns)
-    setCellTrack(
-      "w:cellIns",
-      cellChangeXml(ctx.review, ctx.ids, { inserted: cellPending.inserted }),
-    );
+  if (newIns) setCellTrack("w:cellIns", cellChangeXml(ctx.review, ctx.ids, { inserted: newIns }));
   else if (!origin && !cellPending.deleted && ctx.baseCol?.tag === "w:cellIns")
     setCellTrack(
       "w:cellIns",
@@ -289,8 +296,8 @@ export function rebuiltCellProperties(
       "w:cellIns",
       `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>`,
     );
-  else if (cellPending.deleted && !alreadyDel)
-    setCellTrack("w:cellDel", cellChangeXml(ctx.review, ctx.ids, { deleted: cellPending.deleted }));
+  else if (newDel)
+    setCellTrack("w:cellDel", cellChangeXml(ctx.review, ctx.ids, { deleted: newDel }));
   else if (!origin && !cellPending.inserted && ctx.baseCol?.tag === "w:cellDel")
     setCellTrack(
       "w:cellDel",
