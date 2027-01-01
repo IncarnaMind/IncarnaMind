@@ -268,11 +268,22 @@ test("zh-CN problem screens have no leftover English or technical error text", a
     await window.keyboard.press("Escape");
 
     // Export menu + Share dialog.
-    const exportBtn = window.getByTestId("export-menu");
+    const exportBtn = window.locator('[data-testid="export-mind"]:visible');
     if ((await exportBtn.count()) > 0) {
       await pointAndClick(window, exportBtn.first());
+      await expect(window.getByTestId("export-menu")).toBeVisible();
       await expectNoLanguageLeak(window, "Export menu");
-      await window.keyboard.press("Escape");
+      const shareItem = window.getByTestId("export-share-web-page");
+      if ((await shareItem.count()) > 0) {
+        await pointAndClick(window, shareItem);
+        const shareDialog = window.getByTestId("share-dialog");
+        await expect(shareDialog).toBeVisible();
+        await expectNoLanguageLeak(window, "Share dialog");
+        await pointAndClick(window, shareDialog.getByTestId("share-close"));
+        await expect(shareDialog).toBeHidden();
+      } else {
+        await window.keyboard.press("Escape");
+      }
     }
 
     // 5. Connect 1 AI program and exercise signed-out, too-old, offline, plan-limit, and stopped.
@@ -327,12 +338,12 @@ test("zh-CN problem screens have no leftover English or technical error text", a
     await pointAndClick(window, input);
     await input.fill("总结这份泊位记录");
     await window.keyboard.press("Enter");
-    await expect(askProblem).toBeVisible({ timeout: 30_000 });
+    await expect(askProblem).toContainText("用量上限", { timeout: 30_000 });
     await expectNoLanguageLeak(window, "note ask: plan-limit");
 
     await writeOwnAiScenario(scenario, { mode: "service-error" });
     await pointAndClick(window, group.getByTestId("note-ask-try-again"));
-    await expect(askProblem).toBeVisible({ timeout: 30_000 });
+    await expect(askProblem).toContainText("未完成就停止了", { timeout: 30_000 });
     await expectNoLanguageLeak(window, "note ask: service-error");
   } finally {
     await app.close();
