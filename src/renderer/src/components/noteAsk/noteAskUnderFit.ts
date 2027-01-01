@@ -22,7 +22,7 @@ export type NoteAskUnderFit =
 
 export type NoteAskUnderTrim = "scope" | "model" | null;
 export type NoteAskUnderRow1Fit = "full" | "cut-note" | "cut-scope" | "note-icon" | "scope-short";
-export type NoteAskUnderRow1Trim = "scope" | "quote" | null;
+export type NoteAskUnderRow1Trim = "scope" | "quote" | "wrap" | null;
 export type NoteAskUnderRow2Fit = "full" | "agent-mark" | "cut-model" | "model-arrow";
 
 export interface NoteAskUnderFitResult {
@@ -70,14 +70,9 @@ function fitRow1(
     return { r1: "note-icon", r1Trim: scope.shrinkable ? "scope" : null };
   }
   if (scope.hasNoun) {
-    return {
-      r1: "scope-short",
-      r1Trim: note.min + scope.shortFull <= r1Budget ? null : "quote",
-    };
+    return { r1: "scope-short", r1Trim: note.min + scope.shortFull <= r1Budget ? null : "wrap" };
   }
-  return scope.shrinkable
-    ? { r1: "cut-scope", r1Trim: "scope" }
-    : { r1: "cut-note", r1Trim: "quote" };
+  return { r1: scope.shrinkable ? "cut-scope" : "cut-note", r1Trim: "wrap" };
 }
 
 /**
@@ -213,6 +208,11 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
   }
 
   if (!hasScope) {
+    const modelMin = model.canCollapseToArrow ? model.arrow : model.min;
+    if (!note.canCollapseToIcon && note.min + agent.mark + modelMin > budget) {
+      const r1: NoteAskUnderRow1Fit = note.full <= avail ? "full" : "cut-note";
+      return { ...empty, rows: 2, r1, ...mins, ...row2() };
+    }
     if (model.canCollapseToArrow) return oneRow("model-arrow");
     return note.canCollapseToIcon ? oneRow("note-icon", "model") : oneRow("cut-model");
   }

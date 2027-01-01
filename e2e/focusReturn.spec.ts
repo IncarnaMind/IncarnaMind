@@ -12,6 +12,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  writeNote,
 } from "./app";
 import {
   assertNoBuiltInChatModel,
@@ -137,9 +138,9 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
     await assertNoBuiltInChatModel(window);
     const folderId = await (await coreOf(window)).evaluate(async (core) => {
       const folder = await core.createLibraryGroup({ name: "Harbour pack", description: "" });
-      await core.createMind({ title: "Harbour brief", headed: true, folderId: folder.id });
       return folder.id;
     });
+    await writeNote(window, "Harbour brief", [{ text: "Harbour brief." }], { folderId });
 
     // 1. Add a web page opened from + › More returns focus to + on Escape.
     const plus = window.getByTestId("plus-menu");
