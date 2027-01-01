@@ -4,6 +4,7 @@ import { Editor, getSchema } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { DOMParser as LinkedomParser } from "linkedom";
@@ -477,5 +478,95 @@ test("HTML paste, Paste as plain text, and code blocks keep inline Markdown sign
     expect(markedRuns(codeCase.editor.state.doc)).toEqual([`-:${`let a = 1;\n${sample}`}`]);
   } finally {
     codeCase.destroy();
+  }
+});
+
+// protects=pasting inline or block Markdown over a multi-cell CellSelection delegates to table paste without wiping sibling cells, and one Undo restores all old cells; fails_when=MarkdownPaste replaces only one cell or empties the other selected cells
+test("pasting inline or block Markdown over selected table cells fills them and undoes in one step", () => {
+  const tableDoc = {
+    type: "doc",
+    content: [
+      {
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Old A" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Old B" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Old C" }] }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const cellPositions = (doc: ProseMirrorNode): number[] => {
+    const positions: number[] = [];
+    doc.descendants((node, pos) => {
+      if (node.type.name === "tableCell") positions.push(pos);
+    });
+    return positions;
+  };
+
+  const cellTexts = (doc: ProseMirrorNode): string[] => {
+    const cells: string[] = [];
+    doc.descendants((node) => {
+      if (node.type.name === "tableCell") cells.push(node.textContent);
+    });
+    return cells;
+  };
+
+  // 1. Inline Markdown (**up 8%**) fills all three selected cells with bold text; one Undo restores old cells.
+  const inlineCase = openInlineEditor(tableDoc);
+  try {
+    const cells = cellPositions(inlineCase.editor.state.doc);
+    expect(cells).toHaveLength(3);
+    inlineCase.editor.view.dispatch(
+      inlineCase.editor.state.tr.setSelection(
+        CellSelection.create(inlineCase.editor.state.doc, cells[0] as number, cells[2] as number),
+      ),
+    );
+    pasteClipboard(inlineCase.editor, { "text/plain": "**up 8%**" });
+    expect(cellTexts(inlineCase.editor.state.doc)).toEqual(["up 8%", "up 8%", "up 8%"]);
+    expect(markedRuns(inlineCase.editor.state.doc)).toEqual([
+      "bold:up 8%",
+      "bold:up 8%",
+      "bold:up 8%",
+    ]);
+    inlineCase.editor.commands.undo();
+    expect(cellTexts(inlineCase.editor.state.doc)).toEqual(["Old A", "Old B", "Old C"]);
+  } finally {
+    inlineCase.destroy();
+  }
+
+  // 2. Block Markdown over the same three selected cells loses no cell without one Undo restoring all old cells.
+  const blockCase = openInlineEditor(tableDoc);
+  try {
+    const cells = cellPositions(blockCase.editor.state.doc);
+    blockCase.editor.view.dispatch(
+      blockCase.editor.state.tr.setSelection(
+        CellSelection.create(blockCase.editor.state.doc, cells[0] as number, cells[2] as number),
+      ),
+    );
+    pasteClipboard(blockCase.editor, { "text/plain": "## Summary\n\n- **First**\n- Second" });
+    const afterCells = cellTexts(blockCase.editor.state.doc);
+    expect(afterCells.every((text) => text.includes("Summary") && text.includes("First"))).toBe(
+      true,
+    );
+    blockCase.editor.commands.undo();
+    expect(cellTexts(blockCase.editor.state.doc)).toEqual(["Old A", "Old B", "Old C"]);
+  } finally {
+    blockCase.destroy();
   }
 });

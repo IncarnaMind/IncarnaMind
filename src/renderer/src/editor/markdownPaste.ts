@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import { Fragment, type Mark, Slice } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import { FENCE_LINE, markdownToBlocks } from "../../../core/answers/markdown";
 import { withItemsOnOneLine } from "../../../core/answers/wrappedItems";
 import { tableStart } from "../../../shared/markdownTables";
@@ -151,8 +152,14 @@ export const MarkdownPaste = Extension.create({
           handlePaste(view, event, slice) {
             const text = raw;
             raw = null;
-            // A drop is read as text too, and leaves its own behind.
-            if (text === null || event.clipboardData?.getData("text/plain") !== text) return false;
+            // A drop is read as text too, and leaves its own behind; multi-cell selection belongs to the table paste handler.
+            if (
+              text === null ||
+              view.state.selection instanceof CellSelection ||
+              event.clipboardData?.getData("text/plain") !== text
+            ) {
+              return false;
+            }
             const prepared = titlePaste(view.state, slice);
             stopUndoCapturing(view.state);
             if (prepared && !prepared.inserted) view.dispatch(prepared.transaction);

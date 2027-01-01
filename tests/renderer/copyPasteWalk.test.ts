@@ -656,9 +656,9 @@ describe("paste-in seeded walk (Steps 2 & 3)", () => {
             }
 
             // 7. Undo takes the whole paste back, Redo brings it again.
-            if (fixture.twoStepUndo && target !== "code-block") {
+            if (fixture.twoStepUndo && target !== "code-block" && target !== "selected-cells") {
               note.editor.commands.undo();
-              if (source === "plain-inline-marks" && target !== "selected-cells") {
+              if (source === "plain-inline-marks") {
                 const rawFirstLine = fixture.text.split("\n")[0] ?? "";
                 if (!docVisibleText(note.editor.state.doc).includes(rawFirstLine)) {
                   findings.push(
