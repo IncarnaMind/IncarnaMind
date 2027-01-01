@@ -298,7 +298,16 @@ export function BlockHandle({
         // Tiptap hides the handle where it stood. Below a Note that has since shortened, it
         // would keep the page long, and the Note scrolled out of view above it (#3917).
         const handle = inside.current?.parentElement;
-        if (!node && handle) handle.style.top = "0px";
+        if (!node && handle) {
+          handle.style.top = "0px";
+          if (
+            handle.contains(document.activeElement) &&
+            !editor.isDestroyed &&
+            editor.view.dom.checkVisibility()
+          ) {
+            editor.view.focus();
+          }
+        }
         const id: unknown = node?.attrs[BLOCK_ID_ATTRIBUTE];
         if (typeof id === "string" && !menuOpen.current) setTarget(id);
         for (const shown of editor.view.dom.querySelectorAll("[data-handle-on]"))

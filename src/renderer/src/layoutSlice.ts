@@ -13,6 +13,7 @@ import { core } from "./core";
 import { groupsMergedAt } from "./groupWidths";
 import { createLibraryRefresh } from "./libraryRefresh";
 import { mergedWhenFolded } from "./stripEnds";
+import { prepareVanishedTabFocus } from "./tabFocus";
 
 /*
  * The window's tabs and groups, as the core keeps them (see src/core/layout.ts):
@@ -272,8 +273,10 @@ export function followLayout(set: Set, report: (error: unknown) => void): void {
         layoutChanges === asked.layoutChanges &&
         latestDocumentOpen.size === 0
       ) {
+        const recover = prepareVanishedTabFocus(confirmed, layout);
         confirmed = layout;
         set({ layout, optimisticSourceBeside: null });
+        recover?.(layout);
       }
     },
   );

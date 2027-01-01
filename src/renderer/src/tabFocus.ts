@@ -158,6 +158,26 @@ export function takeContentFocus(tabId: string, focus: () => void): () => void {
   };
 }
 
+/** Moves focus into a Mind tab's editor after `openMind` opens it in front. */
+export function focusOpenedMind(layout: WindowLayout | null, mindId: string): void {
+  if (!layout) return;
+  const tab = activeTabOf(focusedGroupOf(layout));
+  if (tab?.item.kind === "mind" && tab.item.mindId === mindId) focusTabContent(tab.id);
+}
+
+/** Captures focus recovery when a `layout.changed` push removes an active tab (e.g. deleting a Note). */
+export function prepareVanishedTabFocus(
+  previous: WindowLayout | null,
+  next: WindowLayout,
+): ((after: WindowLayout) => void) | null {
+  if (!previous) return null;
+  const live = new Set(next.groups.flatMap((group) => group.tabs.map((tab) => tab.id)));
+  const gone = previous.groups
+    .map((group) => group.activeTabId)
+    .find((id): id is string => id !== null && !live.has(id));
+  return gone ? returnFocusAfterTabClose(gone, previous) : null;
+}
+
 /** Captures a closing tab's focus before its layout change removes the focused element (#1309). */
 export function returnFocusAfterTabClose(
   tabId: string,

@@ -38,6 +38,7 @@ import {
   seedCitedNoteFromOutside,
   writeOwnAiScenario,
 } from "../ownAiStandIn";
+import { ExpectedFailHalfwayTracker } from "./expectedFailures";
 import {
   changedNoteIds,
   offscreenChangesNeedingSettle,
@@ -1148,6 +1149,7 @@ export class Walk {
   private since = new Map<string, number>();
   private logRead = 0;
   private slowest = 0;
+  private readonly expectedFailHalfway = new ExpectedFailHalfwayTracker();
 
   constructor(
     private readonly places: Places,
@@ -1181,6 +1183,7 @@ export class Walk {
     const { app, window } = await launch(this.places);
     this.app = app;
     this.last = null;
+    this.expectedFailHalfway.reset();
     app.on("window", (page) => this.listen(page));
     this.listen(window);
     this.logRead = this.log().length;
@@ -1490,11 +1493,7 @@ export class Walk {
         // The AI tried to overwrite words the User typed in the Note, so the app kept the User's words.
         !line.includes("agents.ownAiConversation.ended problem=kept-yours") &&
         // The walk's scripted fail-halfway answer intentionally ends with is_error: true (529 Overloaded).
-        !(
-          (line.includes("agents.ownAiConversation.ended problem=failed") ||
-            line.includes("A request of the User's own Claude Code failed:")) &&
-          this.latelyAi("fail-halfway")
-        ) &&
+        !this.expectedFailHalfway.consumeLogLine(line) &&
         // The call's floating panel asks for something just as it goes with the call.
         !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
         !(
@@ -1518,11 +1517,6 @@ export class Walk {
   /** Whether one of the last six steps pressed a control like this. */
   private lately(control: RegExp): boolean {
     return this.steps.slice(-6).some(({ key }) => control.test(key ?? ""));
-  }
-
-  /** Whether one of the last six steps scripted this AI answer kind. */
-  private latelyAi(kind: WalkAiKind): boolean {
-    return this.steps.slice(-6).some(({ ai }) => ai === kind);
   }
 
   /** Keeps the record of each Note's words; a step that touches no words must leave them. */
@@ -2156,6 +2150,7 @@ export class Walk {
           step.words ?? WORDS[this.language][0] ?? "Update the harbour note",
         );
         await page.keyboard.press("Enter");
+        if (step.ai === "fail-halfway") this.expectedFailHalfway.start();
         const stop = page.getByTestId("note-ask-stop").first();
         if (step.ai === "second-while-running") {
           await stop.waitFor({ state: "visible", timeout: 4_000 }).catch(() => undefined);
@@ -2223,6 +2218,7 @@ export class Walk {
         // A new check judges a sentence as it reads by then.
         if (/^(?:note-check|claim-check-again) /.test(target.key)) this.judged.clear();
         await this.pressAt(page, target.x, target.y, step.kind === "menu" ? "right" : "left");
+        if (step.ai === "fail-halfway") this.expectedFailHalfway.start();
         if (step.ai && !step.hurries) {
           const stop = page.getByTestId("note-ask-stop").first();
           await stop.waitFor({ state: "visible", timeout: 1_500 }).catch(() => undefined);

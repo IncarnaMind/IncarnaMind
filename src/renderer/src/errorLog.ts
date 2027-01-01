@@ -53,6 +53,7 @@ const FORMATTED_MAX_NOTE_ASK_CHARS = new Intl.NumberFormat("en").format(MAX_NOTE
 
 function isExpectedUserRefusal(notice: ErrorNotice): boolean {
   if (!notice.wording) return false;
+  if (notice.wording.key === "error.calendar.localMode") return true;
   if (notice.call === null && !notice.programError && isNoAskableAgentKey(notice.wording.key)) {
     return true;
   }

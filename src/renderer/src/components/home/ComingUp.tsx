@@ -27,7 +27,9 @@ export function ComingUp({ now }: { now: Date }) {
       calendars.accounts.every((account) => account.service !== service),
     ) ?? [];
   const connectable = calendars?.accounts.length === 0 && unconnected.length > 0;
-  const shownProblems = Object.values(problems);
+  const shownProblems = Object.entries(problems).filter(
+    (entry): entry is [string, NonNullable<(typeof entry)[1]>] => entry[1] !== undefined,
+  );
 
   return (
     <section data-testid="home-coming-up" className="mb-7">
@@ -71,9 +73,9 @@ export function ComingUp({ now }: { now: Date }) {
           />
         </p>
       )}
-      {shownProblems.map((problem) => (
-        <ProblemLine key={problem} testId="calendar-connect-problem" className="mt-1.5">
-          {problem}
+      {shownProblems.map(([service, problem]) => (
+        <ProblemLine key={service} testId="calendar-connect-problem" className="mt-1.5">
+          {problem(t)}
         </ProblemLine>
       ))}
     </section>
