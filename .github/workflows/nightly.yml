@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, linked-folders, refusals)
+        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, get-back, linked-folders, refusals)
         type: choice
         default: all
         options:
@@ -19,14 +19,15 @@ on:
           - sent-files
           - given-files
           - kept-inside
+          - get-back
           - linked-folders
           - refusals
       first_seed:
-        description: First seed for shard 1 of sent-files, given-files, kept-inside and linked-folders (blank for nightly default)
+        description: First seed for shard 1 of sent-files, given-files, kept-inside, get-back and linked-folders (blank for nightly default)
         type: string
         default: ""
       count:
-        description: Seeds per shard for sent-files, given-files, kept-inside and linked-folders (blank for default)
+        description: Seeds per shard for sent-files, given-files, kept-inside, get-back and linked-folders (blank for default)
         type: string
         default: ""
 
@@ -505,7 +506,7 @@ jobs:
   # toggles. A failure names its seeds: KEPT_INSIDE="<seed>:1" runs one again.
   kept-inside:
     name: Kept-inside Folders (${{ matrix.shard }}/2)
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'kept-inside' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'kept-inside' || inputs.only == 'get-back' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -539,6 +540,32 @@ jobs:
           START=$((BASE + (SHARD - 1) * COUNT))
           echo "Running KEPT_INSIDE=${START}:${COUNT}"
           KEPT_INSIDE="${START}:${COUNT}" npx vitest run tests/core/keptInsideWalk.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+        if: ${{ inputs.only != 'get-back' }}
+
+      - name: Get work back
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'get-back' }}
+        timeout-minutes: 10
+        run: |
+          COUNT="${INPUT_COUNT:-5}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            BASE="$INPUT_FIRST_SEED"
+          else
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 1))
+          fi
+          START=$((BASE + (SHARD - 1) * COUNT))
+          GET_BACK_WALK="${START}:${COUNT}" GET_BACK_JUDGE=1 npm test -- tests/core/getBackWalk.test.ts
         env:
           SHARD: ${{ matrix.shard }}
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
