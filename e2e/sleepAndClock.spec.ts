@@ -347,17 +347,15 @@ test("crossing midnight into a new year and setting the clock back by a day upda
     await setWallClock(app, window, dec31Late);
     await app.evaluate(({ powerMonitor }) => void powerMonitor.emit("resume"));
 
-    // Create a named Note, open its conversation column, and send a turn at 2026-12-31 23:55.
+    // Create a named Note and send a turn at 2026-12-31 23:55.
     await connectStandIn(window, [ALL_SHARED_ID]);
     await newMind(window);
     await nameMind(window, "Year-end Note");
     const noteId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
     expect(noteId).not.toBe("");
-    await toggleConversationFromPageMenu(window);
-    const column = window.getByTestId("note-column");
-    await expect(column).toBeVisible();
     await nextRun("plan");
-    const input = column.getByTestId("note-ask-input");
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const input = group.getByTestId("note-ask-input");
     await pointAndClick(window, input);
     await window.keyboard.type("Year-end check");
     await window.keyboard.press("Enter");
@@ -397,7 +395,10 @@ test("crossing midnight into a new year and setting the clock back by a day upda
       .filter({ hasText: "Year-end Note" })
       .first();
     await pointAndClick(window, noteTab);
-    await expect(column.locator(".note-column-sent-time").first()).toContainText("31 Dec 2026");
+    const panel = group.getByTestId("note-ask-panel");
+    if ((await panel.count()) === 0) await toggleConversationFromPageMenu(window);
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".note-column-sent-time").first()).toContainText("31 Dec 2026");
 
     // Set clock BACK by 1 day to 2026-12-30 23:55 and wake: daysLeft stays clamped at 30 (never 31!).
     await setWallClock(app, window, dec30Late);
@@ -422,7 +423,9 @@ test("crossing midnight into a new year and setting the clock back by a day upda
     await expect(window.getByTestId("home-line")).toHaveText("1月1日 星期五");
 
     await pointAndClick(window, noteTab);
-    await expect(column.locator(".note-column-sent-time").first()).toContainText("2026年12月31日");
+    if ((await panel.count()) === 0) await toggleConversationFromPageMenu(window);
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".note-column-sent-time").first()).toContainText("2026年12月31日");
   } finally {
     await app.close();
   }
