@@ -79,6 +79,7 @@ export function apiLifecycle(
     rerankingModel,
     retention,
     skills,
+    sleep,
     speakerModel,
     startupWork,
     stopTrackingUsage,
@@ -99,7 +100,10 @@ export function apiLifecycle(
       documents.awake();
       citedPages.retryOutOfReach();
     },
-    systemSleeping: () => meetings.sleeping(),
+    systemSleeping: () => {
+      sleep.sleep();
+      meetings.sleeping();
+    },
     sessionEnding: () => {
       content.storeWaiting();
       // A disk that refuses the Meeting's save mustn't keep the host from recording the end.
@@ -123,12 +127,15 @@ export function apiLifecycle(
       return unsaved.atEnd();
     },
     systemAwake: () => {
+      sleep.wake();
       meetings.awake();
       calendars.awake();
       meetingOffers.refresh();
       documents.linkedFolders.checkWatchedFolders();
       documents.awake();
       citedPages.awake();
+      libraryCopies.awake();
+      events.emit("system.awake", null);
     },
     checkWatchedFolders: () => {
       documents.linkedFolders.checkWatchedFolders();

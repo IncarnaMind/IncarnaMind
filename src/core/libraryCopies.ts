@@ -97,6 +97,11 @@ export function createLibraryCopies(options: {
   let deletions = 0;
   /** `now()` before which a daily copy isn't looked for again. */
   let restUntil = 0;
+  let restLimit = DAY_MS;
+
+  const clampRest = (nowMs: number) => {
+    if (restUntil - nowMs > restLimit) restUntil = nowMs + restLimit;
+  };
 
   const busy = () =>
     options.checkRunning() ||
@@ -126,6 +131,7 @@ export function createLibraryCopies(options: {
     const age = ageOf(newest, now());
     if (age < DAY_MS) {
       restUntil = Date.parse(newest.madeAt) + DAY_MS;
+      restLimit = DAY_MS;
       return false;
     }
     return (
@@ -144,6 +150,7 @@ export function createLibraryCopies(options: {
     if (closed) return;
     if (outcome !== "made") {
       restUntil = later();
+      restLimit = TRY_AGAIN_MS;
       if (outcome === "damaged") options.damaged(await found());
       return;
     }
@@ -161,7 +168,9 @@ export function createLibraryCopies(options: {
     if (damageKnown) return;
     const before = writes;
     writes = writesSoFar();
-    if (writes === before && Date.parse(now()) >= restUntil && !busy()) await copy(store);
+    const nowMs = Date.parse(now());
+    clampRest(nowMs);
+    if (writes === before && nowMs >= restUntil && !busy()) await copy(store);
   }
 
   function next(): void {
@@ -171,6 +180,7 @@ export function createLibraryCopies(options: {
       look(store)
         .catch((error: unknown) => {
           restUntil = later();
+          restLimit = TRY_AGAIN_MS;
           options.reportError(error);
         })
         .finally(next);
@@ -186,6 +196,11 @@ export function createLibraryCopies(options: {
       deletions += 1;
       settings.writeDeviceValue(REPLACE_ALL, true);
       restUntil = 0;
+    },
+    /** Checks after waking whether a copy is due without waiting out a stale future rest. */
+    awake(): void {
+      if (closed || !adapter || adapter.paused) return;
+      clampRest(Date.parse(now()));
     },
     damage: () => damage ?? (damageKnown ? { copyMadeAt: null } : null),
     found,

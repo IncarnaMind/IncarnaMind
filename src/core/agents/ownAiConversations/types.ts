@@ -58,6 +58,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode. */
   traceAllPrograms?: boolean;
   db: Database;
+  sleep?: import("../../sleepTracker").SleepTracker;
   /** Writes durable `ai_use` rows when a turn ends (#4303). */
   recordAiUse?(inputs: RecordAiUseInput[]): void;
   /** The agents the User can ask about this Note now (or about any Note when null), newest first. */

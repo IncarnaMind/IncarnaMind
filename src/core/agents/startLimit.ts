@@ -1,3 +1,6 @@
+import { awakeClock } from "../../shared/awakeClock";
+import type { SleepTracker } from "../sleepTracker";
+
 /**
  * How long a run handed to the User's AI program may go without one sign of life before it is
  * ended as one that didn't answer (#4213). Anything the program sends counts: its answer to the
@@ -25,11 +28,26 @@ export function createStartLimit(
   ms: number,
   stopping: AbortSignal,
   silent: () => void,
+  sleep?: SleepTracker,
+): StartLimit;
+export function createStartLimit(
+  ms: number,
+  stopping: AbortSignal,
+  sleep: SleepTracker | undefined,
+  silent: () => void,
+): StartLimit;
+export function createStartLimit(
+  ms: number,
+  stopping: AbortSignal,
+  third: (() => void) | SleepTracker | undefined,
+  fourth?: (() => void) | SleepTracker,
 ): StartLimit {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silent = typeof third === "function" ? third : (fourth as () => void);
+  const sleep = typeof third === "function" ? (fourth as SleepTracker | undefined) : third;
+  let timer: ReturnType<typeof setInterval> | undefined;
   let heard = false;
   const end = () => {
-    clearTimeout(timer);
+    clearInterval(timer);
     timer = undefined;
     stopping.removeEventListener("abort", end);
   };
@@ -37,10 +55,19 @@ export function createStartLimit(
   return {
     begin() {
       if (heard || timer !== undefined || stopping.aborted) return;
-      timer = setTimeout(() => {
-        timer = undefined;
+      const everyMs = Math.min(1_000, Math.max(5, ms / 4));
+      const clock = awakeClock(everyMs);
+      let left = ms;
+      let at = clock();
+      timer = setInterval(() => {
+        const now = clock();
+        if (!sleep?.sleeping()) left -= now - at;
+        at = now;
+        if (left > 0) return;
+        end();
         silent();
-      }, ms);
+      }, everyMs);
+      timer.unref?.();
     },
     alive() {
       heard = true;

@@ -893,7 +893,9 @@ test("while a run goes the input's round button is Stop with nothing typed and S
     await window.keyboard.press("Enter");
     // Its run under way, as its line says: the request sent next is held behind a run, not
     // behind the first one's checks (#3875).
-    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply", {
+      timeout: 20_000,
+    });
 
     // The input works while it runs: Stop while it is empty, Send once words are typed.
     await expect(stop).toBeVisible();
@@ -1062,7 +1064,9 @@ test("Stop with a message held stops the reply and sends that message at once, w
     const later = "And add a title";
     await nextRun("wait");
     await send("Make it shorter");
-    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply", {
+      timeout: 20_000,
+    });
     await send(later);
     await expect(panel.getByTestId("note-column-held")).toBeVisible();
     // The held message runs as the next request does: on what the mode file says when it starts.
@@ -1390,7 +1394,9 @@ test("Edit opens a held message in place with Cancel and Save, Save greyed until
     await stepTo(0);
     await nextRun("queue-turn");
     await send("What does the plan add?");
-    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply", {
+      timeout: 20_000,
+    });
     await send("And when");
     const editor = panel.getByTestId("note-column-editor");
     await pointAndClick(

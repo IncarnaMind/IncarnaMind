@@ -39,6 +39,7 @@ export function setupAgents(ctx: Stage30) {
     consent,
     readValue: (key) => settings.readDeviceValue(key),
     writeValue: (key, value) => settings.writeDeviceValue(key, value),
+    sleep: ctx.sleep,
     localOnly: () => embedding.localOnly(),
     modelReady: async () => (await chat.readiness()).ready,
     socketPath:

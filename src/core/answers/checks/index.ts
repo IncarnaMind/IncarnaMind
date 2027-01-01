@@ -257,6 +257,7 @@ export interface ChecksOptions
       | "recordAiUse"
       | "unread"
       | "timers"
+      | "sleep"
       | "claimTimeLimitMs"
     > {
   /** The interface language: what a check's sentence is written in. */
@@ -1790,6 +1791,7 @@ export function createChecks(given: ChecksOptions) {
     },
     claimTimeLimitMs: options.claimTimeLimitMs ?? CLAIM_TIME_LIMIT_MS,
     ...(options.timers && { timers: options.timers }),
+    ...(options.sleep && { sleep: options.sleep }),
     ...(options.repliesOut && { repliesOut: options.repliesOut }),
     mostOf: (model, request) => {
       const estimate = options.estimateRead(model, { likely: [request], most: [request] });

@@ -2077,7 +2077,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let calls = 0;
     let compacting = false;
     let quiet: NoteTurnEvent["quiet"] = false;
-    const startLimit = createStartLimit(START_MS, signal, () => {
+    const startLimit = createStartLimit(START_MS, signal, options.sleep, () => {
       lost ??= "no-answer";
       stop.abort();
     });
@@ -3332,7 +3332,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                     startedBy: "conversation",
                     program: aiProgramOf(pairing.client),
                     outcome: "done",
-                    durationMs: Date.parse(options.now()) - entry.startedAt,
+                    durationMs: Math.max(0, Date.parse(options.now()) - entry.startedAt),
                     verdicts: entry.verdicts.summary(),
                   }),
                 );
@@ -3349,7 +3349,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 startedBy: "conversation",
                 program: aiProgramOf(pairing.client),
                 outcome: settled.outcome,
-                durationMs: Date.parse(options.now()) - settled.startedAt,
+                durationMs: Math.max(0, Date.parse(options.now()) - settled.startedAt),
                 verdicts: settled.verdicts,
               }),
             );

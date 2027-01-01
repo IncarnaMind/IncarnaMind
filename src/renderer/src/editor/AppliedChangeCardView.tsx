@@ -11,6 +11,7 @@ import { formatDateTime } from "../../../shared/dates";
 import { dismissAppliedChange, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { CheckLineIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
+import { useMinuteClock } from "../minuteClock";
 import { repeatedClick } from "../repeatedClick";
 import { AppliedNoUndoLine } from "./AppliedNoUndoLine";
 import { undoStateOnce } from "./appliedUndoState";
@@ -31,9 +32,10 @@ export function AppliedChangeCardView({
 }) {
   const t = useT();
   const language = useLanguage();
+  const now = useMinuteClock();
   const [undoing, setUndoing] = useState(false);
   const author = record.agent ?? t("proposal.byAssistant");
-  const when = formatDateTime(record.appliedAt, language) || null;
+  const when = formatDateTime(record.appliedAt, language, { now }) || null;
   const summary = describeAppliedChange(record, t);
   const undoStateOf = useMemo(() => undoStateOnce(), []);
   const undoState = useEditorState({

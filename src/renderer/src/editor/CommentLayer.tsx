@@ -37,6 +37,7 @@ import { CommentLineIcon } from "../components/icons";
 import { TypingTextarea } from "../components/TypingTextarea";
 import { useEarlierComments } from "../earlierComments";
 import { useLanguage, useT } from "../i18n";
+import { useMinuteClock } from "../minuteClock";
 import { commentRuns } from "./commentSchema";
 import { useLiveComments } from "./liveComments";
 import { noteTabsOf, tabHiddenRanges } from "./noteTabs";
@@ -381,6 +382,7 @@ export function CommentCard({
     }
   };
 
+  const now = useMinuteClock();
   const messages: { id: string | null; message: CommentMessage }[] = [
     { id: null, message: comment },
     ...comment.replies.map((message) => ({ id: message.id, message })),
@@ -407,7 +409,7 @@ export function CommentCard({
                 {authorName(message.author, me, t("comments.someone"))}
               </span>
               <time dateTime={message.createdAt}>
-                {formatDateTime(message.createdAt, language)}
+                {formatDateTime(message.createdAt, language, { now })}
               </time>
               {at === 0 && comment.resolvedAt && (
                 <span className="comment-resolved">{t("comments.resolved")}</span>

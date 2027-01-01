@@ -154,6 +154,7 @@ export function setupChecks(ctx: Stage10) {
     },
     claimTimeLimitMs: adapters.contradictionWatch?.claimTimeLimitMs ?? CLAIM_TIME_LIMIT_MS,
     timers: paceTimers,
+    sleep: ctx.sleep,
     ...(adapters.contradictionWatch?.sortTimeLimit && {
       sortTimeLimit: adapters.contradictionWatch.sortTimeLimit,
     }),

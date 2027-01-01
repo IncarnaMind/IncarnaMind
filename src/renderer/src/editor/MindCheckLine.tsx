@@ -11,6 +11,7 @@ import { buttonStyle } from "../components/ui";
 import { type EstimateLine, estimateLine, runStopParts } from "../cost";
 import { useLanguage, useT } from "../i18n";
 import { confirmCheck, dismissMindCheck, startMindCheck, useMindCheck } from "../mindCheck";
+import { useMinuteClock } from "../minuteClock";
 import { useRateLimitResumes } from "../rateLimitWaits";
 import { shownClaims } from "./claimChecks";
 import { OpinionsLine } from "./OpinionsLine";
@@ -150,6 +151,7 @@ export interface RunningCheck {
 export function useRunningCheck(editor: Editor, mindId: string): RunningCheck | null {
   const t = useT();
   const language = useLanguage();
+  const now = useMinuteClock();
   const running = useChecks((state) => state.running[mindId]);
   const marked = useMindCheckProgress(editor, running?.requestId ?? null);
   const limitedUntil = useRateLimitResumes(running?.requestId);
@@ -159,7 +161,7 @@ export function useRunningCheck(editor: Editor, mindId: string): RunningCheck | 
   // While its requests wait on the model's rate limit, the words say when they resume (#2944).
   if (limitedUntil) {
     return {
-      words: t("status.rateLimited", { time: formatDateTime(limitedUntil, language) }),
+      words: t("status.rateLimited", { time: formatDateTime(limitedUntil, language, { now }) }),
       done,
       total,
     };

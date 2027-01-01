@@ -208,3 +208,7 @@ export function partOfDay(now: Date): "morning" | "afternoon" | "evening" {
   const hour = now.getHours();
   return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
 }
+
+/** Local calendar day and timezone offset key so midnight and zone switches are both noticed. */
+export const dayZoneKey = (date: Date): string =>
+  `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}@${date.getTimezoneOffset()}`;

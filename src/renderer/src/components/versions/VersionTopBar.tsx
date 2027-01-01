@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { ItemVersion, VersionTarget } from "../../../../core/api";
 import { useLanguage, useT } from "../../i18n";
+import { useMinuteClock } from "../../minuteClock";
 import { useAppStore } from "../../store";
 import { InlineName } from "../InlineName";
 import { PencilLineIcon } from "../icons";
@@ -32,7 +33,7 @@ export function VersionTopBar({
 }) {
   const t = useT();
   const language = useLanguage();
-  const now = useMemo(() => new Date(), []);
+  const now = useMinuteClock();
   const [renaming, setRenaming] = useState(false);
   const [puttingBack, setPuttingBack] = useState(false);
 

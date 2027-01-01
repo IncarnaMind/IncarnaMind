@@ -525,12 +525,12 @@ test("the menu's keys zoom, fill the screen with, minimize and close the window 
     await focusNativeWindow(app, windowIdOf(win2));
     const ratio = (page: Page) => page.evaluate(() => globalThis.devicePixelRatio);
     const [first, second] = [await ratio(win1), await ratio(win2)];
-    await pressMenuKeys(app, { role: "zoomin" }, "=", ["control", "shift"]);
+    await pressMenuKeys(app, { id: "view.zoomIn" }, "=", ["control", "shift"]);
     await expect.poll(() => ratio(win2)).toBeGreaterThan(second);
     await saveStill(win2, test.info(), "zoomed-in");
-    await pressMenuKeys(app, { role: "resetzoom" }, "0", ["control"]);
+    await pressMenuKeys(app, { id: "view.resetZoom" }, "0", ["control"]);
     await expect.poll(() => ratio(win2)).toBe(second);
-    await pressMenuKeys(app, { role: "zoomout" }, "-", ["control"]);
+    await pressMenuKeys(app, { id: "view.zoomOut" }, "-", ["control"]);
     await expect.poll(() => ratio(win2)).toBeLessThan(second);
     await saveStill(win2, test.info(), "zoomed-out");
     expect(await ratio(win1)).toBe(first);
