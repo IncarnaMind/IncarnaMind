@@ -99,14 +99,19 @@ export const holdsOnlyText = (control: XmlElement): boolean =>
     (each) => PICTURES.has(each.name) || each.attrs["w:id"] !== undefined,
   );
 
-/** A control moved with its line is also where it was, as deleted (#5192): there without its id, which must be unique. */
+/** A control moved with its line or table row is also where it was, as deleted (#5192): there without its id, which must be unique. */
 export function withoutCopiedIds(text: string): string {
-  if (!text.includes("<w:sdt>") || !text.includes("<w:del ")) return text;
+  if (!text.includes("<w:sdt") || !text.includes("<w:del")) return text;
   const root = parseXml(text);
   const parents = parentsOf(root);
+  const isDeletedRow = (element: XmlElement) => {
+    const trPr = child(element, "w:trPr");
+    return Boolean(trPr && child(trPr, "w:del"));
+  };
   const isDeleted = (element: XmlElement) => {
     let at = parents.get(element);
-    while (at && at.name !== "w:del") at = parents.get(at);
+    while (at && at.name !== "w:del" && !(at.name === "w:tr" && isDeletedRow(at)))
+      at = parents.get(at);
     return at !== undefined;
   };
   const ids = descendants(root, "w:sdtPr").flatMap((each) => child(each, "w:id") ?? []);
