@@ -16,6 +16,7 @@ import {
 import { CELL_ORDER, extractNodeColumnWidths } from "./tableSize";
 
 export { deletedColumnsAt, gridXmlWithDeleted, removedBaseColumns } from "./tableDeletedColumns";
+export { rebuiltTableTracking, removedRowAlignment, removedRowSplices } from "./tableRemovedRows";
 export { sameShapeTableSplices } from "./tableResolvedMarks";
 
 export interface CellOrigin {
@@ -40,6 +41,7 @@ export interface CellTrackingContext {
   userAddedCol: boolean;
   baseCol: BaseColumnTrack | undefined;
   resolvedCells?: ReadonlyMap<XmlElement, ReadonlySet<CellTrackTag>>;
+  resolvedCols?: ReadonlyMap<number, CellTrackTag>;
 }
 
 /** Whether any cell in `rows` has a cell-level tracked change needing table rebuild. */
@@ -150,16 +152,17 @@ export function baseColumnTracking(
         const origin = node ? originOf(node) : null;
         const target = origin ? originCols : newCols;
         for (let c = col; c < col + span; c++) target.add(c);
-        const track =
-          origin && span === 1 ? tcBaseTrack(origin.tc, resolved?.cells.get(origin.tc)) : null;
-        for (let c = col; c < col + span; c++) {
-          const prev = base.get(c);
-          if (prev === undefined) base.set(c, track);
-          else if (
-            prev !== null &&
-            (!track || prev.tag !== track.tag || prev.tracking.author !== track.tracking.author)
-          )
-            base.set(c, null);
+        if (origin) {
+          const track = span === 1 ? tcBaseTrack(origin.tc, resolved?.cells.get(origin.tc)) : null;
+          for (let c = col; c < col + span; c++) {
+            const prev = base.get(c);
+            if (prev === undefined) base.set(c, track);
+            else if (
+              prev !== null &&
+              (!track || prev.tag !== track.tag || prev.tracking.author !== track.tracking.author)
+            )
+              base.set(c, null);
+          }
         }
       }
       col += span;
@@ -259,6 +262,7 @@ export function rebuiltCellProperties(
   const trackNewUserCell =
     !origin &&
     !ctx.baseCol &&
+    !ctx.resolvedCols?.has(ctx.col) &&
     userInsert !== null &&
     !cellPending.inserted &&
     !cellPending.deleted &&

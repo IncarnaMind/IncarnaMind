@@ -61,6 +61,18 @@ describe("a file the User corrects and sends", () => {
     expect(faults).toEqual([]);
   }, 30_000);
 
+  test("sent Word tables keep uniform row widths across column Undo, deleted rows, and imported tracked columns (#5348)", async () => {
+    const seeds5348 = [
+      15251258, 15252554, 15311385, 15321982, 15321995, 15361861, 15451393, 15471607,
+    ];
+    const bad: string[] = [];
+    for (const seed of seeds5348) {
+      const { steps, faults } = await walkWordFile(seed);
+      bad.push(...told(seed, steps, faults));
+    }
+    expect(bad).toEqual([]);
+  }, 60_000);
+
   // protects=a Word file corrected in any order holds the User's corrections and nothing else that is new, everyone's changes under their own name, no old total, and opens (#5189); fails_when=a part, change or comment is lost or changed, a total is old without a word, the text read again isn't the Note's, or Undo or Reject All doesn't give the first text
   test("Word", { timeout: TIMEOUT }, async () => {
     const bad: string[] = [];
