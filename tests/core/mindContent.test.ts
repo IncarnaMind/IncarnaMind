@@ -16,6 +16,7 @@ import { COMPACT_AFTER_UPDATES, createMindContent } from "../../src/core/mindCon
 import { migrate, openDatabase } from "../../src/core/storage";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { readFigures } from "../../src/shared/figures";
+import { checkKeyOf } from "../../src/shared/markKeys";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { refuseWrites } from "../helpers/failingStorage";
 import { appendParagraph, connectToMind, typeInto } from "../helpers/mindClient";
@@ -695,6 +696,61 @@ describe("Mind content", () => {
       expect(ro.state?.byteLength).toBeGreaterThan(0);
       expect(reader.isLoaded("editable")).toBe(false);
     } finally {
+      db.close();
+    }
+  });
+
+  // protects=batching coalesces edit and editSettings into one persisted pass and plain typing that inherits an existing check mark skips checkMarks retention; fails_when=every keystroke triggers check-evidence retention or batch splits writes
+  test("batches edits with settings and skips checkMarks touch when typing only inherits an existing check mark", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    const at = "2026-01-01T00:00:00.000Z";
+    const touches: { figures: boolean; checkMarks: boolean }[] = [];
+    const content = createMindContent(
+      db,
+      () => at,
+      () => {},
+      {
+        persisted: (_mindId, touched) => touches.push({ ...touched }),
+      },
+    );
+    try {
+      db.run("INSERT INTO minds (id, created_at, updated_at) VALUES (?, ?, ?)", ["m1", at, at]);
+      content.edit("m1", (blocks) => {
+        const p = new Y.XmlElement("paragraph");
+        const txt = new Y.XmlText("Berth four logged 120 calls.");
+        p.insert(0, [txt]);
+        blocks.push([p]);
+      });
+      touches.length = 0;
+
+      // Batch edit + editSettings into one persisted notification with checkMarks: true.
+      content.batch("m1", () => {
+        content.edit("m1", (blocks) => {
+          const p = blocks.get(0) as Y.XmlElement;
+          const txt = p.get(0) as Y.XmlText;
+          txt.format(0, 10, {
+            [checkKeyOf("chk-1")]: { id: "chk-1", state: "supported", text: "Berth four" },
+          });
+        });
+        content.editSettings("m1", (settings) => {
+          settings.set("checkStamp", "v1");
+        });
+      });
+      expect(touches).toHaveLength(1);
+      expect(touches[0]?.checkMarks).toBe(true);
+      touches.length = 0;
+
+      // Typing at offset 5 inside the already-checked text inherits the same check mark: no new checkMarks touch.
+      content.edit("m1", (blocks) => {
+        const p = blocks.get(0) as Y.XmlElement;
+        const txt = p.get(0) as Y.XmlText;
+        txt.insert(5, "x");
+      });
+      expect(touches).toHaveLength(1);
+      expect(touches[0]?.checkMarks).toBe(false);
+    } finally {
+      content.closeAll();
       db.close();
     }
   });

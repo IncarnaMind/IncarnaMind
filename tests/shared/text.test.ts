@@ -105,6 +105,24 @@ describe("normalising text", () => {
       "d",
     ]);
   });
+
+  // protects=ASCII fast path in normaliseText and normaliseWithOffsets agrees with full Unicode normalisation across spaces, line breaks, and hyphens; fails_when=offsets drift or ASCII edge cases diverge
+  test("normalises pure-ASCII text with exact source offsets across spaces, tabs, and line-break hyphens", () => {
+    const plain = "Berth 4 logged 128 vessel calls in week 3.";
+    const plainRes = normaliseWithOffsets(plain);
+    expect(plainRes.text).toBe(plain);
+    expect(normaliseText(plain)).toBe(plain);
+    expect(plainRes.units.length).toBe(plain.length);
+    expect(plainRes.units.map((u) => plain.slice(u.start, u.end)).join("")).toBe(plain);
+
+    const messy = "  Alpha\t\tbeta\r\ninter-\nnational   end  ";
+    const messyRes = normaliseWithOffsets(messy);
+    expect(messyRes.text).toBe("Alpha beta international end");
+    expect(normaliseText(messy)).toBe(messyRes.text);
+    expect(messyRes.units.filter((u) => u.optional)).toEqual([
+      { char: "-", start: 20, end: 21, optional: true, removed: true },
+    ]);
+  });
 });
 
 describe("folding radical look-alikes in text a model reads", () => {
