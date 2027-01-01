@@ -36,6 +36,7 @@ export async function runNativeStandalone(
   let firstWordsMs: number | null = null;
   let reply = "";
   let finished = false;
+  let finishedAtMs = startedAtMs;
   let stderr = "";
   const emit = (kind: string, extra: Partial<WireEvent> = {}) =>
     wireEvents.push({ tsMs: Date.now(), kind, mode: "standalone", ...extra });
@@ -61,6 +62,7 @@ export async function runNativeStandalone(
     const end = (error?: string) => {
       if (finished) return;
       finished = true;
+      finishedAtMs = Date.now();
       if (error) errors.push(error);
       emit("response:session/prompt");
       done();
@@ -141,7 +143,7 @@ export async function runNativeStandalone(
   if (!reply.trim() && errors.length === 0) errors.push("Standalone turn produced empty reply");
   return {
     startedAtMs,
-    finishedAtMs: Date.now(),
+    finishedAtMs,
     firstWordsMs,
     reply,
     toolCalls,

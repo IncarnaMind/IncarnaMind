@@ -34,6 +34,10 @@ function splitChinese(value, finish) {
 let prompt = "";
 function begin() {
   if (prompt === "hang") return;
+  if (prompt === "slow-exit") {
+    process.on("SIGTERM", () => {});
+    setInterval(() => {}, 1000);
+  }
   if (prompt === "invalid") return process.stdout.write("{bad}\n");
   if (prompt === "error") return done("fake error");
   const shell = prompt === "shell" || prompt === "shell-outside";
