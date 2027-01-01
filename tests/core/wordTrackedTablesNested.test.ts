@@ -467,7 +467,7 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
     }
   });
 
-  test("typing in a waiting deleted row pushes Dana's deletion onto Bob's still-open insertion", async () => {
+  test("typing in a waiting deleted row pushes Dana's deletion onto Bob's still-open insertion (other cell or same paragraph)", async () => {
     const body = tbl(2, [
       plainRow("Item", "Cur"),
       `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(
@@ -477,27 +477,29 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
       )}${cell(paragraph(tracked("del", 34, "Dana Kim", "EUR")))}</w:tr>`,
       plainRow("Rope", "GBP"),
     ]);
-    const { core, mindId, client } = await openWordBody(body);
-    try {
-      const eur = findText(client.blocks, "EUR");
-      expect(eur).toBeDefined();
-      client.doc.transact(() => eur?.insert(eur.length, " 99", {}), "editor");
-      await client.settled();
+    for (const target of ["EUR", "extra"] as const) {
+      const { core, mindId, client } = await openWordBody(body);
+      try {
+        const text = findText(client.blocks, target);
+        expect(text).toBeDefined();
+        client.doc.transact(() => text?.insert(text.length, " 99", {}), "editor");
+        await client.settled();
 
-      const { data } = await core.exportMind(mindId, { format: "docx" });
-      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
-      // Row mark leaves so " 99" survives Accept All, while Bob's waiting insertion stays deleted.
-      expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(false);
-      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
-        "Item",
-        "Cur",
-        " 99",
-        "Rope",
-        "GBP",
-      ]);
-      expect(rejectedParagraphs(xml).some((p) => p.includes("extra"))).toBe(false);
-    } finally {
-      core.close();
+        const { data } = await core.exportMind(mindId, { format: "docx" });
+        const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+        // Row mark leaves so " 99" survives Accept All, while Bob's waiting insertion stays deleted.
+        expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(false);
+        expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
+          "Item",
+          "Cur",
+          " 99",
+          "Rope",
+          "GBP",
+        ]);
+        expect(rejectedParagraphs(xml).some((p) => p.includes("extra"))).toBe(false);
+      } finally {
+        core.close();
+      }
     }
   });
 
@@ -554,6 +556,36 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
       const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
       expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(true);
       expect(acceptedParagraphs(xml)).toEqual(["Item", "Cur", "Ropes", "GBP"]);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("typing in a waiting deleted row containing a nested table pushes deletion into the nested table's paragraphs", async () => {
+    const nested = tbl(1, [`<w:tr>${cell(paragraph(run("450")))}</w:tr>`]);
+    const body = tbl(2, [
+      plainRow("Item", "Cur"),
+      `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(nested + paragraph(run("Cable")))}${cell(paragraph(run("EUR")))}</w:tr>`,
+      plainRow("Rope", "GBP"),
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      const eur = findText(client.blocks, "EUR");
+      expect(eur).toBeDefined();
+      client.doc.transact(() => eur?.insert(eur.length, " 99", {}), "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(false);
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
+        "Item",
+        "Cur",
+        " 99",
+        "Rope",
+        "GBP",
+      ]);
+      expect(rejectedParagraphs(xml)).toContain("450");
     } finally {
       core.close();
     }

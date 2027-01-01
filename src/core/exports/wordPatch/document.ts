@@ -82,7 +82,12 @@ import {
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import { patchTableXml } from "./tablePatch";
-import { cellHasTyped, waitingWordChangesOf, withWordChanges } from "./wholeChanges";
+import {
+  applyPushDownInPlace,
+  cellHasTyped,
+  waitingWordChangesOf,
+  withWordChanges,
+} from "./wholeChanges";
 
 export interface DocumentPatchInput {
   base: WordDocument;
@@ -1412,15 +1417,51 @@ export class DocumentPatch {
         };
         return visit(p, false);
       };
-      for (const each of current) {
-        const based = each.key ? this.based.get(each.key) : undefined;
-        if (!based) continue;
-        const needDel = pushDown.del && hasUnwrappedRun(based.element, "w:del");
-        const needIns = pushDown.ins && hasUnwrappedRun(based.element, "w:ins");
-        if (!needDel && !needIns) continue;
-        this.forced.add(based.element);
-        this.strippedMarks.set(based.element, { del: needDel, ins: needIns });
-      }
+      const markPushDown = (items: readonly Counterpart[], enclosingPending: Pendings): boolean => {
+        let marked = false;
+        for (const each of items) {
+          const based = each.key ? this.based.get(each.key) : undefined;
+          if (!based) continue;
+          if (each.kind === "table") {
+            let nested = false;
+            for (const row of each.node.content ?? []) {
+              const rowPending = { ...enclosingPending, ...nodePendings(row, this.input.reading) };
+              for (const nestedCell of row.content ?? []) {
+                const nestedPending = {
+                  ...rowPending,
+                  ...nodePendings(nestedCell, this.input.reading),
+                };
+                const inner = this.currentOf(nestedCell.content ?? []).map((item) =>
+                  item.key && this.based.has(item.key)
+                    ? { ...item, pending: { ...nestedPending, ...item.pending } }
+                    : item,
+                );
+                if (markPushDown(inner, nestedPending)) nested = true;
+              }
+            }
+            if (nested) {
+              this.forced.add(based.element);
+              marked = true;
+            }
+            continue;
+          }
+          const needDel = pushDown.del && hasUnwrappedRun(based.element, "w:del");
+          const needIns = pushDown.ins && hasUnwrappedRun(based.element, "w:ins");
+          if (!needDel && !needIns) continue;
+          const prev = this.strippedMarks.get(based.element);
+          const mergedMarks = {
+            del: Boolean(prev?.del || needDel),
+            ins: Boolean(prev?.ins || needIns),
+          };
+          this.forced.add(based.element);
+          this.strippedMarks.set(based.element, mergedMarks);
+          const cached = this.writtenTokens.get(each.node);
+          if (cached) applyPushDownInPlace(cached, each.pending, mergedMarks);
+          marked = true;
+        }
+        return marked;
+      };
+      markPushDown(current, curPending);
     }
     return this.container({
       element: tc,

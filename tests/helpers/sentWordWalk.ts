@@ -1480,21 +1480,38 @@ function stripAddedWrappers(
   beforeXml: string,
 ): { stripped: string; added: number } {
   const wrapperKey = (open: string) => open.replace(/\bw:id="\d+"/, 'w:id=""');
-  const existing = new Map<string, string[]>();
-  for (const el of walk(parseXml(beforeXml))) {
-    if (
-      (el.name !== "w:del" && el.name !== "w:ins") ||
-      el.start === undefined ||
-      el.end === undefined
-    )
-      continue;
-    const raw = beforeXml.slice(el.start, el.end);
-    if (raw.endsWith("/>")) continue;
-    const open = raw.slice(0, raw.indexOf(">") + 1);
-    const key = wrapperKey(open);
-    const list = existing.get(key) ?? [];
-    list.push(open);
-    existing.set(key, list);
+  const openTagsIn = (xml: string): string[] => {
+    const tags: string[] = [];
+    for (const el of walk(parseXml(xml))) {
+      if (
+        (el.name !== "w:del" && el.name !== "w:ins") ||
+        el.start === undefined ||
+        el.openEnd === undefined ||
+        el.end === undefined ||
+        el.openEnd === el.end
+      )
+        continue;
+      tags.push(xml.slice(el.start, el.openEnd));
+    }
+    return tags;
+  };
+  const afterCounts = new Map<string, number>();
+  for (const open of openTagsIn(afterXml)) afterCounts.set(open, (afterCounts.get(open) ?? 0) + 1);
+  // Reserve exact original tags still present in `afterXml` so a newly added wrapper with the
+  // same author/date cannot steal a later original tag's slot.
+  const exactKeep = new Map<string, number>();
+  const renumbered = new Map<string, string[]>();
+  for (const open of openTagsIn(beforeXml)) {
+    const left = afterCounts.get(open) ?? 0;
+    if (left > 0) {
+      afterCounts.set(open, left - 1);
+      exactKeep.set(open, (exactKeep.get(open) ?? 0) + 1);
+    } else {
+      const key = wrapperKey(open);
+      const list = renumbered.get(key) ?? [];
+      list.push(open);
+      renumbered.set(key, list);
+    }
   }
   let added = 0;
   const renderChildren = (
@@ -1524,8 +1541,12 @@ function stripAddedWrappers(
     const open = afterXml.slice(el.start, openEnd);
     const close = afterXml.slice(closeStart, el.end);
     if (el.name === "w:del" || el.name === "w:ins") {
-      const list = existing.get(wrapperKey(open));
-      const matchedOpen = list?.shift();
+      const exact = exactKeep.get(open) ?? 0;
+      if (exact > 0) {
+        exactKeep.set(open, exact - 1);
+        return open + renderChildren(el, openEnd, closeStart, false) + close;
+      }
+      const matchedOpen = renumbered.get(wrapperKey(open))?.shift();
       if (matchedOpen !== undefined) {
         return matchedOpen + renderChildren(el, openEnd, closeStart, false) + close;
       }

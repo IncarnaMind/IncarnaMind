@@ -41,6 +41,40 @@ const isUserToken = (token: Token | undefined): boolean =>
   token !== undefined && (!token.pending.inserted || isWordChange(token.pending.inserted));
 
 /**
+ * Mutates `tokens` in-place to attach pushed-down opposite-kind Word changes (when an enclosing
+ * `<w:trPr>`/`<w:tcPr>` mark is stripped) while preserving `Token` object identities already held
+ * by `Review.mark()`.
+ */
+export function applyPushDownInPlace(
+  tokens: readonly Token[],
+  pending: Pendings,
+  pushDown: { del?: boolean; ins?: boolean } | undefined,
+): void {
+  if (!pushDown?.del && !pushDown?.ins) return;
+  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
+  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
+  for (const token of tokens) {
+    if (token.kind === "special") continue;
+    const addDel =
+      pushDown.del &&
+      deleted &&
+      isWordChange(token.pending.inserted) &&
+      !isWordChange(token.pending.deleted);
+    const addIns =
+      pushDown.ins &&
+      inserted &&
+      isWordChange(token.pending.deleted) &&
+      !isWordChange(token.pending.inserted);
+    if (!addDel && !addIns) continue;
+    token.pending = {
+      ...token.pending,
+      ...(addIns && { inserted }),
+      ...(addDel && { deleted }),
+    };
+  }
+}
+
+/**
  * Aligns a paragraph's current tokens against its imported base under an enclosing Word change
  * (`pending`), returning both the tokens with the enclosing change applied (leaving User-typed
  * tokens unmarked) and whether any User-typed token stands in the paragraph.
@@ -58,30 +92,9 @@ export function wordChangeTokens(
     const hasTyped = alignTokens(base(), tokens).some((each) => each.step === "insert");
     return { tokens, hasTyped };
   }
-  const applyPushDown = (list: Token[]): Token[] => {
-    if (!pushDown?.del && !pushDown?.ins) return list;
-    return list.map((token) => {
-      if (token.kind === "special") return token;
-      const addDel =
-        pushDown.del &&
-        deleted &&
-        isWordChange(token.pending.inserted) &&
-        !isWordChange(token.pending.deleted);
-      const addIns =
-        pushDown.ins &&
-        inserted &&
-        isWordChange(token.pending.deleted) &&
-        !isWordChange(token.pending.inserted);
-      if (!addDel && !addIns) return token;
-      return {
-        ...token,
-        pending: {
-          ...token.pending,
-          ...(addIns && { inserted }),
-          ...(addDel && { deleted }),
-        },
-      };
-    });
+  const withPushDown = (list: Token[]): Token[] => {
+    applyPushDownInPlace(list, pending, pushDown);
+    return list;
   };
   const changed = tokens.map((token) =>
     token.kind === "special" ||
@@ -97,7 +110,7 @@ export function wordChangeTokens(
           },
         },
   );
-  if (!base) return { tokens: applyPushDown(changed), hasTyped: false };
+  if (!base) return { tokens: withPushDown(changed), hasTyped: false };
   const baseList = base();
   // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
   // without a space, while word-level alignTokens prevents a replaced figure from inheriting
@@ -115,7 +128,7 @@ export function wordChangeTokens(
       baseList.every((token, at) => !tokens[at]?.pending.inserted && changed[at]?.key === token.key)
     ) {
       return {
-        tokens: applyPushDown(
+        tokens: withPushDown(
           changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token))),
         ),
         hasTyped: tokens.slice(baseList.length).some(isUserToken),
@@ -129,7 +142,7 @@ export function wordChangeTokens(
       )
     ) {
       return {
-        tokens: applyPushDown(
+        tokens: withPushDown(
           changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token))),
         ),
         hasTyped: tokens.slice(0, shift).some(isUserToken),
@@ -142,7 +155,7 @@ export function wordChangeTokens(
     ),
   );
   return {
-    tokens: applyPushDown(
+    tokens: withPushDown(
       changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token)),
     ),
     hasTyped: typed.size > 0,
