@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import { FiguresNotRead, holdsFigures } from "../../../shared/figures";
-import { perElement } from "../../../shared/memo";
+import { memoized, perElement } from "../../../shared/memo";
 import { statesUnitOrScale } from "../../../shared/unitLines";
 import type { Verification } from "../../../shared/verification";
 import type { JudgedWith } from "../../api";
@@ -14,14 +14,18 @@ import type { SelectedSentence } from "./sentences";
 import { unitsDigest } from "./standingDigest";
 import { type TableCache, wholeRowOf } from "./verifyTables";
 
-const hasFigure = (text: string): boolean => {
-  try {
-    return holdsFigures(text);
-  } catch (error) {
-    if (error instanceof FiguresNotRead) return false;
-    throw error;
-  }
-};
+const hasFigure = memoized(
+  4096,
+  (text: string) => text,
+  (text: string): boolean => {
+    try {
+      return holdsFigures(text);
+    } catch (error) {
+      if (error instanceof FiguresNotRead) return false;
+      throw error;
+    }
+  },
+);
 
 const EMPTY: readonly string[] = [];
 

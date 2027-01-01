@@ -786,10 +786,16 @@ export function MarginChecks({
         samePx,
       });
 
+      const sameLayout =
+        !all &&
+        folded === measuredFolded &&
+        prevMeasuredDom !== null &&
+        samePx(nextDomSize.width, prevMeasuredDom.width) &&
+        domHeightKept;
       all = false;
       measuredFolded = folded;
       const keepBoxes = inPlace || deltaShift !== null || heightShift !== null;
-      if (!keepBoxes) boxes = new WeakMap();
+      if (!keepBoxes && !sameLayout) boxes = new WeakMap();
       for (const entry of changed) {
         for (const { dom, box } of entry.updates) boxes.set(dom, box);
       }

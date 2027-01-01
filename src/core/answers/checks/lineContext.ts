@@ -59,7 +59,6 @@ const newExtrasCache = (): ExtrasCache => ({
   markerNotes: new Map(),
 });
 
-const figuresByTable = new WeakMap<TableCache, Map<string, boolean>>();
 const unitsByTable = new WeakMap<TableCache, UnitLinesCache>();
 const extrasByTable = new WeakMap<TableCache, ExtrasCache>();
 
@@ -81,15 +80,6 @@ export function contextReader(
   const units = omit ? unitLinesCache() : (unitsByTable.get(tableCache) ?? unitLinesCache());
   if (!omit) unitsByTable.set(tableCache, units);
   const lineCache = new Map<object, LineContext>();
-  const figures = figuresByTable.get(tableCache) ?? new Map<string, boolean>();
-  figuresByTable.set(tableCache, figures);
-  const hasFigures = (text: string): boolean => {
-    const known = figures.get(text);
-    if (known !== undefined) return known;
-    const found = hasFigure(text);
-    figures.set(text, found);
-    return found;
-  };
   const sumsOf = lineSumsReader(verification);
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
@@ -111,9 +101,11 @@ export function contextReader(
     const context = framed(element);
     const { above = "" } = context.frame ?? {};
     const aboveLines = above === "" ? [] : above.split("\n");
+    const sectionUnits =
+      !perCellWorkbook && !verification?.slides ? ownSectionUnitLines(line, true, units, omit) : [];
     const extraUnits =
-      !perCellWorkbook && !verification?.slides && hasFigures(row || line.text)
-        ? ownSectionUnitLines(line, true, units, omit).filter((unit) => !aboveLines.includes(unit))
+      sectionUnits.length > 0 && hasFigure(row || line.text)
+        ? sectionUnits.filter((unit) => !aboveLines.includes(unit))
         : [];
     const withUnits = [above, ...extraUnits].filter(Boolean).join("\n");
     const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row), omit?.elements);
