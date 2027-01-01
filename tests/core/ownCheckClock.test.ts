@@ -154,6 +154,7 @@ async function fileCheck(
   file: { name: string; bytes: Uint8Array },
   client: "claude-code" | "codex" | "opencode" | "qwen-code",
   reports: () => number = () => Number.POSITIVE_INFINITY,
+  checkMs = LIMIT,
 ) {
   const parts: { bytes: number; asked: string[] }[] = [];
   const judged: string[] = [];
@@ -180,7 +181,7 @@ async function fileCheck(
   });
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: run.adapter, ownAiCheckMs: LIMIT },
+    { ownAi: run.adapter, ownAiCheckMs: checkMs },
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
@@ -210,8 +211,8 @@ describe("a long file checked in the background (#4232)", () => {
   it("fills a part to what the program keeps", async () => {
     const file = { name: "Cargo.xlsx", bytes: workbook() };
     const largest = async (client: "claude-code" | "codex" | "opencode" | "qwen-code") => {
-      const { parts, check } = await fileCheck(file, client);
-      expect((await check())?.outcome).toBe("landed");
+      const { parts, check } = await fileCheck(file, client, undefined, 60_000);
+      expect(await check()).toMatchObject({ outcome: "landed", problem: null });
       const bytes = Math.max(...parts.map((part) => part.bytes));
       expect(bytes).toBeLessThanOrEqual(partBoundFor(client).bytes);
       return { bytes, parts: parts.length };

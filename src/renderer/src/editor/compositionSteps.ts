@@ -41,12 +41,13 @@ export function compositionEnded(
   stack: UndoStack,
   committed: string | null,
   undoTop: (() => void) | null,
+  placeholderIds: ReadonlySet<string> = new Set(),
 ): void {
   const entry = open.get(stack);
   if (!entry) return;
   const step = stack.undoStack.at(-1);
   const own = step !== undefined && step !== entry.below && stack.undoStack.at(-2) === entry.below;
-  const left = own && !committed ? leftBy(entry.doc, step) : "kept";
+  const left = own && !committed ? leftBy(entry.doc, step, placeholderIds) : "kept";
   const cancelled = left === "nothing" || (left === "typedOver" && undoTop !== null);
   if (left === "nothing" && step) takeOutOfHistory(stack, new Set([step]));
   else if (cancelled && step && undoTop) undoOnly(stack, step, undoTop);
@@ -79,11 +80,32 @@ const emptyText = (item: Y.Item) =>
   item.content.type instanceof Y.XmlText &&
   item.content.type.length === 0;
 
+// Another window can write into a placeholder; the history's delete filter keeps those words.
+function compositionPlaceholder(item: Y.Item, ids: ReadonlySet<string>): boolean {
+  if (!ids.size) return false;
+  const node =
+    item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlElement
+      ? item.content.type
+      : item.parentSub !== null ||
+          (item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlText)
+        ? item.parent
+        : null;
+  return (
+    node instanceof Y.XmlElement &&
+    node.nodeName === "paragraph" &&
+    ids.has(node.getAttribute("id") ?? "")
+  );
+}
+
 /**
  * What `step` left in the Note: words of its own, words it took that were there, or nothing.
  * Words it wrote again elsewhere, as joining two paragraphs moves the second's, aren't its own.
  */
-function leftBy(doc: Y.Doc, step: UndoStep): "kept" | "typedOver" | "nothing" {
+function leftBy(
+  doc: Y.Doc,
+  step: UndoStep,
+  placeholderIds: ReadonlySet<string>,
+): "kept" | "typedOver" | "nothing" {
   const written: string[] = [];
   let other = false;
   const taken = new Set<Y.Item>();
@@ -93,7 +115,7 @@ function leftBy(doc: Y.Doc, step: UndoStep): "kept" | "typedOver" | "nothing" {
         return;
       }
       if (struct.content instanceof Y.ContentString) written.push(struct.content.str);
-      else other = true;
+      else if (!compositionPlaceholder(struct, placeholderIds)) other = true;
     });
     Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
       if (

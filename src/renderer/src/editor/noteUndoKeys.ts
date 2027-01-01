@@ -1,11 +1,12 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import {
   getRelativeSelection,
   relativePositionToAbsolutePosition,
   ySyncPluginKey,
 } from "@tiptap/y-tiptap";
 import { type Undoable, undoSettled, useUndo } from "../undo";
+import { compositionSelectionPlugin, takeCompositionPlaceholders } from "./compositionSelection";
 import { compositionEnded, compositionEnds, compositionStarted } from "./compositionSteps";
 import { type UndoStack, undoStackOf } from "./editorUndo";
 import { keptHistory } from "./keptHistories";
@@ -114,7 +115,14 @@ function undoTypedOver(editor: Editor, selected: Selected | null): void {
   const head = at(selected.head);
   if (anchor === null || head === null) return;
   const { doc, tr } = editor.state;
-  editor.view.dispatch(tr.setSelection(TextSelection.create(doc, anchor, head)));
+  const node = doc.nodeAt(anchor);
+  const selection =
+    selected.type === "node"
+      ? node && NodeSelection.isSelectable(node)
+        ? NodeSelection.create(doc, anchor)
+        : Selection.near(doc.resolve(anchor))
+      : TextSelection.create(doc, anchor, head);
+  editor.view.dispatch(tr.setSelection(selection));
 }
 
 /**
@@ -122,7 +130,7 @@ function undoTypedOver(editor: Editor, selected: Selected | null): void {
  * Yjs UndoManager even when choosing a candidate takes longer than Yjs's 500 ms capture window
  * (#4166). Without this, Undo after committing Chinese text can revert to raw preedit pinyin.
  */
-function compositionHistoryPlugin(editor: Editor): Plugin {
+function compositionHistoryPlugins(editor: Editor): Plugin[] {
   let activeComposition: number | null = null;
   let captured = false;
   let justEnded = false;
@@ -134,17 +142,25 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
   /** Until ProseMirror's own start is done: it deletes a selection across blocks itself. */
   let starting = false;
   let ending: ReturnType<typeof setTimeout> | null = null;
+  let prepared = false;
+  let preparedKey: string | null = null;
   const endComposed = (closing = false) => {
     if (ending !== null) clearTimeout(ending);
     ending = null;
     compositionEnds.delete(editor);
     const stack = composedOn;
     composedOn = null;
+    const placeholders = takeCompositionPlaceholders(editor);
     if (!stack) return;
     const shown = !closing && undoStackOf(editor) === stack;
     const selected = typedOver;
     typedOver = null;
-    compositionEnded(stack, committed, shown ? () => undoTypedOver(editor, selected) : null);
+    compositionEnded(
+      stack,
+      committed,
+      shown ? () => undoTypedOver(editor, selected) : null,
+      placeholders,
+    );
   };
 
   const clearEndTimer = () => {
@@ -154,7 +170,37 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
     }
   };
 
-  return new Plugin({
+  const begin = () => {
+    clearEndTimer();
+    activeComposition = null;
+    captured = false;
+    justEnded = false;
+    endComposed();
+    const stack = undoStackOf(editor);
+    stack?.stopCapturing();
+    const doc = ySyncPluginKey.getState(editor.state)?.binding?.doc;
+    if (stack && doc) compositionStarted(stack, doc);
+    composedOn = stack && doc ? stack : null;
+    typedOver = selectedIn(editor);
+    committed = null;
+    starting = true;
+    queueMicrotask(() => {
+      starting = false;
+    });
+  };
+
+  const selection = compositionSelectionPlugin(editor, () => {
+    begin();
+    prepared = true;
+  });
+  const finishPrepared = () => {
+    if (!prepared) return;
+    prepared = false;
+    preparedKey = null;
+    endComposed();
+    undoStackOf(editor)?.stopCapturing();
+  };
+  const history = new Plugin({
     key: new PluginKey("compositionHistory"),
     state: {
       init: () => null,
@@ -202,22 +248,14 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
     props: {
       handleDOMEvents: {
         compositionstart() {
-          clearEndTimer();
-          activeComposition = null;
-          captured = false;
-          justEnded = false;
-          endComposed();
-          const stack = undoStackOf(editor);
-          stack?.stopCapturing();
-          const doc = ySyncPluginKey.getState(editor.state)?.binding?.doc;
-          if (stack && doc) compositionStarted(stack, doc);
-          composedOn = stack && doc ? stack : null;
-          typedOver = selectedIn(editor);
-          committed = null;
-          starting = true;
-          queueMicrotask(() => {
-            starting = false;
-          });
+          if (prepared) {
+            prepared = false;
+            preparedKey = null;
+            starting = true;
+            queueMicrotask(() => {
+              starting = false;
+            });
+          } else begin();
           return false;
         },
         compositionend(_, event) {
@@ -236,8 +274,18 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
           }, 50);
           return false;
         },
-        keydown() {
+        keydown(_, event) {
           compositionEnds.get(editor)?.();
+          if (prepared && event.keyCode === 229) preparedKey = event.code;
+          else if (prepared) finishPrepared();
+          return false;
+        },
+        keyup(view, event) {
+          if (prepared && !view.composing && event.code === preparedKey) finishPrepared();
+          return false;
+        },
+        pointerdown() {
+          finishPrepared();
           return false;
         },
       },
@@ -251,6 +299,7 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
       };
     },
   });
+  return [selection, history];
 }
 
 /**
@@ -264,7 +313,7 @@ export const NoteUndoKeys = Extension.create({
   priority: 1001,
 
   addProseMirrorPlugins() {
-    return [compositionHistoryPlugin(this.editor)];
+    return compositionHistoryPlugins(this.editor);
   },
 
   addKeyboardShortcuts() {
