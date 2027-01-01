@@ -218,7 +218,10 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
       );
       const size = Number(db.prepare("PRAGMA page_size").get()?.page_size);
       db.close();
-      bytes.fill(7, (root - 1) * size, root * size);
+      const damage = random(seed);
+      for (let at = (root - 1) * size; at < root * size; at += 1) {
+        bytes[at] = Math.floor(damage.next() * 256);
+      }
       await writeFile(database, bytes);
     } else if (mode === 3) await rm(database);
     else if (mode === 4) {
