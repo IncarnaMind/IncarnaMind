@@ -135,7 +135,7 @@ const nameOfCell = (markdown: string, needle: string): string | null => {
 };
 
 const uniqueNeedleOf = (text: string): string => {
-  const tokens = text.match(/[A-Z0-9]+S\d+N\d+/g);
+  const tokens = text.match(/[A-Z0-9]+S\d+N\d+Z/g);
   return tokens?.at(-1) ?? text.trim().slice(-14);
 };
 
@@ -225,7 +225,7 @@ export async function walkAtOnce(seed: number): Promise<AtOnceWalkResult> {
   let win1: AtOnceWindow | null = null;
   let win2: AtOnceWindow | null = null;
   let tokenSeq = 0;
-  const nextToken = (prefix: string) => `${prefix}S${seed}N${++tokenSeq}`;
+  const nextToken = (prefix: string) => `${prefix}S${seed}N${++tokenSeq}Z`;
 
   try {
     core.on("consent.requested", (req) => {

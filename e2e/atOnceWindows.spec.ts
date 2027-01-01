@@ -56,7 +56,7 @@ const COPY = {
     w1Typed: "W1TYPED",
     w2Typed: "W2TYPED",
     askPrompt: "Add a short status line to this Note.",
-    aiExpected: "#101",
+    aiExpected: "First request 101",
     otherLang: "zh-CN" as const,
     langAria: /sidebar/i,
     otherLangAria: /边栏/,
@@ -77,7 +77,7 @@ const COPY = {
     w1Typed: "窗口一内容",
     w2Typed: "窗口二内容",
     askPrompt: "在笔记末尾补充一行状态说明。",
-    aiExpected: "#101",
+    aiExpected: "第一条请求 101",
     otherLang: "en" as const,
     langAria: /边栏/,
     otherLangAria: /sidebar/i,
@@ -298,9 +298,37 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(ed1).toContainText(word, { timeout: 20_000 });
         await expect(ed2).toContainText(word, { timeout: 20_000 });
       }
+      const noteTextOf = (page: Page) =>
+        page.evaluate(() => {
+          const dom = document.querySelector<HTMLElement>('[data-testid="mind-editor"]');
+          const editor = (
+            dom as unknown as {
+              editor?: {
+                state: {
+                  doc: {
+                    content: { size: number };
+                    textBetween: (a: number, b: number, sep: string) => string;
+                  };
+                };
+              };
+            } | null
+          )?.editor;
+          if (!editor) return "";
+          const { doc } = editor.state;
+          return doc.textBetween(0, doc.content.size, "\n").replace(/\s+/g, " ").trim();
+        });
       await expect
-        .poll(async () => (await ed1.innerText()).replace(/\s+/g, " ").trim(), { timeout: 15_000 })
-        .toBe((await ed2.innerText()).replace(/\s+/g, " ").trim());
+        .poll(
+          async () => {
+            const [t1, t2] = await Promise.all([noteTextOf(win1), noteTextOf(win2)]);
+            return t1 !== "" && t1 === t2 ? t1 : "";
+          },
+          { timeout: 15_000 },
+        )
+        .toContain(copy.aiExpected);
+      const converged = await noteTextOf(win1);
+      expect(converged).toContain(copy.w1Typed);
+      expect(converged).toContain(copy.w2Typed);
 
       // 2. All list, tabs, Folder names, Tags, language and theme follow in Window 2.
       await openAll(win2);
