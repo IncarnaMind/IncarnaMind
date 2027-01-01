@@ -181,7 +181,8 @@ export class DeckWalk {
       case "figure": {
         const one = pick(found);
         const index = one.index;
-        this.replaced.add(one[0]);
+        // "Cost39,868", its space taken out by an earlier step, reads as a code, not a figure.
+        if (!/[a-z]/i.test(wordsOf(line)[index - 1] ?? "")) this.replaced.add(one[0]);
         const source = letters[index]?.source ?? null;
         const look = letters[index]?.look ?? null;
         letters.splice(

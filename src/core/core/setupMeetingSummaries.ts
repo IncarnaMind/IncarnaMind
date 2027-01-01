@@ -78,13 +78,14 @@ export function setupMeetingSummaries(ctx: StageOnDisk) {
   const savedTranscripts = new Map<string, { size: number; mtimeMs: number; hash: string }>();
   /**
    * Waits, until `deadline` (on `performance.now()`), for a stopped Meeting's Transcript Document to
-   * read the file Stop saved. Its summary goes on from the saved lines before that reading (#1741),
+   * read its file as it is: the one Stop saved, or the lines so far while that is still made. Its summary goes on from the saved lines before that reading (#1741),
    * and its items' sources are looked up in the Document: an earlier version lacks the last lines
    * they quote. Past the wait, or with the file unreadable, they come from the version last read.
    */
   async function savedTranscriptRead(meetingId: string, documentId: string, deadline: number) {
     const doc = meetingSummaryDocument(meetingId, documentId);
-    if (!doc || meetings.get(meetingId).transcript?.state !== "saved") return;
+    const state = meetings.get(meetingId).transcript?.state;
+    if (!doc || (state !== "saved" && state !== "finishing")) return;
     let hash: string;
     try {
       const file = await stat(doc.path);

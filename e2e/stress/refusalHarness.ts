@@ -589,6 +589,15 @@ export function refusedStepSpoke(input: {
   ) {
     return true;
   }
+  // The card's Check again is its problem line's Retry by another name: the line stays as it was.
+  if (
+    pressedTestId === "checks-added-check" &&
+    input.userRefused.length > 0 &&
+    input.userRefused.every((r) => r.method === "holdMindCheck" || r.method === "planMindCheck") &&
+    input.after.some((p) => p.where === "checks-problem")
+  ) {
+    return true;
+  }
   return false;
 }
 
