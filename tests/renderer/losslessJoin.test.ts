@@ -1,4 +1,4 @@
-import { getSchema, type JSONContent } from "@tiptap/core";
+import { getSchema, isMacOS, type JSONContent } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { updateYFragment } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
@@ -88,6 +88,37 @@ function press(
 }
 
 describe("joining Blocks with incompatible content", () => {
+  test("leaves a current change's Reject shortcut to the Note command", () => {
+    const editor = noteWithBlocks(
+      [
+        { type: "paragraph", attrs: { id: "before" }, content: [text("User words.")] },
+        {
+          type: "paragraph",
+          attrs: { id: "after", proposal: { id: "change", request: "request", kind: "delete" } },
+          content: [text("Old words.")],
+        },
+      ],
+      true,
+    );
+    const at = editor.state.doc.child(0).nodeSize + 1;
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+    const plugin = editor.state.plugins.find((item) =>
+      String(Reflect.get(item, "key")).startsWith("losslessJoin$"),
+    );
+    if (!plugin?.props.handleKeyDown) throw new Error("The join handler is missing.");
+    const before = editor.getJSON();
+    const event = {
+      key: "Backspace",
+      keyCode: 8,
+      ctrlKey: !isMacOS(),
+      metaKey: isMacOS(),
+      altKey: false,
+      shiftKey: false,
+      isComposing: false,
+    } as KeyboardEvent;
+    expect(plugin.props.handleKeyDown.call(plugin, editor.view, event)).toBe(false);
+    expect(editor.getJSON()).toEqual(before);
+  });
   const pieces: JSONContent[] = [
     formula,
     { type: "citation", attrs: { id: "citation-one", documentId: "doc", passageId: "passage" } },
