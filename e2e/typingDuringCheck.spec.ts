@@ -224,8 +224,27 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
 
 async function startMainProfiling(app: ElectronApplication): Promise<void> {
   await app.evaluate(async () => {
-    const inspector = await import("node:inspector");
-    const perfHooks = await import("node:perf_hooks");
+    const getBuiltin = (
+      process as unknown as {
+        getBuiltinModule(id: string): unknown;
+      }
+    ).getBuiltinModule;
+    const inspector = getBuiltin("node:inspector") as {
+      Session: new () => {
+        connect(): void;
+        disconnect(): void;
+        post(method: string, cb: (err: Error | null, res?: unknown) => void): void;
+      };
+    };
+    const perfHooks = getBuiltin("node:perf_hooks") as {
+      monitorEventLoopDelay(opts: { resolution: number }): {
+        enable(): void;
+        disable(): void;
+        percentile(p: number): number;
+        max: number;
+        mean: number;
+      };
+    };
     const session = new inspector.Session();
     session.connect();
     const post = (method: string) =>
