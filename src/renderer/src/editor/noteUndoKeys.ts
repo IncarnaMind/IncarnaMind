@@ -8,7 +8,6 @@ import {
 import { type Undoable, undoSettled, useUndo } from "../undo";
 import { compositionSelectionPlugin, takeCompositionPlaceholders } from "./compositionSelection";
 import { compositionEnded, compositionEnds, compositionStarted } from "./compositionSteps";
-import { flushDomObserver } from "./domObserver";
 import { type UndoStack, undoStackOf } from "./editorUndo";
 import { keptHistory } from "./keptHistories";
 import { noteOwnerOf } from "./noteUndoOwners";
@@ -210,7 +209,6 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
     props: {
       handleDOMEvents: {
         compositionstart(view) {
-          if (view.editable && !view.composing) flushDomObserver(view);
           clearEndTimer();
           activeComposition = null;
           captured = false;
