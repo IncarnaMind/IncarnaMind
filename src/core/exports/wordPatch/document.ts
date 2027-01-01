@@ -935,8 +935,12 @@ export class DocumentPatch {
       if (duplicated !== null) return duplicated;
     }
     // What changes still waiting do to it as a whole is the counterpart's, tracked once.
+    let wrapped = counterpart.node;
+    for (let d = 0; d < (counterpart.quoteDepth ?? 0); d++) {
+      wrapped = { type: "blockquote", content: [wrapped] };
+    }
     const blocks = this.input
-      .blocksOf(counterpart.node)
+      .blocksOf(wrapped)
       .map((block): Block => ({ ...block, inserted: undefined, deleted: undefined }));
     const typed = counterpart.pending.inserted?.keepsTyped;
     return this.newXml(this.input.writer.render(blocks, typed), scope);
@@ -1147,13 +1151,12 @@ export class DocumentPatch {
     }
     const quoteDepth = counterpart.quoteDepth ?? 0;
     const baseQuoteDepth = based?.counterpart.quoteDepth ?? 0;
-    if (quoteDepth > 0 && (!based || quoteDepth !== baseQuoteDepth)) {
-      if (!based && level === null && !counterpart.list) {
+    const quoteDelta = INDENT * (quoteDepth - (based ? baseQuoteDepth : 0));
+    if (quoteDelta !== 0) {
+      if (!based && quoteDepth > 0 && level === null && !counterpart.list) {
         properties.set("w:pStyle", `<w:pStyle w:val="${escapeXml(styles.id("quote"))}"/>`);
       }
-      properties.set("w:ind", `<w:ind w:left="${INDENT * quoteDepth}"/>`);
-    } else if (based && baseQuoteDepth > 0 && quoteDepth === 0) {
-      properties.remove("w:ind");
+      shiftLeftIndent(properties, quoteDelta);
     }
     const format = formatOf(counterpart.node);
     writeFormat(
@@ -1698,4 +1701,24 @@ function longestIncreasing(values: readonly number[]): Set<number> {
     kept.add(values[at] as number);
   }
   return kept;
+}
+
+/** Shifts `w:ind/@w:left` by `delta` twips while preserving other indentation attributes. */
+function shiftLeftIndent(properties: Properties, delta: number): void {
+  const existing = properties.get("w:ind");
+  const current = existing ? Number(/\bw:left="(-?\d+)"/.exec(existing)?.[1] ?? 0) : 0;
+  const next = Math.max(0, current + delta);
+  if (!existing) {
+    if (next > 0) properties.set("w:ind", `<w:ind w:left="${next}"/>`);
+    return;
+  }
+  const hasLeft = /\bw:left="-?\d+"/.test(existing);
+  const updated =
+    next > 0
+      ? hasLeft
+        ? existing.replace(/\bw:left="-?\d+"/, `w:left="${next}"`)
+        : existing.replace(/\/?>$/, ` w:left="${next}"/>`)
+      : existing.replace(/\s*\bw:left="-?\d+"/, "");
+  if (/^<w:ind\s*\/>$/.test(updated)) properties.remove("w:ind");
+  else properties.set("w:ind", updated);
 }

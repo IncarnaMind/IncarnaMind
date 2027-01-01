@@ -800,4 +800,99 @@ describe("Real imported .docx transforms with Word pieces", () => {
       "bm_e",
     ]);
   });
+
+  it("keeps a User-authored footnote on Reject while dropping an AI-copied footnote, and places echoed fields inside tables", async () => {
+    const Y = await import("yjs");
+    const { FOOTNOTE_NODE, GENERATED_MARK, PROPOSAL_ATTRIBUTE, WORD_ATOM_NODE } = await import(
+      "../../src/core/api"
+    );
+    const { createElement } = await import("../../src/core/answers/blocks");
+    const { recordedTarget, resolveProposals } = await import("../../src/shared/proposals");
+
+    // 1. User-authored footnote inside an AI-inserted paragraph survives Reject.
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment("blocks");
+    const p = createElement({
+      type: "paragraph",
+      attrs: {
+        [PROPOSAL_ATTRIBUTE]: {
+          id: "p-1",
+          request: "req-1",
+          kind: "insert",
+          target: recordedTarget(""),
+        },
+      },
+      content: [
+        { type: "text", text: "AI draft ", marks: [{ type: GENERATED_MARK }] },
+        {
+          type: FOOTNOTE_NODE,
+          attrs: { id: "user-fn-1" },
+          content: [{ type: "text", text: "User own note" }],
+        },
+      ],
+    });
+    blocks.insert(0, [p]);
+
+    resolveProposals(blocks, (ref) => ref.id === "p-1", "reject");
+    expect(blocks.length).toBe(1);
+    const keptXml = blocks.get(0)?.toString() ?? "";
+    expect(keptXml).toContain("user-fn-1");
+    expect(keptXml).toContain("User own note");
+    expect(keptXml).not.toContain("AI draft");
+
+    // 2. Paragraph holding a Word field turned into a table that echoes the field puts the field
+    //    inside the table cell without creating a duplicate trailing paragraph.
+    const { core } = await startAgentsCore(replyingModel());
+    const sources = await createSourceFolder();
+    const coast = await core.createLibraryGroup({ name: "EchoTable", description: "Echo table" });
+    await core.setAgentsEnabled(true);
+    const agent = await connectLegacyAgent(
+      (await core.connectAgent({ name: "TableAgent", folderIds: [coast.id], propose: true }))
+        .launch,
+    );
+    try {
+      const simpleDocx = wordFile({
+        body: paragraph(
+          `${run("Under ")}${field("REF clause42", "Clause 4.2")}${run(" applies.")}`,
+        ),
+      });
+      const { mindId, client } = await importWordBytes(core, sources, simpleDocx, {
+        name: "FieldToTable.docx",
+        origin: "own",
+        addOriginal: false,
+      });
+      await core.moveToFolder({ mindIds: [mindId], folderId: coast.id });
+      const editor = boundEditor(client, [ProposalReview]);
+      await client.settled();
+
+      const read = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as ToolAnswer;
+      const version = String(read.structuredContent?.version ?? "");
+      const prop = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version,
+          changes: [{ paragraph: "¶1", text: "| Text |\n| --- |\n| Under Clause 4.2 applies. |" }],
+        },
+      })) as ToolAnswer;
+      await client.settled();
+      expect(prop.isError).not.toBe(true);
+
+      resolveInEditor(editor, "all", "accept");
+      await client.settled();
+      const topNodes = editor.getJSON().content ?? [];
+      expect(topNodes).toHaveLength(1);
+      expect(topNodes[0]?.type).toBe("table");
+      const tableJson = JSON.stringify(topNodes[0]);
+      expect(tableJson).toContain(WORD_ATOM_NODE);
+      expect(tableJson).toContain("Clause 4.2");
+      editor.destroy();
+    } finally {
+      await agent.close();
+      core.close();
+    }
+  }, 60_000);
 });

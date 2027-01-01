@@ -1883,6 +1883,19 @@ function pastAdded(siblings: readonly unknown[], at: number, own?: OwnProposals)
  * New top-level Blocks, each a Proposal of `request` that adds it. A tab's start, which the User
  * never sees in the text, is one Proposal with the Block after it (#3414).
  */
+/** Tags copied footnotes inside an inserted Block with its Proposal so Reject drops them without touching User-authored footnotes. */
+function markCopiedFootnotes(node: NodeJSON, proposal: ProposalAttribute): NodeJSON {
+  const content = node.content?.map((child) => markCopiedFootnotes(child, proposal));
+  if (node.type === FOOTNOTE_NODE) {
+    return {
+      ...node,
+      attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal },
+      ...(content && { content }),
+    };
+  }
+  return content ? { ...node, content } : node;
+}
+
 function proposedBlocks(nodes: readonly NodeJSON[], options: ProposeOptions): Y.XmlElement[] {
   const holds = (index: number) =>
     nodes[index]?.type === NOTE_TAB_NODE &&
@@ -1895,7 +1908,8 @@ function proposedBlocks(nodes: readonly NodeJSON[], options: ProposeOptions): Y.
   );
   return nodes.map((node, index) => {
     const proposal = proposals[index] ?? proposals[index + 1];
-    return createElement({ ...node, attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal } });
+    const marked = proposal ? markCopiedFootnotes(node, proposal) : node;
+    return createElement({ ...marked, attrs: { ...marked.attrs, [PROPOSAL_ATTRIBUTE]: proposal } });
   });
 }
 
@@ -2561,12 +2575,13 @@ function writeChanges(
     const stillLeftOut = isLeftOut(element) ? { [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false } : {};
     parent.insert(
       parent.toArray().indexOf(element) + 1,
-      nodes.map((node) =>
-        createElement({
-          ...node,
-          attrs: { ...node.attrs, ...stillLeftOut, [PROPOSAL_ATTRIBUTE]: added },
-        }),
-      ),
+      nodes.map((node) => {
+        const marked = markCopiedFootnotes(node, added);
+        return createElement({
+          ...marked,
+          attrs: { ...marked.attrs, ...stillLeftOut, [PROPOSAL_ATTRIBUTE]: added },
+        });
+      }),
     );
   };
   for (const { element, name, text, keeps } of replaces) {

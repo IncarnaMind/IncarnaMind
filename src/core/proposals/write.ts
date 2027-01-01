@@ -49,7 +49,12 @@ import {
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
-import { inlineNodeKey, prepareRewriteTokens, splitHunksAroundKept } from "../agents/inlineKeep";
+import {
+  alignTableInline,
+  inlineNodeKey,
+  prepareRewriteTokens,
+  splitHunksAroundKept,
+} from "../agents/inlineKeep";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   emphasisOf,
@@ -1887,6 +1892,7 @@ function textBlockOf(
   newId: () => string,
   type = "paragraph",
   attrs: Attributes = {},
+  ref?: ProposalRef,
 ): Y.XmlElement {
   const block = createElement({ type, attrs });
   const children: (Y.XmlElement | Y.XmlText)[] = [];
@@ -1901,7 +1907,11 @@ function textBlockOf(
   for (const token of tokens) {
     if (token.node) {
       flush();
-      children.push(elementOf(token.node, newId));
+      children.push(
+        token.node.name === FOOTNOTE_NODE && ref
+          ? nodeElement(token.node, ref, newId)
+          : elementOf(token.node, newId),
+      );
       continue;
     }
     const marks = asAiText(token.marks ?? {});
@@ -1920,9 +1930,15 @@ function paragraphOf(
   ref: ProposalRef,
   newId: () => string,
 ): Y.XmlElement {
-  return textBlockOf(tokens, newId, "paragraph", {
-    [PROPOSAL_ATTRIBUTE]: { ...refOf(ref), kind: "insert" } satisfies ProposalAttribute,
-  });
+  return textBlockOf(
+    tokens,
+    newId,
+    "paragraph",
+    {
+      [PROPOSAL_ATTRIBUTE]: { ...refOf(ref), kind: "insert" } satisfies ProposalAttribute,
+    },
+    ref,
+  );
 }
 
 /** The element a removed paragraph takes with it: the list item, list or quote that holds only it. */
@@ -2011,7 +2027,7 @@ function addTable(
             type: index === 0 ? "tableHeader" : "tableCell",
             attrs: { colspan: 1, rowspan: 1, ...(align && { align }) },
           });
-          cell.insert(0, [textBlockOf(tokens, newId)]);
+          cell.insert(0, [textBlockOf(tokens, newId, "paragraph", {}, ref)]);
           return cell;
         }),
       );
@@ -2051,6 +2067,7 @@ function addBlock(
     newId,
     heading ? "heading" : "paragraph",
     heading ? { level: Number(kind.slice("heading:".length)) } : {},
+    ref,
   );
   const list = listOf(kind);
   const item = place.element.parent;
@@ -2730,6 +2747,8 @@ export type RewritePlace = { over: Y.XmlElement } | { after: Y.XmlElement };
  * selection's; nothing is written before it. A rewrite that leaves out a <removed> the
  * User typed is `droppedTypedTag`, refused too.
  */
+const tokenizeWords = wordsIn;
+
 export function createRewriteStream(
   selection: Selection,
   request: string,
@@ -3051,6 +3070,8 @@ export function createRewriteStream(
     return true;
   };
 
+  const placedInTable = new Set<string>();
+
   const addNew = (paragraph: NewParagraph) => {
     if (setAside(paragraph)) return;
     if (!place) return;
@@ -3061,8 +3082,12 @@ export function createRewriteStream(
     notes.characters.added += lengthOf(paragraph.tokens);
     notes.characters.written += lengthOf(paragraph.tokens);
     if (paragraph.table) {
+      const table =
+        oneForOne && segments[0]
+          ? alignTableInline(segments[0].tokens, paragraph.table, tokenizeWords, placedInTable)
+          : paragraph.table;
       place = {
-        element: addTable(place, paragraph.table, next(""), newId),
+        element: addTable(place, table, next(""), newId),
         kind: "table",
         side: "after",
       };
@@ -3707,7 +3732,7 @@ export function createRewriteStream(
           removeUpTo(segments.length);
           if (replacedByBlock && place) {
             const keptNodes: NewToken[] = replacedByBlock.tokens.flatMap((t) =>
-              t.keep && t.node ? [{ key: t.key, node: t.node }] : [],
+              t.keep && t.node && !placedInTable.has(t.key) ? [{ key: t.key, node: t.node }] : [],
             );
             if (keptNodes.length > 0) {
               place = {

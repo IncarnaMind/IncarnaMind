@@ -15,45 +15,28 @@ import {
 import { LIST_ITEMS } from "./emptiedLists";
 import { hasUserCellContent, typedAddedRowColumns } from "./omittedColumns";
 import {
+  CONTAINER_ELEMENTS,
   collectStagedOrAiSpans,
+  deepestFirst,
   diffStateVectors,
+  isInsertedProposal,
   isStagedItem,
   pruneStagedText,
+  recordStaging,
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollbackText";
 import { byColumns, dropRows } from "./tableRows";
 import { holdsAiWords, keepsTypedWords } from "./typedWords";
 
-export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
-
-/**
- * Starts recording a staged write to `doc`: what it returns, called after the write, gives the
- * clock ranges the write made, which its rollback removes (`resolveProposals`).
- */
-export function recordStaging(doc: Y.Doc | null): () => StagedClockRanges | undefined {
-  if (!doc) return () => undefined;
-  const vectorOf = () => Y.decodeStateVector(Y.encodeStateVector(doc));
-  const before = vectorOf();
-  return () => diffStateVectors(before, vectorOf());
-}
-
-const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
-  "paragraph",
-  "heading",
-  "listItem",
-  "taskItem",
-  "bulletList",
-  "orderedList",
-  "taskList",
-  "blockquote",
-  "codeBlock",
-  "table",
-  "tableRow",
-  "tableCell",
-  "tableHeader",
-  "hardBreak",
-]);
+export {
+  deepestFirst,
+  diffStateVectors,
+  isStagedItem,
+  recordStaging,
+  resolveProposalText,
+  type StagedClockRanges,
+};
 
 /**
  * A Reject's, which has no staging clock: only the AI's mark tells its words, and every other node
@@ -80,7 +63,13 @@ export function hasUserContent(
     for (const span of collectStagedOrAiSpans(node, ranges)) removed += span.length;
     return node.length > removed;
   }
-  if (node.nodeName === FOOTNOTE_NODE && ranges === REJECTED) return false;
+  if (
+    node.nodeName === FOOTNOTE_NODE &&
+    ranges === REJECTED &&
+    isInsertedProposal(node.getAttribute(PROPOSAL_ATTRIBUTE))
+  ) {
+    return false;
+  }
   for (const child of node.toArray()) {
     if (child instanceof Y.XmlElement || child instanceof Y.XmlText) {
       if (hasUserContent(child, ranges)) return true;
@@ -236,7 +225,10 @@ function pruneStagedElement(
   if (element.nodeName === "tableRow") {
     return pruneStagedRow(element, ranges, wanted, readRef, narrowed, items);
   }
-  if (element.nodeName === FOOTNOTE_NODE && ranges === REJECTED) return false;
+  if (element.nodeName === FOOTNOTE_NODE && ranges === REJECTED) {
+    const ref = readRef(element.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (ref && wanted(ref)) return false;
+  }
   let keptAny = false;
   const children = element.toArray();
   for (let index = children.length - 1; index >= 0; index--) {
@@ -338,14 +330,4 @@ export function removeRejectedElement(opts: {
   parent.delete(index, 1);
   if (parent instanceof Y.XmlElement) narrowed.add(parent);
   if (parent instanceof Y.XmlElement && LIST_ITEMS.has(parent.nodeName)) items.add(parent);
-}
-
-/** List items, the most deeply nested first: each lifts out of its parent before that one does. */
-export function deepestFirst(items: Iterable<Y.XmlElement>): Y.XmlElement[] {
-  const depth = (element: Y.XmlElement) => {
-    let count = 0;
-    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) count++;
-    return count;
-  };
-  return [...items].sort((a, b) => depth(b) - depth(a));
 }
