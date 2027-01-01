@@ -66,7 +66,7 @@ export const messages = {
     "上次读取后已改动，但另一个应用正在使用它。请在那里关闭它或稍等片刻，再重新核对。",
   "unread.reason.changedOnline": "上次读取后已改动，但它仅在云端。请先下载，再重新核对。",
   "unread.reason.damaged": "文件已损坏，或无法打开。",
-  "unread.reason.notSaved": "无法保存文件中的文字。请检查磁盘空间和权限，然后重试。",
+  "unread.reason.notSaved": "无法完成读取。请检查磁盘空间和权限，然后重试。",
   "unread.reason.empty": "里面没有文字。",
   "unread.reason.emptyPictures": "里面没有文字；只有图片的文件不会识别。",
   "unread.reason.emptySheets": "工作表中没有任何内容。",

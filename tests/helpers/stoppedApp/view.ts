@@ -16,6 +16,7 @@ import { openDatabase } from "../../../src/core/storage";
 import { docFromUpdates } from "../../../src/core/storage/yjsUpdates";
 import { claimSpans } from "../../../src/renderer/src/editor/claimChecks";
 import { pendingProposals } from "../../../src/shared/proposals";
+import { checkUnreadOf } from "../../../src/shared/unreadFiles";
 import { part, textOf, unzip } from "../docx";
 import { readMind } from "../minds";
 import { deckText } from "./deck";
@@ -151,7 +152,7 @@ function savedText(path: string): string {
 const blocksOf = (state: Uint8Array) => {
   const doc = new Y.Doc();
   Y.applyUpdate(doc, state);
-  return { blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) };
+  return { blocks: doc.getXmlFragment(MIND_CONTENT_FIELD), doc };
 };
 
 export interface View {
@@ -161,6 +162,7 @@ export interface View {
       folder: string | null;
       text: string[];
       marks: string[];
+      unreadByMark?: string[][];
       versions: string[];
       suggestions: number;
     }
@@ -242,6 +244,7 @@ export async function viewOf({ core, places }: World): Promise<View> {
     const { state } = await core.openMind(mind.id);
     const blocks = blocksOf(state);
     const read = readMind(blocks);
+    const claims = claimSpans(read, null);
     const { checkpoints } = await core.listCheckpoints(mind.id);
     const text: string[] = [];
     read.forEach((block) => {
@@ -250,10 +253,18 @@ export async function viewOf({ core, places }: World): Promise<View> {
     view.notes[titles[at] ?? ""] = {
       folder: folderName(mind.folderId),
       text,
-      marks: claimSpans(read, null).map(({ sentence, check }) =>
+      marks: claims.map(({ sentence, check }) =>
         check.state === "not-checked" && check.reason
           ? `${check.state} (${check.reason}): ${sentence.text}`
           : `${check.state}: ${sentence.text}`,
+      ),
+      unreadByMark: claims.map(({ check }) =>
+        check.state !== "unsupported" || check.unsupported?.word !== "not-found"
+          ? []
+          : checkUnreadOf(blocks.doc, [check.request]).flatMap((file) => {
+              const document = documents.find((each) => each.id === file.documentId);
+              return file.reason === "not-saved" && document ? [document.name] : [];
+            }),
       ),
       versions: checkpoints.flatMap((each) => (each.name === null ? [] : [each.name])).sort(),
       suggestions: pendingProposals(blocks.blocks).length,

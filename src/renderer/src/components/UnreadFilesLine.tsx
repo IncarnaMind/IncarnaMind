@@ -132,14 +132,14 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
             (file.reason === "damaged" || file.reason === "not-saved") &&
               retryable &&
               documentId !== null && (
-              <LineAction
-                action={{
-                  label: t("documents.retryAction"),
-                  testId: "unread-file-retry",
-                  onClick: () => void retryDocument(documentId),
-                }}
-              />
-            ),
+                <LineAction
+                  action={{
+                    label: t("documents.retryAction"),
+                    testId: "unread-file-retry",
+                    onClick: () => void retryDocument(documentId),
+                  }}
+                />
+              ),
             hiddenSheets !== null && (
               <LineAction action={{ ...hiddenSheets, testId: "unread-file-hidden-sheets" }} />
             ),
