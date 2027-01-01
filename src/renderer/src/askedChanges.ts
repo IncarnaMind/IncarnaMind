@@ -26,6 +26,7 @@ import { historyEditor } from "./editor/keptHistories";
 import { mindEditor, onMindEditorOpen, whenMindEditor } from "./editor/openEditors";
 import { editorDoc } from "./editor/proposalReview";
 import { askedOf, clearAskedApplying, liveInEditor, liveInHistory } from "./liveAskedRequests";
+import { registerTurnApplier } from "./ownAiTurnApply";
 import { useAppStore } from "./store";
 import { keptTabCopy, tabCopyNow } from "./tabCopies";
 import { answerUndoPlace, type Undoable, UndoRefused, undoSettled, useUndo } from "./undo";
@@ -418,6 +419,8 @@ export async function applyTurn(
     setOutcome(each, "held");
   }
 }
+
+registerTurnApplier(applyTurn);
 
 async function recover(each: Asked, editor: Editor): Promise<void> {
   const key = keyOf(each.turnId, each.mindId);

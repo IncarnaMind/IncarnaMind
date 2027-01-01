@@ -4,11 +4,24 @@ import type {
   NoteTurnEvent,
   NoteTurnStepsEvent,
 } from "../../core/api";
-import { applyTurn } from "./askedChanges";
 import type { ChangedNote } from "./changeFacts";
 import { errorMessage } from "./errors";
 import type { Words } from "./lineNames";
 import { useAppStore } from "./store";
+
+type TurnApplier = (
+  turnId: string,
+  row: ChangedNote,
+  factsOf: (requests: ReadonlySet<string>) => ChangedNote,
+  askedTabId?: string,
+) => Promise<void>;
+
+let registeredTurnApplier: TurnApplier | null = null;
+
+/** Registers `applyTurn` from `askedChanges.ts` so turn-end applies run synchronously without adding a static import cycle. */
+export function registerTurnApplier(fn: TurnApplier): void {
+  registeredTurnApplier = fn;
+}
 
 const sum = (
   changes: readonly NoteChangeApplied[],
@@ -42,7 +55,7 @@ export function applyTurnChanges(event: NoteTurnEvent, askedTabId: string | unde
   for (const each of fresh) byNote.set(each.mindId, [...(byNote.get(each.mindId) ?? []), each]);
   const { turnId } = event;
   const previous = applying.get(turnId);
-  const runApply = () =>
+  const runWith = (applyTurn: TurnApplier) =>
     Promise.allSettled(
       [...byNote].map(([mindId, changes]) => {
         const row = rowOf(mindId, changes);
@@ -62,8 +75,12 @@ export function applyTurnChanges(event: NoteTurnEvent, askedTabId: string | unde
         if (each.status === "rejected") useAppStore.getState().reportError(each.reason);
       }
     });
-  // Invoke synchronously when nothing prior is queued so open and background-tab Notes accept
-  // their proposals in the same tick that the turn ends rather than mutating after `done`.
+  const runApply = () =>
+    registeredTurnApplier
+      ? runWith(registeredTurnApplier)
+      : import("./askedChanges").then(({ applyTurn }) => runWith(applyTurn));
+  // Invoke synchronously when `askedChanges` is loaded and nothing prior is queued so open and
+  // background-tab Notes accept proposals in the same tick that the turn ends.
   const applied = (previous ? previous.then(runApply) : runApply())
     .catch(useAppStore.getState().reportError)
     .finally(() => {

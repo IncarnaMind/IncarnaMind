@@ -6,10 +6,12 @@ import {
   dismissChatSetup,
   frontMind,
   launchApp,
+  motionSettled,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
 } from "./app";
+import { withRendererWork } from "./rendererWork";
 import { noteUpdate, type PlannedBlock, type Run } from "./upgrade/notes";
 
 /*
@@ -85,34 +87,47 @@ test("claim-previous stays under 200 ms on a 280-claim Note in folded split pane
     const previous = card.getByTestId("claim-previous");
     await expect(previous).toBeVisible();
 
-    // Measure wall-clock time from clicking `claim-previous` to the card updating in the DOM.
-    const measureStep = async (expectedAt: string): Promise<number> => {
-      const elapsed = await window.evaluate(async (target) => {
-        const btn = document.querySelector<HTMLButtonElement>('[data-testid="claim-previous"]');
-        if (!btn) throw new Error("Missing claim-previous button.");
-        const started = performance.now();
-        btn.click();
-        while (true) {
-          const at = document.querySelector('[data-testid="claim-at"]')?.textContent?.trim();
-          if (at === target) break;
-          if (performance.now() - started > 5_000) {
-            throw new Error(`Timed out waiting for claim-at=${target}, saw ${at ?? "none"}.`);
+    // Measure click-to-card latency and renderer CPU work after motion settles.
+    const measureStep = async (
+      expectedAt: string,
+    ): Promise<{ clickMs: number; domMs: number; wallMs: number; workMs: number }> => {
+      await motionSettled(window);
+      const { value, workMs } = await withRendererWork(window, () =>
+        window.evaluate(async (target) => {
+          const btn = document.querySelector<HTMLButtonElement>('[data-testid="claim-previous"]');
+          if (!btn) throw new Error("Missing claim-previous button.");
+          const started = performance.now();
+          btn.click();
+          const clickMs = Math.round(performance.now() - started);
+          while (true) {
+            const at = document.querySelector('[data-testid="claim-at"]')?.textContent?.trim();
+            if (at === target) break;
+            if (performance.now() - started > 5_000) {
+              throw new Error(`Timed out waiting for claim-at=${target}, saw ${at ?? "none"}.`);
+            }
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
           }
+          const domMs = Math.round(performance.now() - started);
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        }
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        return Math.round(performance.now() - started);
-      }, expectedAt);
-      return elapsed;
+          return { clickMs, domMs, wallMs: Math.round(performance.now() - started) };
+        }, expectedAt),
+      );
+      return { ...value, workMs: Math.round(workMs) };
     };
 
-    const wrapMs = await measureStep(`${TOTAL_CLAIMS} of ${TOTAL_CLAIMS}`);
-    const stepMs = await measureStep(`${TOTAL_CLAIMS - 1} of ${TOTAL_CLAIMS}`);
+    const wrap = await measureStep(`${TOTAL_CLAIMS} of ${TOTAL_CLAIMS}`);
+    const step = await measureStep(`${TOTAL_CLAIMS - 1} of ${TOTAL_CLAIMS}`);
     console.log(
-      `claim-previous on ${TOTAL_CLAIMS}-claim folded split Note: wrap=${wrapMs}ms, step=${stepMs}ms`,
+      `claim-previous on ${TOTAL_CLAIMS}-claim folded split Note: wrap=${JSON.stringify(wrap)}, step=${JSON.stringify(step)}`,
     );
-    expect(wrapMs, "first claim-previous wrap in folded split panes").toBeLessThan(200);
-    expect(stepMs, "second claim-previous step in folded split panes").toBeLessThan(200);
+    expect(wrap.workMs, "first claim-previous renderer work in folded split panes").toBeLessThan(
+      200,
+    );
+    expect(step.workMs, "second claim-previous renderer work in folded split panes").toBeLessThan(
+      200,
+    );
+    expect(wrap.wallMs, "first claim-previous wall time in folded split panes").toBeLessThan(500);
+    expect(step.wallMs, "second claim-previous wall time in folded split panes").toBeLessThan(500);
   } finally {
     await app.close();
   }

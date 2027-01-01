@@ -272,7 +272,7 @@ function listen(): void {
   core.on("agents.ownCheckProgress", progressed);
   core.on("agents.ownCheckQuiet", silenced);
   core.on("agents.askedCheckEnded", heardAskedCheckEnded);
-  useAppStore.subscribe(forgetChecks);
+  if (typeof useAppStore.subscribe === "function") useAppStore.subscribe(forgetChecks);
 }
 
 /** Subscribes at window startup so checks started in another window show here too (#3937). */

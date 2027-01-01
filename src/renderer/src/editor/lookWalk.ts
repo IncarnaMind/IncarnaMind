@@ -39,9 +39,10 @@ export function scrollToPlace(
   at: number,
   card: Element | null = null,
   share = 0.5,
+  focusEditor = true,
 ): void {
   editor.view.dispatch(editor.state.tr.setSelection(selection));
-  editor.view.focus();
+  if (focusEditor) editor.view.focus();
   const scroller = editor.view.dom.closest(".mind-scroller");
   if (!scroller) return;
   const caret = editor.view.coordsAtPos(at);
@@ -108,9 +109,11 @@ export function goToSentence(
   const selection = marker
     ? NodeSelection.create(doc, marker.at)
     : TextSelection.near(doc.resolve(at));
+  const focusCard =
+    claim !== undefined && claim.kind !== "chart" && (walk === "card" || walk === "next");
   // The sentence's own card takes the check card's place.
   if (claim && claim.kind !== "chart")
-    scrollToPlace(editor, selection, marker?.at ?? at, null, ABOVE_ITS_CARD);
+    scrollToPlace(editor, selection, marker?.at ?? at, null, ABOVE_ITS_CARD, !focusCard);
   else scrollToPlace(editor, selection, marker?.at ?? at, card);
   if (!claim) {
     // A table's figures have no card of their own: the walk goes on from the caret there.
