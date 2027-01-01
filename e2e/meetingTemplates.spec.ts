@@ -21,6 +21,7 @@ import {
   dismissChatSetup,
   film,
   firstTranscriptLine,
+  forceQuit,
   launchApp,
   motionSettled,
   openMeetingSheet,
@@ -602,7 +603,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
   }
 });
 
-test("ordinary quit mid-run keeps the old template on the control and shows the standing interrupted line with Ask again on reopen (#4270)", async () => {
+async function interruptedRefill(ending: "quit" | "kill" | "update"): Promise<void> {
   const dir = await createDataFolder();
   const binDir = await createDataFolder();
   const scenarioDir = await createDataFolder();
@@ -611,7 +612,10 @@ test("ordinary quit mid-run keeps the old template on the control and shows the 
   });
   let secondId = "";
   let mindId = "";
-  const firstRun = await launchApp(dir, { ownAi: shim });
+  const firstRun = await launchApp(dir, {
+    ownAi: shim,
+    ...(ending === "update" && { update: { version: "9.9.0", installable: true } }),
+  });
   try {
     const { app, window } = firstRun;
     await setWindowSize(app, window, 1440, 850);
@@ -636,7 +640,7 @@ test("ordinary quit mid-run keeps the old template on the control and shows the 
     const editor = window.getByTestId("mind-editor");
     await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 30_000 });
 
-    // Gate the refill before its first word, start the refill, then perform an ordinary quit.
+    // Gate the refill before its first word, then quit or install an update.
     await writeFile(
       join(scenarioDir, "scenario.json"),
       JSON.stringify({ key: "quit-refill", mode: "gate-before-first-word", lang: "en" }),
@@ -657,7 +661,20 @@ test("ordinary quit mid-run keeps the old template on the control and shows the 
         { timeout: 15_000 },
       )
       .toBe("before-first-word");
-    await app.close();
+    if (ending === "kill") {
+      await forceQuit(app);
+    } else if (ending === "update") {
+      const process = app.process();
+      const exited = new Promise<void>((resolve) => {
+        if (process.exitCode !== null || process.signalCode !== null) resolve();
+        else process.once("exit", () => resolve());
+      });
+      const restart = window.getByTestId("update-card").getByTestId("update-action");
+      await expect(restart).toBeVisible();
+      await restart.click({ noWaitAfter: true });
+      await exited;
+    }
+    if (ending !== "kill") await app.close();
   } catch (error) {
     await firstRun.app.close().catch(() => undefined);
     throw error;
@@ -706,7 +723,11 @@ test("ordinary quit mid-run keeps the old template on the control and shows the 
     await removeDataFolder(binDir);
     await removeDataFolder(scenarioDir);
   }
-});
+}
+
+for (const ending of ["quit", "kill", "update"] as const) {
+  test(`recovers ${ending} while writing notes`, () => interruptedRefill(ending));
+}
 
 for (const { language, initialHeading, secondHeading } of [
   { language: "en" as const, initialHeading: "Meeting notes", secondHeading: "Open commitments" },
