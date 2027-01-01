@@ -1,7 +1,8 @@
-import { appendFile, mkdir, realpath, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
+import type { CoreBridge } from "../src/core/api";
 import { openFromAllByKey } from "./all";
 import { createDataFolder, dismissChatSetup, frontMind, launchApp, removeDataFolder } from "./app";
 import { readContent, reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
@@ -152,9 +153,41 @@ test("composition table on selected pieces", async ({}, info) => {
         const rightPlace = JSON.stringify(after.content?.[chosen.index] ?? null).includes("潮汐");
         const words = encoded.split("潮汐").length === 2 && !/(?:chaoxi|chaox|chao|cha|ch|c)潮汐|潮汐(?:chaoxi|chaox|chao|cha|ch|c)/.test(encoded) && rightPlace && !composing;
         await window.keyboard.press("ControlOrMeta+z");
-        const undone = await saved(window, id);
+        if (piece === "pending-figure" || piece === "pending-picture") await window.waitForTimeout(250);
+        let undone = await saved(window, id);
         const undo = JSON.stringify(undone) === JSON.stringify(before);
-        const record = { piece, attempt, chosen, changed, words, rightPlace, composing, undo, ...(changed.length || !words || !undo ? { before, after, undone } : {}) };
+        let recovery: unknown = null;
+        if (piece === "pending-figure" || piece === "pending-picture") {
+          const stack = () => editor.evaluate((dom) => {
+            const note = (dom as unknown as { editor: Editor }).editor;
+            const plugin = note.state.plugins.find((item) => (item as unknown as { key: string }).key === "y-undo$");
+            const state = plugin?.getState(note.state) as { undoManager?: { undoStack: unknown[] } } | undefined;
+            if (!state?.undoManager) throw new Error("No undo manager");
+            return state.undoManager.undoStack.length;
+          });
+          let presses = 1;
+          const history = [{ press: presses, changed: changedOutside(before, undone, -1) }];
+          while (presses < 20 && await stack() > 0) {
+            await window.keyboard.press("ControlOrMeta+z");
+            await window.waitForTimeout(250);
+            presses++;
+            undone = await saved(window, id);
+            history.push({ press: presses, changed: changedOutside(before, undone, -1) });
+          }
+          const remaining = await stack();
+          const final = changedOutside(before, undone, -1);
+          await window.evaluate(async (mindId) => {
+            const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const layout = await core.getLayout("main");
+            for (const group of layout.groups) for (const tab of group.tabs)
+              if (tab.item.kind === "mind" && tab.item.mindId === mindId)
+                await core.changeLayout("main", { type: "close", tabId: tab.id });
+          }, id);
+          await openFromAllByKey(window, `mind:${id}`);
+          const reopened = await saved(window, id);
+          recovery = { presses, remaining, history, final, reopened: changedOutside(before, reopened, -1) };
+        }
+        const record = { piece, attempt, chosen, changed, words, rightPlace, composing, undo, recovery, ...(changed.length || !words || !undo ? { before, after, undone } : {}) };
         await appendFile(file, `${JSON.stringify(record)}\n`);
       } catch (error) {
         problems.push(`${piece} ${attempt}: ${String(error)}`);
@@ -164,6 +197,11 @@ test("composition table on selected pieces", async ({}, info) => {
     await cdp.detach();
     original.destroy();
     await info.attach("composition-cells", { path: file, contentType: "application/x-ndjson" });
+    const summary = (await readFile(file, "utf8")).trim().split("\n").filter(Boolean).map((line) => {
+      const { before: _before, after: _after, undone: _undone, ...row } = JSON.parse(line) as Record<string, unknown>;
+      return row;
+    }).filter((row) => row.piece === "pending-figure" || row.piece === "pending-picture");
+    await info.attach("pending-recovery", { body: JSON.stringify(summary), contentType: "application/json" });
     expect(problems).toEqual([]);
   } finally {
     await app.close();
