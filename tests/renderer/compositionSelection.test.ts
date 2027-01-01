@@ -598,30 +598,47 @@ describe("composing over a selected piece", () => {
     expect(editor.state.selection.$from.parent.textContent).toBe("Next.");
   });
 
-  test("leaves direct input beside waiting words in a Note with only one paragraph to the editor", () => {
-    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
-    const mark = {
-      type: "proposalDelete",
-      attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
-    };
-    editor.commands.setContent({
-      type: "doc",
-      content: [
-        { type: "paragraph", content: [{ type: "text", text: "Old words.", marks: [mark] }, chip] },
-      ],
+  for (const picture of [false, true])
+    test(`leaves direct input beside waiting words in a Note with only one paragraph ${picture ? "and a picture" : ""} to the editor`, () => {
+      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const mark = {
+        type: "proposalDelete",
+        attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
+      };
+      editor.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Old words.", marks: [mark] }, chip],
+          },
+          ...(picture ? [{ type: "picture", attrs: { src: "data:image/png;base64,AA==" } }] : []),
+        ],
+      });
+      let at = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "documentChip") at = pos;
+      });
+      expect(at).toBeGreaterThan(0);
+      const selection = NodeSelection.create(editor.state.doc, at);
+      editor.view.dispatch(editor.state.tr.setSelection(selection));
+      const before = editor.getJSON();
+      const forceFlush = vi.fn();
+      const flush = vi.fn();
+      const view = {
+        get state() {
+          return editor.state;
+        },
+        editable: true,
+        composing: false,
+        domObserver: { forceFlush, flush },
+      } as unknown as EditorView;
+      startComposition(editor, view);
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.state.selection.eq(selection)).toBe(true);
+      expect(forceFlush).not.toHaveBeenCalled();
+      expect(flush).not.toHaveBeenCalled();
     });
-    let at = -1;
-    editor.state.doc.descendants((node, pos) => {
-      if (node.type.name === "documentChip") at = pos;
-    });
-    expect(at).toBeGreaterThan(0);
-    const selection = NodeSelection.create(editor.state.doc, at);
-    editor.view.dispatch(editor.state.tr.setSelection(selection));
-    const before = editor.getJSON();
-    startComposition(editor, editor.view);
-    expect(editor.getJSON()).toEqual(before);
-    expect(editor.state.selection.eq(selection)).toBe(true);
-  });
 
   for (const [code, modifiers] of [
     ["KeyC", {}],
