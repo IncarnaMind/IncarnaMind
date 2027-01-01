@@ -68,13 +68,13 @@ test("zh-CN problem screens have no leftover English or technical error text", a
 
   // Build every kind of bad file a new User can drop in.
   const factsPath = join(sources, "Facts.md");
-  const damagedPdf = join(sources, "Damaged.pdf");
-  const damagedDocx = join(sources, "Damaged.docx");
-  const lockedPdfPath = join(sources, "Locked.pdf");
+  const damagedPdf = join(sources, "DamagedPdf.pdf");
+  const damagedDocx = join(sources, "DamagedWord.docx");
+  const lockedPdfPath = join(sources, "LockedPdf.pdf");
   const lockedDocx = join(sources, "LockedWord.docx");
-  const hugeDocx = join(sources, "Huge.docx");
-  const hugeTxt = join(sources, "Huge.txt");
-  const emptyTxt = join(sources, "Empty.txt");
+  const hugeDocx = join(sources, "HugeWord.docx");
+  const hugeTxt = join(sources, "HugeText.txt");
+  const emptyTxt = join(sources, "EmptyText.txt");
   const emptyDocx = join(sources, "EmptyWord.docx");
   const hiddenSheet = join(sources, "HiddenSheet.xlsx");
   const missingFile = join(sources, "Moved.txt");
@@ -118,7 +118,7 @@ test("zh-CN problem screens have no leftover English or technical error text", a
   await writeFile(missingFile, "This file will move away.\n");
   await writeFile(pagesFile, "pages");
   await writeFile(oldDoc, "old doc");
-  await writeFile(mailFile, "From: a@b.test\nSubject: Hi\n\nBody.");
+  await writeFile(mailFile, "Subject: Harbour mail\n\nBody.");
   await writeFile(draftPath, wordFile({ body: lines.map((text) => paragraph(text)).join("") }));
   await mkdir(emptyFolder, { recursive: true });
   await mkdir(unreadableFolder, { recursive: true });
@@ -168,13 +168,13 @@ test("zh-CN problem screens have no leftover English or technical error text", a
     await openAll(window);
     const settled = [
       ["Facts", "ready"],
-      ["Damaged.pdf", "failed"],
-      ["Damaged.docx", "failed"],
-      ["Locked", "failed"],
+      ["DamagedPdf", "failed"],
+      ["DamagedWord", "failed"],
+      ["LockedPdf", "failed"],
       ["LockedWord", "failed"],
-      ["Huge.docx", "failed"],
-      ["Huge.txt", "failed"],
-      ["Empty", "no-text"],
+      ["HugeWord", "failed"],
+      ["HugeText", "failed"],
+      ["EmptyText", "no-text"],
       ["EmptyWord", "failed"],
       ["HiddenSheet", "ready"],
       ["Moved", "ready"],
@@ -189,12 +189,12 @@ test("zh-CN problem screens have no leftover English or technical error text", a
 
     // Open each failed/problem Document in viewer (and unlock wrong-password prompt on Locked PDF).
     for (const name of [
-      "Damaged.pdf",
-      "Damaged.docx",
+      "DamagedPdf",
+      "DamagedWord",
       "LockedWord",
-      "Huge.docx",
-      "Huge.txt",
-      "Empty",
+      "HugeWord",
+      "HugeText",
+      "EmptyText",
       "EmptyWord",
       "HiddenSheet",
     ]) {
@@ -203,7 +203,7 @@ test("zh-CN problem screens have no leftover English or technical error text", a
     }
 
     // Locked PDF: enter wrong password and scan the password error.
-    await openDocumentFromAll(window, "Locked");
+    await openDocumentFromAll(window, "LockedPdf");
     const lockedPanel = window.getByTestId("viewer").getByTestId("pdf-locked");
     await expect(lockedPanel).toBeVisible({ timeout: 15_000 });
     await lockedPanel.locator('input[type="password"]').fill("wrong-password");

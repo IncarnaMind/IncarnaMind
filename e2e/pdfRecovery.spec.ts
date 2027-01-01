@@ -167,10 +167,7 @@ for (const language of ["en", "zh-CN"] as const) {
               await expect(window.getByTestId("palette-search")).toHaveCount(0);
             }
             await expect.poll(() => requests.length).toBeGreaterThan(before);
-            await expect(problem.locator("[title]")).toHaveAttribute(
-              "title",
-              /Invalid PDF structure/,
-            );
+            await expect(problem.locator("[title]")).toHaveCount(0);
             await expectDocumentStatus(window, undefined, "failed", { timeout: 20_000 });
           }
         }
