@@ -244,21 +244,35 @@ export async function runTypingDuringCheckStress(dirs: {
     await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
     await focusParagraph(window, "first");
     await app.evaluate(async () => {
-      const { monitorEventLoopDelay } = await import("node:perf_hooks");
-      const { Session } = await import("node:inspector/promises");
-      const g = globalThis as unknown as {
-        __typingDiag?: {
-          h: ReturnType<typeof monitorEventLoopDelay>;
-          session: InstanceType<typeof Session>;
+      try {
+        const getBuiltin = (
+          process as unknown as {
+            getBuiltinModule?: (name: string) => unknown;
+          }
+        ).getBuiltinModule;
+        const perfHooks = getBuiltin?.("node:perf_hooks") as
+          | typeof import("node:perf_hooks")
+          | undefined;
+        const inspector = getBuiltin?.("node:inspector/promises") as
+          | typeof import("node:inspector/promises")
+          | undefined;
+        if (!perfHooks || !inspector) return;
+        const g = globalThis as unknown as {
+          __typingDiag?: {
+            h: ReturnType<typeof perfHooks.monitorEventLoopDelay>;
+            session: InstanceType<typeof inspector.Session>;
+          };
         };
-      };
-      const h = monitorEventLoopDelay({ resolution: 1 });
-      h.enable();
-      const session = new Session();
-      session.connect();
-      await session.post("Profiler.enable");
-      await session.post("Profiler.start");
-      g.__typingDiag = { h, session };
+        const h = perfHooks.monitorEventLoopDelay({ resolution: 1 });
+        h.enable();
+        const session = new inspector.Session();
+        session.connect();
+        await session.post("Profiler.enable");
+        await session.post("Profiler.start");
+        g.__typingDiag = { h, session };
+      } catch {
+        // diagnostic unavailable
+      }
     });
     await window.evaluate(() => {
       const w = window as unknown as {
