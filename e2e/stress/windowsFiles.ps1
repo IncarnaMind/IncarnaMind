@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class LongDayOpenFiles
 {
@@ -46,6 +47,8 @@ public static class LongDayOpenFiles
     private static extern uint GetFileType(IntPtr handle);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(IntPtr handle, out FileInfo info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(IntPtr handle, StringBuilder path, uint length, uint flags);
     [DllImport("kernel32.dll")]
     private static extern uint PssCaptureSnapshot(IntPtr process, uint flags, uint contextFlags, out IntPtr snapshot);
     [DllImport("kernel32.dll")]
@@ -78,9 +81,11 @@ public static class LongDayOpenFiles
                 uint code = PssWalkSnapshot(snapshot, 2, marker, out entry, (uint)Marshal.SizeOf(typeof(Entry)));
                 if (code == 259) break;
                 Check(code, "PssWalkSnapshot");
-                if (entry.TypeName == IntPtr.Zero) throw new InvalidOperationException("A handle has no type name.");
-                string type = Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
-                if (!String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
+                if (entry.TypeName != IntPtr.Zero)
+                {
+                    string type = Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
+                    if (!String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
+                }
                 IntPtr copy;
                 if (!DuplicateHandle(process, entry.Handle, GetCurrentProcess(), out copy, 0, false, 2))
                 {
@@ -91,14 +96,20 @@ public static class LongDayOpenFiles
                 try
                 {
                     uint fileType = GetFileType(copy);
-                    if (fileType == 0 && Marshal.GetLastWin32Error() != 0)
-                        throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileType");
+                    if (fileType == 0)
+                    {
+                        int error = Marshal.GetLastWin32Error();
+                        if (error != 0 && error != 6) throw new Win32Exception(error, "GetFileType");
+                    }
                     if (fileType != 1) continue;
                     FileInfo info;
                     if (!GetFileInformationByHandle(copy, out info))
                         throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileInformationByHandle");
                     if ((info.Attributes & 0x10) != 0) continue;
-                    string name = entry.ObjectName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.ObjectName, entry.ObjectNameLength / 2);
+                    var path = new StringBuilder(32768);
+                    uint length = GetFinalPathNameByHandle(copy, path, (uint)path.Capacity, 0);
+                    string name = length > 0 && length < path.Capacity ? path.ToString() :
+                        entry.ObjectName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.ObjectName, entry.ObjectNameLength / 2);
                     names.Add(name.Length == 0 ? "<unnamed>" : Path.GetFileName(name));
                 }
                 finally { CloseHandle(copy); }
