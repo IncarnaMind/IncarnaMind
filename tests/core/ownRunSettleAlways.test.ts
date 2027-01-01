@@ -107,4 +107,44 @@ describe("ownRun always settles and emits ended on unexpected errors", () => {
     expect(start).toMatchObject({ kind: "problem", pairing: PAIRING, problem: "failed" });
     expect(checks.isRunning("mind-2")).toBe(false);
   });
+
+  // protects=a secondary worker's setup failure leaves places instead of letting places.fill() recurse infinitely on the same check; fails_when=checkGrant is called unboundedly and blows the stack
+  it("stops refilling the same check when a secondary worker's checkGrant throws synchronously", async () => {
+    const ended: OwnAiCheckEnd[] = [];
+    let grantCalls = 0;
+    const firstDone = Promise.withResolvers<void>();
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => false,
+      purge: async () => false,
+      run: async ({ started }) => {
+        started?.();
+        await firstDone.promise;
+        return { kind: "finished", reply: "" };
+      },
+    };
+    const checks = createOwnAiChecks(
+      makeOptions(runner, ended, {
+        toJudge: () => 60,
+        progress: () => ({ done: 0, total: 60 }),
+        checkGrant: () => {
+          grantCalls += 1;
+          if (grantCalls > 1) throw new Error("secondary grant error");
+          return {
+            launch: { command: "node", args: [], env: {} },
+            end: async () => {},
+          };
+        },
+      }),
+    );
+
+    const start = await checks.check("mind-3");
+    expect(start.kind).toBe("started");
+    expect(grantCalls).toBe(2);
+    firstDone.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(checks.isRunning("mind-3")).toBe(false);
+    expect(ended).toHaveLength(1);
+  });
 });

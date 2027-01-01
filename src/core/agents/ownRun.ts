@@ -663,9 +663,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const recording = trace?.current();
       let runGrant: CheckRunGrant | undefined;
       let placeTaken = false;
-      const endRunGrant = async (): Promise<void> => {
-        if (runGrant && runGrants.delete(runGrant)) await endGrant(runGrant, options.log);
-      };
+      const endRunGrant = async () =>
+        runGrant && runGrants.delete(runGrant) ? endGrant(runGrant, options.log) : undefined;
       try {
         const runTrace = trace && recording && traceForRun(trace, recording, runs);
         const recorded = runTrace?.current();
@@ -790,6 +789,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           .finally(() => places.fill());
       } catch (error) {
         if (placeTaken) place?.given();
+        place?.leave();
         void endRunGrant();
         quiet?.settled(run);
         live -= 1;
