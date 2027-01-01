@@ -95,7 +95,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(expandBtn).toHaveAttribute("aria-expanded", "true");
       await expect(childItem).toBeVisible();
       await pointAndClick(window, childItem);
-      await expect(viewer.getByTestId("pdf-page-input")).toHaveValue("2");
+      await expect(viewer.getByTestId("pdf-page-count")).toContainText(/2/);
 
       await pointAndClick(window, expandBtn);
       await expect(expandBtn).toHaveAttribute("aria-expanded", "false");

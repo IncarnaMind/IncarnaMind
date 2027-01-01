@@ -6,6 +6,7 @@ import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { contractFile, resumeFile } from "../tests/helpers/wordLookFiles";
 import { allItem, allItems, openAll, openFolderInAll, sidebarFolder } from "./all";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   useCloudChatModel as chooseCloudChatModel,
   coreOf,
@@ -60,6 +61,7 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       await setWindowSize(app, window, 1280, 800);
       await dismissChatSetup(window);
+      await acceptPlainTextKeys(window);
       await chooseCloudChatModel(window);
       await setLanguage(window, language);
       await (await coreOf(window)).evaluate((core) =>
@@ -147,7 +149,20 @@ test("Folders and Linked folders unhappy presses: nothing selected, twice quickl
 
     // 2. While files are being read: editing a Folder and pausing/unlinking a Linked folder still work cleanly.
     await linkFolderFromSidebar(app, window, linkedDir);
-    await addDocuments(window, [join(sources, "Invoice.txt")]);
+    await (await coreOf(window)).evaluate(
+      (core, path) => core.addDocuments([path]),
+      join(sources, "Invoice.txt"),
+    );
+    await expect
+      .poll(async () =>
+        (await coreOf(window)).evaluate(async (core) =>
+          (await core.listDocuments()).some(
+            (doc) =>
+              doc.name === "Invoice" && (doc.status === "queued" || doc.status === "extracting"),
+          ),
+        ),
+      )
+      .toBe(true);
     const form = await editFolderInLibrary(window, "Finance");
     await form.getByLabel("Description", { exact: true }).fill("Updated while reading");
     // Twice quickly on Save: saves once with no error alert.

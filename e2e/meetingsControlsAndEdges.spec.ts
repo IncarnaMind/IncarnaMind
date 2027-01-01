@@ -9,7 +9,6 @@ import {
   dismissChatSetup,
   firstTranscriptLine,
   launchApp,
-  openMeetingSheet,
   openTranscriptBeside,
   panelOf,
   pointAndClick,
@@ -79,9 +78,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(pinButton).toHaveAttribute("aria-pressed", "false");
 
       await runCommand(window, "meeting.panel-fold", t("meetings.panel.collapseCommand"));
-      await expect(panel.getByTestId("help-bar")).toBeHidden();
+      await expect(panel.getByTestId("panel-pill")).toBeVisible();
+      await expect(panel.getByTestId("ask-bar")).toHaveCount(0);
       await runCommand(window, "meeting.panel-fold", t("meetings.panel.expandCommand"));
-      await expect(panel.getByTestId("help-bar")).toBeVisible();
+      await expect(panel.getByTestId("ask-bar")).toBeVisible();
+      await expect(panel.getByTestId("panel-pill")).toHaveCount(0);
 
       // Stop meeting, open its saved Transcript beside the Note, select text, and add as action item.
       await stopMeeting(window);
@@ -166,17 +167,11 @@ test("Meetings unhappy presses: no active call, twice quickly, while transcribin
     await expect(notes.locator("li p[data-meeting-time]").first()).toBeVisible();
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
 
-    // 4. Twice quickly on Stop in the meeting sheet: stops once cleanly and saves transcript.
-    const sheet = await openMeetingSheet(window);
-    const stopBtn = sheet.getByTestId("meeting-stop");
-    if (await stopBtn.isVisible()) {
-      await Promise.all([stopBtn.click(), stopBtn.click({ force: true })]);
-    } else {
-      await Promise.all([
-        control.getByTestId("meeting-stop").click(),
-        control.getByTestId("meeting-stop").click({ force: true }),
-      ]);
-    }
+    // 4. Twice quickly on Stop in the meeting foot: stops once cleanly and saves transcript.
+    const stopBtn = control.getByTestId("meeting-foot-stop");
+    await expect(stopBtn).toBeVisible();
+    await Promise.all([stopBtn.click(), stopBtn.click({ force: true })]);
+    await expect(control).toHaveAttribute("data-status", "stopped");
     await transcriptSaved(window);
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     expect(

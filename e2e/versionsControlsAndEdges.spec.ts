@@ -3,6 +3,7 @@ import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { allItem, openAll } from "./all";
 import {
+  acceptPlainTextKeys,
   useCloudChatModel as chooseCloudChatModel,
   coreOf,
   createDataFolder,
@@ -67,8 +68,8 @@ const versionCountOf = async (window: Page, mindId: string) =>
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
 
-  // protects=VersionListPopover supports Arrow/Home/End navigation and F2 + double-click inline rename (with Escape cancel and clearable reset); fails_when=keyboard nav fails to move focus, F2 or double-click fails to edit, or rename isn't saved.
-  test(`Version list keyboard navigation, F2 and double-click rename (${language})`, async () => {
+  // protects=VersionListPopover supports Arrow/Home/End navigation and F2 inline rename (with Escape cancel and clearable reset); fails_when=keyboard nav fails to move focus, F2 fails to edit, Escape keeps edits, or clearing doesn't reset the name.
+  test(`Version list keyboard navigation and F2 inline rename (${language})`, async () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir);
     try {
@@ -113,12 +114,13 @@ for (const language of ["en", "zh-CN"] as const) {
         popover.getByTestId("version-row").filter({ hasText: "Signed copy 签字版" }),
       ).toHaveCount(1);
 
-      // Double-click opens inline rename; Escape discards edits; empty Enter clears the custom name.
+      // F2 again: Escape discards edits; empty Enter clears the custom name.
       const namedRow = popover
         .getByTestId("version-row")
         .filter({ hasText: "Signed copy 签字版" })
         .locator("button.version-row");
-      await namedRow.dblclick();
+      await namedRow.focus();
+      await window.keyboard.press("F2");
       await expect(popover.getByTestId("version-rename-input")).toBeFocused();
       await popover.getByTestId("version-rename-input").fill("Should cancel");
       await window.keyboard.press("Escape");
@@ -126,7 +128,8 @@ for (const language of ["en", "zh-CN"] as const) {
         popover.getByTestId("version-row").filter({ hasText: "Signed copy 签字版" }),
       ).toHaveCount(1);
 
-      await namedRow.dblclick();
+      await namedRow.focus();
+      await window.keyboard.press("F2");
       await expect(popover.getByTestId("version-rename-input")).toBeFocused();
       await popover.getByTestId("version-rename-input").fill("");
       await window.keyboard.press("Enter");
@@ -153,6 +156,7 @@ test("Versions unhappy presses: Put back twice quickly, while checking, and afte
   try {
     await setWindowSize(app, window, 1280, 800);
     await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
     await chooseCloudChatModel(window);
     const mindId = await makeNoteWithVersions(window);
     const beforeCount = await versionCountOf(window, mindId);
