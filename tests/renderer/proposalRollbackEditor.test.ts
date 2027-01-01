@@ -96,6 +96,8 @@ function makeTable(
 }
 
 function pressBackspace(editor: Editor): void {
+  const view = editor.view;
+  Object.defineProperty(view, "endOfTextblock", { value: () => true });
   const event = {
     type: "keydown",
     key: "Backspace",
@@ -108,7 +110,7 @@ function pressBackspace(editor: Editor): void {
     getModifierState: () => false,
   };
   const handled = editor.state.plugins.some((plugin) =>
-    plugin.props.handleKeyDown?.call(plugin, editor.view, event as never),
+    plugin.props.handleKeyDown?.call(plugin, view, event as never),
   );
   if (!handled) {
     const { from, to } = editor.state.selection;

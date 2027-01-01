@@ -7,6 +7,7 @@ import { useComingUp } from "./comingUp";
 import { useEditMenu } from "./commands/edit";
 import { sidebarHandle, useHandle } from "./commands/handles";
 import { useKeymap } from "./commands/keymap";
+import { useAddedUnreadWatch } from "./components/AddedUnread";
 import { AddWebPageDialog } from "./components/AddWebPageDialog";
 import { useRememberSidebarWidth } from "./components/AppShell";
 import { CitationStylePickerHost } from "./components/CitationStylePicker";
@@ -212,6 +213,7 @@ export function Workspace() {
   useEditMenu();
   useEscapeToDismiss();
   useUndoEscape();
+  useAddedUnreadWatch();
   useRememberSidebarWidth(sidebarWidth);
   const workbench = useRef<HTMLDivElement>(null);
   const beforeSlide = useSidebarSlide(workbench);

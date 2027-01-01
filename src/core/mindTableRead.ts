@@ -1,7 +1,21 @@
 import * as Y from "yjs";
+import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../core/api";
 import type { TableAlign } from "../shared/markdownTables";
 import type { TableColumnState } from "../shared/omittedColumns";
+import { readProposalAttribute } from "../shared/proposals";
+import { isWordTableOwnRow } from "../shared/tableRows";
 import type { Block, Pending, Pendings, TableCell } from "./mindText";
+
+/** Whether a Word-tracked `<table>` encloses at least one row that may outlive it (`!isWordTableOwnRow`). */
+export function hasDistinctRowProposal(table: Y.XmlElement): boolean {
+  if (table.nodeName !== "table") return false;
+  const own = readProposalAttribute(table.getAttribute(PROPOSAL_ATTRIBUTE));
+  if (!own?.id.startsWith(WORD_CHANGE_ID)) return false;
+  return table.toArray().some((row) => {
+    if (!(row instanceof Y.XmlElement)) return false;
+    return !isWordTableOwnRow(readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE)), own.id);
+  });
+}
 
 export interface TableCellReaders {
   changeOf: (element: Y.XmlElement) => Pendings | null;
@@ -16,14 +30,49 @@ const span = (cell: Y.XmlElement, name: string) =>
 const hasBlockText = (block: Block): boolean =>
   block.kind !== "paragraph" || block.content.length > 0;
 
+/** Whether a table row or cell stays in the read table under `state` and optional `tableChange`. */
+export function tablePartKept(
+  part: Y.XmlElement,
+  state: TableColumnState,
+  changeOf: (element: Y.XmlElement) => Pendings | null,
+  tableChange?: Pendings | null,
+): boolean {
+  if (state.dropped.has(part)) return false;
+  if (state.keptUserCells.has(part)) return true;
+  if (tableChange !== undefined && part.nodeName === "tableRow") {
+    const tableId =
+      part.parent instanceof Y.XmlElement
+        ? (readProposalAttribute(part.parent.getAttribute(PROPOSAL_ATTRIBUTE))?.id ?? "")
+        : "";
+    if (isWordTableOwnRow(readProposalAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE)), tableId)) {
+      return tableChange !== null && changeOf(part) !== null;
+    }
+  }
+  return changeOf(part) !== null;
+}
+
 /** Reads a table's rows into `TableCell[][]`, applying column suggestion state and rowspan refits (#5192). */
 export function readTableRows(
   table: Y.XmlElement,
   state: TableColumnState,
   readers: TableCellReaders,
+  tableChange?: Pendings | null,
 ): TableCell[][] {
   const rawRows = table.toArray().filter((el): el is Y.XmlElement => el instanceof Y.XmlElement);
-  const rowChanges = rawRows.map((row) => readers.changeOf(row));
+  const tableId =
+    tableChange !== undefined
+      ? (readProposalAttribute(table.getAttribute(PROPOSAL_ATTRIBUTE))?.id ?? "")
+      : "";
+  const rowChanges = rawRows.map((row) => {
+    const own = readers.changeOf(row);
+    if (
+      tableChange !== undefined &&
+      isWordTableOwnRow(readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE)), tableId)
+    ) {
+      return tableChange && own ? { ...tableChange, ...own } : null;
+    }
+    return own;
+  });
   const keptRow = rowChanges.map((change) => change !== null);
   const hasSkipped = keptRow.some((kept) => !kept);
 
