@@ -537,6 +537,43 @@ describe("joining Blocks with incompatible content", () => {
       expect(editor.state.doc.child(0).textContent).toBe("firstsecond");
     });
 
+  test("two different waiting changes stay separate at the join", () => {
+    const editor = noteWithBlocks([
+      {
+        type: "paragraph",
+        attrs: { id: "before", proposal: { id: "first", request: "first", kind: "insert" } },
+        content: [{ ...text("first"), marks: [{ type: "generated" }] }],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "after", proposal: { id: "second", request: "second", kind: "delete" } },
+        content: [text("second")],
+      },
+    ]);
+    const before = editor.getJSON();
+    const boundary = editor.state.doc.child(0).nodeSize;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
+    );
+    expect(press(editor, "Backspace")).toBe(true);
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection.from).toBe(boundary - 1);
+  });
+
+  test("an empty paragraph still goes away at a code boundary", () => {
+    const editor = noteWithBlocks([
+      { type: "codeBlock", attrs: { id: "code" }, content: [text("before")] },
+      { type: "paragraph", attrs: { id: "empty" } },
+    ]);
+    const boundary = editor.state.doc.child(0).nodeSize;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
+    );
+    expect(press(editor, "Backspace")).toBe(true);
+    expect(editor.state.doc.childCount).toBe(1);
+    expect(editor.state.doc.textContent).toBe("before");
+  });
+
   test("joining an added Block does not erase another waiting change inside it", () => {
     const editor = noteWithBlocks([
       { type: "paragraph", attrs: { id: "before" }, content: [text("User words")] },
