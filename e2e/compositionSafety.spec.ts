@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import type { Editor } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
@@ -15,7 +15,7 @@ import {
   removeDataFolder,
   setLanguage,
 } from "./app";
-import { makeNote } from "./stress/walkEngine";
+import { makeNote, PICTURE } from "./stress/walkEngine";
 
 type Kind = "equation" | "table";
 
@@ -182,3 +182,66 @@ for (const language of ["en", "zh-CN"] as const)
           await removeDataFolder(home);
         }
       });
+
+for (const language of ["en", "zh-CN"] as const)
+  test(`input over a Block selected by Backspace (${language})`, async () => {
+    test.setTimeout(120_000);
+    const data = await createDataFolder();
+    const home = await realpath(await createDataFolder());
+    const { app, window } = await launchApp(data, { home });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const id = await makeNote(window, "Input after selection", [
+        mindNode("paragraph", { id: "before" }, ["Before words."]),
+        mindNode("picture", {
+          id: "picture",
+          src: PICTURE,
+          alt: "Picture",
+          width: 240,
+          height: 120,
+        }),
+        mindNode("paragraph", { id: "after" }, ["After words."]),
+      ]);
+      await openFromAllByKey(window, `mind:${id}`);
+      const editor = frontMind(window).getByTestId("mind-editor");
+      await editor.evaluate((dom) => {
+        const note = (dom as unknown as { editor: Editor }).editor;
+        let at = -1;
+        note.state.doc.descendants((node, pos) => {
+          if (node.attrs.id === "after") at = pos + 1;
+        });
+        if (at < 0) throw new Error("The following paragraph is missing.");
+        note.commands.focus(at);
+      });
+      await focusSettled(window, editor);
+      const before = (await savedAsShown(window, id)) as JSONContent;
+      await window.keyboard.press("Backspace");
+      await expect
+        .poll(() =>
+          editor.evaluate((dom) => {
+            const note = (dom as unknown as { editor: Editor }).editor;
+            const selection = note.state.selection as typeof note.state.selection & {
+              node?: { type: { name: string } };
+            };
+            return selection.node?.type.name ?? null;
+          }),
+        )
+        .toBe("picture");
+      await composition(window, "commit");
+      const after = (await savedAsShown(window, id)) as JSONContent;
+      expect(after.content).toHaveLength(3);
+      expect(after.content?.[0]).toEqual(before.content?.[0]);
+      expect(after.content?.[2]).toEqual(before.content?.[2]);
+      expect(after.content?.[1]?.type).toBe("paragraph");
+      expect(after.content?.[1]?.content).toEqual([{ type: "text", text: "潮汐" }]);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(() => savedNormalized(window, id)).toEqual(before);
+      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await expect.poll(() => savedNormalized(window, id)).toEqual(after);
+    } finally {
+      await app.close();
+      await removeDataFolder(data);
+      await removeDataFolder(home);
+    }
+  });
