@@ -34,6 +34,7 @@ interface KeyStats {
   totalMs: number;
   rendererMedianMs: number;
   rendererMaxMs: number;
+  slowest?: { index: number; pressMs: number; waitMs: number; totalMs: number }[];
 }
 
 function buildLargeNoteBlocks(citations: readonly Citation[]): PlannedBlock[] {
@@ -101,14 +102,16 @@ async function focusParagraph(window: Page, which: "first" | "last"): Promise<vo
 async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
   await installKeyLatency(window);
   await takeKeyLatency(window);
-  const perKey: number[] = [];
+  const perKey: { index: number; pressMs: number; waitMs: number; totalMs: number }[] = [];
   const totalStart = performance.now();
   let typedSoFar = "";
+  let index = 0;
   for (const ch of text) {
     typedSoFar += ch;
     const expected = typedSoFar;
     const t0 = performance.now();
     await window.keyboard.press(ch === " " ? "Space" : ch);
+    const t1 = performance.now();
     await window.evaluate(
       (want) =>
         new Promise<void>((resolve) => {
@@ -132,11 +135,19 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
         }),
       expected,
     );
-    perKey.push(performance.now() - t0);
+    const t2 = performance.now();
+    perKey.push({
+      index,
+      pressMs: Math.round((t1 - t0) * 10) / 10,
+      waitMs: Math.round((t2 - t1) * 10) / 10,
+      totalMs: Math.round((t2 - t0) * 10) / 10,
+    });
+    index += 1;
   }
   const totalMs = Math.round(performance.now() - totalStart);
   const renderer = await takeKeyLatency(window);
-  const sorted = [...perKey].sort((a, b) => a - b);
+  const sorted = perKey.map((k) => k.totalMs).sort((a, b) => a - b);
+  const slowest = [...perKey].sort((a, b) => b.totalMs - a.totalMs).slice(0, 5);
   return {
     count: perKey.length,
     medianMs: pct(sorted, 0.5),
@@ -145,6 +156,7 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
     totalMs,
     rendererMedianMs: Math.round(renderer.median * 10) / 10,
     rendererMaxMs: Math.round(renderer.max * 10) / 10,
+    slowest,
   };
 }
 
@@ -231,7 +243,135 @@ export async function runTypingDuringCheckStress(dirs: {
     await pointAndClick(window, noteCheck(window));
     await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
     await focusParagraph(window, "first");
+    await app.evaluate(async () => {
+      const { monitorEventLoopDelay } = await import("node:perf_hooks");
+      const { Session } = await import("node:inspector/promises");
+      const g = globalThis as unknown as {
+        __typingDiag?: {
+          h: ReturnType<typeof monitorEventLoopDelay>;
+          session: InstanceType<typeof Session>;
+        };
+      };
+      const h = monitorEventLoopDelay({ resolution: 1 });
+      h.enable();
+      const session = new Session();
+      session.connect();
+      await session.post("Profiler.enable");
+      await session.post("Profiler.start");
+      g.__typingDiag = { h, session };
+    });
+    await window.evaluate(() => {
+      const w = window as unknown as {
+        __longTasks?: { start: number; dur: number }[];
+        __longTaskObs?: PerformanceObserver;
+      };
+      w.__longTasks = [];
+      try {
+        const obs = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            w.__longTasks?.push({
+              start: Math.round(entry.startTime),
+              dur: Math.round(entry.duration * 10) / 10,
+            });
+          }
+        });
+        obs.observe({ type: "longtask", buffered: false });
+        w.__longTaskObs = obs;
+      } catch {
+        // longtask unsupported
+      }
+    });
     const duringCheckSame = await typeAndMeasure(window, KEYS_TO_TYPE);
+    const mainDiag = await app.evaluate(async () => {
+      const g = globalThis as unknown as {
+        __typingDiag?: {
+          h: { disable(): void; percentile(p: number): number; max: number };
+          session: {
+            post(method: string): Promise<{
+              profile: {
+                nodes: {
+                  id: number;
+                  callFrame: { functionName: string; url: string; lineNumber: number };
+                  children?: number[];
+                }[];
+                samples?: number[];
+                timeDeltas?: number[];
+              };
+            }>;
+            disconnect(): void;
+          };
+        };
+      };
+      const d = g.__typingDiag;
+      g.__typingDiag = undefined;
+      if (!d) return null;
+      d.h.disable();
+      const { profile } = await d.session.post("Profiler.stop");
+      d.session.disconnect();
+      const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+      const parentOf = new Map<number, number>();
+      for (const n of profile.nodes) {
+        for (const c of n.children ?? []) parentOf.set(c, n.id);
+      }
+      const selfUs = new Map<number, number>();
+      const totalUs = new Map<number, number>();
+      const samples = profile.samples ?? [];
+      const deltas = profile.timeDeltas ?? [];
+      for (let i = 0; i < samples.length; i++) {
+        const id = samples[i];
+        if (id === undefined) continue;
+        const dt = deltas[i] ?? 0;
+        selfUs.set(id, (selfUs.get(id) ?? 0) + dt);
+        const seen = new Set<number>();
+        let cur: number | undefined = id;
+        while (cur !== undefined && !seen.has(cur)) {
+          seen.add(cur);
+          totalUs.set(cur, (totalUs.get(cur) ?? 0) + dt);
+          cur = parentOf.get(cur);
+        }
+      }
+      const label = (id: number) => {
+        const f = byId.get(id)?.callFrame;
+        if (!f) return "?";
+        const file = f.url.split("/").slice(-2).join("/");
+        return `${f.functionName || "(anon)"}@${file}:${f.lineNumber + 1}`;
+      };
+      const topSelf = [...selfUs.entries()]
+        .filter(([id]) => !byId.get(id)?.callFrame.functionName.startsWith("("))
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([id, us]) => `${Math.round(us / 100) / 10}ms ${label(id)}`);
+      const topTotal = [...totalUs.entries()]
+        .filter(([id]) => {
+          const u = byId.get(id)?.callFrame.url ?? "";
+          return u.includes("main") || u.includes("core") || u.includes("out/");
+        })
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+        .map(([id, us]) => `${Math.round(us / 100) / 10}ms ${label(id)}`);
+      return {
+        eldP50Ms: Math.round(d.h.percentile(50) / 1e5) / 10,
+        eldP95Ms: Math.round(d.h.percentile(95) / 1e5) / 10,
+        eldMaxMs: Math.round(d.h.max / 1e5) / 10,
+        topSelf,
+        topTotal,
+      };
+    });
+    const rendererLongTasks = await window.evaluate(() => {
+      const w = window as unknown as {
+        __longTasks?: { start: number; dur: number }[];
+        __longTaskObs?: PerformanceObserver;
+      };
+      w.__longTaskObs?.disconnect();
+      return w.__longTasks ?? [];
+    });
+    if (duringCheckSame.maxMs > 180) {
+      console.log(
+        `DIAG duringCheckSame (${process.platform}): slowest=${JSON.stringify(duringCheckSame.slowest)} eld=${JSON.stringify({ p50: mainDiag?.eldP50Ms, p95: mainDiag?.eldP95Ms, max: mainDiag?.eldMaxMs })} rendererLongTasks=${JSON.stringify(rendererLongTasks)}`,
+      );
+      console.log(`DIAG main topSelf=${JSON.stringify(mainDiag?.topSelf)}`);
+      console.log(`DIAG main topTotal=${JSON.stringify(mainDiag?.topTotal)}`);
+    }
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 180_000 });
     const checkDurationMs = Math.round(performance.now() - checkStart);
 
