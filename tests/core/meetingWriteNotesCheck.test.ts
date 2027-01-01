@@ -12,6 +12,7 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import { paragraphsOf, part, unzip } from "../helpers/docx";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -278,6 +279,16 @@ describe("Write notes, then its Check, on the User's own AI (#3762)", { timeout:
       await vi.waitFor(() => expect(ends).toHaveLength(1));
       expect(given).toEqual(expect.arrayContaining([SAID[0], ROOM]));
       expect(given).not.toContain(OWNER);
+
+      const exported = await core.exportMind(meeting.mindId, { format: "docx" });
+      const words = paragraphsOf(part(unzip(exported.data), "word/document.xml")).map(
+        (paragraph) => paragraph.text,
+      );
+      const spoken = SAID[0];
+      if (!spoken) throw new Error("The Transcript line is missing.");
+      expect(words.filter((paragraph) => paragraph.includes(spoken))).toHaveLength(1);
+      expect(words.filter((paragraph) => paragraph.includes(ROOM))).toHaveLength(1);
+      expect(words.some((paragraph) => paragraph.includes(OWNER))).toBe(false);
     } finally {
       core.close();
     }
