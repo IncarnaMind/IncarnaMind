@@ -38,6 +38,7 @@ import {
   seedCitedNoteFromOutside,
   writeOwnAiScenario,
 } from "../ownAiStandIn";
+import { onlyAdds, settleOffscreenBeforeQuit } from "./walkNotes";
 
 /** Reply kinds the seeded random walk's scripted AI can return (#5311). */
 export const WALK_AI_REPLY_KINDS = [
@@ -748,13 +749,6 @@ function installLook(strings: [string, string, string][]): void {
   };
 }
 
-/** Whether every letter of `before` is still in `after`, in its order. */
-const onlyAdds = (before: string, after: string): boolean => {
-  let at = 0;
-  for (const letter of after) if (letter === before[at]) at += 1;
-  return at === before.length;
-};
-
 /** Names and requests the app wrote for the User: they stay in the language of the day. */
 const KEPT_AS_WRITTEN =
   /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|mindSource\.fileLine|share\.page\.shared|checkRecord\.|meetings\.foot\.writeNotesR|aiStatement\.)/;
@@ -791,6 +785,13 @@ const SAID_IN_DIALOG = new RegExp(
   [en, zhCN].map((said) => said["citationStyle.changed"].split("{")[0]).join("|"),
 );
 
+function wordsOfState(state: Uint8Array): string {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, state);
+  const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
+  return spaced(root.textBetween(0, root.content.size, "\n", "￼"));
+}
+
 /** Notes' words as the core has them, read the way the screen's are; `onlyIds` reads just those. */
 export async function savedNotes(
   window: Page,
@@ -805,16 +806,59 @@ export async function savedNotes(
     return contents.map((each) => [each.mindId, Array.from(each.state)] as const);
   }, onlyIds ?? null);
   return Object.fromEntries(
-    states.map(([id, state]) => {
-      const doc = new Y.Doc();
-      Y.applyUpdate(doc, Uint8Array.from(state));
-      const root = yXmlFragmentToProseMirrorRootNode(
-        doc.getXmlFragment(MIND_CONTENT_FIELD),
-        schema,
-      );
-      return [id, spaced(root.textBetween(0, root.content.size, "\n", "￼"))];
-    }),
+    states.map(([id, state]) => [id, wordsOfState(Uint8Array.from(state))]),
   );
+}
+
+/** Reads stored Notes whose Yjs state digest changed since `knownDigests`, or whose id is forced. */
+async function readChangedSavedNotes(
+  window: Page,
+  knownDigests: ReadonlyMap<string, string>,
+  options: {
+    onlyIds?: readonly string[];
+    forceIds?: readonly string[];
+    skipIds?: readonly string[];
+  } = {},
+): Promise<{
+  liveIds: readonly string[];
+  words: Record<string, string>;
+  digests: Record<string, string>;
+}> {
+  const { liveIds, changed } = await window.evaluate(
+    async ({ known, only, force, skip }) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const skipSet = new Set(skip);
+      const forceSet = new Set(force);
+      const allIds = only ?? (await core.listMinds()).map((each) => each.id);
+      const ids = allIds.filter((id) => !skipSet.has(id));
+      if (ids.length === 0) return { liveIds: allIds, changed: [] as [string, string, number[]][] };
+      const contents = await core.readMindContents(ids);
+      const out: [string, string, number[]][] = [];
+      for (const { mindId, state } of contents) {
+        const raw = await crypto.subtle.digest("SHA-256", state.slice());
+        const digest = Array.from(new Uint8Array(raw), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
+        if (forceSet.has(mindId) || known[mindId] !== digest) {
+          out.push([mindId, digest, Array.from(state)]);
+        }
+      }
+      return { liveIds: allIds, changed: out };
+    },
+    {
+      known: Object.fromEntries(knownDigests),
+      only: options.onlyIds ?? null,
+      force: options.forceIds ?? [],
+      skip: options.skipIds ?? [],
+    },
+  );
+  const words: Record<string, string> = {};
+  const digests: Record<string, string> = {};
+  for (const [id, digest, state] of changed) {
+    digests[id] = digest;
+    words[id] = wordsOfState(Uint8Array.from(state));
+  }
+  return { liveIds, words, digests };
 }
 
 /** Whether `after` is `before` with `typed` put in at one place. */
@@ -1112,7 +1156,7 @@ export class Walk {
   private openedSecondWindow = false;
   private stepOwnWaitMs = 0;
   private lastLookMs = 0;
-  private mindUpdatedAt = new Map<string, string>();
+  private mindStateDigest = new Map<string, string>();
   /** Every Note's words, as the walk's own record has them. */
   private words = new Map<string, string>();
   /** What each check result stood at when it was first seen. */
@@ -1163,17 +1207,8 @@ export class Walk {
     this.listen(window);
     this.logRead = this.log().length;
     const verifyStarted = Date.now();
-    const mindMeta = await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      return (await core.listMinds()).map(
-        (each) => [each.id, `${each.updatedAt}|${each.autoTitle}`] as const,
-      );
-    });
-    const saved = await savedNotes(
-      window,
-      mindMeta.map(([id]) => id),
-    );
-    this.mindUpdatedAt = new Map(mindMeta);
+    const { words: saved, digests } = await readChangedSavedNotes(window, new Map());
+    this.mindStateDigest = new Map(Object.entries(digests));
     for (const [id, said] of Object.entries(saved)) {
       const kept = this.words.get(id);
       if (kept !== undefined && kept !== said)
@@ -1552,31 +1587,34 @@ export class Walk {
   /** What a Note that just left the screen showed is kept; one off it changes only by what is asked for there. */
   private async compareClosed(page: Page, now: Look, step: Step | null): Promise<void> {
     const before = this.lastPage === page && step ? this.last : null;
-    // What the User's AI or an Undo changes comes a while after the press.
-    const asked = this.lately(/undo|put-back|proposal|change-|write-notes|agent-notes/);
-    const mindMeta = await page.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      return (await core.listMinds()).map(
-        (each) => [each.id, `${each.updatedAt}|${each.autoTitle}`] as const,
-      );
-    });
-    const metaMap = new Map(mindMeta);
-    const toCheck: string[] = [];
-    for (const [id, updated] of metaMap) {
-      if (this.windows().some((each) => this.shown.get(each)?.has(id))) continue;
-      if (
-        before?.notes[id] !== undefined ||
-        !this.words.has(id) ||
-        this.mindUpdatedAt.get(id) !== updated
-      ) {
-        toCheck.push(id);
+    // What the User's AI or an Undo/Redo changes comes a while after the press.
+    const asked = this.lately(/undo|redo|put-back|proposal|change-|write-notes|agent-notes/);
+    const shownIds = new Set<string>();
+    for (const each of this.windows()) {
+      for (const id of this.shown.get(each) ?? []) {
+        shownIds.add(id);
+        this.mindStateDigest.delete(id);
       }
     }
+    const forceIds = Object.keys(before?.notes ?? {}).filter((id) => !shownIds.has(id));
+    const {
+      liveIds,
+      words: initialSaved,
+      digests,
+    } = await readChangedSavedNotes(page, this.mindStateDigest, {
+      forceIds,
+      skipIds: [...shownIds],
+    });
+    const liveSet = new Set(liveIds);
+    for (const id of this.mindStateDigest.keys()) {
+      if (!liveSet.has(id)) this.mindStateDigest.delete(id);
+    }
+    const toCheck = Object.keys(initialSaved);
     if (toCheck.length === 0) return;
-    let saved = await savedNotes(page, toCheck);
+    let saved = initialSaved;
     for (const id of toCheck) {
-      const updated = metaMap.get(id);
-      if (updated !== undefined) this.mindUpdatedAt.set(id, updated);
+      const digest = digests[id];
+      if (digest !== undefined) this.mindStateDigest.set(id, digest);
       const kept = this.words.get(id);
       if (saved[id] === undefined) continue;
       if (
@@ -1588,7 +1626,12 @@ export class Walk {
       ) {
         for (let at = 0; at < 4 && saved[id] !== kept; at += 1) {
           await page.waitForTimeout(500);
-          saved = { ...saved, ...(await savedNotes(page, [id])) };
+          const reread = await readChangedSavedNotes(page, new Map(), {
+            onlyIds: [id],
+            forceIds: [id],
+          });
+          if (reread.digests[id] !== undefined) this.mindStateDigest.set(id, reread.digests[id]);
+          saved = { ...saved, ...reread.words };
         }
         // A meeting's notes may be written into it once it is off the screen: more words, none lost.
         if (saved[id] !== undefined && !saved[id].includes(kept))
@@ -2451,11 +2494,21 @@ export class Walk {
     const page = this.windows()[0];
     if (page) {
       const all = await savedNotes(page);
-      for (const [id, said] of Object.entries(all)) {
-        if (!shownIds.has(id)) {
-          const kept = this.words.get(id);
-          if (kept === undefined || onlyAdds(kept, said)) this.words.set(id, said);
-        }
+      const settling =
+        Boolean(this.last?.aiWorks || this.last?.working.length) ||
+        (Boolean(this.steps.at(-2)?.hurries) &&
+          this.lately(/undo|redo|put-back|proposal|change-|write-notes|agent-notes/));
+      for (const { kept, said } of settleOffscreenBeforeQuit({
+        stored: all,
+        shownIds,
+        words: this.words,
+        settling,
+      })) {
+        this.found({
+          kind: "a Note's words changed off the screen before quit",
+          where: "note",
+          text: difference(kept, said),
+        });
       }
     }
     await this.quit();
@@ -2579,7 +2632,7 @@ export class Walk {
         await this.take(step);
         if (this.faults.has(wanted)) return at + 1;
       }
-      if (/restart|still says|not the Note kept/.test(wanted)) {
+      if (/restart|still says|not the Note kept|before quit/.test(wanted)) {
         const page = this.windows()[0];
         if (page) await this.settled(page);
         await this.restart();
