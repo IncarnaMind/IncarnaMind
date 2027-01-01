@@ -194,22 +194,24 @@ export function useTranscriptRows(
     () => new Map(transcript.cues.map((cue) => [cue, wordPieces(cue.text, language)])),
     [transcript, language],
   );
-  const parts = useMemo<PartRow[]>(
-    () =>
-      transcript.cues.flatMap((cue) =>
-        partsOf(speakers, fileLineOf(cue)).map((part, index, all) => ({
-          id: lineId(part.startMs, part.endMs, cue.speaker),
-          part,
-          cue,
-          pieces: piecesBetween(
-            pieces.get(cue) ?? [],
-            part.at,
-            all[index + 1]?.at ?? cue.text.length,
-          ),
-        })),
-      ),
-    [transcript, speakers, pieces],
-  );
+  const previousPieces = useRef(new Map<string, WordPiece[]>());
+  const parts = useMemo<PartRow[]>(() => {
+    const nextPieces = new Map<string, WordPiece[]>();
+    const rows = transcript.cues.flatMap((cue) =>
+      partsOf(speakers, fileLineOf(cue)).map((part, index, all) => {
+        const end = all[index + 1]?.at ?? cue.text.length;
+        const key = JSON.stringify([language, cue.text, part.at, end]);
+        const words =
+          nextPieces.get(key) ??
+          previousPieces.current.get(key) ??
+          piecesBetween(pieces.get(cue) ?? [], part.at, end);
+        nextPieces.set(key, words);
+        return { id: lineId(part.startMs, part.endMs, cue.speaker), part, cue, pieces: words };
+      }),
+    );
+    previousPieces.current = nextPieces;
+    return rows;
+  }, [transcript, speakers, pieces, language]);
   const breaks = useMemo(
     () => [
       ...listedGaps(transcript.gaps).map((gap) => gap.fromMs),

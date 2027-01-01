@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Meeting } from "../../../core/api";
 import { writeClipboardText } from "../clipboard";
 import { commands } from "../commands/registry";
@@ -241,12 +241,55 @@ export function MeetingAudioLine({
   const said = useAudioSaid(meeting, t, language);
   const problem = useMeetings((state) => state.audioProblems[meeting.id]);
   const confirmRef = useRef<HTMLParagraphElement>(null);
-  const dismissConfirm = () => {
+  const restoreFocusRef = useRef<{ container: HTMLElement | null; deleted: boolean } | null>(null);
+  const dismissConfirm = (deleted = false) => {
     const line = confirmRef.current;
+    if (line?.contains(document.activeElement)) {
+      restoreFocusRef.current = {
+        container:
+          line.closest<HTMLElement>(
+            '[data-testid="meeting-sheet-details"], [data-testid="meeting-sheet"], [data-testid="meeting-bar"]',
+          ) ?? line.parentElement,
+        deleted,
+      };
+    }
     keepAudio(meeting.id);
-    if (line?.contains(document.activeElement)) focusPageFallback(line);
   };
-  useDismissOnEscape(asking, dismissConfirm);
+  useLayoutEffect(() => {
+    if (asking || !restoreFocusRef.current) return;
+    const { container, deleted } = restoreFocusRef.current;
+    restoreFocusRef.current = null;
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active.isConnected
+    ) {
+      return;
+    }
+    const target = !deleted
+      ? container?.querySelector<HTMLElement>('[data-testid="meeting-audio-delete"]')
+      : null;
+    if (target) {
+      target.focus();
+      return;
+    }
+    const host =
+      container?.closest<HTMLElement>(
+        '[data-testid="meeting-sheet"], [data-testid="meeting-bar"]',
+      ) ?? container;
+    const fallback =
+      host?.querySelector<HTMLElement>('[data-testid="meeting-details-toggle"]') ??
+      host?.querySelector<HTMLElement>('[data-testid="meeting-sheet-hide"]') ??
+      host?.querySelector<HTMLElement>(
+        'button:not([disabled]):not([data-testid="meeting-audio-delete"])',
+      ) ??
+      null;
+    if (fallback) fallback.focus();
+    else focusPageFallback(null);
+  }, [asking]);
+  useDismissOnEscape(asking, () => dismissConfirm(false));
   // Asked about while this line wasn't on screen, it is a question nobody saw.
   useEffect(() => {
     if (!raisedToAsk) keepAudio(meeting.id);
@@ -277,7 +320,7 @@ export function MeetingAudioLine({
           autoFocus
           data-testid="meeting-audio-delete-confirm"
           onClick={() => {
-            dismissConfirm();
+            dismissConfirm(true);
             void deleteAudio(meeting.id);
           }}
           className="rounded-sm text-ink underline underline-offset-2"
@@ -287,7 +330,7 @@ export function MeetingAudioLine({
         <span aria-hidden="true"> · </span>
         <button
           type="button"
-          onClick={dismissConfirm}
+          onClick={() => dismissConfirm(false)}
           className="rounded-sm text-accent underline-offset-2 hover:underline"
         >
           {t("meetings.audio.keep")}

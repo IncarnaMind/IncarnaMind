@@ -1,6 +1,23 @@
 import { Editor, type JSONContent } from "@tiptap/core";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, CITATION_NODE, QUESTION_BLOCK } from "../../src/core";
+import {
+  ANSWER_BLOCK,
+  BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
+  CLAIM_CHECK_MARK,
+  COMMENT_MARK,
+  GENERATED_MARK,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+  QUESTION_BLOCK,
+  SUBSCRIPT_MARK,
+  SUPERSCRIPT_MARK,
+  TEXT_COLOR_MARK,
+  TEXT_FONT_MARK,
+  TEXT_SIZE_MARK,
+  WORD_RUN_MARK,
+  WORD_TAB_MARK,
+} from "../../src/core";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   canTurnInto,
@@ -143,6 +160,72 @@ describe("formatting", () => {
 
     clearFormatting(editor);
     expect(editor.getJSON().content?.[0]?.content).toEqual([text("See the tides")]);
+  });
+
+  test("clear formatting removes formatting marks and keeps check marks, comments, Word runs and proposal marks", () => {
+    const checkAttrs = {
+      id: "chk-1",
+      request: "req-1",
+      action: "check-against-documents",
+      state: "supported",
+      text: "See the tides",
+      scope: { folderId: null, widened: false },
+      versions: [],
+      excluded: [],
+      checkedAt: "2026-12-08T12:00:00.000Z",
+    };
+    const editor = editorWith([
+      paragraph({
+        type: "text",
+        text: "See the tides",
+        marks: [
+          { type: "bold" },
+          { type: "italic" },
+          { type: "underline" },
+          { type: "strike" },
+          { type: "highlight" },
+          { type: "link", attrs: { href: "https://example.com" } },
+          { type: TEXT_COLOR_MARK, attrs: { color: "B42318" } },
+          { type: TEXT_FONT_MARK, attrs: { family: "serif" } },
+          { type: TEXT_SIZE_MARK, attrs: { size: 14 } },
+          { type: SUPERSCRIPT_MARK },
+          { type: CLAIM_CHECK_MARK, attrs: checkAttrs },
+          { type: COMMENT_MARK, attrs: { id: "cmt-1" } },
+          { type: WORD_RUN_MARK, attrs: { source: "w:r#1" } },
+          { type: WORD_TAB_MARK, attrs: { source: "w:tab#1" } },
+          { type: GENERATED_MARK },
+          { type: PROPOSAL_INSERT_MARK, attrs: { id: "p-1", request: "r-1" } },
+        ],
+      }),
+      paragraph({
+        type: "text",
+        text: "old",
+        marks: [
+          { type: SUBSCRIPT_MARK },
+          { type: "code" },
+          { type: PROPOSAL_DELETE_MARK, attrs: { id: "p-2", request: "r-1" } },
+        ],
+      }),
+    ]);
+    editor.commands.selectAll();
+    clearFormatting(editor);
+
+    const firstMarks =
+      editor.getJSON().content?.[0]?.content?.[0]?.marks?.map((mark) => mark.type) ?? [];
+    expect(firstMarks.sort()).toEqual(
+      [
+        CLAIM_CHECK_MARK,
+        COMMENT_MARK,
+        GENERATED_MARK,
+        PROPOSAL_INSERT_MARK,
+        WORD_RUN_MARK,
+        WORD_TAB_MARK,
+      ].sort(),
+    );
+
+    const secondMarks =
+      editor.getJSON().content?.[1]?.content?.[0]?.marks?.map((mark) => mark.type) ?? [];
+    expect(secondMarks).toEqual([PROPOSAL_DELETE_MARK]);
   });
 
   test("a selection becomes an inline formula written in its text, and says where it is", () => {

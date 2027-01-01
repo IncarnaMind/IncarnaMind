@@ -325,7 +325,8 @@ export function usePopoverMenu({
       if (leaving) menu.current?.hidePopover();
       return;
     }
-    const next = itemForKey(event.key, itemsOf(menu.current));
+    const bare = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+    const next = bare ? itemForKey(event.key, itemsOf(menu.current)) : undefined;
     // The focus left the row the letters reached, so the name ends: a Space now presses the row.
     if (next !== undefined) typed.current = { text: "", at: 0 };
     const item = next ?? typedTo(event, menu.current, typed);
@@ -505,6 +506,7 @@ export function useSubmenu() {
         if (!wasPointerLast()) menu.current?.removeAttribute("data-pointer-open");
       },
       onKeyDown: (event: KeyboardEvent) => {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         if (event.key !== "ArrowRight" && event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         show(true);
@@ -538,7 +540,8 @@ export function useSubmenu() {
       },
       onKeyDown: (event: KeyboardEvent) => {
         menu.current?.removeAttribute("data-pointer-open");
-        if (event.key === "ArrowLeft" || event.key === "Escape") {
+        const bare = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+        if (event.key === "Escape" || (bare && event.key === "ArrowLeft")) {
           // Only the submenu closes, not the menu it is in.
           event.preventDefault();
           event.stopPropagation();
@@ -546,7 +549,7 @@ export function useSubmenu() {
           item.current?.focus();
           return;
         }
-        const next = itemForKey(event.key, itemsOf(menu.current));
+        const next = bare ? itemForKey(event.key, itemsOf(menu.current)) : undefined;
         if (!next) return;
         event.preventDefault();
         next.focus();

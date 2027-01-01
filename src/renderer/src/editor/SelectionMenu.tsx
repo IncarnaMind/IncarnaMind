@@ -377,6 +377,7 @@ export function SelectionMenu({
       hideMenu(editor);
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const all = controlsOf(menu.current);
     const index = all.indexOf(document.activeElement as HTMLElement);
     if (event.key === "ArrowRight" && document.activeElement === turnRow.current) {
@@ -741,7 +742,14 @@ function TurnIntoMenu({
     if (isComposing(event)) return;
     const all = items.current.filter((each): each is HTMLButtonElement => each !== null);
     const index = all.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === "Escape" || event.key === "ArrowLeft") {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose(true);
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (event.key === "ArrowLeft") {
       event.preventDefault();
       event.stopPropagation();
       onClose(true);

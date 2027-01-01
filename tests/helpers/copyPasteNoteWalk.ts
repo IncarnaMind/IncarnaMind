@@ -381,21 +381,18 @@ export function runCopyOutSeed(seed: number, store: WalkStore): string[] {
     const plain = clip.getData("text/plain");
     const label = `seed=${seed} lang=${lang} copy-out(open)`;
 
-    // External HTML hides internal data-* & quotes & comments & pending insertions.
+    // External HTML hides internal data-* & quotes & comments; pending changes copy what the screen shows.
     if (html.includes(openQuote)) findings.push(`${label}: text/html leaked raw citation quote`);
     if (html.includes(`comment-${tag}`)) findings.push(`${label}: text/html leaked comment id`);
     if (
-      html.includes(pendingInsWord) ||
-      noteHtml.includes(pendingInsWord) ||
-      plain.includes(pendingInsWord)
+      html.includes(keptOldWord) ||
+      noteHtml.includes(keptOldWord) ||
+      plain.includes(keptOldWord)
     ) {
-      findings.push(`${label}: pending insertion leaked into copy`);
+      findings.push(`${label}: pending deletion leaked into copy`);
     }
-    if (html.includes(`PENDING_DOC_${tag}`) || plain.includes(`PENDING_DOC_${tag}`)) {
-      findings.push(`${label}: pending citation leaked into copy`);
-    }
-    if (!plain.includes(keptOldWord)) {
-      findings.push(`${label}: pending deletion's original text missing from plain copy`);
+    if (!plain.includes(pendingInsWord) || !html.includes(pendingInsWord)) {
+      findings.push(`${label}: pending insertion missing from copy`);
     }
     if (!plain.includes(leftOutWord)) {
       findings.push(`${label}: context-off block missing from plain copy`);
@@ -424,7 +421,7 @@ export function runCopyOutSeed(seed: number, store: WalkStore): string[] {
       bodyWord,
       leftOutWord,
       commentWord,
-      keptOldWord,
+      pendingInsWord,
       `R1A_${tag}`,
       "0042",
       taskDoneWord,
@@ -432,19 +429,21 @@ export function runCopyOutSeed(seed: number, store: WalkStore): string[] {
     ]) {
       if (!toText.includes(must)) findings.push(`${label}: pasted Note missing "${must}"`);
     }
-    if (toText.includes(pendingInsWord)) {
-      findings.push(`${label}: pasted Note received pending insertion`);
+    if (toText.includes(keptOldWord)) {
+      findings.push(`${label}: pasted Note received pending deletion`);
     }
 
-    // Citations kept with marks (documentId, quote, check).
+    // Citations kept with marks (documentId, quote, check), including added Citations without Proposal attr.
     const citations: Record<string, unknown>[] = [];
     let hasCommentMark = false;
     let hasProposalMark = false;
+    let hasProposalAttr = false;
     let leftOutPreserved = false;
     let calcCount = 0;
     to.editor.state.doc.descendants((node) => {
       if (node.type.name === CITATION_NODE) citations.push(node.attrs);
       if (node.type.name === CALCULATED_FIGURE_NODE) calcCount += 1;
+      if (node.attrs[PROPOSAL_ATTRIBUTE] != null) hasProposalAttr = true;
       if (
         node.attrs[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false &&
         node.textContent.includes(leftOutWord)
@@ -459,12 +458,15 @@ export function runCopyOutSeed(seed: number, store: WalkStore): string[] {
       }
     });
     if (
-      citations.length !== 1 ||
+      citations.length !== 2 ||
       citations[0]?.documentId !== openDoc.id ||
       citations[0]?.quote !== openQuote ||
-      citations[0]?.check !== "found"
+      citations[0]?.check !== "found" ||
+      citations[1]?.documentId !== openDoc.id ||
+      citations[1]?.quote !== openQuote ||
+      hasProposalAttr
     ) {
-      findings.push(`${label}: pasted Citation did not preserve its attrs/marks`);
+      findings.push(`${label}: pasted Citations did not preserve attrs or carried proposal attr`);
     }
     if (calcCount !== 2) {
       findings.push(`${label}: expected 2 calculated figures in pasted Note, got ${calcCount}`);

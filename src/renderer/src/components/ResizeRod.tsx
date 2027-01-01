@@ -102,6 +102,7 @@ export function ResizeRod({
   };
   const [less, more] = axis === "x" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
   const resizeWithKeys = (event: KeyboardEvent<HTMLHRElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const step = event.shiftKey ? 50 : 10;
     const delta = event.key === more ? step : event.key === less ? -step : 0;
     if (delta === 0) return;

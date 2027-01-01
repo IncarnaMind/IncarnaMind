@@ -34,6 +34,7 @@ import {
 import { figureRunsFor, keptBinding } from "../../../shared/figureRuns";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { focusNow } from "./footnoteSchema";
+import { hiddenProposalRanges, visibleTextBetween } from "./proposalRewrites";
 import { asOwnUndoStep } from "./selectionCommands";
 
 const readText = (node: ProseMirrorNode): SourceLine => sourceLineOf(node.toJSON());
@@ -49,10 +50,14 @@ export function tableAround(state: EditorState): { node: ProseMirrorNode; pos: n
   return null;
 }
 
-function headingAbove(doc: ProseMirrorNode, topLevel: number): string {
+function headingAbove(state: EditorState, topLevel: number): string {
+  const hiddenBlocks = hiddenProposalRanges(state).filter((range) => range.kind === "block");
   let title = "";
-  doc.forEach((node, _offset, index) => {
-    if (index < topLevel && node.type.name === "heading") title = node.textContent;
+  state.doc.forEach((node, pos, index) => {
+    if (index >= topLevel || node.type.name !== "heading") return;
+    if (hiddenBlocks.some((range) => pos >= range.from && pos < range.to)) return;
+    const text = visibleTextBetween(state, pos + 1, pos + node.nodeSize - 1).trim();
+    if (text !== "") title = text;
   });
   return title;
 }
@@ -86,7 +91,7 @@ export function chartOfTable(
   const grid = tableGrid(table.node);
   return chartFromTable(analysis ? withAnalysisValues(grid, analysis) : grid, {
     blockId: typeof id === "string" ? id : null,
-    title: headingAbove(state.doc, state.doc.resolve(table.pos).index(0)),
+    title: headingAbove(state, state.doc.resolve(table.pos).index(0)),
     language,
   });
 }
@@ -108,7 +113,7 @@ export function chartOfSelection(state: EditorState, language: string): ChartAtt
   if (selection.empty || tableAround(state)) return null;
   const lines = selectedLines(state);
   return chartFromFigures(lines, {
-    title: headingAbove(state.doc, state.doc.resolve(selection.from).index(0)),
+    title: headingAbove(state, state.doc.resolve(selection.from).index(0)),
     language,
   });
 }
