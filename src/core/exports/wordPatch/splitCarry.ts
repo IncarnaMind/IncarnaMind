@@ -1,24 +1,20 @@
 import { isWordChange, type Pendings } from "../../mindText";
 import type { Token } from "./paragraph";
-import { diffTokens, resolvedAway } from "./tokenDiff";
+import { diffTokens, resolvedAway, tokenWords } from "./tokenDiff";
 import { applyPushDownInPlace, wordChangeTokens } from "./wholeChanges";
 
 const isWordChar = (token: Token | undefined): boolean =>
   token?.kind === "char" && /[\p{L}\p{N}_]/u.test(token.char);
 
-const splitsWordOrFigure = (tokens: readonly Token[], at: number): boolean => {
-  if (at <= 0 || at >= tokens.length) return false;
-  const [prev, next, after] = [tokens[at - 1], tokens[at], tokens[at + 1]];
-  if (isWordChar(prev) && isWordChar(next)) return true;
-  return (
-    prev?.kind === "char" &&
-    /\d/.test(prev.char) &&
-    next?.kind === "char" &&
-    (next.char === "." || next.char === ",") &&
-    after?.kind === "char" &&
-    /\d/.test(after.char)
-  );
-};
+/** Largest word/figure boundary of `tokens` (using `splitWords` via `tokenWords`) at or before `limit`. */
+function wordBoundaryAtOrBefore(tokens: readonly Token[], limit: number): number {
+  let at = 0;
+  for (const word of tokenWords(tokens)) {
+    if (at + word.length > limit) break;
+    at += word.length;
+  }
+  return at;
+}
 
 /**
  * Matches the contiguous tail removed from `base` after `own` against consecutive split
@@ -63,13 +59,10 @@ export function carriedRanges(
     if (rem.length === 0 || tokens.length === 0) return null;
     let len = 0;
     while (len < rem.length && len < tokens.length && rem[len]?.key === tokens[len]?.key) len++;
-    if (
-      len > 0 &&
-      !splitsWordOrFigure(tokens, len) &&
-      tokens.slice(0, len).some((t) => t.kind !== "char" || t.char.trim() !== "")
-    ) {
-      pos += len;
-      return { from: 0, to: len };
+    const end = wordBoundaryAtOrBefore(tokens, len);
+    if (end > 0 && tokens.slice(0, end).some((t) => t.kind !== "char" || t.char.trim() !== "")) {
+      pos += end;
+      return { from: 0, to: end };
     }
     return null;
   });
