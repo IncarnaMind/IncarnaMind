@@ -169,6 +169,7 @@ export const agentServiceOf = (pairing: {
 });
 /** The activity kept per pairing; older calls go. */
 const ACTIVITY_KEPT = 500;
+const ACTIVITY_SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
 /** How often a pairing's "last used" time is written while it keeps calling. */
 const LAST_USED_EVERY_MS = 60_000;
 const MAX_NAME_CHARS = 80;
@@ -765,10 +766,24 @@ export function createAgents(options: AgentsOptions) {
     storage: { db, now: options.now, newId: randomUUID },
   });
 
+  const activityStartedWall = Date.parse(options.now());
+  const activityStartedClock = options.clock();
+  let activitySweptClock = activityStartedClock;
+
   /** Keeps a call for the activity list, and lets the list's oldest go. */
   const record = (activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string) => {
     if (closed || !findPairing(activity.pairingId)) return;
     const at = options.now();
+    const clock = options.clock();
+    if (clock - activitySweptClock >= ACTIVITY_SWEEP_EVERY_MS) {
+      const safeNow = Math.min(Date.parse(at), activityStartedWall + clock - activityStartedClock);
+      try {
+        forgetGone(new Date(safeNow).toISOString());
+        activitySweptClock = clock;
+      } catch (error) {
+        options.reportError(error);
+      }
+    }
     const id = randomUUID();
     db.transaction(() => {
       db.run(
@@ -1299,15 +1314,15 @@ export function createAgents(options: AgentsOptions) {
    * Deletes for good the calls and requests marked deleted `RECENTLY_DELETED_DAYS` ago, by
    * Disconnect or a list's limit, once a later sync has had that long to see them (#3430).
    */
-  const forgetGone = () => {
-    const before = earliestRestorable(options.now());
+  function forgetGone(at: string = options.now()) {
+    const before = earliestRestorable(at);
     db.transaction(() => {
       db.run("DELETE FROM agent_activity WHERE deleted_at IS NOT NULL AND deleted_at < ?", [
         before,
       ]);
       requests.forgetGone(before);
     });
-  };
+  }
 
   const stopListening = async () => {
     const stopping = listener;
