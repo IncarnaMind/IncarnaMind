@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { allItem, allItems, openAll, showAllAs } from "./all";
+import { allItems, openAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -135,9 +135,10 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
     await setWindowSize(app, window, 1280, 720);
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
-    const mindId = await (await coreOf(window)).evaluate(async (core) => {
-      const mind = await core.createMind({ title: "Harbour brief", headed: true });
-      return mind.id;
+    const folderId = await (await coreOf(window)).evaluate(async (core) => {
+      const folder = await core.createLibraryGroup({ name: "Harbour pack", description: "" });
+      await core.createMind({ title: "Harbour brief", headed: true, folderId: folder.id });
+      return folder.id;
     });
 
     // 1. Add a web page opened from + › More returns focus to + on Escape.
@@ -155,30 +156,31 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
     await expect(webDialog).toBeHidden();
     await expect(plus).toBeFocused();
 
-    // 2. Export options opened from a row's ⋯ menu in All returns focus to that row's ⋯ button on Escape.
-    await openAll(window);
-    await showAllAs(window, "list");
-    const row = allItem(window, "Harbour brief");
-    const moreButton = row.getByTestId("mind-menu");
-    await row.hover();
+    // 2. Export notes dialog opened from a Folder row's ⋯ menu returns focus to that row's ⋯ button on Escape.
+    const folderRow = window
+      .getByTestId("sidebar")
+      .locator('[data-object-row^="folder:"]')
+      .filter({ hasText: "Harbour pack" });
+    const moreButton = folderRow.getByTestId("folder-menu");
+    await folderRow.hover();
     await pointAndClick(window, moreButton);
-    const rowMenu = window.getByTestId("mind-actions").filter({ visible: true });
+    const rowMenu = window.getByTestId("folder-actions").filter({ visible: true });
     await expect(rowMenu).toBeVisible();
-    await pointAndClick(window, rowMenu.getByTestId("mind.exportMenu"));
-    const exportDialog = window.getByTestId("export-dialog");
+    await pointAndClick(window, rowMenu.getByTestId("notes.export"));
+    const exportDialog = window.getByTestId("notes-export");
     await expect(exportDialog).toBeVisible();
     await window.keyboard.press("Escape");
     await expect(exportDialog).toBeHidden();
     await expect(moreButton).toBeFocused();
 
     // 3. If the menu opener disappears before Escape, focus lands on a visible page control, never body.
-    await row.hover();
+    await folderRow.hover();
     await pointAndClick(window, moreButton);
     await expect(rowMenu).toBeVisible();
-    await pointAndClick(window, rowMenu.getByTestId("mind.exportMenu"));
+    await pointAndClick(window, rowMenu.getByTestId("notes.export"));
     await expect(exportDialog).toBeVisible();
-    await (await coreOf(window)).evaluate((core, id) => core.deleteMind(id), mindId);
-    await expect(row).toHaveCount(0);
+    await (await coreOf(window)).evaluate((core, id) => core.deleteLibraryGroup(id), folderId);
+    await expect(folderRow).toHaveCount(0);
     await window.keyboard.press("Escape");
     await expect(exportDialog).toBeHidden();
     const landed = await window.evaluate(() => {
