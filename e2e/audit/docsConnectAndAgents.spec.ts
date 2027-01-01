@@ -297,42 +297,44 @@ test("Connect your AI, Claude Code, Codex, Cursor & Agents walkthrough (EN & ZH)
           lang === "en" ? "Refresh" : "刷新",
         );
 
-        // CHECK DOC CLAIM: docs/claude-code.md:9 says "choose Claude Code → Connect" under Your AI.
-        // Does Claude Code have a "Connect" button when installed on this computer?
+        // Per updated claude-code.md & connect-your-ai.md: detected CLI stands under On this computer
+        // with a switch, and external setup is behind Also use IncarnaMind from Claude Code itself -> Set up in Claude Code…
         const claudeRow = settings.locator(
           '[data-testid="agent-program"][data-client="claude-code"]',
         );
-        const hasConnectBtn =
-          (await claudeRow
-            .getByRole("button", { name: lang === "en" ? /^Connect$/ : /^连接$/ })
-            .count()) > 0;
-        audit.check(
-          "claude-code.md:9",
+        await audit.checkVisible(
+          "claude-code.md:ask",
           lang,
           lang === "en"
-            ? "In Settings → AI, under Your AI, choose Claude Code → Connect"
-            : "在“设置 → AI”的“你的 AI”中，选择 Claude Code 的“连接”",
-          hasConnectBtn,
-          lang === "en"
-            ? "When Claude Code is installed, it appears under 'On this computer' with a switch (no Connect button); external setup is hidden behind toggling the switch on, then expanding 'Also use IncarnaMind from Claude Code itself' -> 'Set up in Claude Code…'."
-            : "已安装 Claude Code 时，它显示在“本机已安装”下，只有开关没有“连接”按钮；写入配置文件需先打开开关，再展开“也在 Claude Code 中直接使用 IncarnaMind” → 点击“在 Claude Code 中配置…”。",
+            ? "Detected Claude Code under On this computer has a switch"
+            : "本机已安装的 Claude Code 行有开关",
+          claudeRow.getByTestId("agent-program-toggle"),
+          "No switch found on detected Claude Code row.",
         );
       }
 
-      // Now check what happened to ChatGPT/Codex when Claude Code IS installed (and Codex CLI is NOT installed)!
+      // Per updated YourAiSection: even when Claude Code is installed (and Codex CLI is not),
+      // Codex/ChatGPT under Available to install (and via search) still offers Connect!
       await setLanguage(window, "en");
-      const list = await agentsToConnect(settings);
-      const codexInConnectList = await list.locator('[data-client="codex"]').count();
-      const codexInMissing = await settings
-        .locator('[data-testid="agent-program-missing"][data-client="codex"]')
-        .count();
-      audit.check(
-        "codex.md:9",
+      await agentsToConnect(settings);
+      const codexConnect = settings.locator('[data-client="codex"]').getByTestId("agent-connect");
+      await audit.checkVisible(
+        "codex.md:connect",
         "en",
-        "In Settings → AI, under Your AI, choose ChatGPT → Connect (even when another CLI like Claude Code is installed)",
-        codexInConnectList > 0,
-        `ChatGPT/Codex is NOT in Connect list (count=${codexInConnectList}); it was moved to 'Available to install' as 'Codex' with only an Install link (missingCount=${codexInMissing}), so a ChatGPT desktop user who also has Claude Code installed cannot click ChatGPT → Connect!`,
+        "Even when Claude Code is installed, Codex/ChatGPT still offers a Connect button",
+        codexConnect,
+        "No Connect button found for Codex/ChatGPT when Claude Code is installed.",
       );
+      const search = settings.getByTestId("agents-list-search");
+      await search.fill("ChatGPT");
+      await audit.checkVisible(
+        "codex.md:search-connect",
+        "en",
+        "Searching 'ChatGPT' finds a Connect button",
+        codexConnect,
+        "Searching 'ChatGPT' did not show a Connect button for codex.",
+      );
+      await search.press("Escape");
 
       // Follow the ACTUAL UI flow for Claude Code: toggle switch on (no settings file written yet!).
       const claudeRow = settings.locator(

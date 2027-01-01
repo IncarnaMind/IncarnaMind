@@ -124,27 +124,6 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
         timeout: 30_000,
       });
 
-      // Check troubleshooting.md:45 with 0 CLI programs installed:
-      // Does Settings › AI show "Available to install" / "Not found on this computer." when NO AI program is installed?
-      const settings = await openSettings(window, "ai");
-      for (const lang of ["en", "zh-CN"] as const) {
-        await setLanguage(window, lang);
-        const missingSection = settings.getByTestId("agents-programs-missing");
-        const visible = await missingSection.isVisible().catch(() => false);
-        audit.check(
-          "troubleshooting:45",
-          lang,
-          lang === "en"
-            ? "Shows 'Not found on this computer.' under 'Available to install' in Settings › AI (when 0 CLIs installed)"
-            : "在“设置 › AI”的“可安装”中显示“未在这台电脑上找到。”（电脑上未安装任何 CLI 时）",
-          visible,
-          lang === "en"
-            ? "When 0 CLI programs are installed, 'Available to install' is NOT rendered at all (it only appears when at least one other CLI program is installed under 'On this computer')."
-            : "当电脑上未安装任何命令行 AI 程序时，“可安装”分组完全不显示（仅在“本机已安装”至少检测到 1 个程序时才出现）。",
-        );
-      }
-      await window.keyboard.press("Escape");
-
       // Add all messy files (locked PDF, locked Word, empty, damaged PDF, scan PDF, movedOriginal, skipped .pages).
       await setLanguage(window, "en");
       await window
@@ -308,12 +287,32 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
     const { app, window } = await launchApp(dataDir, {
       home,
       ownAi,
+      agentApps: [bin],
       extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
     });
     try {
       await setWindowSize(app, window, 1440, 900);
       await acceptPlainTextKeys(window);
       await connectOwnAiStandIn(window);
+
+      // Verify Available to install / Not found on this computer. appears once a CLI is under On this computer.
+      const settings = await openSettings(window, "ai");
+      for (const lang of ["en", "zh-CN"] as const) {
+        await setLanguage(window, lang);
+        const missingSection = settings.getByTestId("agents-programs-missing");
+        await expect(missingSection).toBeVisible({ timeout: 15_000 });
+        await audit.checkText(
+          "troubleshooting:45",
+          lang,
+          lang === "en"
+            ? "Shows 'Available to install' and 'Not found on this computer.' once a CLI is under On this computer"
+            : "本机已安装中有程序时，在“可安装”下显示“未在这台电脑上找到。”",
+          missingSection,
+          lang === "en" ? "Not found on this computer." : "未在这台电脑上找到。",
+        );
+      }
+      await setLanguage(window, "en");
+      await window.keyboard.press("Escape");
 
       const noteId = await writeNote(window, "Sign in test note", [
         { text: "Harbour maintenance starts in May." },

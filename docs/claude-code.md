@@ -4,18 +4,23 @@
 
 [All agents](agents.md) covers what is the same for every agent: the folders you share, what an agent can read, what leaves your computer, and how to stop. This page has only what is specific to Claude Code.
 
-## Connect and check
+## Ask in a Note
 
-1. Keep IncarnaMind open. In **Settings → AI**, under **Your AI**, choose **Claude Code → Connect** (if the list is folded, open it with **Connect an agent…** or **Connect another agent…**). **All my Documents and notes, and what I add later** is selected by default; use **Choose Folders** to limit it. Then **Allow and connect**. What it will add is under **Details**.
-2. IncarnaMind adds itself to Claude Code's settings file, `~/.claude.json`: one entry, `incarnamind`, under `mcpServers`. It does not read Claude Code's sign-in. Everything else in the file stays as it is, and a copy of the file as it was, `~/.claude.json.incarnamind-backup`, is kept beside it until you disconnect. The entry holds the pairing credential, so keep the file private. If the file is a link, such as one a dotfiles manager keeps, the file it points to is changed and the link stays. If the file can't be read or changed (it holds comments, or a number that can't be kept exactly), IncarnaMind leaves it alone and copies the setup command instead: paste it into Terminal, or PowerShell on Windows, and run it.
-3. Start a new Claude Code session, so it finds the connection and the `incarnamind` Skill, which Connect installs in `~/.claude/skills/incarnamind/SKILL.md`. A session that was already open may not see it. `/mcp` should list `incarnamind` as connected.
-4. Ask: “Using IncarnaMind, what do my Documents say about the cancellation period? Cite the passages and check your citations.” The answer should carry `[cite:…]` references. Ask Claude Code to show one in IncarnaMind to inspect the original.
+1. Open **Settings → AI**. Under **Your AI** → **On this computer**, turn on the **Claude Code** switch.
+2. Open any Note and ask at the bottom. IncarnaMind writes no settings file for this.
 
-**Keep everything on this computer** pauses the connection even if Claude Code uses a local model.
+## Also use IncarnaMind from Claude Code itself
+
+1. Keep IncarnaMind open. Under **On this computer**, turn on **Claude Code**, open **Also use IncarnaMind from Claude Code itself**, and click **Set up in Claude Code…** (if Claude Code wasn't found on this computer, click **Claude Code → Connect** under **Your AI**). **All my Documents and notes, and what I add later** is selected by default; use **Choose Folders** to limit it. Click **Allow and connect** (or **Connect anyway** if not found). What it adds is under **Details**.
+2. IncarnaMind adds `incarnamind` under `mcpServers` in `~/.claude.json` without reading your sign-in, keeps a backup at `~/.claude.json.incarnamind-backup` until disconnect, and installs `~/.claude/skills/incarnamind/SKILL.md`. Existing entries and symlinks stay intact. If the file holds comments or numbers JSON can't preserve, IncarnaMind leaves it alone and copies a setup command for Terminal (PowerShell on Windows). The entry holds the pairing credential, so keep the file private.
+3. Start a new Claude Code session so `/mcp` lists `incarnamind`.
+4. Ask: “Using IncarnaMind, what do my Documents say about the cancellation period? Cite the passages and check your citations.” Ask Claude Code to show one in IncarnaMind to inspect the original.
+
+**Keep everything on this computer** pauses Claude Code even on a local model.
 
 ## Disconnect
 
-Use **Settings → AI → Disconnect** in IncarnaMind. It revokes the pairing at once, including open connections, takes IncarnaMind's entry out of `~/.claude.json` and deletes the copy it kept, and removes the Skill if you have not edited it. What Claude Code or you have added to the file since stays. If you connected with the command, remove its entry with `claude mcp remove --scope user incarnamind`. Removing the client entry alone does not revoke the pairing in IncarnaMind.
+Turn off the switch under **On this computer** to stop using Claude Code in Notes. To remove the settings entry too, click **Settings → AI → Disconnect**: it revokes the pairing at once, removes `incarnamind` from `~/.claude.json`, deletes the backup and removes the unmodified Skill. If you connected with a command, also run `claude mcp remove --scope user incarnamind`. Removing the client entry alone does not revoke the pairing.
 
 If the connection fails, see [If something goes wrong](agents.md#if-something-goes-wrong).
 
@@ -25,13 +30,20 @@ If the connection fails, see [If something goes wrong](agents.md#if-something-go
 
 [所有智能体](agents.zh-CN.md)说明各智能体相同的部分：共享哪些文件夹、它能读取什么、哪些内容会离开你的电脑，以及如何停止。本页只写 Claude Code 特有的内容。
 
-1. 保持 IncarnaMind 打开。在“设置 → AI”的“你的 AI”中，选择 Claude Code 的“连接”（列表收起时，先点“连接智能体…”或“连接其他智能体…”），默认选中“我的全部文档和笔记，包括以后添加的”；要限定范围，点“选择文件夹”。再选择“允许并连接”。它要添加的内容在“详情”里。
-2. IncarnaMind 会把自己添加到 Claude Code 的设置文件 `~/.claude.json` 中：在 `mcpServers` 下加一项 `incarnamind`。它不读取 Claude Code 的登录凭据。文件里的其他内容保持原样，断开连接之前，会在旁边保留一份该文件原来的样子 `~/.claude.json.incarnamind-backup`。这一项包含配对凭据，请保管好这个文件。如果这个文件是链接（比如用配置文件管理工具管理的），改动的是它指向的文件，链接保持不变。如果文件无法读取或修改（比如里面有注释，或有无法精确保存的数字），IncarnaMind 不会动它，而是复制设置命令：在终端（Windows 使用 PowerShell）中粘贴并运行。
-3. 新开一个 Claude Code 会话，用 `/mcp` 检查 `incarnamind` 是否已连接；已经打开的会话可能看不到它。连接时会安装 `~/.claude/skills/incarnamind/SKILL.md`。
-4. 可以问：“用 IncarnaMind 查一下，我的文档中如何规定取消期限？请给出引用并核对。”再让智能体在 IncarnaMind 中打开引用，对照原文。
+### 在笔记里提问
 
-开启“所有内容都留在这台电脑上”会暂停连接，即使 Claude Code 使用本地模型。
+1. 打开“设置 → AI”。在“你的 AI”的“本机已安装”下，打开 Claude Code 的开关。
+2. 打开任意笔记，在底部直接提问。此方式不写入配置文件。
 
-在 IncarnaMind 的“设置 → AI”中选择“断开连接”，立即撤销权限，并关闭已有连接，把 IncarnaMind 的那一项从 `~/.claude.json` 中拿掉，删除保留的那份副本，并移除未修改过的技能。Claude Code 或你自己之后加进文件的内容会保留。如果你是用命令连接的，可以运行 `claude mcp remove --scope user incarnamind` 移除那一项；仅移除客户端设置不会撤销 IncarnaMind 中的配对。
+### 也在 Claude Code 中直接使用 IncarnaMind
+
+1. 保持 IncarnaMind 打开。在“本机已安装”中打开 Claude Code 的开关后，展开“也在 Claude Code 中直接使用 IncarnaMind”，点击“在 Claude Code 中配置…”（若未检测到该程序，请在“你的 AI”中点击 Claude Code 旁的“连接”）。默认选中“我的全部文档和笔记，包括以后添加的”；要限定范围，点“选择文件夹”。点击“允许并连接”（未检测到时显示“仍然连接”）。要添加的内容在“详情”里。
+2. IncarnaMind 会在 `~/.claude.json` 的 `mcpServers` 下添加 `incarnamind`（不读取登录凭据），在旁边保留备份 `~/.claude.json.incarnamind-backup` 直到断开，并安装 `~/.claude/skills/incarnamind/SKILL.md`。原有内容和符号链接保持不变；若文件含注释或无法精确保存的数字，则不改文件而复制终端命令（Windows 用 PowerShell）。该项包含配对凭据，请妥善保管。
+3. 新开一个 Claude Code 会话，用 `/mcp` 检查 `incarnamind` 是否已连接。
+4. 可以问：“用 IncarnaMind 查一下，我的文档中如何规定取消期限？请给出引用并核对。”再让它在 IncarnaMind 中打开引用。
+
+开启“所有内容都留在这台电脑上”会暂停 Claude Code，即使它使用本地模型。
+
+关闭“本机已安装”中的开关可停止在笔记中使用。如需移除配置条目，在“设置 → AI”中点击“断开连接”，会立即撤销权限，从 `~/.claude.json` 中移除该项，删除备份和未修改过的技能。若通过命令连接，还需运行 `claude mcp remove --scope user incarnamind`。仅移除客户端设置不会撤销配对。
 
 连接异常时，见[遇到问题时](agents.zh-CN.md#遇到问题时)。
