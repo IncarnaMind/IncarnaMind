@@ -10,6 +10,14 @@ import { measureIdleCpuAndLoops, measureMemory } from "./helpers";
 
 const command = promisify(execFile);
 
+export function trend(values: readonly number[]): "too-few" | "rising" | "level" | "varies" {
+  if (values.length < 3) return "too-few";
+  if (values.every((value, index) => index === 0 || value > (values[index - 1] ?? value)))
+    return "rising";
+  if (values.every((value) => value === values[0])) return "level";
+  return "varies";
+}
+
 async function childrenOf(pid: number): Promise<number[]> {
   try {
     const { stdout } =
@@ -68,6 +76,7 @@ async function residentBytes(pid: number): Promise<number | null> {
             `(Get-Process -Id ${pid} -ErrorAction Stop).WorkingSet64`,
           ])
         : await command("ps", ["-p", String(pid), "-o", "rss="]);
+    if (!stdout.trim()) return null;
     const value = Number(stdout.trim());
     return Number.isFinite(value) ? value * (process.platform === "darwin" ? 1024 : 1) : null;
   } catch (error) {
@@ -108,6 +117,7 @@ async function openFiles(
     "-Command",
     `(Get-Process -Id ${pid} -ErrorAction Stop).HandleCount`,
   ]);
+  if (!stdout.trim()) throw new Error(`No handle count for ${pid}.`);
   const handles = Number(stdout.trim());
   if (!Number.isSafeInteger(handles)) throw new Error(`No handle count for ${pid}.`);
   return { count: null, names: [], handles };
@@ -133,8 +143,9 @@ export async function minuteIdle(app: ElectronApplication, window: Page) {
 export async function measureDay(app: ElectronApplication, cdp: CDPSession, data: string) {
   await cdp.send("HeapProfiler.collectGarbage");
   const main = await app.evaluate(() => {
-    const v8 = require("node:v8") as typeof import("node:v8");
-    const vm = require("node:vm") as typeof import("node:vm");
+    const v8 = process.getBuiltinModule("node:v8") as typeof import("node:v8") | undefined;
+    const vm = process.getBuiltinModule("node:vm") as typeof import("node:vm") | undefined;
+    if (!v8 || !vm) throw new Error("The main process cannot force garbage collection.");
     v8.setFlagsFromString("--expose-gc");
     (vm.runInNewContext("gc") as () => void)();
     return process.memoryUsage();
@@ -166,6 +177,8 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
       ...(await openFiles(pid)),
     })),
   );
+  const dataBytes = await folderSize(data);
+  if (!Number.isFinite(dataBytes)) throw new Error("The data folder could not be measured.");
   return {
     main,
     memory: await measureMemory(app),
@@ -173,7 +186,7 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
     processes,
     dom,
     heapBytes: performanceMetrics.JSHeapUsedSize ?? null,
-    dataBytes: await folderSize(data),
+    dataBytes,
     logBytes: await bytesAt(join(data, "logs", "incarnamind.log")),
     databaseBytes: await bytesAt(join(data, "incarnamind.db")),
     walBytes: await bytesAt(join(data, "incarnamind.db-wal")),
@@ -197,7 +210,7 @@ export async function takeHeap(cdp: CDPSession, file: string): Promise<void> {
 
 export async function heapClasses(
   file: string,
-): Promise<Record<string, { count: number; bytes: number }>> {
+): Promise<Map<string, { count: number; bytes: number }>> {
   const snapshot = JSON.parse(await readFile(file, "utf8")) as {
     snapshot: { meta: { node_fields: string[] } };
     nodes: number[];
@@ -207,13 +220,13 @@ export async function heapClasses(
   const nameAt = fields.indexOf("name");
   const sizeAt = fields.indexOf("self_size");
   if (nameAt < 0 || sizeAt < 0) throw new Error("Heap snapshot has no name or size.");
-  const classes: Record<string, { count: number; bytes: number }> = {};
+  const classes = new Map<string, { count: number; bytes: number }>();
   for (let i = 0; i < snapshot.nodes.length; i += fields.length) {
     const name = snapshot.strings[snapshot.nodes[i + nameAt] ?? 0] ?? "";
-    const item = classes[name] ?? { count: 0, bytes: 0 };
+    const item = classes.get(name) ?? { count: 0, bytes: 0 };
     item.count += 1;
     item.bytes += snapshot.nodes[i + sizeAt] ?? 0;
-    classes[name] = item;
+    classes.set(name, item);
   }
   return classes;
 }

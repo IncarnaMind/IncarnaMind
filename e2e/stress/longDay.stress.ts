@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type Page, test } from "@playwright/test";
@@ -24,7 +24,14 @@ import {
 } from "../app";
 import { askNoteOwnAi, connectOwnAiStandIn, launchWithOwnAi } from "../ownAiStandIn";
 import { setAppearance, startFrameProbe, stopFrameProbe } from "./helpers";
-import { heapClasses, heapRetainers, measureDay, minuteIdle, takeHeap } from "./longDayMeasure";
+import {
+  heapClasses,
+  heapRetainers,
+  measureDay,
+  minuteIdle,
+  takeHeap,
+  trend,
+} from "./longDayMeasure";
 import { makeNote, writeWalkAiScenario } from "./walkEngine";
 
 const MINUTES = Number(process.env.LONG_DAY_MINUTES ?? "300");
@@ -66,7 +73,75 @@ async function timed(work: () => Promise<void>) {
   return Math.round(performance.now() - start);
 }
 
-const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[1] ?? 0;
+const median = (values: readonly number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+};
+
+type Round = {
+  round: number;
+  elapsedMs: number;
+  hiddenMs: number;
+  idle: Awaited<ReturnType<typeof minuteIdle>>;
+  memory: Awaited<ReturnType<typeof measureDay>>;
+  frame: Awaited<ReturnType<typeof stopFrameProbe>>;
+  noteOpenMs: number;
+  pdfOpenMs: number;
+  searchMs: number;
+  keyMs: number;
+};
+
+function trends(rows: readonly Round[]) {
+  const afterWarmup = rows.slice(2);
+  const fields: Record<string, (row: Round) => number | null> = {
+    mainResident: (row) => row.memory.main.rss,
+    mainHeap: (row) => row.memory.main.heapUsed,
+    windowHeap: (row) => row.memory.heapBytes,
+    windowNodes: (row) => row.memory.dom.nodes,
+    windowListeners: (row) => row.memory.dom.jsEventListeners,
+    totalResidentMb: (row) => row.memory.memory.totalMB,
+    processes: (row) => row.memory.processes.length,
+    openFiles: (row) =>
+      row.memory.processes.some((item) => item.count === null)
+        ? null
+        : row.memory.processes.reduce((sum, item) => sum + (item.count ?? 0), 0),
+    dataBytes: (row) => row.memory.dataBytes,
+    logBytes: (row) => row.memory.logBytes,
+    databaseBytes: (row) => row.memory.databaseBytes,
+    idleCpu: (row) => median(row.idle.samples.map((sample) => sample.totalCpuPercent)),
+    keyMs: (row) => row.keyMs,
+    searchMs: (row) => row.searchMs,
+    noteOpenMs: (row) => row.noteOpenMs,
+    pdfOpenMs: (row) => row.pdfOpenMs,
+  };
+  return Object.fromEntries(
+    Object.entries(fields).map(([name, read]) => {
+      const measured = afterWarmup.map(read);
+      return [
+        name,
+        measured.some((value) => value === null)
+          ? { state: "not-measured", values: measured }
+          : {
+              state: trend(measured.filter((value): value is number => value !== null)),
+              values: measured,
+            },
+      ];
+    }),
+  );
+}
+
+function summary(row: Round): string {
+  const mb = (bytes: number) => (bytes / 1024 ** 2).toFixed(1);
+  const tabs = row.memory.electron.filter((item) => item.type === "Tab");
+  const windowMb = tabs.length
+    ? (tabs.reduce((sum, item) => sum + item.workingSetKb, 0) / 1024).toFixed(1)
+    : "not measured";
+  const heap = row.memory.heapBytes === null ? "not measured" : mb(row.memory.heapBytes);
+  const files = row.memory.processes.some((item) => item.count === null)
+    ? "not measured"
+    : String(row.memory.processes.reduce((sum, item) => sum + (item.count ?? 0), 0));
+  return `| ${row.round} | ${(row.elapsedMs / 60_000).toFixed(1)} | ${(row.hiddenMs / 60_000).toFixed(1)} | ${mb(row.memory.main.rss)} | ${windowMb} | ${row.memory.memory.totalMB} | ${heap} | ${row.memory.dom.nodes} | ${row.memory.dom.jsEventListeners} | ${row.memory.processes.length} | ${files} | ${mb(row.memory.dataBytes)} | ${mb(row.memory.logBytes)} | ${mb(row.memory.databaseBytes)} | ${median(row.idle.samples.map((sample) => sample.totalCpuPercent))} | ${row.keyMs} | ${row.searchMs} | ${row.noteOpenMs} | ${row.pdfOpenMs} |`;
+}
 
 test("a long day of work and hidden idle", async () => {
   if (!Number.isFinite(MINUTES) || MINUTES <= 0 || !Number.isFinite(IDLE_MS) || IDLE_MS < 0)
@@ -183,10 +258,11 @@ test("a long day of work and hidden idle", async () => {
     const cdp = await window.context().newCDPSession(window);
     await cdp.send("Performance.enable");
     await cdp.send("HeapProfiler.enable");
-    const rows: Array<Record<string, unknown>> = [];
+    const rows: Round[] = [];
     const started = performance.now();
     let round = 0;
     let thirdHeap = "";
+    let done = false;
     do {
       round += 1;
       await startFrameProbe(window);
@@ -260,6 +336,12 @@ test("a long day of work and hidden idle", async () => {
         await expect(button).toBeVisible({ timeout: 30_000 });
         await pointAndClick(window, button);
         await expect(button).toHaveCount(0);
+        if (decision === "accept") {
+          await pointAndClick(window, tempEditor);
+          await window.keyboard.press("ControlOrMeta+End");
+          await window.keyboard.press("Enter");
+          await window.keyboard.type("The User added a note about the next tide.");
+        }
       }
       if (round === 2) {
         await app.evaluate(({ powerMonitor }) => {
@@ -268,10 +350,18 @@ test("a long day of work and hidden idle", async () => {
         });
         await writeFile(offline, "offline");
         await window.context().setOffline(true);
+        await window.evaluate(() => {
+          (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate = Date;
+        });
         await window.clock.setFixedTime(new Date(Date.now() + 86_400_000));
         await window.context().setOffline(false);
         await rm(offline);
-        await window.clock.setFixedTime(new Date());
+        await window.evaluate(() => {
+          const saved = globalThis as unknown as { longDayRealDate?: DateConstructor };
+          if (!saved.longDayRealDate) throw new Error("The real clock was not saved.");
+          globalThis.Date = saved.longDayRealDate;
+          delete saved.longDayRealDate;
+        });
       }
       await checkNote(window);
       await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
@@ -330,37 +420,7 @@ test("a long day of work and hidden idle", async () => {
       await delay(Math.max(0, IDLE_MS - (performance.now() - hiddenAt)));
       const hiddenMs = Math.round(performance.now() - hiddenAt);
       const memory = await measureDay(app, cdp, data);
-      const finalRound = performance.now() - started >= MINUTES * 60_000;
-      if (round === 3 || finalRound) {
-        const file = join(OUTPUT, `heap-${round}.heapsnapshot`);
-        await takeHeap(cdp, file);
-        if (round === 3) thirdHeap = file;
-        if (finalRound && thirdHeap && thirdHeap !== file) {
-          const [firstHeap, lastHeap] = await Promise.all([
-            heapClasses(thirdHeap),
-            heapClasses(file),
-          ]);
-          const names = new Set([...Object.keys(firstHeap), ...Object.keys(lastHeap)]);
-          const growth = [...names]
-            .map((name) => ({
-              name,
-              bytes: (lastHeap[name]?.bytes ?? 0) - (firstHeap[name]?.bytes ?? 0),
-              count: (lastHeap[name]?.count ?? 0) - (firstHeap[name]?.count ?? 0),
-            }))
-            .sort((a, b) => b.bytes - a.bytes)
-            .slice(0, 50);
-          await writeFile(join(OUTPUT, "heap-growth.json"), JSON.stringify(growth, null, 2));
-          const holders = await heapRetainers(
-            file,
-            growth
-              .filter((item) => item.bytes > 0)
-              .slice(0, 10)
-              .map((item) => item.name),
-          );
-          await writeFile(join(OUTPUT, "heap-holders.json"), JSON.stringify(holders, null, 2));
-        }
-      }
-      rows.push({
+      const measured: Round = {
         round,
         elapsedMs: Math.round(performance.now() - started),
         hiddenMs,
@@ -371,14 +431,42 @@ test("a long day of work and hidden idle", async () => {
         pdfOpenMs,
         searchMs,
         keyMs,
-      });
+      };
+      rows.push(measured);
       await writeFile(join(OUTPUT, "rounds.json"), JSON.stringify(rows, null, 2));
+      await writeFile(join(OUTPUT, "trends.json"), JSON.stringify(trends(rows), null, 2));
+      const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+      if (summaryPath) {
+        const header =
+          round === 1
+            ? "## Long day\n\n| Round | Minutes | Hidden min | Main MB | Window MB | Electron MB | Heap MB | Nodes | Listeners | Processes | Open files | Data MB | Log MB | DB MB | Idle CPU % | Key ms | Search ms | Note ms | PDF ms |\n| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+            : "";
+        await appendFile(summaryPath, `${header}${summary(measured)}\n`);
+      }
       console.log(`LONG_DAY_ROUND ${JSON.stringify(rows.at(-1))}`);
+      if (round === 3) {
+        thirdHeap = join(OUTPUT, `heap-${round}.heapsnapshot`);
+        await takeHeap(cdp, thirdHeap);
+      }
+      done = performance.now() - started >= MINUTES * 60_000;
+      if (done && thirdHeap && round > 3) {
+        const file = join(OUTPUT, `heap-${round}.heapsnapshot`);
+        await takeHeap(cdp, file);
+        const [firstHeap, lastHeap] = await Promise.all([heapClasses(thirdHeap), heapClasses(file)]);
+        const names = new Set([...firstHeap.keys(), ...lastHeap.keys()]);
+        const growth = [...names].map((name) => ({
+          name, bytes: (lastHeap.get(name)?.bytes ?? 0) - (firstHeap.get(name)?.bytes ?? 0),
+          count: (lastHeap.get(name)?.count ?? 0) - (firstHeap.get(name)?.count ?? 0),
+        })).sort((a, b) => b.bytes - a.bytes).slice(0, 50);
+        await writeFile(join(OUTPUT, "heap-growth.json"), JSON.stringify(growth, null, 2));
+        const holders = await heapRetainers(file, growth.filter((item) => item.bytes > 0).slice(0, 10).map((item) => item.name));
+        await writeFile(join(OUTPUT, "heap-holders.json"), JSON.stringify(holders, null, 2));
+      }
       await native.evaluate((target) => {
         target.show();
         target.focus();
       });
-    } while (performance.now() - started < MINUTES * 60_000);
+    } while (!done);
     expect(round).toBeGreaterThanOrEqual(MINUTES >= 40 ? 3 : 1);
     await cdp.detach();
   } finally {
