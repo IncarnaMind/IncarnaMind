@@ -142,7 +142,7 @@ function coveredElsewhere(place: KeyPlace, presentation: string, key: KeyAction)
   return place.names.some((name) => name === "paragraph:folded-new:start") && key === "Backspace";
 }
 
-const PARTS = 16;
+const PARTS = 64;
 
 async function runKeyTable(part: number): Promise<void> {
   test.setTimeout(600_000);
@@ -167,6 +167,7 @@ async function runKeyTable(part: number): Promise<void> {
   let cases = 0;
   let expectedCases = 0;
   let chipCases = 0;
+  let expectedChipCases = 0;
   try {
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
@@ -192,6 +193,9 @@ async function runKeyTable(part: number): Promise<void> {
       }
       const allPlaces = await placesOf(window);
       const places = allPlaces.filter((_, index) => index % PARTS === part);
+      expectedChipCases += places.filter((place) =>
+        place.names.some((name) => name.startsWith("documentChip:")),
+      ).length;
       for (const kind of [
         "paragraph",
         "heading",
@@ -336,7 +340,7 @@ async function runKeyTable(part: number): Promise<void> {
     await cdp.detach();
     expect(cases).toBe(expectedCases);
     expect(cases).toBeGreaterThan(0);
-    if (part === 12) expect(chipCases).toBe(2);
+    expect(chipCases).toBe(expectedChipCases);
     await info.attach("key-results", { path: output, contentType: "application/x-ndjson" });
     await info.attach("key-observations", {
       body: JSON.stringify(failures),
