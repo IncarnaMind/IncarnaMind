@@ -59,16 +59,18 @@ export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
 /**
  * Serializes synchronous main-thread Check steps across parallel workers and inserts a pause
  * whenever Check work has held the event loop past the current slice budget (shorter slices and
- * a one-frame pause while the User is actively typing, full speed otherwise). Uses `Date.now()`
- * so fake-timer unit tests never stall.
+ * a quiet pause while the User is actively typing, full speed otherwise). Only runs synchronous
+ * work so async I/O (such as embeddings) never holds the turn queue. Uses `Date.now()` so
+ * fake-timer unit tests never stall.
  */
-export async function inCheckTurn<T>(work: () => T | Promise<T>): Promise<T> {
+export async function inCheckTurn<T>(work: () => T): Promise<T> {
   const prev = checkTail;
   let release = () => {};
   checkTail = new Promise<void>((resolve) => {
     release = resolve;
   });
   await prev;
+  let deferredRelease = false;
   try {
     const before = Date.now();
     const limit = isUserTyping(before) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
@@ -77,16 +79,19 @@ export async function inCheckTurn<T>(work: () => T | Promise<T>): Promise<T> {
       await pauseForTurn(before);
       sliceBudgetStarted = Date.now();
     }
-    const result = await work();
+    const result = work();
     const after = Date.now();
     const afterLimit = isUserTyping(after) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
     if (after - sliceBudgetStarted >= afterLimit) {
-      await pauseForTurn(after);
-      sliceBudgetStarted = Date.now();
+      deferredRelease = true;
+      void pauseForTurn(after).finally(() => {
+        sliceBudgetStarted = Date.now();
+        release();
+      });
     }
     return result;
   } finally {
-    release();
+    if (!deferredRelease) release();
   }
 }
 

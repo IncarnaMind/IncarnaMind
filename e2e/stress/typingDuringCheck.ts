@@ -213,6 +213,7 @@ export async function runTypingDuringCheckStress(dirs: {
     };
 
     const longMindId = await createSeededNote("Large Survey Note", blocks);
+    const longMind2Id = await createSeededNote("Large Survey Note 2", blocks);
     const otherMindId = await createSeededNote("Side Note", [
       { heading: "Side notes" },
       { runs: [{ text: "Short companion note for cross-note typing measurement." }] },
@@ -235,7 +236,11 @@ export async function runTypingDuringCheckStress(dirs: {
     await expect(noteCheck(window)).not.toContainText("Checking…", { timeout: 120_000 });
     const checkDurationMs = Math.round(performance.now() - checkStart);
 
-    await writeOwnAiScenario(scenarioDir, { mode: "check-slow", pageDelayMs: 60 }, longMindId);
+    await openFromAllByKey(window, `mind:${longMind2Id}`);
+    await expect(window.getByTestId("mind-editor").locator("p").first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await writeOwnAiScenario(scenarioDir, { mode: "check-slow", pageDelayMs: 60 }, longMind2Id);
     await pointAndClick(window, noteCheck(window));
     await expect(noteCheck(window)).toContainText("Checking…", { timeout: 20_000 });
     await openFromAllByKey(window, `mind:${otherMindId}`);
@@ -244,8 +249,12 @@ export async function runTypingDuringCheckStress(dirs: {
     });
     await focusParagraph(window, "last");
     const duringCheckOther = await typeAndMeasure(window, KEYS_TO_TYPE);
-    await openFromAllByKey(window, `mind:${longMindId}`);
+    await openFromAllByKey(window, `mind:${longMind2Id}`);
     await expect(noteCheck(window)).not.toContainText("Checking…", { timeout: 120_000 });
+    await openFromAllByKey(window, `mind:${longMindId}`);
+    await expect(window.getByTestId("mind-editor").locator("p").first()).toBeVisible({
+      timeout: 30_000,
+    });
 
     const longReply = Array.from(
       { length: 24 },
