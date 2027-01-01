@@ -510,7 +510,7 @@ describe("composing over a selected piece", () => {
         ),
       );
       const before = editor.getJSON();
-      startComposition(editor, editor.view);
+      compositionKey(editor, "KeyC");
       expect(editor.getJSON()).toEqual(before);
       expect(editor.state.selection.empty).toBe(true);
       expect(editor.state.selection.from).toBe(at + 1);
@@ -553,7 +553,7 @@ describe("composing over a selected piece", () => {
         editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)),
       );
       const before = editor.getJSON();
-      startComposition(editor, editor.view);
+      compositionKey(editor, "KeyC");
       expect(editor.getJSON()).toEqual(before);
       if (side === "after") expect(editor.state.selection.from).toBe(at);
       else expect(editor.state.selection.$from.parent.textContent).toBe("After.");
@@ -565,6 +565,38 @@ describe("composing over a selected piece", () => {
       });
       expect(written).not.toContain("proposalDelete");
     });
+
+  test("uses the next textblock for direct input beside a chip and waiting words", () => {
+    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    const mark = {
+      type: "proposalDelete",
+      attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
+    };
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Old words.", marks: [mark] },
+            chip,
+            { type: "text", text: " after" },
+          ],
+        },
+        { type: "paragraph", content: [{ type: "text", text: "Next." }] },
+      ],
+    });
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "documentChip") at = pos;
+    });
+    expect(at).toBeGreaterThan(0);
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)));
+    const before = editor.getJSON();
+    startComposition(editor, editor.view);
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection.$from.parent.textContent).toBe("Next.");
+  });
 
   for (const [code, modifiers] of [
     ["KeyC", {}],

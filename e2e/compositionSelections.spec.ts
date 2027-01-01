@@ -223,17 +223,34 @@ for (const language of ["en", "zh-CN"] as const)
             });
             return { written: found[0] ?? null, chip: chips[0] ?? -1 };
           });
-          expect(placement.written?.parent).toBe(side === "both" ? "after" : "line");
+          expect(placement.written?.parent).toBe(!withKey || side === "both" ? "after" : "line");
           expect(placement.written?.marks).not.toContain(PROPOSAL_DELETE_MARK);
           expect(placement.written?.marks).not.toContain(PROPOSAL_INSERT_MARK);
-          if (side === "before") expect(placement.written?.pos).toBeGreaterThan(placement.chip);
-          if (side === "after") expect(placement.written?.pos).toBeLessThan(placement.chip);
+          if (withKey && side === "before")
+            expect(placement.written?.pos).toBeGreaterThan(placement.chip);
+          if (withKey && side === "after")
+            expect(placement.written?.pos).toBeLessThan(placement.chip);
           const after = await savedAsShown(window, id);
           expect(JSON.stringify(after)).toContain('"type":"documentChip"');
           expect(JSON.stringify(after).split("潮汐")).toHaveLength(2);
           await window.keyboard.press("ControlOrMeta+z");
           await expect.poll(() => saved(window, id)).toEqual(before);
         }
+      const onlyId = await makeNote(window, "Waiting alone", [
+        mindNode("paragraph", { id: "line" }, [
+          waiting("Old left.", "left"),
+          mindNode("documentChip", { documentId, name: "Tides" }),
+          "After.",
+        ]),
+      ]);
+      await openFromAllByKey(window, `mind:${onlyId}`);
+      const onlyEditor = frontMind(window).getByTestId("mind-editor");
+      await onlyEditor.getByTestId("document-chip").click();
+      const onlyBefore = await savedAsShown(window, onlyId);
+      const onlyScreen = await onlyEditor.innerText();
+      await compose(window, "潮汐");
+      expect(await savedAsShown(window, onlyId)).toEqual(onlyBefore);
+      expect(await onlyEditor.innerText()).toBe(onlyScreen);
     } finally {
       await app.close();
       for (const folder of [data, home, sources]) await removeDataFolder(folder);

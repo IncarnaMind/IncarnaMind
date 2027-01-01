@@ -124,7 +124,7 @@ function textBeside(view: EditorView, at: number, direction: -1 | 1): number | n
   return found;
 }
 
-function beside(view: EditorView, selection: PieceSelection, id: string) {
+function beside(view: EditorView, selection: PieceSelection, id: string, direct: boolean) {
   const { state } = view;
   const paragraph = state.schema.nodes.paragraph;
   if (!paragraph) return null;
@@ -134,7 +134,7 @@ function beside(view: EditorView, selection: PieceSelection, id: string) {
   for (let depth = $from.depth; depth > 0; depth--) {
     if (readProposalAttribute($from.node(depth).attrs[PROPOSAL_ATTRIBUTE])) insideWaiting = true;
   }
-  if (!block && !insideWaiting) {
+  if (!direct && !block && !insideWaiting) {
     const after = selection.$to.nodeAfter;
     const before = $from.nodeBefore;
     const at =
@@ -205,7 +205,7 @@ export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => 
       ? !!paragraph && $from.parent.canReplaceWith($from.index(), selection.$to.index(), paragraph)
       : $from.parent.canReplace($from.index(), selection.$to.index());
     const keep = nearWaiting(state, selection) || !replaceable || (direct && block);
-    let tr = keep ? beside(view, selection, id) : state.tr;
+    let tr = keep ? beside(view, selection, id, direct) : state.tr;
     if (!tr) return false;
     beforePrepare();
     if (!keep) {
