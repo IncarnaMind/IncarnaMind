@@ -6,6 +6,7 @@ import {
   panelOf,
   pointAndClick,
   pressHeldKeys as pressKeys,
+  pressToClose,
   recordMeeting,
   removeDataFolder,
   setLanguage,
@@ -382,7 +383,7 @@ test("call window follows the View menu zoom at 80%, 150% and back to 100%, whil
     expect(Math.abs(back100.width - at100.width)).toBeLessThanOrEqual(2);
 
     // Close the call window, zoom via the View menu first, then open it again.
-    await pointAndClick(panel, panel.getByTestId("panel-close"));
+    await pressToClose(panel, panel.getByTestId("panel-close"));
     await expect.poll(() => app.windows().length).toBe(1);
 
     const zoomedBeforeOpen = await zoomThroughViewMenu(app, window, "150");
