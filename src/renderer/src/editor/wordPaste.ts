@@ -2,6 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { drawnMarkers, groupWordLists, type WordListPlace } from "../../../shared/wordLists";
 import { headingLevelOfStyleName, mindHeadingLevel } from "../../../shared/wordStyles";
+import { dropInvisible } from "./pagePaste";
 
 const FROM_WORD = /urn:schemas-microsoft-com:office:word|class=["']?Mso|mso-list:/i;
 
@@ -106,12 +107,13 @@ function listBlocks(children: readonly Node[], document: Document) {
 }
 
 // Word copies a comment as an anchor around its words, a "[JM1]" mark after them and its text at the end.
+// Tracked deletions arrive as <del> / mso-del spans; dropping them keeps only the accepted words.
 function dropComments(body: HTMLElement): void {
   for (const anchor of body.querySelectorAll('a[style*="mso-comment-reference" i]')) {
     anchor.replaceWith(...anchor.childNodes);
   }
   for (const each of body.querySelectorAll(
-    '.MsoCommentReference, a.msocomanchor, a.msocomoff, [style*="mso-element:comment-list" i]',
+    '.MsoCommentReference, a.msocomanchor, a.msocomoff, [style*="mso-element:comment-list" i], del, [style*="mso-del" i]',
   )) {
     each.remove();
   }
@@ -163,6 +165,7 @@ export function fromWord(html: string): string {
   if (!FROM_WORD.test(html)) return html;
   const document = new DOMParser().parseFromString(html, "text/html");
   const { body } = document;
+  dropInvisible(body);
   dropComments(body);
   for (const empty of [...body.getElementsByTagName("o:p")]) {
     if (empty.textContent === "") empty.remove();

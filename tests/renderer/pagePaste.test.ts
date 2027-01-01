@@ -150,3 +150,16 @@ test("a quote made with Gmail's own button is the User's", () => {
     '<div>As the report says:</div><blockquote class="gmail_quote" style="margin:0px 0px 0px 40px">218,600 people.</blockquote>';
   expect(typed(pasted(own), "blockquote")[0]?.attrs.mail).toBeNull();
 });
+
+test("invisible elements and 1x1 tracking pixels are dropped on paste while visible text stays", () => {
+  const html =
+    '<div><p>Visible line</p><span style="display:none">Hidden1</span><div hidden>Hidden2</div>' +
+    '<span style="visibility:hidden">Hidden3</span><template><p>Hidden4</p></template>' +
+    "<noscript>Hidden5</noscript>" +
+    '<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width="1" height="1">' +
+    "</div>";
+  const doc = pasted(html);
+  expect(doc.textContent).toBe("Visible line");
+  expect(typed(doc, "image")).toHaveLength(0);
+  expect(typed(doc, "picture")).toHaveLength(0);
+});

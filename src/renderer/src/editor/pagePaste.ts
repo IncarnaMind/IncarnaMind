@@ -2,7 +2,8 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { MAIL_QUOTE_HTML } from "./mailQuoteSchema";
 
-const FROM_A_PAGE = /<(?:a|pre|math|sup|sub)\b/i;
+const FROM_A_PAGE =
+  /<(?:a|pre|math|sup|sub|template|noscript|img)\b|\bhidden\b|display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all/i;
 /** The quotes mail programs make of the mail answered: Apple Mail's, Outlook's and Thunderbird's, Gmail's, Proton Mail's and NetEase's. */
 const MAIL_QUOTES =
   'blockquote[type="cite" i], div.gmail_quote blockquote, blockquote.protonmail_quote, blockquote#isReplyContent';
@@ -11,6 +12,51 @@ const FROM_A_MAIL =
 /** Part of a table without its table, which only the editor's own reader puts back in one. */
 const PART_OF_A_TABLE =
   /^(?:\s|<meta[^>]*>|<!--.*?-->)*<(?:thead|tbody|tfoot|caption|col|tr|td|th)\b/i;
+
+const HIDDEN_STYLE = /\b(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all)\b/i;
+
+function pixelDimension(element: Element, name: "width" | "height"): number | null {
+  const attr = element.getAttribute(name);
+  if (attr !== null) {
+    const parsed = Number.parseFloat(attr);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const style = element.getAttribute("style") ?? "";
+  const match = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([\\d.]+)\\s*px`, "i").exec(style);
+  if (match?.[1]) {
+    const parsed = Number.parseFloat(match[1]);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Removes elements that were invisible in the source page or document (hidden attributes,
+ * `display: none`, `visibility: hidden`, `mso-hide: all`, `<template>`, `<noscript>`, and 1–2 px
+ * tracking pixels) while keeping IncarnaMind's own hidden clipboard carriers.
+ */
+export function dropInvisible(body: HTMLElement): void {
+  for (const element of [...body.querySelectorAll("template, noscript")]) element.remove();
+  for (const element of [...body.querySelectorAll("[hidden], [style]")]) {
+    if (
+      element.hasAttribute("data-incarnamind-figure-runs") ||
+      element.getAttribute("data-type") === "noteTab"
+    ) {
+      continue;
+    }
+    if (element.hasAttribute("hidden") || HIDDEN_STYLE.test(element.getAttribute("style") ?? "")) {
+      element.remove();
+    }
+  }
+  for (const img of [...body.querySelectorAll("img")]) {
+    if (img.getAttribute("data-type") === "picture" || img.hasAttribute("data-word-source")) {
+      continue;
+    }
+    const width = pixelDimension(img, "width");
+    const height = pixelDimension(img, "height");
+    if ((width !== null && width <= 2) || (height !== null && height <= 2)) img.remove();
+  }
+}
 
 const RAISED: Readonly<Record<string, string>> = Object.fromEntries(
   [..."0123456789+-−"].map((char, at) => [char, [..."⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"][at] ?? char]),
@@ -119,6 +165,7 @@ export function fromPage(html: string): string {
   if (!read || PART_OF_A_TABLE.test(html)) return html;
   const document = new DOMParser().parseFromString(html, "text/html");
   const { body } = document;
+  dropInvisible(body);
   for (const quote of body.querySelectorAll(MAIL_QUOTES)) quote.setAttribute(MAIL_QUOTE_HTML, "");
   formulas(body, document);
   codeBlocks(body);
