@@ -231,13 +231,13 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   );
   expect(held.notes[1]?.links).toEqual(["https://encyclopedia.example/tea"]);
   // A pending added Citation comes along in the copy without its Proposal attribute.
-  expect(held.notes[2]?.text).toBe("[3] Lease, l. 1");
+  expect(held.notes[2]?.text).toBe("[3] Lease agreement, line 1");
 
   // The text: markers, and a Sources list.
   expect(copied.text).toMatch(/Spring tides happen.*\[1\]/s);
   expect(copied.text).toMatch(/Tea began in the Han era \[2\] and cakes \[3\]\./);
   expect(copied.text).toMatch(
-    /\n\nSources\n\[1\] Tides, p\. 2\n\[2\] Tea, The Open Encyclopedia, § History, ¶.2, https:\/\/encyclopedia\.example\/tea, accessed \d{1,2} \w+ \d{4}\n\[3\] Lease, l\. 1$/,
+    /\n\nSources\n\[1\] Tides, p\. 2\n\[2\] Tea, The Open Encyclopedia, § History, ¶.2, https:\/\/encyclopedia\.example\/tea, accessed \d{1,2} \w+ \d{4}\n\[3\] Lease agreement, line 1$/,
   );
 
   // Pasted back into the Mind, the Citations are Citations and the footnote list adds no text.
@@ -250,9 +250,10 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   await expect(editor.getByTestId("citation")).toHaveCount(6);
   await expect(editor).not.toContainText("[1] Tides");
   // Undo the pasted copy so the Bibliography below still sees Lease only as a pending change.
-  await window.keyboard.press("ControlOrMeta+z");
-  await window.keyboard.press("ControlOrMeta+z");
-  await expect(editor.getByTestId("citation")).toHaveCount(3);
+  await expect(async () => {
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(editor.getByTestId("citation")).toHaveCount(3, { timeout: 500 });
+  }).toPass();
 
   // In Chinese, the Sources list and the Locations are Chinese.
   await bridge(window).language("zh-CN");

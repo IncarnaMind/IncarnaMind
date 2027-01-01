@@ -1,5 +1,5 @@
 import { Editor, type JSONContent } from "@tiptap/core";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { EditorState, NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import { prosemirrorToYXmlFragment, ySyncPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
@@ -710,11 +710,14 @@ describe("Changes out of date", () => {
         get state() {
           return note.state;
         },
+        focus: () => {},
         posAtCoords: () => ({ pos: note.after("Destination.") }),
         dispatch: (tr: Parameters<typeof note.state.apply>[0]) => {
           dispatched.push(tr);
           note.apply((next) => {
             for (const step of tr.steps) next.step(step);
+            if (tr.selectionSet)
+              next.setSelection(Selection.fromJSON(next.doc, tr.selection.toJSON()));
           });
         },
       } as never;
@@ -729,11 +732,87 @@ describe("Changes out of date", () => {
       expect(dispatched).toHaveLength(1);
       const lastBlock = note.state.doc.lastChild;
       expect(lastBlock?.textContent).toBe("Visible drag text.");
+      // Selection moves to the dropped copy, not back on the source.
+      const sel = note.state.selection;
+      const selectedText =
+        sel instanceof NodeSelection ? sel.node.textContent : sel.$from.parent.textContent;
+      expect(selectedText).toBe("Visible drag text.");
       const marks: string[] = [];
       lastBlock?.descendants((node) => {
         marks.push(...node.marks.map((mark) => mark.type.name));
       });
       expect(marks).toEqual([GENERATED_MARK]);
+    });
+
+    test("keeps valid tableCell and nested listItem schema when all text in a cell or parent item is removed", () => {
+      const del = change("t", "Old cell");
+      const listDel = change("l", "Old item");
+      const note = noteWith([
+        {
+          type: "table",
+          attrs: { id: "tbl-1" },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [paragraph("c1", [text("Old cell", [del.removed])])],
+                },
+                {
+                  type: "tableCell",
+                  content: [paragraph("c2", [text("Kept cell")])],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "bulletList",
+          attrs: { id: "ul-1" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                paragraph("li-p", [text("Old item", [listDel.removed])]),
+                {
+                  type: "bulletList",
+                  content: [
+                    {
+                      type: "listItem",
+                      content: [paragraph("sub-p", [text("Nested kept")])],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      const result = copied(note);
+      const rebuilt = note.state.schema.topNodeType.create(null, result.slice.content);
+      expect(() => rebuilt.check()).not.toThrow();
+      expect(rebuilt.textContent).toContain("Kept cell");
+      expect(rebuilt.textContent).toContain("Nested kept");
+      expect(rebuilt.textContent).not.toContain("Old cell");
+      expect(rebuilt.textContent).not.toContain("Old item");
+    });
+
+    test("treats applying Proposals as hidden so selecting their removed text copies nothing", () => {
+      const rewrite = change("a", "Applying old");
+      const note = noteWith(
+        [
+          paragraph("p1", [
+            text("Applying old", [rewrite.removed]),
+            text("Applying new", [rewrite.inserted, { type: GENERATED_MARK }]),
+          ]),
+        ],
+        () => true,
+      );
+      expect(hiddenRemovedIds(note.state).has("a")).toBe(true);
+      const onlyOld = copied(note, 1, note.after("Applying old"));
+      expect(onlyOld.rich).toBe("");
+      expect(onlyOld.plain).toBe("");
     });
 
     test("leaves a selection without a pending change to the editor", () => {

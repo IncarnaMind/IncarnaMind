@@ -484,12 +484,13 @@ export function sourcesRemoved(
 
 /** Proposal IDs whose removed words or Blocks are hidden on screen right now. */
 export function hiddenRemovedIds(state: EditorState): ReadonlySet<string> {
-  const proposals = pendingIn(state);
-  if (proposals.length === 0) return new Set();
+  const review = proposalReviewKey.getState(state);
+  const all = review ? [...review.proposals, ...review.applied] : proposalsIn(state.doc);
+  if (all.length === 0) return new Set();
   const shown = proposalRewritesKey.getState(state)?.shown ?? new Set<string>();
   return hiddenRemovedIdsFrom(
     state.doc,
-    proposals,
+    all,
     applyingIn(state),
     shown,
     (doc, proposal) => paragraphWrittenAnew(doc, proposal) !== null,

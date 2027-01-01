@@ -35,7 +35,6 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
-  slideToHandle,
   wordsBox,
 } from "./app";
 
@@ -540,12 +539,27 @@ for (const cfg of CASES) {
         });
         try {
           const editor = await openAndClean(window, mindId);
-          // Focus editor first so TipTap DragHandle tracks mousemove reliably.
-          await pointAndClick(window, editor.locator(":scope > p").first());
-          const handle = await slideToHandle(window, editor.locator(":scope > p").nth(1));
+          // Hover the rewritten paragraph directly and wait for the handle to align with it before dragging.
+          const rewriteP = editor.locator(":scope > p").nth(1);
+          const rewriteBox = await rewriteP.boundingBox();
+          if (!rewriteBox) throw new Error("missing rewrite box");
+          await window.mouse.move(rewriteBox.x + 12, rewriteBox.y + rewriteBox.height / 2, {
+            steps: 6,
+          });
+          const handle = window.getByTestId("block-menu");
+          await expect(handle).toBeVisible();
+          await expect
+            .poll(async () => {
+              const box = await handle.boundingBox();
+              return box ? Math.abs(box.y - rewriteBox.y) : 999;
+            })
+            .toBeLessThan(24);
           const grip = await handle.boundingBox();
           const topBox = await editor.locator(":scope > p").first().boundingBox();
           if (!grip || !topBox) throw new Error("missing drag box");
+          await window.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2, {
+            steps: 8,
+          });
           await window.keyboard.down(COPY_DRAG_KEY);
           await window.mouse.down();
           await window.mouse.move(grip.x + grip.width / 2, topBox.y + 4, { steps: 12 });

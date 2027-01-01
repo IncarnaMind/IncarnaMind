@@ -1,4 +1,5 @@
 import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import { NodeSelection, Selection } from "@tiptap/pm/state";
 import { dropPoint } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { PROPOSAL_ATTRIBUTE, PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../../../core/api";
@@ -7,6 +8,38 @@ import { type ChangedBlock, originalShown, rewrittenSections } from "./changeOri
 
 const PROPOSAL_MARKS: ReadonlySet<string> = new Set([PROPOSAL_INSERT_MARK, PROPOSAL_DELETE_MARK]);
 const KEEP_WHEN_EMPTIED: ReadonlySet<string> = new Set(["tableCell", "tableHeader"]);
+const LEADING_PARAGRAPH_CONTAINERS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
+
+function repairContainer(
+  node: ProseMirrorNode,
+  attrs: ProseMirrorNode["attrs"],
+  children: Fragment,
+  marks: ProseMirrorNode["marks"],
+): ProseMirrorNode | null {
+  if (KEEP_WHEN_EMPTIED.has(node.type.name)) {
+    if (children.size === 0) {
+      return node.type.createAndFill(attrs, undefined, marks);
+    }
+    return attrs === node.attrs && marks === node.marks
+      ? node.copy(children)
+      : node.type.create(attrs, children, marks);
+  }
+  if (node.content.size > 0 && children.size === 0) return null;
+  if (
+    LEADING_PARAGRAPH_CONTAINERS.has(node.type.name) &&
+    children.childCount > 0 &&
+    children.firstChild?.type.name !== "paragraph"
+  ) {
+    const emptyParagraph = node.type.schema.nodes.paragraph?.create();
+    const repaired = emptyParagraph ? Fragment.from(emptyParagraph).append(children) : children;
+    return attrs === node.attrs && marks === node.marks
+      ? node.copy(repaired)
+      : node.type.create(attrs, repaired, marks);
+  }
+  return attrs === node.attrs && marks === node.marks
+    ? node.copy(children)
+    : node.type.create(attrs, children, marks);
+}
 
 const lineText = (text: string) => text.replaceAll(NODE_CHARACTER, "").replace(/\s+/g, " ").trim();
 
@@ -107,14 +140,8 @@ function stripRemoved(fragment: Fragment): Fragment {
       return;
     }
     const children = stripRemoved(node.content);
-    if (node.content.size > 0 && children.size === 0 && !KEEP_WHEN_EMPTIED.has(node.type.name)) {
-      return;
-    }
-    kept.push(
-      attrs === node.attrs && marks === node.marks
-        ? node.copy(children)
-        : node.type.create(attrs, children, marks),
-    );
+    const rebuilt = repairContainer(node, attrs, children, marks);
+    if (rebuilt) kept.push(rebuilt);
   });
   return Fragment.fromArray(kept);
 }
@@ -146,14 +173,8 @@ function keepShownRemoved(
       return;
     }
     const children = keepShownRemoved(node.content, hiddenIds);
-    if (node.content.size > 0 && children.size === 0 && !KEEP_WHEN_EMPTIED.has(node.type.name)) {
-      return;
-    }
-    kept.push(
-      attrs === node.attrs && marks === node.marks
-        ? node.copy(children)
-        : node.type.create(attrs, children, marks),
-    );
+    const rebuilt = repairContainer(node, attrs, children, marks);
+    if (rebuilt) kept.push(rebuilt);
   });
   return Fragment.fromArray(kept);
 }
@@ -255,6 +276,15 @@ export function dropCopiedProposals(
     tr.replaceRange(insertPos, insertPos, cleaned);
   }
   if (!tr.doc.eq(before)) {
+    const $pos = tr.doc.resolve(Math.min(insertPos, tr.doc.content.size));
+    const single = isNode ? cleaned.content.firstChild : null;
+    if (single && NodeSelection.isSelectable(single) && $pos.nodeAfter?.sameMarkup(single)) {
+      tr.setSelection(new NodeSelection($pos));
+    } else {
+      const end = Math.min(tr.mapping.map(insertPos), tr.doc.content.size);
+      tr.setSelection(Selection.near(tr.doc.resolve(end), -1));
+    }
+    view.focus();
     view.dispatch(tr.scrollIntoView().setMeta("uiEvent", "drop"));
   }
   return true;
