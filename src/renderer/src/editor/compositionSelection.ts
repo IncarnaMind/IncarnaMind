@@ -11,6 +11,7 @@ import {
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { flushDomObserver } from "./domObserver";
+import { isHiddenBlock } from "./selectContentBlock";
 
 const placeholders = new WeakMap<Editor, ReadonlySet<string>>();
 
@@ -100,11 +101,59 @@ function writingKey(event: KeyboardEvent): boolean {
   );
 }
 
-function beside(state: EditorState, selection: PieceSelection, id: string) {
+function textBeside(view: EditorView, at: number, direction: -1 | 1): number | null {
+  const { doc } = view.state;
+  const from = direction === 1 ? at : 0;
+  const to = direction === 1 ? doc.content.size : at;
+  let found: number | null = null;
+  if (from >= to) return null;
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (direction === 1 && found !== null) return false;
+    if (isWaiting(node)) return false;
+    if (!node.isTextblock) return true;
+    if (
+      pos >= from &&
+      pos + node.nodeSize <= to &&
+      !node.type.spec.code &&
+      !hasWaiting(node) &&
+      !isHiddenBlock(view, pos)
+    )
+      found = direction === 1 ? pos + 1 : pos + node.nodeSize - 1;
+    return false;
+  });
+  return found;
+}
+
+function beside(view: EditorView, selection: PieceSelection, id: string) {
+  const { state } = view;
   const paragraph = state.schema.nodes.paragraph;
   if (!paragraph) return null;
   const $from = selection.$from;
   const block = selection instanceof NodeSelection && selection.node.isBlock;
+  let insideWaiting = false;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    if (readProposalAttribute($from.node(depth).attrs[PROPOSAL_ATTRIBUTE])) insideWaiting = true;
+  }
+  if (!block && !insideWaiting) {
+    const after = selection.$to.nodeAfter;
+    const before = $from.nodeBefore;
+    const at =
+      !after || !isWaiting(after)
+        ? selection.to
+        : !before || !isWaiting(before)
+          ? selection.from
+          : null;
+    if (at !== null) {
+      const marks = state.doc
+        .resolve(at)
+        .marks()
+        .filter(
+          (mark) =>
+            mark.type.name !== PROPOSAL_INSERT_MARK && mark.type.name !== PROPOSAL_DELETE_MARK,
+        );
+      return state.tr.setSelection(TextSelection.create(state.doc, at)).setStoredMarks(marks);
+    }
+  }
   let before = block ? selection.from : $from.before($from.depth);
   let after = block ? selection.to : $from.after($from.depth);
   for (let depth = $from.depth; depth > 0; depth--) {
@@ -113,12 +162,8 @@ function beside(state: EditorState, selection: PieceSelection, id: string) {
       after = $from.after(depth);
     }
   }
-  const next = state.doc.resolve(after).nodeAfter;
-  if (next?.isTextblock && !hasWaiting(next))
-    return state.tr.setSelection(TextSelection.create(state.doc, after + 1));
-  const previous = state.doc.resolve(before).nodeBefore;
-  if (previous?.isTextblock && !hasWaiting(previous))
-    return state.tr.setSelection(TextSelection.create(state.doc, before - 1));
+  const nearby = textBeside(view, after, 1) ?? textBeside(view, before, -1);
+  if (nearby !== null) return state.tr.setSelection(TextSelection.create(state.doc, nearby));
   let position = after;
   for (;;) {
     const $at = state.doc.resolve(position);
@@ -133,7 +178,7 @@ function beside(state: EditorState, selection: PieceSelection, id: string) {
 }
 
 export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => void): Plugin {
-  const prepare = (view: EditorView) => {
+  const prepare = (view: EditorView, direct: boolean) => {
     if (!view.editable || view.composing) return false;
     const selected = selectedPieces(view.state);
     if (!selected) return false;
@@ -159,8 +204,8 @@ export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => 
     const replaceable = block
       ? !!paragraph && $from.parent.canReplaceWith($from.index(), selection.$to.index(), paragraph)
       : $from.parent.canReplace($from.index(), selection.$to.index());
-    const keep = nearWaiting(state, selection) || !replaceable;
-    let tr = keep ? beside(state, selection, id) : state.tr;
+    const keep = nearWaiting(state, selection) || !replaceable || (direct && block);
+    let tr = keep ? beside(view, selection, id) : state.tr;
     if (!tr) return false;
     beforePrepare();
     if (!keep) {
@@ -192,10 +237,12 @@ export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => 
     props: {
       handleDOMEvents: {
         keydown(view, event) {
-          if (writingKey(event)) prepare(view);
+          if (writingKey(event)) prepare(view, false);
           return false;
         },
-        compositionstart: prepare,
+        compositionstart(view) {
+          return prepare(view, true);
+        },
       },
     },
   });

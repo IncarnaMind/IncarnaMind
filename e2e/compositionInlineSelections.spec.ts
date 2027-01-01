@@ -11,8 +11,8 @@ import {
   removeDataFolder,
   setLanguage,
 } from "./app";
+import { reset, seedKeyNote, stateOf } from "./audit/editorKeyHelpers";
 import { savedCompositionNote as saved } from "./compositionTestHelpers";
-import { reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
 
 const inlinePlaces = [
   { name: "one chip", paragraph: "chip", prefix: "Document ", count: 1, type: "documentChip" },

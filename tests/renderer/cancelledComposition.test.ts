@@ -147,6 +147,24 @@ function pressCompositionKey(editor: Editor): void {
   }
 }
 
+function finishWritingKey(editor: Editor, event: "keyup" | "pointerdown"): void {
+  for (const plugin of editor.state.plugins) {
+    const key = Reflect.get(plugin, "key");
+    if (typeof key !== "string" || !key.startsWith("compositionHistory$")) continue;
+    if (event === "keyup")
+      plugin.props.handleDOMEvents?.keyup?.call(plugin, editor.view, {
+        type: "keyup",
+        key: "Process",
+        code: "KeyC",
+        keyCode: 229,
+      } as KeyboardEvent);
+    else
+      plugin.props.handleDOMEvents?.pointerdown?.call(plugin, editor.view, {
+        type: "pointerdown",
+      } as PointerEvent);
+  }
+}
+
 /**
  * An input method's composition as ProseMirror reads it from Chromium: its start, then each shown
  * text replacing the last (the first replacing the selection), a pause before each.
@@ -797,6 +815,7 @@ describe("a composition over a Block", () => {
         editor.view.dispatch(
           editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
         );
+        pressCompositionKey(editor);
         const ime = compose(editor);
         expect(editor.state.selection.empty).toBe(true);
         expect(JSON.stringify(editor.getJSON())).not.toContain(`"type":"${block.type}"`);
@@ -822,6 +841,7 @@ describe("a composition over a Block", () => {
     });
     expect(pos).toBeGreaterThanOrEqual(0);
     editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));
+    pressCompositionKey(editor);
     const ime = compose(editor);
     ime.show("chao");
     other.commands.insertContentAt(at(other, "chao", 0), "Theirs. ");
@@ -858,6 +878,7 @@ describe("a composition over a Block", () => {
         editor.view.dispatch(
           editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
         );
+        pressCompositionKey(editor);
         const ime = compose(editor);
         ime.show("chao");
         if (ending === "keep") {
@@ -876,6 +897,42 @@ describe("a composition over a Block", () => {
 });
 
 describe("a writing key before composition", () => {
+  for (const punctuation of [true, false])
+    for (const end of ["keyup", "pointerdown"] as const)
+      it(`${punctuation ? "keeps punctuation" : "restores the picture"} on ${end} when the key is not followed by composition`, async () => {
+        const { editor } = note(["Before.", "After."]);
+        editor.commands.insertContentAt(at(editor, "Before.") + 1, {
+          type: "picture",
+          attrs: { src: "data:image/png;base64,AA==", alt: "Picture" },
+        });
+        const history = undoStackOf(editor);
+        if (history instanceof Y.UndoManager) history.clear();
+        const before = editor.getJSON();
+        let pos = -1;
+        editor.state.doc.descendants((node, at) => {
+          if (node.type.name === "picture") pos = at;
+        });
+        expect(pos).toBeGreaterThanOrEqual(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+        );
+        pressCompositionKey(editor);
+        if (punctuation) editor.commands.insertContent("，");
+        finishWritingKey(editor, end);
+        select(editor, at(editor, "After."));
+        const beforeComposition = editor.getJSON();
+        if (!punctuation) expect(beforeComposition).toEqual(before);
+        const ime = compose(editor);
+        ime.show("chao");
+        if (punctuation) {
+          await ime.keep("潮汐");
+          await undoInNote(editor);
+          expect(editor.getJSON()).toEqual(beforeComposition);
+          await undoInNote(editor);
+        } else await ime.cancel();
+        expect(editor.getJSON()).toEqual(before);
+      });
+
   for (const ending of ["keep", "cancel"] as const)
     it(`${ending} keeps the replacement in the composition's history step`, async () => {
       const { editor, other } = note(["Before.", "After."]);
@@ -933,7 +990,7 @@ describe("a writing key before composition", () => {
 
 describe("composing again after cancellation", () => {
   for (const withKey of [false, true])
-    it(`replaces the same selected picture ${withKey ? "with" : "without"} a preceding key`, async () => {
+    it(`composes after cancelling on a picture ${withKey ? "with" : "without"} a preceding key`, async () => {
       const { editor } = note(["Before.", "After."]);
       editor.commands.insertContentAt(at(editor, "Before.") + 1, {
         type: "picture",
@@ -955,12 +1012,12 @@ describe("composing again after cancellation", () => {
       first.show("chao");
       await first.cancel();
       expect(editor.getJSON()).toEqual(before);
-      expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+      expect(editor.state.selection).toBeInstanceOf(withKey ? NodeSelection : TextSelection);
       if (withKey) pressCompositionKey(editor);
       const second = compose(editor);
       second.show("hai");
       await second.keep("海");
-      expect(read(editor)).toEqual(["Before.", "海", "After."]);
+      expect(read(editor)).toEqual(withKey ? ["Before.", "海", "After."] : ["Before.", "海After."]);
       await undoInNote(editor);
       expect(editor.getJSON()).toEqual(before);
     });
@@ -1045,7 +1102,7 @@ describe("selections left to the editor's existing composition handling", () => 
       dom(editor, "compositionstart", "");
       if (kind === "equation") {
         expect(editor.state.selection).toBeInstanceOf(TextSelection);
-        expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"blockMath"');
+        expect(editor.getJSON()).toEqual(before);
       } else {
         expect(editor.state.selection.eq(selection)).toBe(true);
         expect(editor.getJSON()).toEqual(before);

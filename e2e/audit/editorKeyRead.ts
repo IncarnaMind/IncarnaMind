@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
-import { frontMind } from "./app";
+import { frontMind } from "../app";
 
 export interface KeyPlace {
   at: number;

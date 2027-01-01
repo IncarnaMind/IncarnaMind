@@ -132,7 +132,7 @@ describe("the page selection at composition start", () => {
       expectPreservedWithEmptyParagraph(editor, before);
     });
 
-  test("prepares a selected checklist as a Block", () => {
+  test("keeps a selected checklist when composition starts without a key", () => {
     const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
     editor.commands.setContent({
       type: "doc",
@@ -151,7 +151,8 @@ describe("the page selection at composition start", () => {
     });
     editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
     startComposition(editor, editor.view);
-    expect(editor.state.doc.child(0).type.name).toBe("paragraph");
+    expect(editor.state.doc.child(0).type.name).toBe("taskList");
+    expect(editor.state.doc.child(1).type.name).toBe("paragraph");
     expect(editor.state.selection).toBeInstanceOf(TextSelection);
   });
 
@@ -246,6 +247,73 @@ describe("the page selection at composition start", () => {
 
 describe("composing over a selected piece", () => {
   const chip: JSONContent = { type: "documentChip", attrs: { documentId: "doc", name: "Tides" } };
+  for (const target of [
+    { type: "picture", attrs: { src: "data:image/png;base64,AA==", alt: "Picture" } },
+    { type: "blockMath", attrs: { latex: "a+b" } },
+  ])
+    test(`keeps a selected ${target.type} when composition starts without a key`, () => {
+      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      editor.commands.setContent({
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "Before." }] },
+          target,
+          { type: "paragraph", content: [{ type: "text", text: "After." }] },
+        ],
+      });
+      const at = editor.state.doc.child(0).nodeSize;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)),
+      );
+      const before = editor.getJSON();
+      startComposition(editor, editor.view);
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.state.selection.$from.parent.textContent).toBe("After.");
+    });
+
+  for (const blocked of ["code", "folded"] as const)
+    test(`does not put input in ${blocked} text beside a waiting Block`, () => {
+      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const proposal = blockProposal({ id: "change", request: "request" }, "delete", "");
+      editor.commands.setContent({
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "Before." }] },
+          { type: "picture", attrs: { src: "data:image/png;base64,AA==", proposal } },
+          {
+            type: blocked === "code" ? "codeBlock" : "paragraph",
+            content: [{ type: "text", text: "Hidden or code." }],
+          },
+        ],
+      });
+      const at = editor.state.doc.child(0).nodeSize;
+      if (blocked === "folded") {
+        const next = editor.view.nodeDOM(at + editor.state.doc.child(1).nodeSize);
+        if (!(next instanceof HTMLElement)) throw new Error("The next paragraph is missing.");
+        next.hidden = true;
+      }
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)),
+      );
+      startComposition(editor, editor.view);
+      expect(editor.state.selection.$from.parent.textContent).toBe("Before.");
+    });
+  test("uses the next textblock beyond another Block", () => {
+    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    const proposal = blockProposal({ id: "change", request: "request" }, "delete", "");
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        { type: "picture", attrs: { src: "data:image/png;base64,AA==", proposal } },
+        { type: "picture", attrs: { src: "data:image/png;base64,AA==" } },
+        { type: "paragraph", content: [{ type: "text", text: "After." }] },
+      ],
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
+    startComposition(editor, editor.view);
+    expect(editor.state.selection.$from.parent.textContent).toBe("After.");
+    expect(editor.state.doc.childCount).toBe(3);
+  });
   const inlineSelections: [string, JSONContent[]][] = [
     ["one chip", [chip]],
     ["two chips", [chip, chip]],
@@ -445,7 +513,57 @@ describe("composing over a selected piece", () => {
       startComposition(editor, editor.view);
       expect(editor.getJSON()).toEqual(before);
       expect(editor.state.selection.empty).toBe(true);
-      expect(editor.state.selection.$from.parent.textContent).toBe("After.");
+      expect(editor.state.selection.from).toBe(at + 1);
+      editor.commands.insertContent("潮汐");
+      const written: string[] = [];
+      editor.state.doc.descendants((node) => {
+        if (node.isText && node.text?.includes("潮汐"))
+          written.push(...node.marks.map((mark) => mark.type.name));
+      });
+      expect(written).not.toContain("proposalDelete");
+    });
+
+  for (const side of ["after", "both"] as const)
+    test(`puts input outside waiting words ${side} a chip`, () => {
+      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const mark = {
+        type: "proposalDelete",
+        attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
+      };
+      editor.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Before.", ...(side === "both" && { marks: [mark] }) },
+              chip,
+              { type: "text", text: "Old words.", marks: [mark] },
+            ],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "After." }] },
+        ],
+      });
+      let at = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "documentChip") at = pos;
+      });
+      expect(at).toBeGreaterThan(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)),
+      );
+      const before = editor.getJSON();
+      startComposition(editor, editor.view);
+      expect(editor.getJSON()).toEqual(before);
+      if (side === "after") expect(editor.state.selection.from).toBe(at);
+      else expect(editor.state.selection.$from.parent.textContent).toBe("After.");
+      editor.commands.insertContent("潮汐");
+      const written: string[] = [];
+      editor.state.doc.descendants((node) => {
+        if (node.isText && node.text?.includes("潮汐"))
+          written.push(...node.marks.map((mark) => mark.type.name));
+      });
+      expect(written).not.toContain("proposalDelete");
     });
 
   for (const [code, modifiers] of [

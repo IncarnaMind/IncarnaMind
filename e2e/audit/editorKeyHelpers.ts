@@ -4,12 +4,12 @@ import { expect, type Page } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
-import { createElement, nodeOf } from "../src/core/answers/blocks";
-import { type CoreBridge, MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../src/core/api";
-import { blockProposal } from "../src/core/proposals/write";
-import { buildPdf } from "../tests/helpers/pdf";
-import { paragraph, wordFile } from "../tests/helpers/word";
-import { addDocuments, expectReadyDocuments, frontMind, mindNode } from "./app";
+import { createElement, nodeOf } from "../../src/core/answers/blocks";
+import { type CoreBridge, MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
+import { blockProposal } from "../../src/core/proposals/write";
+import { buildPdf } from "../../tests/helpers/pdf";
+import { paragraph, wordFile } from "../../tests/helpers/word";
+import { addDocuments, expectReadyDocuments, frontMind, mindNode } from "../app";
 import { keyFixture } from "./editorKeyFixture";
 
 export async function stateOf(window: Page, id: string): Promise<Y.Doc> {

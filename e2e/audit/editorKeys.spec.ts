@@ -2,8 +2,8 @@ import { appendFile, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type CDPSession, expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
-import type { CoreBridge } from "../src/core/api";
-import { openFromAllByKey } from "./all";
+import type { CoreBridge } from "../../src/core/api";
+import { openFromAllByKey } from "../all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -11,11 +11,11 @@ import {
   frontMind,
   launchApp,
   removeDataFolder,
-} from "./app";
+} from "../app";
+import { assertNoBuiltInChatModel } from "../ownAiStandIn";
 import { readContent, reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
 import { type KeyPlace, placesOf, readingOf } from "./editorKeyRead";
 import { type KeyAction, keyProblems } from "./editorKeyRules";
-import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const KEYS: readonly KeyAction[] = [
   "Backspace",

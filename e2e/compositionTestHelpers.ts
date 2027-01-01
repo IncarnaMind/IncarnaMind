@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
 import { frontMind } from "./app";
-import { readContent } from "./editorKeyHelpers";
+import { readContent } from "./audit/editorKeyHelpers";
 
 export async function savedCompositionNote(window: Page, id: string): Promise<JSONContent> {
   const editor = frontMind(window).getByTestId("mind-editor");

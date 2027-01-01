@@ -46,7 +46,7 @@ export function deletingSide(event: KeyboardEvent, mac: boolean): "before" | "af
   return null;
 }
 
-function hidden(view: EditorView, at: number): boolean {
+export function isHiddenBlock(view: EditorView, at: number): boolean {
   const node = view.nodeDOM(at);
   let element = node instanceof HTMLElement ? node : node?.parentElement;
   while (element && element !== view.dom) {
@@ -63,7 +63,7 @@ function selectBeside(view: EditorView, side: "before" | "after", rendered: bool
   if (selection instanceof NodeSelection) {
     const block = selection.node;
     if (!block.isBlock || !block.isAtom) return false;
-    if (rendered && hidden(view, selection.from)) return true;
+    if (rendered && isHiddenBlock(view, selection.from)) return true;
     const undo = yUndoPluginKey.getState(state)?.undoManager;
     undo?.stopCapturing();
     view.dispatch(state.tr.deleteSelection().scrollIntoView());
@@ -83,7 +83,7 @@ function selectBeside(view: EditorView, side: "before" | "after", rendered: bool
   const block = side === "before" ? cut.nodeBefore : cut.nodeAfter;
   if (!block?.isBlock || !block.isAtom) return false;
   const at = side === "before" ? cut.pos - block.nodeSize : cut.pos;
-  if (rendered && hidden(view, at)) return true;
+  if (rendered && isHiddenBlock(view, at)) return true;
   const undo = yUndoPluginKey.getState(state)?.undoManager;
   if (block.type.spec.emptyBlock) {
     undo?.stopCapturing();

@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, realpath, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
-import { openFromAllByKey } from "./all";
+import { openFromAllByKey } from "../all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -10,8 +10,8 @@ import {
   launchApp,
   removeDataFolder,
   slideToHandle,
-} from "./app";
-import { savedCompositionNote as saved } from "./compositionTestHelpers";
+} from "../app";
+import { savedCompositionNote as saved } from "../compositionTestHelpers";
 import { reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
 
 const pieces = [
@@ -216,7 +216,7 @@ function textTokens(block: JSONContent): string[] {
   );
 }
 
-function withoutComposed(tokens: string[], input: "keyboard" | "direct"): string[] | null {
+function withoutComposed(tokens: string[]): string[] | null {
   const actual = [...tokens];
   const isChar = (item: string | undefined, char: string) =>
     item !== undefined && (JSON.parse(item) as { char?: string }).char === char;
@@ -225,40 +225,27 @@ function withoutComposed(tokens: string[], input: "keyboard" | "direct"): string
   );
   if (at < 0) return null;
   actual.splice(at, 2);
-  if (input === "direct" && isChar(actual[at - 1], "c")) actual.splice(at - 1, 1);
   return actual;
 }
 
-function paragraphOnlyGainedInput(
-  before: JSONContent,
-  after: JSONContent,
-  input: "keyboard" | "direct",
-): boolean {
+function paragraphOnlyGainedInput(before: JSONContent, after: JSONContent): boolean {
   if (
     before.type !== "paragraph" ||
     after.type !== "paragraph" ||
     JSON.stringify(before.attrs) !== JSON.stringify(after.attrs)
   )
     return false;
-  return (
-    JSON.stringify(textTokens(before)) === JSON.stringify(withoutComposed(textTokens(after), input))
-  );
+  return JSON.stringify(textTokens(before)) === JSON.stringify(withoutComposed(textTokens(after)));
 }
 
-function changedOutside(
-  before: JSONContent,
-  after: JSONContent,
-  index: number,
-  input: "keyboard" | "direct",
-): string[] {
+function changedOutside(before: JSONContent, after: JSONContent, index: number): string[] {
   const newBlocks = after.content ?? [];
   return (before.content ?? []).flatMap((block, at) => {
     if (at === index) return [];
     const id = block.attrs?.id;
     const found = newBlocks.find((next) => id && next.attrs?.id === id);
     if (JSON.stringify(found) === JSON.stringify(block)) return [];
-    if (found && Math.abs(at - index) === 1 && paragraphOnlyGainedInput(block, found, input))
-      return [];
+    if (found && Math.abs(at - index) === 1 && paragraphOnlyGainedInput(block, found)) return [];
     return [String(id ?? block.type)];
   });
 }
@@ -270,12 +257,16 @@ function retains(document: JSONContent, target: JSONContent): boolean {
   );
 }
 
+function countMatches(document: JSONContent, target: JSONContent): number {
+  if (JSON.stringify(document) === JSON.stringify(target)) return 1;
+  return (document.content ?? []).reduce((count, child) => count + countMatches(child, target), 0);
+}
+
 function inlineNeighboursKept(
   before: JSONContent,
   after: JSONContent,
   target: JSONContent,
   retained: boolean,
-  input: "keyboard" | "direct",
 ): boolean {
   if (
     before.type !== "paragraph" ||
@@ -291,7 +282,7 @@ function inlineNeighboursKept(
       ? before.content
       : before.content.filter((child) => JSON.stringify(child) !== JSON.stringify(target)),
   });
-  return JSON.stringify(withoutComposed(textTokens(after), input)) === JSON.stringify(expected);
+  return JSON.stringify(withoutComposed(textTokens(after))) === JSON.stringify(expected);
 }
 
 test("composition table on selected pieces", async ({ browserName: _browserName }, info) => {
@@ -408,8 +399,7 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
               });
             const after = await saved(window, id);
             const encoded = JSON.stringify(after);
-            const changed = changedOutside(before, after, chosen.index, input);
-            const retained = retains(after, chosen.node);
+            const changed = changedOutside(before, after, chosen.index);
             const oldBlock = before.content?.[chosen.index];
             const newBlock = after.content?.find(
               (block) => block.attrs?.id && block.attrs.id === oldBlock?.attrs?.id,
@@ -419,11 +409,16 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
               oldBlock.content?.some(
                 (child) => JSON.stringify(child) === JSON.stringify(chosen.node),
               );
+            const retained =
+              selectedInline && oldBlock
+                ? !!newBlock &&
+                  countMatches(newBlock, chosen.node) >= countMatches(oldBlock, chosen.node)
+                : retains(after, chosen.node);
             const inlineKept =
               !selectedInline ||
               (!!oldBlock &&
                 !!newBlock &&
-                inlineNeighboursKept(oldBlock, newBlock, chosen.node, retained, input));
+                inlineNeighboursKept(oldBlock, newBlock, chosen.node, retained));
             const previousIds = new Set((before.content ?? []).map((block) => block.attrs?.id));
             const added = (after.content ?? []).filter(
               (block) => block.attrs?.id && !previousIds.has(block.attrs.id),
@@ -434,9 +429,7 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
                 (block) =>
                   block.type === "paragraph" &&
                   (block.content ?? []).every((child) => child.type === "text") &&
-                  (input === "direct" ? /^(?:c)?潮汐$/ : /^潮汐$/).test(
-                    (block.content ?? []).map((child) => child.text ?? "").join(""),
-                  ),
+                  /^潮汐$/.test((block.content ?? []).map((child) => child.text ?? "").join("")),
               );
             const composing = await editor.evaluate(
               (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
@@ -458,8 +451,8 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
             if (!undo) await window.waitForTimeout(250);
             const undoneTwice = await saved(window, id);
             const undo2 = JSON.stringify(undoneTwice) === JSON.stringify(before);
-            const afterSecond = changedOutside(before, undoneTwice, -1, input);
-            if (changed.length || !inlineKept || !newBlocksOkay || (!undo && !undo2))
+            const afterSecond = changedOutside(before, undoneTwice, -1);
+            if (changed.length || !inlineKept || !newBlocksOkay || !undo)
               problems.push(`${piece} ${input} ${attempt}: other content or Undo changed`);
             if (
               encoded.split("潮汐").length !== 2 ||
@@ -467,10 +460,14 @@ test("composition table on selected pieces", async ({ browserName: _browserName 
               /(?:chaoxi|chaox|chao|cha|ch)潮汐/.test(encoded)
             )
               problems.push(`${piece} ${input} ${attempt}: composed text did not finish`);
-            if (input === "keyboard" && chosen.selection.type !== "cell" && (!words || !undo))
+            if (chosen.selection.type !== "cell" && (!words || !undo))
               problems.push(`${piece} ${input} ${attempt}: input or Undo did not match`);
-            if (chosen.selection.type === "node" && piece.startsWith("pending-") && !retained)
-              problems.push(`${piece} ${input} ${attempt}: waiting content changed`);
+            if (chosen.selection.type !== "cell") {
+              const mustKeep =
+                piece.startsWith("pending-") || (input === "direct" && !selectedInline);
+              if (retained !== mustKeep)
+                problems.push(`${piece} ${input} ${attempt}: the selected piece did not match`);
+            }
             const record = {
               piece,
               input,

@@ -143,6 +143,7 @@ function compositionHistoryPlugins(editor: Editor): Plugin[] {
   let starting = false;
   let ending: ReturnType<typeof setTimeout> | null = null;
   let prepared = false;
+  let preparedKey: string | null = null;
   const endComposed = (closing = false) => {
     if (ending !== null) clearTimeout(ending);
     ending = null;
@@ -192,6 +193,13 @@ function compositionHistoryPlugins(editor: Editor): Plugin[] {
     begin();
     prepared = true;
   });
+  const finishPrepared = () => {
+    if (!prepared) return;
+    prepared = false;
+    preparedKey = null;
+    endComposed();
+    undoStackOf(editor)?.stopCapturing();
+  };
   const history = new Plugin({
     key: new PluginKey("compositionHistory"),
     state: {
@@ -242,6 +250,7 @@ function compositionHistoryPlugins(editor: Editor): Plugin[] {
         compositionstart() {
           if (prepared) {
             prepared = false;
+            preparedKey = null;
             starting = true;
             queueMicrotask(() => {
               starting = false;
@@ -267,10 +276,16 @@ function compositionHistoryPlugins(editor: Editor): Plugin[] {
         },
         keydown(_, event) {
           compositionEnds.get(editor)?.();
-          if (prepared && event.keyCode !== 229) {
-            prepared = false;
-            endComposed();
-          }
+          if (prepared && event.keyCode === 229) preparedKey = event.code;
+          else if (prepared) finishPrepared();
+          return false;
+        },
+        keyup(view, event) {
+          if (prepared && !view.composing && event.code === preparedKey) finishPrepared();
+          return false;
+        },
+        pointerdown() {
+          finishPrepared();
           return false;
         },
       },

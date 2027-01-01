@@ -60,6 +60,182 @@ const kinds: readonly Kind[] = [
   "all",
 ];
 
+for (const language of ["en", "zh-CN"] as const)
+  for (const punctuation of [true, false])
+    test(`a writing key without composition closes its Undo step (${language}, ${punctuation ? "punctuation" : "no input"})`, async () => {
+      const data = await createDataFolder();
+      const home = await realpath(await createDataFolder());
+      const { app, window } = await launchApp(data, { home });
+      try {
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        const id = await makeNote(window, "Input steps", [
+          mindNode("paragraph", { id: "before" }, ["Before words."]),
+          mindNode("picture", { id: "target", src: PICTURE, alt: "Picture" }),
+          mindNode("paragraph", { id: "after" }, ["After words."]),
+        ]);
+        await openFromAllByKey(window, `mind:${id}`);
+        const editor = frontMind(window).getByTestId("mind-editor");
+        await editor.getByTestId("mind-picture").click();
+        const before = await savedAsShown(window, id);
+        const cdp = await window.context().newCDPSession(window);
+        try {
+          await cdp.send("Input.dispatchKeyEvent", {
+            type: "rawKeyDown",
+            key: "Process",
+            code: "KeyC",
+            windowsVirtualKeyCode: 229,
+            nativeVirtualKeyCode: 229,
+          });
+          if (punctuation) await cdp.send("Input.insertText", { text: "，" });
+          await cdp.send("Input.dispatchKeyEvent", {
+            type: "keyUp",
+            key: "Process",
+            code: "KeyC",
+            windowsVirtualKeyCode: 229,
+            nativeVirtualKeyCode: 229,
+          });
+          await editor.locator('p[data-id="after"]').click();
+          const afterKey = await savedAsShown(window, id);
+          if (!punctuation) expect(afterKey).toEqual(before);
+          await cdp.send("Input.imeSetComposition", {
+            text: "chao",
+            selectionStart: 4,
+            selectionEnd: 4,
+          });
+          if (punctuation) await cdp.send("Input.insertText", { text: "潮汐" });
+          else {
+            await window.keyboard.press("Escape");
+            await cdp.send("Input.imeSetComposition", {
+              text: "",
+              selectionStart: 0,
+              selectionEnd: 0,
+            });
+          }
+          if (punctuation) await window.keyboard.press("ControlOrMeta+z");
+          await expect.poll(() => savedAsShown(window, id)).toEqual(afterKey);
+          if (punctuation) await window.keyboard.press("ControlOrMeta+z");
+          await expect.poll(() => savedAsShown(window, id)).toEqual(before);
+        } finally {
+          await cdp.detach();
+        }
+      } finally {
+        await app.close();
+        await removeDataFolder(data);
+        await removeDataFolder(home);
+      }
+    });
+
+for (const language of ["en", "zh-CN"] as const)
+  test(`direct input beside the only Block finishes (${language})`, async () => {
+    const data = await createDataFolder();
+    const home = await realpath(await createDataFolder());
+    const { app, window } = await launchApp(data, { home });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const id = await makeNote(window, "Only picture", [
+        mindNode("picture", { id: "target", src: PICTURE, alt: "Picture" }),
+      ]);
+      await openFromAllByKey(window, `mind:${id}`);
+      const editor = frontMind(window).getByTestId("mind-editor");
+      await editor.getByTestId("mind-picture").click();
+      const before = await savedAsShown(window, id);
+      expect((before as { content: { type: string }[] }).content.map((node) => node.type)).toEqual([
+        "picture",
+      ]);
+      await compose(window, "潮汐");
+      const after = await savedAsShown(window, id);
+      expect(JSON.stringify(after)).toContain('"type":"picture"');
+      expect(JSON.stringify(after).split("潮汐")).toHaveLength(2);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(() => saved(window, id)).toEqual(before);
+    } finally {
+      await app.close();
+      await removeDataFolder(data);
+      await removeDataFolder(home);
+    }
+  });
+
+for (const language of ["en", "zh-CN"] as const)
+  test(`input beside a chip and waiting words stays outside the change (${language})`, async () => {
+    test.setTimeout(240_000);
+    const data = await createDataFolder();
+    const home = await realpath(await createDataFolder());
+    const sources = await realpath(await createDataFolder());
+    const { app, window } = await launchApp(data, { home });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const path = join(sources, "Tides.md");
+      await writeFile(path, "# Tides\n\nA made-up tide.\n");
+      await addDocuments(window, [path]);
+      await expectReadyDocuments(window, 1);
+      const documentId = await window.evaluate(async () => {
+        const docs = await (
+          globalThis as unknown as { incarnamind: CoreBridge }
+        ).incarnamind.listDocuments();
+        if (!docs[0]) throw new Error("The Document is missing.");
+        return docs[0].id;
+      });
+      const waiting = (text: string, changeId: string) => {
+        const run = new Y.XmlText();
+        run.insert(0, text, {
+          [markKeyOf(PROPOSAL_DELETE_MARK, changeId)]: {
+            id: changeId,
+            request: "request",
+            target: recordedTarget(text),
+          },
+        });
+        return run;
+      };
+      for (const side of ["before", "after", "both"] as const)
+        for (const withKey of [true, false]) {
+          const id = await makeNote(window, `Waiting ${side}`, [
+            mindNode("paragraph", { id: "line" }, [
+              side === "after" ? "Before." : waiting("Old left.", "left"),
+              mindNode("documentChip", { documentId, name: "Tides" }),
+              side === "before" ? "After." : waiting("Old right.", "right"),
+            ]),
+            mindNode("paragraph", { id: "after" }, ["Following."]),
+          ]);
+          await openFromAllByKey(window, `mind:${id}`);
+          const editor = frontMind(window).getByTestId("mind-editor");
+          await editor.getByTestId("document-chip").click();
+          const before = await savedAsShown(window, id);
+          await compose(window, "潮汐", "chao", withKey);
+          const placement = await editor.evaluate((dom) => {
+            const note = (dom as unknown as { editor: Editor }).editor;
+            const found: { parent: string; marks: string[]; pos: number }[] = [];
+            const chips: number[] = [];
+            note.state.doc.descendants((node, pos, parent) => {
+              if (node.type.name === "documentChip") chips.push(pos);
+              if (node.isText && node.text?.includes("潮汐"))
+                found.push({
+                  parent: String(parent?.attrs.id ?? ""),
+                  marks: node.marks.map((mark) => mark.type.name),
+                  pos: pos + node.text.indexOf("潮汐"),
+                });
+            });
+            return { written: found[0] ?? null, chip: chips[0] ?? -1 };
+          });
+          expect(placement.written?.parent).toBe(side === "both" ? "after" : "line");
+          expect(placement.written?.marks).not.toContain(PROPOSAL_DELETE_MARK);
+          expect(placement.written?.marks).not.toContain(PROPOSAL_INSERT_MARK);
+          if (side === "before") expect(placement.written?.pos).toBeGreaterThan(placement.chip);
+          if (side === "after") expect(placement.written?.pos).toBeLessThan(placement.chip);
+          const after = await savedAsShown(window, id);
+          expect(JSON.stringify(after)).toContain('"type":"documentChip"');
+          expect(JSON.stringify(after).split("潮汐")).toHaveLength(2);
+          await window.keyboard.press("ControlOrMeta+z");
+          await expect.poll(() => saved(window, id)).toEqual(before);
+        }
+    } finally {
+      await app.close();
+      for (const folder of [data, home, sources]) await removeDataFolder(folder);
+    }
+  });
+
 async function saved(window: Page, id: string) {
   const state = await window.evaluate(async (mindId) => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -111,15 +287,31 @@ function comparable(value: unknown, replaceLetter = false, ignoreIds = false): u
   return result;
 }
 
-async function compose(window: Page, text: string, candidate = "chao") {
+async function compose(window: Page, text: string, candidate = "chao", withKey = false) {
   const cdp = await window.context().newCDPSession(window);
   try {
+    if (withKey)
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Process",
+        code: "KeyC",
+        windowsVirtualKeyCode: 229,
+        nativeVirtualKeyCode: 229,
+      });
     await cdp.send("Input.imeSetComposition", {
       text: candidate,
       selectionStart: candidate.length,
       selectionEnd: candidate.length,
     });
     await cdp.send("Input.insertText", { text });
+    if (withKey)
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "Process",
+        code: "KeyC",
+        windowsVirtualKeyCode: 229,
+        nativeVirtualKeyCode: 229,
+      });
   } finally {
     await cdp.detach();
   }
@@ -344,7 +536,10 @@ for (const language of ["en", "zh-CN"] as const)
         await window.keyboard.press("ControlOrMeta+z");
         await expect.poll(() => saved(window, id)).toEqual(before);
         await select(window, kind);
-        await compose(window, "潮汐");
+        const wholeBlock = ["picture", "chart", "equation", "contents", "word", "list"].includes(
+          kind,
+        );
+        await compose(window, "潮汐", "chao", wholeBlock);
         const committed = await savedAsShown(window, id);
         expect(comparable(committed, false, kind === "all")).toEqual(
           comparable(letter, true, kind === "all"),
@@ -394,6 +589,18 @@ for (const language of ["en", "zh-CN"] as const)
         await expect.poll(() => savedAsShown(window, id)).toEqual(second);
         await openFromAllByKey(window, `mind:${cancelId}`);
         await expect.poll(() => savedAsShown(window, cancelId)).toEqual(finalCancel);
+        if (wholeBlock) {
+          const directId = await make();
+          await openFromAllByKey(window, `mind:${directId}`);
+          await select(window, kind);
+          const directBefore = await savedAsShown(window, directId);
+          await compose(window, "潮汐");
+          const directAfter = await savedAsShown(window, directId);
+          expect(JSON.stringify(directAfter)).toContain('"id":"target"');
+          expect(JSON.stringify(directAfter).split("潮汐")).toHaveLength(2);
+          await window.keyboard.press("ControlOrMeta+z");
+          await expect.poll(() => saved(window, directId)).toEqual(directBefore);
+        }
       } finally {
         await running.app.close();
         for (const folder of [data, home, sources]) await removeDataFolder(folder);
@@ -690,7 +897,7 @@ for (const language of ["en", "zh-CN"] as const)
           await editor.evaluate(
             (dom) => (dom as unknown as { editor: Editor }).editor.state.selection.toJSON().type,
           ),
-        ).toBe("node");
+        ).toBe(withKey ? "node" : "text");
         if (withKey) await press();
         await cdp.send("Input.imeSetComposition", {
           text: "hai",
@@ -705,7 +912,8 @@ for (const language of ["en", "zh-CN"] as const)
           )
           .toBe(false);
         const after = await savedAsShown(window, id);
-        expect(JSON.stringify(after)).not.toContain('"type":"picture"');
+        if (withKey) expect(JSON.stringify(after)).not.toContain('"type":"picture"');
+        else expect(JSON.stringify(after)).toContain('"type":"picture"');
         expect(editor).toContainText("海");
         await window.keyboard.press("ControlOrMeta+z");
         await expect.poll(() => savedAsShown(window, id)).toEqual(before);

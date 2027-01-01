@@ -4,13 +4,13 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
-} from "../src/core/api";
-import { blockProposal } from "../src/core/proposals/write";
-import { FORMULA_VERSION } from "../src/shared/formula";
-import { markKeyOf } from "../src/shared/markKeys";
-import { recordedTarget } from "../src/shared/proposals";
-import { type MindChild, mindNode } from "./app";
-import { PICTURE } from "./stress/walkEngine";
+} from "../../src/core/api";
+import { blockProposal } from "../../src/core/proposals/write";
+import { FORMULA_VERSION } from "../../src/shared/formula";
+import { markKeyOf } from "../../src/shared/markKeys";
+import { recordedTarget } from "../../src/shared/proposals";
+import { type MindChild, mindNode } from "../app";
+import { PICTURE } from "../stress/walkEngine";
 
 const paragraph = (id: string, ...children: MindChild[]) => mindNode("paragraph", { id }, children);
 const marked = (text: string, marks: Record<string, unknown>) => {
