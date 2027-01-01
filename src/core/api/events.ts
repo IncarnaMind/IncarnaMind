@@ -90,6 +90,8 @@ export interface UnsavedAtEnd {
 export interface CoreEvents {
   /** The settings in effect changed, e.g. the interface language. */
   "settings.changed": Settings;
+  /** The computer woke from sleep: open screens refresh clock-dependent words without waiting. */
+  "system.awake": null;
   /**
    * Minds were created, renamed, moved to another Folder, deleted, restored or edited, or
    * their Folder was deleted or restored: the list as `listMinds` now returns it.

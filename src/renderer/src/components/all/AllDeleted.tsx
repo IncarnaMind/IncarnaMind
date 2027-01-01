@@ -4,6 +4,7 @@ import { useAllView } from "../../allView";
 import { daysLeft, whenDeleted } from "../../deletedItems";
 import { useLanguage, useT } from "../../i18n";
 import { formatCount } from "../../linkedFolders";
+import { useMinuteClock } from "../../minuteClock";
 import { restoreItems, useDeleted, watchDeleted } from "../../recentlyDeleted";
 import { useRequests } from "../../requests";
 import { useSelectedOn, useSelection, useSelectionOrder } from "../../selection";
@@ -27,6 +28,7 @@ export function AllDeleted() {
   const groups = useAppStore((state) => state.library?.groups);
   const held = useSelectedOn("deleted");
   const open = useAllView((state) => state.deletedOpen);
+  const now = useMinuteClock();
 
   useEffect(() => {
     const report = useAppStore.getState().reportError;
@@ -57,7 +59,6 @@ export function AllDeleted() {
   const heldIds = new Set(held.map((ref) => ref.id));
   const chosen = rows.filter((item) => heldIds.has(item.id));
   const chosenCount = formatCount(chosen.length, language);
-  const now = new Date();
   const label = t("deleted.title");
 
   const wasIn = (item: DeletedItem): string => {

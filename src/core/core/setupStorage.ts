@@ -26,6 +26,7 @@ import { leavesOut } from "../leftOut";
 import { isKnownKind } from "../mindAccess";
 import { createMinds } from "../minds";
 import { firstLineOf } from "../mindText";
+import { createSleepTracker } from "../sleepTracker";
 import { type Database, migrate, openDatabase } from "../storage";
 import { createTimings } from "../timing/timings";
 import { createUnsavedChanges } from "../unsavedChanges";
@@ -60,6 +61,9 @@ export function setupStorage(ctx: Stage0 & { db: Database }) {
   const systemPaper = () =>
     paperFor(systemRegion(adapters.systemRegion?.(), adapters.systemLanguages()));
   const events = createEventHub();
+  const sleep = createSleepTracker({
+    onMissedWake: () => (adapters.log ?? silentLogger).warn("sleep.missedWake"),
+  });
   const knownSecrets = new Set<string>();
   // Logs what happens from here on, from the events: never the User's content.
   const activity = logActivity(events, adapters.log ?? silentLogger, knownSecrets);
@@ -275,6 +279,7 @@ export function setupStorage(ctx: Stage0 & { db: Database }) {
     publishConversation,
     readableMindName,
     renameJoinedTranscripts,
+    sleep,
     systemPaper,
     timings,
     unsaved,

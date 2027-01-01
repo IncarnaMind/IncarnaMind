@@ -232,6 +232,7 @@ export interface AnswerCheckOptions {
   units(citation: Citation): readonly { text: string }[];
   /** How long one batch may take: a reply may never come. */
   claimTimeLimitMs: number;
+  sleep?: import("../../sleepTracker").SleepTracker;
   /** The clock its waits and time limit are kept by; the real one when left out. */
   timers?: PaceTimers;
   /** Where an Answer marks its provider while it is written: a batch's request waits behind it (#2944). */
@@ -417,7 +418,7 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
     // Its requests wait behind a reply on their key and go again once a rate limit's stated wait is
     // over; neither counts against a batch's time limit (#2944).
     const base = options.timers ?? realTimers;
-    const held = heldTime(base);
+    const held = heldTime(base, options.sleep);
     const behind = repliesFirst(options.repliesOut, base, held);
     const ends: (() => void)[] = [];
     const told = pendingWaits((until) => input.onWait?.(until));

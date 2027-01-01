@@ -5,6 +5,7 @@ import { type FoldedVersionRow, foldAutosaves } from "../../../../core/versions/
 import { Popover } from "../../editor/Popover";
 import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
+import { dayZoneKey, useMinuteClock } from "../../minuteClock";
 import { InlineName } from "../InlineName";
 import { ChevronDownLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../icons";
 import { ProblemLine } from "../ProblemLine";
@@ -63,13 +64,17 @@ export function VersionListPopover({
 }) {
   const t = useT();
   const language = useLanguage();
-  const now = useMemo(() => new Date(), []);
+  const now = useMinuteClock();
+  const dayKey = dayZoneKey(now);
   const panel = useRef<HTMLElement>(null);
   const firstRow = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [renamingId, setRenamingId] = useState<string | null>(null);
 
-  const groups = useMemo(() => groupByDay(foldAutosaves(list.versions)), [list.versions]);
+  const groups = useMemo(
+    () => (dayKey ? groupByDay(foldAutosaves(list.versions)) : []),
+    [list.versions, dayKey],
+  );
   const effectiveActiveId =
     activeVersionId ?? list.versions.find((each) => each.current)?.id ?? null;
 

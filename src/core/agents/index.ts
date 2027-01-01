@@ -205,6 +205,7 @@ export interface AgentsOptions {
   db: Database;
   now(): string;
   clock(): number;
+  sleep?: import("../sleepTracker").SleepTracker;
   secrets: Pick<Secrets, "set" | "tryGet" | "delete">;
   consent: Pick<
     Consent,
@@ -366,6 +367,7 @@ export function createAgents(options: AgentsOptions) {
           }
         }
       : undefined,
+    options.sleep,
   );
   /** Tokens read from ../secrets, by pairing, so a connection needn't read the keychain. */
   const tokens = new Map<string, string>();

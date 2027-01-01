@@ -1,3 +1,5 @@
+import type { SleepTracker } from "../sleepTracker";
+
 /**
  * How long a run handed to the User's AI program may go without one sign of life before it is
  * ended as one that didn't answer (#4213). Anything the program sends counts: its answer to the
@@ -25,11 +27,12 @@ export function createStartLimit(
   ms: number,
   stopping: AbortSignal,
   silent: () => void,
+  sleep?: SleepTracker,
 ): StartLimit {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
   let heard = false;
   const end = () => {
-    clearTimeout(timer);
+    clearInterval(timer);
     timer = undefined;
     stopping.removeEventListener("abort", end);
   };
@@ -37,10 +40,16 @@ export function createStartLimit(
   return {
     begin() {
       if (heard || timer !== undefined || stopping.aborted) return;
-      timer = setTimeout(() => {
-        timer = undefined;
+      const everyMs = Math.min(1_000, Math.max(5, Math.floor(ms / 4)));
+      let left = ms;
+      timer = setInterval(() => {
+        if (sleep?.sleeping()) return;
+        left -= everyMs;
+        if (left > 0) return;
+        end();
         silent();
-      }, ms);
+      }, everyMs);
+      timer.unref?.();
     },
     alive() {
       heard = true;

@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import type { CalendarEvent } from "../../core/api";
-import { daysAfter } from "../../shared/dates";
 import { comingUpSpan } from "./calendarWords";
 import { core } from "./core";
+import { dayZoneKey } from "./minuteClock";
 import { readNoteEvent } from "./noteEvents";
 import { useAppStore } from "./store";
 
@@ -11,16 +11,16 @@ const MINUTE_MS = 60_000;
 interface ComingUpState {
   /** The Meetings on counted calendars from when they were read to the end of tomorrow. */
   meetings: readonly CalendarEvent[];
-  /** Reads them now, and again once the day turns, as tomorrow becomes today. */
+  /** Reads them now, and again once the day or time zone turns, as tomorrow becomes today. */
   load(): Promise<void>;
 }
 
-let readOn: Date | null = null;
+let readKey: string | null = null;
 let watching = false;
 
 async function read(): Promise<void> {
   const now = new Date();
-  readOn = now;
+  readKey = dayZoneKey(now);
   try {
     useComingUp.setState({ meetings: await core.listCalendarEvents(comingUpSpan(now)) });
   } catch (error) {
@@ -34,7 +34,7 @@ export const useComingUp = create<ComingUpState>()(() => ({
     if (!watching) {
       watching = true;
       setInterval(() => {
-        if (readOn && daysAfter(new Date(), readOn) !== 0) void read();
+        if (readKey !== null && dayZoneKey(new Date()) !== readKey) void read();
       }, MINUTE_MS);
     }
     await read();
@@ -42,6 +42,7 @@ export const useComingUp = create<ComingUpState>()(() => ({
 }));
 
 core.on("calendarEvents.changed", () => void read());
+core.on("system.awake", () => void read());
 
 /** Shows these Meetings as a calendar would give them: a test's hook, before any calendar is read. */
 export function showComingUp(meetings: readonly { id: string; title: string; start: string }[]) {

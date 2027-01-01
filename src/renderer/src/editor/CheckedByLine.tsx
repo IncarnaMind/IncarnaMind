@@ -6,6 +6,7 @@ import { andList } from "../../../shared/i18n";
 import { formatModelAtPlace, ownAiModelName } from "../../../shared/modelName";
 import { NAME_IN_LINE_COLUMNS, shortenMiddle } from "../../../shared/naming";
 import { useLanguage, useT } from "../i18n";
+import { useMinuteClock } from "../minuteClock";
 import { useModelNames } from "../modelNames";
 
 /**
@@ -25,6 +26,7 @@ export function CheckedByLine({
 }) {
   const t = useT();
   const language = useLanguage();
+  const now = useMinuteClock();
   const nameOf = useModelNames();
   const [line, setLine] = useState<HTMLParagraphElement | null>(null);
   const room = useRoom(line);
@@ -63,7 +65,7 @@ export function CheckedByLine({
     if (!named) {
       pieces.push(
         <span key="when" className="claim-card-checked-by-when">
-          {formatDateTime(by.checkedAt, language)}
+          {formatDateTime(by.checkedAt, language, { now })}
         </span>,
       );
       continue;

@@ -20,6 +20,7 @@ import { writeClipboardText } from "../../clipboard";
 import { useConversationOnScreen } from "../../conversationsOnScreen";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
+import { useMinuteClock } from "../../minuteClock";
 import {
   askAgainInNote,
   askedFromTurn,
@@ -922,6 +923,7 @@ function SentActions({
 }) {
   const t = useT();
   const language = useLanguage();
+  const now = useMinuteClock();
   const report = useAppStore.getState().reportError;
   return (
     <div
@@ -931,7 +933,7 @@ function SentActions({
       {notSent ? (
         <span className="note-column-sent-word">{t("noteColumn.notSent")}</span>
       ) : (
-        <span className="note-column-sent-time">{formatDateTime(turn.at, language)}</span>
+        <span className="note-column-sent-time">{formatDateTime(turn.at, language, { now })}</span>
       )}
       {canReaskTurn(turn) && (
         <button

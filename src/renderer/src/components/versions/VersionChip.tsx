@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ItemVersion, VersionTarget } from "../../../../core/api";
 import { useLanguage, useT } from "../../i18n";
+import { useMinuteClock } from "../../minuteClock";
 import { ChevronDownLineIcon, HistoryLineIcon } from "../icons";
 import { MenuItemParts } from "../MenuItemParts";
 import { menuItemClass } from "../ui";
@@ -101,7 +102,7 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
     }
   }, [list, tabId, updateVersion, viewing]);
 
-  const now = useMemo(() => new Date(), []);
+  const now = useMinuteClock();
 
   if (!list?.versions?.length) {
     if (!open || !problem) return null;

@@ -67,6 +67,7 @@ export interface CheckRun {
 export interface CheckRuns {
   /** The real clock when left out. */
   timers?: PaceTimers;
+  sleep?: import("../../sleepTracker").SleepTracker;
   /** Where an Answer marks its provider while it is written: a check's requests wait behind it (./repliesFirst). */
   repliesOut?: RepliesOut;
   /** Says that what `id` started waits on a rate limit until (ms since the epoch), or no longer does (#2944). */
@@ -91,15 +92,14 @@ export const checkRunOf = (
   mindId: string | null,
   { behindReplies = false }: { behindReplies?: boolean } = {},
 ): CheckRun & { held: HeldTime; replies: RepliesFirst } => {
-  const base = runs.timers ?? realTimers;
-  const held = heldTime(base);
+  const held = heldTime(runs.timers ?? realTimers, runs.sleep);
   return {
     model,
     signal,
     timeLimitMs: runs.claimTimeLimitMs ?? CLAIM_TIME_LIMIT_MS,
     timers: held.timers,
     held,
-    replies: repliesFirst(behindReplies ? runs.repliesOut : undefined, base, held),
+    replies: repliesFirst(behindReplies ? runs.repliesOut : undefined, held.base, held),
     record: mindId === null ? null : { mindId, recordAiUse: runs.recordAiUse, now: runs.now },
   };
 };

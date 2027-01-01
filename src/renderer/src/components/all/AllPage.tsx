@@ -23,6 +23,7 @@ import { useFindSources } from "../../findSources";
 import { useMindSnippets } from "../../home";
 import { useLanguage, useT } from "../../i18n";
 import { folderName } from "../../linkedFolders";
+import { useMinuteClock } from "../../minuteClock";
 import { useOpened } from "../../openedItems";
 import { useSelectionWithin } from "../../selection";
 import { useAppStore } from "../../store";
@@ -52,17 +53,6 @@ import { LinkedFolderEmptyNotice, useLinkedFolderEmptyState } from "./LinkedFold
 import { useFocusKept } from "./useFocusKept";
 
 const NO_GROUPS: readonly never[] = [];
-const MINUTE = 60_000;
-
-/** The time the page's "17 hours ago" counts from, a minute at a time. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), MINUTE);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 function askSearch(event: KeyboardEvent<HTMLElement>) {
   const target = event.target instanceof HTMLElement ? event.target : null;
@@ -117,7 +107,7 @@ export function AllPage() {
   const opened = useOpened((state) => state.opened);
   const groups = useAppStore((state) => state.library?.groups) ?? NO_GROUPS;
   const view = useAllView();
-  const now = useNow();
+  const now = useMinuteClock();
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const findingSources = useFindSources((state) => state.open);
   const unbound = useUnboundLinked();

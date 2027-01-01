@@ -5,6 +5,7 @@ import { formatDateTime } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
 import { Popover } from "../../editor/Popover";
 import { useLanguage, useT } from "../../i18n";
+import { useMinuteClock } from "../../minuteClock";
 import {
   noteConversationTitle,
   refreshNoteConversations,
@@ -243,7 +244,8 @@ function HistoryRow({
       return (live && mindName(live)) || each.title;
     })
     .filter((each) => each !== "");
-  const dateText = formatDateTime(conversation.updatedAt, language);
+  const now = useMinuteClock();
+  const dateText = formatDateTime(conversation.updatedAt, language, { now });
   const metaLine = noteTitles.length > 0 ? `${noteTitles.join(separator)} · ${dateText}` : dateText;
 
   return (

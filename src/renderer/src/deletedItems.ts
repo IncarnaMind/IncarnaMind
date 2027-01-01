@@ -13,10 +13,10 @@ export const LIBRARY_DELETED = "deleted";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Whole days left before it is deleted permanently, at least 1 while it is still listed. */
+/** Whole days left before it is deleted permanently, clamped to [1, RECENTLY_DELETED_DAYS]. */
 export function daysLeft(item: Pick<DeletedItem, "deletedAt">, now: Date): number {
   const ends = Date.parse(item.deletedAt) + RECENTLY_DELETED_DAYS * DAY;
-  return Math.max(1, Math.ceil((ends - now.getTime()) / DAY));
+  return Math.min(RECENTLY_DELETED_DAYS, Math.max(1, Math.ceil((ends - now.getTime()) / DAY)));
 }
 
 /** When it was deleted: "Today, 10:42", "Yesterday", or the date, in the interface language. */

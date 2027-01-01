@@ -17,6 +17,7 @@ import {
   type NoteChangeApplied,
   type NoteSelectionBlock,
 } from "../api";
+import type { SleepTracker } from "../sleepTracker";
 import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
 import type { ConversationFilesGrantHears } from "./conversationFilesSession";
@@ -309,11 +310,19 @@ export function createAskedChecks(
   now: () => string,
   onEnd?: (end: AskedCheckEnd) => void,
   onExpire?: (mindId: string, runPrefix: string) => number,
+  sleep?: SleepTracker,
 ) {
   let askSeq = 0;
+  let sleptAt: number | null = null;
   const asked = new Map<
     string,
-    { pairingId: string; at: number; runId: string; timer: ReturnType<typeof setTimeout> }
+    {
+      pairingId: string;
+      at: number;
+      runId: string;
+      timer: ReturnType<typeof setTimeout> | null;
+      leftMs: number;
+    }
   >();
   /** Back-to-back whole-call refusal tracking per (pairing, target, runScope): a different reason resets it (#3961). */
   const refusals = new Map<string, { reason: string; count: number }>();
@@ -331,7 +340,7 @@ export function createAskedChecks(
   const expire = (mindId: string, runId: string) => {
     const current = asked.get(mindId);
     if (!current || current.runId !== runId) return;
-    clearTimeout(current.timer);
+    if (current.timer !== null) clearTimeout(current.timer);
     asked.delete(mindId);
     clearAskRefusals(mindId, current.runId);
     const unkept = onExpire?.(mindId, `${current.runId}:`) ?? 0;
@@ -342,24 +351,46 @@ export function createAskedChecks(
       ...(unkept > 0 && { unkept }),
     });
   };
+  const arm = (mindId: string, runId: string, ms: number): ReturnType<typeof setTimeout> | null => {
+    if (sleep?.sleeping()) return null;
+    const timer = setTimeout(() => expire(mindId, runId), ms);
+    timer.unref?.();
+    return timer;
+  };
+  const offSleep = sleep?.onSleep(() => {
+    sleptAt = Date.parse(now());
+    for (const entry of asked.values()) {
+      if (entry.timer !== null) clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.leftMs = Math.max(0, ASKED_CHECK_MS - Math.max(0, sleptAt - entry.at));
+    }
+  });
+  const offWake = sleep?.onWake(() => {
+    const at = Date.parse(now());
+    const shift = sleptAt === null ? 0 : Math.max(0, at - sleptAt);
+    sleptAt = null;
+    for (const [mindId, entry] of [...asked.entries()]) {
+      entry.at += shift;
+      if (entry.timer === null) entry.timer = arm(mindId, entry.runId, entry.leftMs);
+    }
+  });
   return {
     /** The User asked `pairingId` to check the Note: the agent asked before it no longer may. */
     asked(pairingId: string, mindId: string): void {
       const previous = asked.get(mindId);
       if (previous) {
-        clearTimeout(previous.timer);
+        if (previous.timer !== null) clearTimeout(previous.timer);
         clearAskRefusals(mindId, previous.runId);
       }
       const runId = `ask-${++askSeq}`;
-      const timer = setTimeout(() => expire(mindId, runId), ASKED_CHECK_MS);
-      timer.unref?.();
-      asked.set(mindId, { pairingId, at: Date.parse(now()), runId, timer });
+      const timer = arm(mindId, runId, ASKED_CHECK_MS);
+      asked.set(mindId, { pairingId, at: Date.parse(now()), runId, timer, leftMs: ASKED_CHECK_MS });
     },
     /** The current ask's run id for `pairingId` on `mindId`, or null when none stands (#3961). */
     runId(pairingId: string, mindId: string): string | null {
       const ask = asked.get(mindId);
       if (!ask || ask.pairingId !== pairingId) return null;
-      if (Date.parse(now()) - ask.at > ASKED_CHECK_MS) {
+      if (!sleep?.sleeping() && Date.parse(now()) - ask.at > ASKED_CHECK_MS) {
         expire(mindId, ask.runId);
         return null;
       }
@@ -369,7 +400,7 @@ export function createAskedChecks(
     holds(pairingId: string, mindId: string): boolean {
       const ask = asked.get(mindId);
       if (!ask) return false;
-      if (Date.parse(now()) - ask.at > ASKED_CHECK_MS) {
+      if (!sleep?.sleeping() && Date.parse(now()) - ask.at > ASKED_CHECK_MS) {
         expire(mindId, ask.runId);
         return false;
       }
@@ -383,7 +414,7 @@ export function createAskedChecks(
     ): void {
       const existing = asked.get(mindId);
       if (existing?.pairingId === pairingId) {
-        clearTimeout(existing.timer);
+        if (existing.timer !== null) clearTimeout(existing.timer);
         asked.delete(mindId);
         clearAskRefusals(mindId, existing.runId);
         onEnd?.({
@@ -399,13 +430,15 @@ export function createAskedChecks(
     withdraw(mindId: string): void {
       const existing = asked.get(mindId);
       if (!existing) return;
-      clearTimeout(existing.timer);
+      if (existing.timer !== null) clearTimeout(existing.timer);
       asked.delete(mindId);
       clearAskRefusals(mindId, existing.runId);
     },
     /** Clears active ask timers on shutdown so no timer outlives the core. */
     close(): void {
-      for (const ask of asked.values()) clearTimeout(ask.timer);
+      offSleep?.();
+      offWake?.();
+      for (const ask of asked.values()) if (ask.timer !== null) clearTimeout(ask.timer);
       asked.clear();
       refusals.clear();
     },
