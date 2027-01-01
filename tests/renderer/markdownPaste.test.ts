@@ -354,8 +354,8 @@ test.each([
     ],
   ],
   [
-    "包含*斜体词*和_另一斜体_。",
-    ["-:Before a_b_c and *x*包含", "italic:斜体词", "-:和", "italic:另一斜体", "-:。 after."],
+    "包含 *斜体词* 和 _另一斜体_。",
+    ["-:Before a_b_c and *x*包含 ", "italic:斜体词", "-: 和 ", "italic:另一斜体", "-:。 after."],
   ],
   [
     "First line with **bold**.\n\nSecond paragraph, `code`.",
@@ -418,6 +418,18 @@ test.each([
   "if (x==1 && y==2)",
   "a === b && c === d",
   "** bold ** and * italic * and ` code ` and ~~ strike ~~ and == hi ==",
+  "带*为必填项，带*为选填项。",
+  "标*者为关联交易，标*且加粗者为重大。",
+  "注：*为估计值，*为审计值。",
+  "注：*为估计值，**为审计值，详见附注。",
+  "包含*斜体词*和_另一斜体_。",
+  "姓名_张三_年龄_20_岁",
+  "(*) estimated, (**) audited, (*) again",
+  "约10~~20人，30~~40天",
+  "A*、B*、C* 为关联方",
+  "Rev*, Cost*, Margin*",
+  "¥*** and ****1234",
+  "Items marked * are estimates; items marked ** are audited.",
   "路径 src/_internal_/a.ts 和变量 snake_case_name、__init__ 与公式 $x_1 + x_2 = y$ 保持不变。",
 ])("literal signs in plain text stay letter for letter: %s", (text) => {
   expect(inlineMarkdownSlice(empty(), [[text]])).toBeNull();

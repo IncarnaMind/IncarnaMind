@@ -10,6 +10,10 @@ interface InlineRun {
 
 const SPACE = /\s/;
 const LATIN_OR_DIGIT = /[\p{Script=Latin}\p{Nd}]/u;
+const DIGIT = /\p{Nd}/u;
+const OUTSIDE_SINGLE = /[\s\p{P}]/u;
+const CLOSING_PUNCT = /[\p{Pe}\p{Pf}.,;:!?，。、；：！？]/u;
+const OPENING_BRACKET = /[\p{Ps}\p{Pi}]/u;
 const URL_SPAN = /^https?:\/\/[^\s<>()]+/;
 const PATH_SPAN =
   /^(?:(?:[A-Za-z]:\\|\.{0,2}\/|~\/)[A-Za-z0-9._\-/*~=+:@\\]+|[A-Za-z0-9._-]+\/[A-Za-z0-9._\-/*~=+:@]+\/[A-Za-z0-9._\-/*~=+:@]*)/;
@@ -61,8 +65,15 @@ function canOpenDelim(line: string, at: number, delim: string): boolean {
   const inside = line[at + len];
   if (!inside || SPACE.test(inside)) return false;
   const before = line[at - 1];
-  if (delim === "*" || delim === "**" || delim === "_" || delim === "==") {
+  if (delim === "*" || delim === "_") {
+    if (before && !OUTSIDE_SINGLE.test(before)) return false;
+  } else if (delim === "**" || delim === "==") {
     if (before && LATIN_OR_DIGIT.test(before)) return false;
+  } else if (delim === "~~") {
+    if (before && DIGIT.test(before)) return false;
+  }
+  if ((delim === "*" || delim === "**" || delim === "_") && CLOSING_PUNCT.test(inside)) {
+    return false;
   }
   if ((delim === "*" || delim === "**") && before === ")") return false;
   if (delim === "*" && inside === "." && EXT_AFTER_DOT.test(line[at + 2] ?? "")) return false;
@@ -77,8 +88,15 @@ function canCloseDelim(line: string, at: number, delim: string): boolean {
   const inside = line[at - 1];
   if (!inside || SPACE.test(inside)) return false;
   const after = line[at + len];
-  if (delim === "*" || delim === "**" || delim === "_" || delim === "==") {
+  if (delim === "*" || delim === "_") {
+    if (after && !OUTSIDE_SINGLE.test(after)) return false;
+  } else if (delim === "**" || delim === "==") {
     if (after && LATIN_OR_DIGIT.test(after)) return false;
+  } else if (delim === "~~") {
+    if (after && DIGIT.test(after)) return false;
+  }
+  if ((delim === "*" || delim === "**" || delim === "_") && OPENING_BRACKET.test(inside)) {
+    return false;
   }
   if ((delim === "*" || delim === "**") && after === "(") return false;
   if (delim === "*" && after === "." && EXT_AFTER_DOT.test(line[at + 2] ?? "")) return false;

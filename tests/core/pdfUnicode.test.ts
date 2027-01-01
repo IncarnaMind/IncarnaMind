@@ -1,9 +1,23 @@
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, test } from "vitest";
 import { extractText } from "../../src/core/documents/extract";
 import { unifyIdeographs } from "../../src/core/exports/pdfUnicode";
 import { chromiumLikePdf } from "../helpers/chromiumPdf";
 
 const textOf = async (pdf: Uint8Array) => (await extractText("pdf", pdf)).units[0]?.text;
+
+/** Raw PDF.js text layer without `pageTextContent`'s reader-side radical repair. */
+const rawTextOf = async (pdf: Uint8Array): Promise<string> => {
+  const task = getDocument({ data: pdf.slice(), verbosity: 0 });
+  const doc = await task.promise;
+  try {
+    const page = await doc.getPage(1);
+    const content = await page.getTextContent();
+    return content.items.map((item) => ("str" in item ? item.str : "")).join("");
+  } finally {
+    await task.destroy();
+  }
+};
 
 describe("Chinese text in a printed PDF", () => {
   test("a glyph mapped to a Kangxi radical copies as its ideograph, in single mappings and in ranges", async () => {
@@ -50,11 +64,13 @@ describe("Chinese text in a printed PDF", () => {
   test("户 copies as 户 from Noto CJK SC, including Type3 CFF fonts whose name lives on FontDescriptor", async () => {
     const cmap = "2 beginbfchar\n<41> <7528>\n<42> <2F3E>\nendbfchar\n";
     const sc = chromiumLikePdf(cmap, "AB", "AAAAAA+NotoSerifCJKsc-Regular");
-    expect(await textOf(unifyIdeographs(sc))).toBe("用户");
+    expect(await rawTextOf(sc)).toBe("用⼾");
+    expect(await rawTextOf(unifyIdeographs(sc))).toBe("用户");
     const scSans = chromiumLikePdf(cmap, "AB", "AAAAAA+NotoSansCJKsc-Regular");
-    expect(await textOf(unifyIdeographs(scSans))).toBe("用户");
+    expect(await rawTextOf(scSans)).toBe("用⼾");
+    expect(await rawTextOf(unifyIdeographs(scSans))).toBe("用户");
     const tc = chromiumLikePdf(cmap, "AB", "AAAAAA+NotoSerifCJKtc-Regular");
-    expect(await textOf(unifyIdeographs(tc))).toBe("用戶");
+    expect(await rawTextOf(unifyIdeographs(tc))).toBe("用戶");
 
     // Skia emits CFF OpenType fonts (such as Noto Serif CJK SC on Linux) as Type3 without
     // /BaseFont, putting /ToUnicode before /FontDescriptor and /FontName on the descriptor.
@@ -94,9 +110,10 @@ describe("Chinese text in a printed PDF", () => {
     };
 
     const type3Sc = type3Pdf("AAAAAA+NotoSerifCJKsc-Regular", "Noto Serif CJK SC");
-    expect(await textOf(unifyIdeographs(type3Sc))).toBe("用户");
+    expect(await rawTextOf(type3Sc)).toBe("用⼾");
+    expect(await rawTextOf(unifyIdeographs(type3Sc))).toBe("用户");
     const type3Tc = type3Pdf("AAAAAA+NotoSerifCJKtc-Regular", "Noto Serif CJK TC");
-    expect(await textOf(unifyIdeographs(type3Tc))).toBe("用戶");
+    expect(await rawTextOf(unifyIdeographs(type3Tc))).toBe("用戶");
   });
 
   test("a PDF with no radicals, or one not laid out as expected, comes back as it was", async () => {

@@ -473,7 +473,7 @@ function plainInlineMarksFixture(
   const italic1 = `已复核`;
   const italic2 = `已签发`;
   const p1 = `${tag}营收**${bold}**，${nums.date}原为~~${strike}~~，现为${nums.leadingZero}次。`;
-  const p2 = `先运行 \`${code}\`，这是==${highlight}==，状态*${italic1}*且_${italic2}_。`;
+  const p2 = `先运行 \`${code}\`，这是==${highlight}==，状态 *${italic1}* 且 _${italic2}_。`;
   return {
     kind: "plain-inline-marks",
     language,
@@ -517,15 +517,31 @@ function plainLiteralSignsFixture(
   const glob = `*.ts and *.js`;
   const path = `src/_internal_/${uniqueTag(rng, "FP")}.ts`;
   const formula = `$x_1 + x_2 = y$`;
+  const footnote =
+    language === "en"
+      ? `(*) estimated, (**) audited, (*) again`
+      : `带*为必填项，带*为选填项；约10~~20人，30~~40天`;
   const text =
     language === "en"
-      ? `${tag} keeps ${ident}, ${dunder}, ${power}, ${mult}, ${call}, ${glob}, ${path} and ${formula} (${nums.leadingZero}).`
-      : `${tag}保留 ${ident}、${dunder}、${power}、${mult}、${call}、${glob}、${path} 与 ${formula}（编号${nums.leadingZero}）。`;
+      ? `${tag} keeps ${ident}, ${dunder}, ${power}, ${mult}, ${call}, ${glob}, ${path}, ${formula} and ${footnote} (${nums.leadingZero}).`
+      : `${tag}保留 ${ident}、${dunder}、${power}、${mult}、${call}、${glob}、${path}、${formula} 与 ${footnote}（编号${nums.leadingZero}）。`;
   return {
     kind: "plain-literal-signs",
     language,
     text,
-    expectedTokens: [tag, ident, dunder, power, mult, call, glob, path, formula, nums.leadingZero],
+    expectedTokens: [
+      tag,
+      ident,
+      dunder,
+      power,
+      mult,
+      call,
+      glob,
+      path,
+      formula,
+      footnote,
+      nums.leadingZero,
+    ],
     expectedNumbers: [nums.leadingZero],
     forbidden: [],
     expectNoInlineMarks: true,
