@@ -222,34 +222,48 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   expect(copied.html).toContain("<![if !supportFootnotes]>");
   expect(copied.html).toContain("<![endif]>");
   const held = await footnotesIn(window, copied.html);
-  expect(held.markers).toEqual(["[1]", "[2]"]);
-  expect(held.notes.map((note) => note.id)).toEqual(["ftn1", "ftn2"]);
+  expect(held.markers).toEqual(["[1]", "[2]", "[3]"]);
+  expect(held.notes.map((note) => note.id)).toEqual(["ftn1", "ftn2", "ftn3"]);
   expect(held.notes[0]?.text).toBe("[1] Tides, p. 2");
   // A web page: its title without the site repeated, its site, its address and when it was fetched.
   expect(held.notes[1]?.text).toMatch(
     /^\[2\] Tea, The Open Encyclopedia, § History, ¶.2, https:\/\/encyclopedia\.example\/tea, accessed \d{1,2} \w+ \d{4}$/,
   );
   expect(held.notes[1]?.links).toEqual(["https://encyclopedia.example/tea"]);
-  // The pending change's Citation is no part of the copy.
-  expect(copied.html).not.toContain("Lease");
-  expect(copied.text).not.toContain("Lease");
+  // A pending added Citation comes along in the copy without its Proposal attribute.
+  expect(held.notes[2]?.text).toBe("[3] Lease agreement, line 1");
 
   // The text: markers, and a Sources list.
   expect(copied.text).toMatch(/Spring tides happen.*\[1\]/s);
-  expect(copied.text).toMatch(/Tea began in the Han era \[2\] and cakes \./);
+  expect(copied.text).toMatch(/Tea began in the Han era \[2\] and cakes \[3\]\./);
   expect(copied.text).toMatch(
-    /\n\nSources\n\[1\] Tides, p\. 2\n\[2\] Tea, The Open Encyclopedia, § History, ¶.2, https:\/\/encyclopedia\.example\/tea, accessed \d{1,2} \w+ \d{4}$/,
+    /\n\nSources\n\[1\] Tides, p\. 2\n\[2\] Tea, The Open Encyclopedia, § History, ¶.2, https:\/\/encyclopedia\.example\/tea, accessed \d{1,2} \w+ \d{4}\n\[3\] Lease agreement, line 1$/,
   );
 
   // Pasted back into the Mind, the Citations are Citations and the footnote list adds no text.
+  // End the fixture insertion's Yjs undo capture so Undo below removes only the pasted copy.
+  await editor.evaluate((dom) => {
+    const tiptap = (dom as unknown as { editor: Editor }).editor;
+    const plugin = tiptap.state.plugins.find(
+      (each) => (each as unknown as { key: string }).key === "y-undo$",
+    );
+    (
+      plugin?.getState(tiptap.state) as { undoManager?: { stopCapturing(): void } } | undefined
+    )?.undoManager?.stopCapturing();
+  });
   await clickEndOf(window, editor.locator(":scope > p").last());
   await window.keyboard.press("Enter");
   await editor.evaluate(
     (dom, html) => (dom as unknown as { editor: Editor }).editor.view.pasteHTML(html),
     copied.note,
   );
-  await expect(editor.getByTestId("citation")).toHaveCount(5);
+  await expect(editor.getByTestId("citation")).toHaveCount(6);
   await expect(editor).not.toContainText("[1] Tides");
+  // Undo the pasted copy so the Bibliography below still sees Lease only as a pending change.
+  await expect(async () => {
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(editor.getByTestId("citation")).toHaveCount(3, { timeout: 500 });
+  }).toPass();
 
   // In Chinese, the Sources list and the Locations are Chinese.
   await bridge(window).language("zh-CN");

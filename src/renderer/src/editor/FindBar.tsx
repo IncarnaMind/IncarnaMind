@@ -9,6 +9,7 @@ import { useTabPlace } from "../components/tabs/tabItems";
 import { useT } from "../i18n";
 import { useMindTools } from "../mindTools";
 import { asOneStep } from "./editorUndo";
+import { computeFindBarCorner, type FindBarCorner } from "./findBarLayout";
 import {
   clearFind,
   closeFind,
@@ -18,12 +19,13 @@ import {
   setFindQuery,
   stepFind,
 } from "./findInMind";
+import { visibleTextBetween } from "./proposalRewrites";
 
 /** The words selected in one line, to start the search with. */
 function selectedWords(editor: Editor): string {
   const { from, to, empty, $from } = editor.state.selection;
   if (empty || !$from.sameParent(editor.state.selection.$to)) return "";
-  const text = editor.state.doc.textBetween(from, to);
+  const text = visibleTextBetween(editor.state, from, to);
   return text.length <= 100 ? text : "";
 }
 
@@ -32,16 +34,25 @@ function selectedWords(editor: Editor): string {
  * a file beside it slides the sidebar away, and its size is the same before and after (#5175).
  */
 function useCorner(editor: Editor, bar: RefObject<HTMLElement | null>) {
-  const [corner, setCorner] = useState({ top: 0, right: 0 });
+  const [corner, setCorner] = useState<FindBarCorner | null>(null);
   useEffect(() => {
     const scroller = editor.view.dom.closest(".mind-scroller");
     if (!scroller || !bar.current) return;
-    return autoUpdate(scroller, bar.current, () => {
+    const measure = () => {
       const box = scroller.getBoundingClientRect();
-      setCorner({ top: box.top + 8, right: window.innerWidth - box.right + 16 });
-    });
+      setCorner(computeFindBarCorner(box, window.innerWidth));
+    };
+    const stopAuto = autoUpdate(scroller, bar.current, measure);
+    const shell = scroller.closest(".workbench") ?? document.body;
+    shell.addEventListener("transitionend", measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      stopAuto();
+      shell.removeEventListener("transitionend", measure);
+      window.removeEventListener("resize", measure);
+    };
   }, [editor, bar]);
-  return corner;
+  return corner ?? undefined;
 }
 
 /**

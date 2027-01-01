@@ -1,6 +1,6 @@
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import { type EditorState, Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { NODE_CHARACTER } from "../../../shared/proposals";
@@ -8,6 +8,8 @@ import {
   type ChangedBlock,
   LINE_WIDGET,
   originalShown,
+  proposalRewritesKey,
+  type RewritesState,
   rewrittenSections,
   sectionKey,
   sectionLine,
@@ -18,6 +20,8 @@ import { cutVisibleSelectionPlugin, hiddenProposalEditPlugin } from "./hiddenPro
 import { collectHiddenProposalRanges, type HiddenProposalRange } from "./hiddenProposalRanges";
 import { applyingIn, paragraphWrittenAnew, proposalsIn } from "./proposalReview";
 
+export { proposalRewritesKey };
+
 /**
  * Changes waiting in the Mind, read as DESIGN.md › AI edits says (#1028): a
  * paragraph a change writes anew shows its new text whole, the old one a
@@ -27,16 +31,7 @@ import { applyingIn, paragraphWrittenAnew, proposalsIn } from "./proposalReview"
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-interface RewritesState {
-  shown: ReadonlySet<string>;
-  applying: ReadonlySet<string>;
-  decorations: DecorationSet;
-  hidden: readonly HiddenProposalRange[];
-}
-
 type Meta = { toggle: string } | { redraw: true };
-
-export const proposalRewritesKey = new PluginKey<RewritesState>("proposalRewrites");
 
 const lineText = (text: string) => text.replaceAll(NODE_CHARACTER, "").replace(/\s+/g, " ").trim();
 
@@ -130,6 +125,47 @@ function buildRewrites(
 /** The Proposal ranges hidden by `ProposalRewrites` in `state`. */
 export const hiddenProposalRanges = (state: EditorState): readonly HiddenProposalRange[] =>
   proposalRewritesKey.getState(state)?.hidden ?? [];
+
+/** Plain text in `[from, to)` with hidden Proposal stretches excluded. */
+export function visibleTextBetween(
+  state: EditorState,
+  from: number,
+  to: number,
+  blockSeparator?: string,
+): string {
+  const { doc } = state;
+  const start = Math.max(0, from);
+  const end = Math.min(doc.content.size, to);
+  if (end <= start) return "";
+  const hidden = hiddenProposalRanges(state).filter((h) => h.from < end && h.to > start);
+  if (hidden.length === 0) return doc.textBetween(start, end, blockSeparator);
+  const parts: { text: string; from: number; to: number }[] = [];
+  let cursor = start;
+  const push = (a: number, b: number) => {
+    if (b <= a) return;
+    const text = doc.textBetween(a, b, blockSeparator);
+    if (text !== "") parts.push({ text, from: a, to: b });
+  };
+  for (const h of hidden) {
+    push(cursor, Math.min(h.from, end));
+    cursor = Math.max(cursor, h.to);
+  }
+  push(cursor, end);
+  if (parts.length <= 1 || !blockSeparator) return parts.map((p) => p.text).join("");
+  let out = parts[0]?.text ?? "";
+  for (let i = 1; i < parts.length; i++) {
+    const prev = parts[i - 1];
+    const next = parts[i];
+    if (!prev || !next) continue;
+    const $prevEnd = doc.resolve(prev.to - 1);
+    const sameBlock =
+      $prevEnd.parent.isTextblock &&
+      next.from < $prevEnd.end() &&
+      $prevEnd.sameParent(doc.resolve(next.from));
+    out += (sameBlock ? "" : blockSeparator) + next.text;
+  }
+  return out;
+}
 
 const HiddenProposalEdit = Extension.create({
   name: "hiddenProposalEdit",

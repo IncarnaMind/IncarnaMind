@@ -7,8 +7,8 @@ import type {
 } from "../../core/api";
 import { SERVICE_NAMES } from "./calendarWords";
 import { core } from "./core";
-import { errorMessage } from "./errors";
-import { translateNow } from "./i18n";
+import { describeError, errorMessage } from "./errors";
+import type { Words } from "./lineNames";
 import type { Translate } from "./objects";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
@@ -20,7 +20,7 @@ interface CalendarsStore {
   /** As the core has them; null until read. */
   calendars: CalendarsState | null;
   /** Why connecting a service failed, said where it was asked for, until the next try. */
-  problems: Partial<Record<CalendarService, string>>;
+  problems: Partial<Record<CalendarService, Words>>;
   load(): Promise<void>;
   /** Connects a service, with an Undo line that disconnects it; at `shownAt` when given. */
   connect(service: CalendarService, shownAt?: string): Promise<void>;
@@ -39,6 +39,8 @@ interface CalendarsStore {
 }
 
 const report = (error: unknown) => useAppStore.getState().reportError(error);
+const isLocalModeRefusal = (error: unknown) =>
+  describeError(error).wording?.key === "error.calendar.localMode";
 const serviceName = (service: CalendarService) => (t: Translate) => t(SERVICE_NAMES[service]);
 
 const accountOf = (service: CalendarService) =>
@@ -56,13 +58,50 @@ const asNow = (calendar: CalendarInfo): CalendarInfo => {
 export const useCalendars = create<CalendarsStore>()((set, get) => {
   const keepProblem = (service: CalendarService, error: unknown) =>
     set((state) => ({
-      problems: { ...state.problems, [service]: errorMessage(error, translateNow) },
+      problems: { ...state.problems, [service]: (t: Translate) => errorMessage(error, t) },
     }));
   const clearProblem = (service: CalendarService) =>
     set((state) => {
       const { [service]: _gone, ...rest } = state.problems;
       return { problems: rest };
     });
+
+  const connectService = async (service: CalendarService, shownAt?: string, fromLine = false) => {
+    clearProblem(service);
+    let account: CalendarAccount | null;
+    try {
+      account = await core.connectCalendar(service);
+    } catch (error) {
+      keepProblem(service, error);
+      const { settingsOpen, settingsPage } = useAppStore.getState();
+      if (!settingsOpen || settingsPage !== "meetings") {
+        if (fromLine) {
+          useUndo.getState().tell({
+            says: (t) => errorMessage(error, t),
+            ...(shownAt && { shownAt }),
+          });
+        } else if (!isLocalModeRefusal(error)) {
+          report(error);
+        }
+      }
+      return;
+    }
+    // Cancelled, or the Mac's access refused: its row says how to allow it.
+    if (!account || account.problem === "denied") return;
+    const connected = account;
+    useUndo.getState().push({
+      said: (t) => t("calendars.connected", { service: serviceName(service)(t) }),
+      undo: async () => {
+        await core.disconnectCalendar(accountOf(service)?.id ?? connected.id);
+      },
+      ...(service === "mac" && {
+        redo: async () => {
+          await core.connectCalendar("mac");
+        },
+      }),
+      ...(shownAt && { shownAt }),
+    });
+  };
 
   return {
     calendars: null,
@@ -76,32 +115,8 @@ export const useCalendars = create<CalendarsStore>()((set, get) => {
       }
     },
 
-    async connect(service, shownAt) {
-      clearProblem(service);
-      let account: CalendarAccount | null;
-      try {
-        account = await core.connectCalendar(service);
-      } catch (error) {
-        keepProblem(service, error);
-        const { settingsOpen, settingsPage } = useAppStore.getState();
-        if (!settingsOpen || settingsPage !== "meetings") report(error);
-        return;
-      }
-      // Cancelled, or the Mac's access refused: its row says how to allow it.
-      if (!account || account.problem === "denied") return;
-      const connected = account;
-      useUndo.getState().push({
-        said: (t) => t("calendars.connected", { service: serviceName(service)(t) }),
-        undo: async () => {
-          await core.disconnectCalendar(accountOf(service)?.id ?? connected.id);
-        },
-        ...(service === "mac" && {
-          redo: async () => {
-            await core.connectCalendar("mac");
-          },
-        }),
-        ...(shownAt && { shownAt }),
-      });
+    connect(service, shownAt) {
+      return connectService(service, shownAt);
     },
 
     async cancelSignIn() {
@@ -145,7 +160,7 @@ export const useCalendars = create<CalendarsStore>()((set, get) => {
         action: {
           label: (t) => t("calendars.connectAgain"),
           testId: "calendar-connect-again",
-          run: () => void get().connect(account.service, CALENDARS_UNDO_PLACE),
+          run: () => void connectService(account.service, CALENDARS_UNDO_PLACE, true),
         },
         shownAt: CALENDARS_UNDO_PLACE,
       });

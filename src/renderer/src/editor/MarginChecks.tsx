@@ -65,6 +65,7 @@ import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import { claimAtLivePlace } from "./liveClaim";
 import type { LiveBoxRead } from "./marginHeightShift";
+import { useMarginMarkFocus } from "./marginMarkFocus";
 import {
   endOfSentence,
   MARK_HEIGHT,
@@ -1468,6 +1469,7 @@ export function MarginChecks({
     if (editor.isDestroyed || !editor.view.dom.checkVisibility()) return;
     editor.view.focus();
   }, [editor]);
+  const markFocus = useMarginMarkFocus(layer, marks, returnToNote);
 
   const liveClaimFor = (mark: Mark): ShownClaim | null =>
     mark.claim ? claimAtLivePlace(editor.state, mark.key.slice("claim:".length), mark.claim) : null;
@@ -1565,6 +1567,7 @@ export function MarginChecks({
         const btn = buttonTarget(event.target);
         const key = btn?.dataset.markKey;
         if (!btn || !key) return;
+        markFocus.noteFocus(key, marksByKeyRef.current.get(key)?.claim?.place?.blockId ?? null);
         const inter = interactionsRef.current.get(key);
         if (inter) inter.enteredFromMark = false;
         if (isQuietFocus(btn) || cameBack(event.nativeEvent)) return;
@@ -1574,6 +1577,7 @@ export function MarginChecks({
       onBlur={(event) => {
         const key = buttonTarget(event.target)?.dataset.markKey;
         if (!key) return;
+        markFocus.noteBlur(key, event.relatedTarget);
         holdFor(key, "focus", false, goingElsewhere(event.relatedTarget, cardRef.current));
       }}
       onKeyDown={(event) => {

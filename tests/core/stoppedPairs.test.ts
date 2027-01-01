@@ -172,26 +172,32 @@ const copyTo = (from: string, to: string) =>
   cpSync(from, to, { recursive: true, filter: (each) => !each.endsWith("-shm") });
 
 /** A start that ends as `job` opens the file: the folder it leaves. */
-async function stopIn({ dataDir, path, others }: Library, ...jobs: Job[]): Promise<string> {
+async function stopIn(
+  { dataDir, path, others }: Library,
+  ...jobs: (Job | { holdOthers: true })[]
+): Promise<string> {
+  const holdOthers = jobs.some((each) => typeof each === "object" && each.holdOthers);
+  const targetJobs = jobs.filter((each): each is Job => typeof each === "string");
   const left = await createTempDataFolder();
   const met = new Set<Job>();
   let stopped = false;
   const core = await begin(
     dataDir,
     (job, file) => {
-      if (basename(file) !== basename(path) || !jobs.includes(job)) return undefined;
+      if (holdOthers && job === "text" && basename(file) !== basename(path)) return "keeps";
+      if (basename(file) !== basename(path) || !targetJobs.includes(job)) return undefined;
       met.add(job);
-      if (met.size === jobs.length && !stopped) {
+      if (met.size === targetJobs.length && !stopped) {
         stopped = true;
         copyTo(dataDir, left);
       }
       // The file stays open until all of them have it.
-      if (jobs.length === 1) return undefined;
+      if (targetJobs.length === 1) return undefined;
       return job === "cited" ? new Promise(() => {}) : "keeps";
     },
     path,
   );
-  await vi.waitFor(() => expect(stopped, jobs.join()).toBe(true), 8_000);
+  await vi.waitFor(() => expect(stopped, targetJobs.join()).toBe(true), 8_000);
   await core.close();
   vi.restoreAllMocks();
   for (const other of others) {
@@ -359,12 +365,24 @@ describe("a file that stops the app in two of its jobs", { timeout: 60_000 }, ()
       const library = await libraryWith("docx", language, ["cited", "text"]);
       let { dataDir } = library;
       for (let stop = 1; stop <= 2; stop++) {
-        dataDir = await stopIn({ ...library, dataDir }, "cited");
+        // Hold the other files' reading jobs so `bad` is still queued when `cited` opens it.
+        dataDir = await stopIn({ ...library, dataDir }, "cited", { holdOthers: true });
         expect(rowOf(dataDir, library.bad)).toMatchObject({ status: "queued", opened: 1 });
       }
       await isAside({ ...library, dataDir });
     },
   );
+
+  // protects=a file caught while both cited and text have started is still put aside after two stops and not opened at the third start; fails_when=extracting + opened together miscount or skip quarantine
+  test("is put aside after two stops when reading has already started beside cited", async () => {
+    const library = await libraryWith("docx", "English", ["cited", "text"]);
+    let { dataDir } = library;
+    for (let stop = 1; stop <= 2; stop++) {
+      dataDir = await stopIn({ ...library, dataDir }, "cited", "text");
+      expect(rowOf(dataDir, library.bad)).toMatchObject({ status: "extracting", opened: 1 });
+    }
+    await isAside({ ...library, dataDir });
+  });
 
   // protects=a file two jobs have open as the app stops is read at the next start; fails_when=one end of the app counts as many stops as jobs had the file
   test.each(["English", "中文"] as const)(

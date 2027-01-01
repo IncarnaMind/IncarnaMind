@@ -1,13 +1,19 @@
 import { Editor, type JSONContent } from "@tiptap/core";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { EditorState, NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import { prosemirrorToYXmlFragment, ySyncPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
-import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core";
+import {
+  GENERATED_MARK,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
+  WORD_CHANGE_ID,
+} from "../../src/core";
 import { selectionForEdit } from "../../src/renderer/src/editor/editSelection";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
-  acceptedSlice,
+  applyingIn,
+  hiddenRemovedIds,
   ProposalReview,
   pendingAtSelection,
   pendingIn,
@@ -15,9 +21,14 @@ import {
   positionOf,
   proposalReviewKey,
   proposalsAt,
+  shownCopySlice,
   shownProposal,
   sourcesRemoved,
 } from "../../src/renderer/src/editor/proposalReview";
+import {
+  ProposalRewrites,
+  proposalRewritesKey,
+} from "../../src/renderer/src/editor/proposalRewrites";
 import { outOfDateProposals, targetHash } from "../../src/shared/proposals";
 
 const inserted = (id: string) => ({ type: "proposalInsert", attrs: { id, request: "r1" } });
@@ -473,19 +484,32 @@ describe("Changes out of date", () => {
     expect(outOfDateInCore(note)).toEqual([]);
   });
 
-  test("copying a change still waiting copies the text it would replace", () => {
-    const note = tides();
+  test("copying a change still waiting copies the shown added words without proposal marks and keeps AI text mark", () => {
+    const replacement = change("a", "very strong");
+    const note = noteWith([
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          text("The tides are "),
+          text("very strong", [replacement.removed]),
+          text("strong", [replacement.inserted, { type: GENERATED_MARK }]),
+          text(" and "),
+          text("really ", [removed("b")]),
+          text("regular."),
+        ],
+      },
+    ]);
     const { doc } = note.state;
-    const copied = acceptedSlice(doc.slice(0, doc.content.size));
+    const copied = shownCopySlice(doc.slice(0, doc.content.size));
     expect(copied.content.textBetween(0, copied.content.size)).toBe(
-      "The tides are very strong and really regular.",
+      "The tides are strong and regular.",
     );
-    // Nothing in the copy is a change any more.
     const marks: string[] = [];
     copied.content.descendants((node) => {
       marks.push(...node.marks.map((mark) => mark.type.name));
     });
-    expect(marks).toEqual([]);
+    expect(marks).toEqual([GENERATED_MARK]);
   });
 
   describe("copying a selection", () => {
@@ -496,10 +520,10 @@ describe("Changes out of date", () => {
     });
 
     /** What a copy puts on the clipboard, as the view asks the plugins for it. */
-    function copied(note: ReturnType<typeof noteWith>) {
+    function copied(note: ReturnType<typeof noteWith>, from = 0, to = note.state.doc.content.size) {
       const { state } = note;
       const view = { state } as never;
-      let slice = state.doc.slice(0, state.doc.content.size);
+      let slice = state.doc.slice(from, to);
       for (const plugin of state.plugins) {
         const transform = plugin.props.transformCopied;
         if (transform) slice = transform.call(plugin, slice, view);
@@ -509,34 +533,370 @@ describe("Changes out of date", () => {
         plain = plugin.props.clipboardTextSerializer?.call(plugin, slice, view) || "";
         if (plain) break;
       }
-      return { plain, rich: slice.content.textBetween(0, slice.content.size, "\n\n") };
+      return {
+        plain,
+        rich: slice.content.textBetween(0, slice.content.size, "\n\n"),
+        slice,
+      };
     }
 
-    test("leaves out the words and Blocks a pending change adds", () => {
+    test("copies added words, added Blocks and added Citations without proposal marks, and drops removed ones", () => {
       const replacement = change("a", "very strong");
       const note = noteWith([
         paragraph("p1", [
           text("The tides are "),
           text("very strong", [replacement.removed]),
-          text("strong", [replacement.inserted]),
+          text("strong", [replacement.inserted, { type: GENERATED_MARK }]),
           text(" and regular"),
-          text(" indeed", [inserted("b")]),
+          text(" indeed", [inserted("b"), { type: GENERATED_MARK }]),
+          citation("Spring tides", { id: "b", request: "r1", kind: "insert" }),
+          citation("Old tides", { id: "b", request: "r1", kind: "delete" }),
           text("."),
         ]),
-        paragraph("p2", [text("A new Block.", [inserted("c")])], {
+        paragraph("p2", [text("A new Block.", [inserted("c"), { type: GENERATED_MARK }])], {
           id: "c",
           request: "r1",
           kind: "insert",
         }),
-        paragraph("p3", [text("The end.")]),
+        paragraph("p3", [text("A removed Block.")], {
+          id: "d",
+          request: "r1",
+          kind: "delete",
+        }),
+        paragraph("p4", [text("The end.")]),
       ]);
-      const accepted = "The tides are very strong and regular.\n\nThe end.";
-      expect(copied(note)).toEqual({ plain: accepted, rich: accepted });
+      const result = copied(note);
+      expect(result.rich).toBe(
+        "The tides are strong and regular indeed.\n\nA new Block.\n\nThe end.",
+      );
+      expect(result.plain).toBe(
+        "The tides are strong and regular indeed[Tides].\n\nA new Block.\n\nThe end.",
+      );
+      const citationQuotes: string[] = [];
+      const marks: string[] = [];
+      const proposalAttrs: unknown[] = [];
+      result.slice.content.descendants((node) => {
+        if (node.type.name === "citation") citationQuotes.push(String(node.attrs.quote));
+        if (node.attrs[PROPOSAL_ATTRIBUTE]) proposalAttrs.push(node.attrs[PROPOSAL_ATTRIBUTE]);
+        marks.push(...node.marks.map((mark) => mark.type.name));
+      });
+      expect(citationQuotes).toEqual(["Spring tides"]);
+      expect(proposalAttrs).toEqual([]);
+      expect(marks.every((name) => name === GENERATED_MARK)).toBe(true);
+    });
+
+    test("follows the same rule for Word tracked changes without adding AI text marks", () => {
+      const wordRef = {
+        id: `${WORD_CHANGE_ID}w:del#1`,
+        request: `${WORD_CHANGE_ID}w:del#1`,
+        target: targetHash("draft"),
+      };
+      const note = noteWith([
+        paragraph("p1", [
+          text("Harbour "),
+          text("draft", [{ type: "proposalDelete", attrs: wordRef }]),
+          text("final", [{ type: "proposalInsert", attrs: wordRef }]),
+          text(" schedule."),
+        ]),
+      ]);
+      const result = copied(note);
+      expect({ plain: result.plain, rich: result.rich }).toEqual({
+        plain: "Harbour final schedule.",
+        rich: "Harbour final schedule.",
+      });
+      const marks: string[] = [];
+      result.slice.content.descendants((node) => {
+        marks.push(...node.marks.map((mark) => mark.type.name));
+      });
+      expect(marks).toEqual([]);
+    });
+
+    test("copies struck words as plain text ONLY when the selection holds nothing else and they are shown", () => {
+      const replacement = change("a", "very strong");
+      const note = noteWith([
+        paragraph("p1", [
+          text("The tides are "),
+          text("very strong", [replacement.removed]),
+          text("strong", [replacement.inserted, { type: GENERATED_MARK }]),
+          text("."),
+        ]),
+      ]);
+      // Select only the shown struck text "very strong".
+      const from = note.after("The tides are ");
+      const to = note.after("very strong");
+      const result = copied(note, from, to);
+      expect({ plain: result.plain, rich: result.rich }).toEqual({
+        plain: "very strong",
+        rich: "very strong",
+      });
+      const marks: string[] = [];
+      result.slice.content.descendants((node) => {
+        marks.push(...node.marks.map((mark) => mark.type.name));
+      });
+      expect(marks).toEqual([]);
+    });
+
+    test("never copies hidden original words of a collapsed rewrite, even when selected alone", () => {
+      const rewrite = change("r", "Hidden old paragraph.");
+      const note = noteWith([
+        paragraph("p1", [
+          text("Hidden old paragraph.", [rewrite.removed]),
+          text("Visible new paragraph.", [rewrite.inserted, { type: GENERATED_MARK }]),
+        ]),
+      ]);
+      // Whole paragraph copy gives only the visible new text.
+      const whole = copied(note);
+      expect({ plain: whole.plain, rich: whole.rich }).toEqual({
+        plain: "Visible new paragraph.",
+        rich: "Visible new paragraph.",
+      });
+      // Selecting only the hidden original gives empty slice (never leaks hidden words).
+      const from = 1;
+      const to = note.after("Hidden old paragraph.");
+      const hiddenOnly = copied(note, from, to);
+      expect(hiddenOnly.rich).toBe("");
+      expect(hiddenOnly.plain).toBe("");
+    });
+
+    test("when a rewritten paragraph's original is toggled shown, selecting only the struck original copies it as plain text", () => {
+      const rewrite = change("r", "Shown old paragraph.");
+      const editor = new Editor({
+        element: null,
+        extensions: [...noteExtensions(), ProposalReview, ProposalRewrites],
+        content: {
+          type: "doc",
+          content: [
+            paragraph("p1", [
+              text("Shown old paragraph.", [rewrite.removed]),
+              text("Visible new paragraph.", [rewrite.inserted, { type: GENERATED_MARK }]),
+            ]),
+          ],
+        },
+      });
+      onTestFinished(() => editor.destroy());
+      let state = EditorState.create({
+        doc: editor.state.doc,
+        plugins: editor.extensionManager.plugins,
+      });
+      // Toggle original shown via ProposalRewrites plugin meta.
+      state = state.apply(state.tr.setMeta(proposalRewritesKey, { toggle: "proposal:r" }));
+      expect(hiddenRemovedIds(state).has("r")).toBe(false);
+
+      const oldOnly = shownCopySlice(
+        state.doc.slice(1, 1 + "Shown old paragraph.".length),
+        hiddenRemovedIds(state),
+      );
+      expect(oldOnly.content.textBetween(0, oldOnly.content.size)).toBe("Shown old paragraph.");
+      const whole = shownCopySlice(
+        state.doc.slice(0, state.doc.content.size),
+        hiddenRemovedIds(state),
+      );
+      expect(whole.content.textBetween(0, whole.content.size)).toBe("Visible new paragraph.");
+    });
+
+    test("copying drag (moved=false) strips hidden originals and proposal marks; moving drag (moved=true) is untouched", () => {
+      const rewrite = change("r", "Hidden drag original.");
+      const note = noteWith([
+        paragraph("p1", [
+          text("Hidden drag original.", [rewrite.removed]),
+          text("Visible drag text.", [rewrite.inserted, { type: GENERATED_MARK }]),
+        ]),
+        paragraph("p2", [text("Destination.")]),
+      ]);
+      const plugin = note.state.plugins.find((p) => p.props.handleDrop);
+      if (!plugin?.props.handleDrop) throw new Error("Missing handleDrop prop");
+      const rawSlice = note.state.doc.slice(0, note.state.doc.firstChild?.nodeSize ?? 0);
+      const dispatched: unknown[] = [];
+      const fakeView = {
+        get state() {
+          return note.state;
+        },
+        focus: () => {},
+        posAtCoords: () => ({ pos: note.after("Destination.") }),
+        dispatch: (tr: Parameters<typeof note.state.apply>[0]) => {
+          dispatched.push(tr);
+          note.apply((next) => {
+            for (const step of tr.steps) next.step(step);
+            if (tr.selectionSet)
+              next.setSelection(Selection.fromJSON(next.doc, tr.selection.toJSON()));
+          });
+        },
+      } as never;
+      const fakeEvent = { clientX: 10, clientY: 10 } as DragEvent;
+
+      // Moving drag (moved=true) must NOT be intercepted by copy cleanup.
+      expect(plugin.props.handleDrop.call(plugin, fakeView, fakeEvent, rawSlice, true)).toBe(false);
+      expect(dispatched).toHaveLength(0);
+
+      // Copying drag (moved=false) drops clean visible text without hidden original or proposal marks.
+      expect(plugin.props.handleDrop.call(plugin, fakeView, fakeEvent, rawSlice, false)).toBe(true);
+      expect(dispatched).toHaveLength(1);
+      const lastBlock = note.state.doc.lastChild;
+      expect(lastBlock?.textContent).toBe("Visible drag text.");
+      // Selection moves to the dropped copy, not back on the source.
+      const sel = note.state.selection;
+      const selectedText =
+        sel instanceof NodeSelection ? sel.node.textContent : sel.$from.parent.textContent;
+      expect(selectedText).toBe("Visible drag text.");
+      const marks: string[] = [];
+      lastBlock?.descendants((node) => {
+        marks.push(...node.marks.map((mark) => mark.type.name));
+      });
+      expect(marks).toEqual([GENERATED_MARK]);
+      // Source paragraph still holds its waiting rewrite intact.
+      expect(note.state.doc.firstChild?.textContent).toBe(
+        "Hidden drag original.Visible drag text.",
+      );
+      expect(pendingIn(note.state)).toHaveLength(1);
+    });
+
+    test("decides move vs copy at drop time for both Ctrl and Alt keys (pressed before, during, or released)", () => {
+      const rewrite = change("d2", "Old block line.");
+      const note = noteWith([
+        paragraph("p1", [
+          text("Old block line.", [rewrite.removed]),
+          text("New block line.", [rewrite.inserted, { type: GENERATED_MARK }]),
+        ]),
+        paragraph("p2", [text("Anchor.")]),
+      ]);
+      const plugin = note.state.plugins.find((p) => p.props.handleDrop);
+      if (!plugin?.props.handleDrop) throw new Error("Missing handleDrop prop");
+      const rawSlice = note.state.doc.slice(0, note.state.doc.firstChild?.nodeSize ?? 0);
+      const fakeView = {
+        get state() {
+          return note.state;
+        },
+        focus: () => {},
+        posAtCoords: () => ({ pos: note.after("Anchor.") }),
+        dispatch: (tr: Parameters<typeof note.state.apply>[0]) => {
+          note.apply((next) => {
+            for (const step of tr.steps) next.step(step);
+            if (tr.selectionSet)
+              next.setSelection(Selection.fromJSON(next.doc, tr.selection.toJSON()));
+          });
+        },
+      } as never;
+
+      // Key held at dragstart then released before drop -> moved=true -> plugin leaves plain move to ProseMirror.
+      for (const releasedEvent of [
+        { clientX: 10, clientY: 10, ctrlKey: false, altKey: false },
+      ] as DragEvent[]) {
+        expect(plugin.props.handleDrop.call(plugin, fakeView, releasedEvent, rawSlice, true)).toBe(
+          false,
+        );
+      }
+      expect(note.state.doc.childCount).toBe(2);
+
+      // Key pressed before or during drag (Ctrl on Linux/Windows, Alt on macOS) -> moved=false -> drops clean NEW.
+      for (const copyEvent of [
+        { clientX: 10, clientY: 10, ctrlKey: true, altKey: false },
+        { clientX: 10, clientY: 10, ctrlKey: false, altKey: true },
+      ] as DragEvent[]) {
+        const beforeCount = note.state.doc.childCount;
+        expect(plugin.props.handleDrop.call(plugin, fakeView, copyEvent, rawSlice, false)).toBe(
+          true,
+        );
+        expect(note.state.doc.childCount).toBe(beforeCount + 1);
+        const dropped = note.state.doc.lastChild;
+        expect(dropped?.textContent).toBe("New block line.");
+        const marks: string[] = [];
+        dropped?.descendants((n) => {
+          marks.push(...n.marks.map((m) => m.type.name));
+        });
+        expect(marks).toEqual([GENERATED_MARK]);
+      }
+      // Original rewritten paragraph stays waiting with both OLD and NEW intact.
+      expect(note.state.doc.firstChild?.textContent).toBe("Old block line.New block line.");
+      expect(pendingIn(note.state)).toHaveLength(1);
+    });
+
+    test("keeps valid tableCell and nested listItem schema when all text in a cell or parent item is removed", () => {
+      const del = change("t", "Old cell");
+      const listDel = change("l", "Old item");
+      const note = noteWith([
+        {
+          type: "table",
+          attrs: { id: "tbl-1" },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [paragraph("c1", [text("Old cell", [del.removed])])],
+                },
+                {
+                  type: "tableCell",
+                  content: [paragraph("c2", [text("Kept cell")])],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "bulletList",
+          attrs: { id: "ul-1" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                paragraph("li-p", [text("Old item", [listDel.removed])]),
+                {
+                  type: "bulletList",
+                  content: [
+                    {
+                      type: "listItem",
+                      content: [paragraph("sub-p", [text("Nested kept")])],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      const result = copied(note);
+      const rebuilt = note.state.schema.topNodeType.create(null, result.slice.content);
+      expect(() => rebuilt.check()).not.toThrow();
+      expect(rebuilt.textContent).toContain("Kept cell");
+      expect(rebuilt.textContent).toContain("Nested kept");
+      expect(rebuilt.textContent).not.toContain("Old cell");
+      expect(rebuilt.textContent).not.toContain("Old item");
+    });
+
+    test("treats applying Proposals as hidden so selecting their removed text copies nothing", () => {
+      const words = change("a", "Applying old");
+      const note = noteWith([
+        paragraph("p1", [
+          text("Keep "),
+          text("Applying old", [words.removed]),
+          text("Applying new", [words.inserted, { type: GENERATED_MARK }]),
+          text("."),
+        ]),
+      ]);
+      const from = note.after("Keep ");
+      const to = note.after("Applying old");
+      // Before applying: a partial words change shows its struck text, so selecting only it copies it.
+      expect(applyingIn(note.state).has("r1")).toBe(false);
+      expect(hiddenRemovedIds(note.state).has("a")).toBe(false);
+      expect(copied(note, from, to).rich).toBe("Applying old");
+
+      // Once the request is applying, its removed words are hidden and must copy nothing.
+      note.apply((tr) => tr.setMeta(proposalReviewKey, { applying: new Set(["r1"]) }));
+      expect(applyingIn(note.state).has("r1")).toBe(true);
+      expect(hiddenRemovedIds(note.state).has("a")).toBe(true);
+      const onlyOld = copied(note, from, to);
+      expect(onlyOld.rich).toBe("");
+      expect(onlyOld.plain).toBe("");
     });
 
     test("leaves a selection without a pending change to the editor", () => {
       const note = noteWith([paragraph("p1", [text("One.")]), paragraph("p2", [text("Two.")])]);
-      expect(copied(note)).toEqual({ plain: "", rich: "One.\n\nTwo." });
+      const result = copied(note);
+      expect({ plain: result.plain, rich: result.rich }).toEqual({
+        plain: "",
+        rich: "One.\n\nTwo.",
+      });
     });
   });
 
