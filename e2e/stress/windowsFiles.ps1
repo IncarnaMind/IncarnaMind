@@ -88,17 +88,14 @@ public static class LongDayOpenFiles
                 uint code = PssWalkSnapshot(snapshot, 2, marker, out entry, (uint)Marshal.SizeOf(typeof(Entry)));
                 if (code == 259) break;
                 Check(code, "PssWalkSnapshot");
-                if (entry.TypeName != IntPtr.Zero)
-                {
-                    string type = Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
-                    if (!String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
-                }
+                string type = entry.TypeName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
+                if (type.Length != 0 && !String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
                 IntPtr copy;
                 if (!DuplicateHandle(process, entry.Handle, GetCurrentProcess(), out copy, 0, false, 2))
                 {
                     int error = Marshal.GetLastWin32Error();
                     if (error == 6) continue;
-                    unresolved.Add("DuplicateHandle " + error);
+                    unresolved.Add("DuplicateHandle " + error + " (" + (type.Length == 0 ? "unknown type" : type) + ")");
                     continue;
                 }
                 try
