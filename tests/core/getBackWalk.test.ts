@@ -128,7 +128,11 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     const old = await reopened.saveCheckpoint(made.target, "accept");
     const selected = (await getBackReading(reopened)).notes.find((item) => item.id === made.target);
     if (!selected) throw new Error(`seed ${seed}: Note missing before Checkpoint`);
-    editMind(client, (blocks) => [...blocks, note(`Before restore ${seed}.`)]);
+    const writing = random(seed ^ 0x474554);
+    editMind(client, (blocks) => {
+      const position = Math.floor(writing.next() * (blocks.length + 1));
+      return blocks.toSpliced(position, 0, note(`Before restore ${seed}.`));
+    });
     await client.settled();
     const { before: undo } = await reopened.restoreCheckpoint(made.target, old.id);
     await client.settled();
@@ -137,7 +141,10 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     expect(restored?.comments).toEqual(selected.comments);
     expect(restored?.figureRuns).toEqual(selected.figureRuns);
     expect(restored?.citations).toEqual(selected.citations);
-    editMind(client, (blocks) => [...blocks, note(`After restore ${seed}.`)]);
+    editMind(client, (blocks) => {
+      const position = Math.floor(writing.next() * (blocks.length + 1));
+      return blocks.toSpliced(position, 0, note(`After restore ${seed}.`));
+    });
     await client.settled();
     const { before: afterRestore } = await reopened.restoreCheckpoint(made.target, undo.id);
     await client.settled();

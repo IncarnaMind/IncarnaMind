@@ -23,11 +23,11 @@ on:
           - linked-folders
           - refusals
       first_seed:
-        description: First seed for shard 1 of sent-files, given-files, kept-inside and linked-folders (blank for nightly default)
+        description: First seed for shard 1 of sent-files, given-files, kept-inside, get-back and linked-folders (blank for nightly default)
         type: string
         default: ""
       count:
-        description: Seeds per shard for sent-files, given-files, kept-inside and linked-folders (blank for default)
+        description: Seeds per shard for sent-files, given-files, kept-inside, get-back and linked-folders (blank for default)
         type: string
         default: ""
 
