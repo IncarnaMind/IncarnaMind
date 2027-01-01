@@ -1403,3 +1403,129 @@ test("S6: Keyboard-Only Navigation (Reachability, Visible Focus, Escape Restore)
     await removeDataFolder(sources);
   }
 });
+
+test("S7: Versions (Popover, Read-Only, Compare, Keyboard)", async () => {
+  test.setTimeout(10 * 60_000);
+  const dataDir = await createDataFolder();
+  const report: SuiteReport = {
+    suite: "S7-versions",
+    screens: [],
+    keyboard: [],
+    escape: [],
+    errors: [],
+  };
+
+  try {
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await dismissChatSetup(window);
+      await applyViewport(app, window, VP_DESKTOP);
+      await applyVariant(window, VAR_EN_LIGHT);
+
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor").first();
+      await expect(editor).toBeVisible();
+      await editor.click();
+      await window.keyboard.type("Harbour Dredging Report");
+      await window.keyboard.press("Enter");
+      await window.keyboard.type(
+        "Initial draft: Q3 revenue reached 380 million across all berths.",
+      );
+      await window.waitForTimeout(500);
+
+      const mindId = await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const minds = await core.listMinds();
+        const id = minds.at(-1)?.id ?? "";
+        if (id) await core.saveCheckpoint(id, "export");
+        return id;
+      });
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Revised draft: Q3 revenue reached 410 million with 24% margin.");
+      await window.waitForTimeout(500);
+      await window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        if (id) await core.saveCheckpoint(id, "idle");
+      }, mindId);
+      await window.waitForTimeout(500);
+
+      const chip = window.getByTestId("version-chip").first();
+      await expect(chip).toBeVisible({ timeout: 15_000 });
+
+      // 1. Popover
+      await safe(report, "versions-popover", async () => {
+        await chip.click();
+        await expect(window.getByTestId("version-list-popover")).toBeVisible();
+        await probeMatrix(app, window, report, "versions-popover", {
+          afterSwitch: async () => {
+            if (!(await window.getByTestId("version-list-popover").isVisible())) {
+              const c = window.getByTestId("version-chip").first();
+              if (await c.isVisible().catch(() => false)) {
+                await c.click();
+              } else {
+                await window.getByTestId("page-menu").first().click();
+                const item = window
+                  .locator('[role="menu"]:visible [data-testid="mind.versions"]')
+                  .first();
+                if (await item.isVisible().catch(() => false)) await item.click();
+              }
+            }
+          },
+        });
+        await dismissOpenLayers(window);
+      });
+
+      // 2. Escape on Versions popover
+      await safe(report, "esc-versions-popover", async () => {
+        await applyViewport(app, window, VP_DESKTOP);
+        await applyVariant(window, VAR_EN_LIGHT);
+        await probeEscapeLayer(window, report, {
+          layer: "version-list-popover",
+          vp: VP_DESKTOP,
+          variant: VAR_EN_LIGHT,
+          openerTestId: "version-chip",
+          open: async () => {
+            await window.getByTestId("version-chip").first().click();
+            await expect(window.getByTestId("version-list-popover")).toBeVisible();
+          },
+          isOpen: () =>
+            window
+              .getByTestId("version-list-popover")
+              .isVisible()
+              .catch(() => false),
+        });
+      });
+
+      // 3. Read-only older version + Compare view across full matrix + keyboard
+      await safe(report, "versions-readonly-and-compare", async () => {
+        await applyViewport(app, window, VP_DESKTOP);
+        await applyVariant(window, VAR_EN_LIGHT);
+        await window.getByTestId("version-chip").first().click();
+        await expect(window.getByTestId("version-list-popover")).toBeVisible();
+        const rows = window.getByTestId("version-row");
+        await expect(rows)
+          .toHaveCount(2, { timeout: 10_000 })
+          .catch(() => undefined);
+        await rows.last().click();
+        await expect(window.getByTestId("version-top-bar")).toBeVisible({ timeout: 10_000 });
+        await probeMatrix(app, window, report, "versions-readonly");
+        await applyViewport(app, window, VP_SMALLEST);
+        await applyVariant(window, VAR_ZH_DARK);
+        await probeKeyboard(window, report, "versions-readonly", VP_SMALLEST, VAR_ZH_DARK, 25);
+
+        await applyViewport(app, window, VP_DESKTOP);
+        await applyVariant(window, VAR_EN_LIGHT);
+        await window.getByTestId("version-bar-compare").click();
+        await expect(window.getByTestId("version-compare-body")).toBeVisible({ timeout: 10_000 });
+        await probeMatrix(app, window, report, "versions-compare");
+        await applyViewport(app, window, VP_SMALLEST);
+        await applyVariant(window, VAR_ZH_DARK);
+        await probeKeyboard(window, report, "versions-compare", VP_SMALLEST, VAR_ZH_DARK, 25);
+      });
+    } finally {
+      await app.close().catch(() => undefined);
+    }
+  } finally {
+    await removeDataFolder(dataDir);
+  }
+});
