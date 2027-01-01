@@ -680,6 +680,15 @@ describe("a composition open as its Note closes or another Note opens", () => {
   });
 });
 
+async function roundTripComposition(editor: Editor, before: JSONContent): Promise<void> {
+  const after = editor.getJSON();
+  await undoInNote(editor);
+  expect(editor.getJSON()).toEqual(before);
+  await redoInNote(editor);
+  expect(editor.getJSON()).toEqual(after);
+  await undoInNote(editor);
+}
+
 describe("a composition over a Document chip", () => {
   for (const selection of ["node", "text"] as const)
     for (const ending of ["keep", "cancel"] as const)
@@ -711,7 +720,7 @@ describe("a composition over a Document chip", () => {
         if (ending === "keep") {
           await ime.keep("潮汐");
           expect(read(editor)).toEqual(["Before.潮汐", "After."]);
-          await undoInNote(editor);
+          await roundTripComposition(editor, before);
         } else await ime.cancel();
         expect(editor.getJSON()).toEqual(before);
       });
@@ -752,7 +761,7 @@ describe("a composition over a Block", () => {
         if (ending === "keep") {
           await ime.keep("潮汐");
           expect(read(editor)).toEqual(["Before.", "潮汐", "After."]);
-          await undoInNote(editor);
+          await roundTripComposition(editor, before);
         } else await ime.cancel();
         expect(editor.getJSON()).toEqual(before);
       });
@@ -817,7 +826,7 @@ describe("a composition over a Block", () => {
             "Inside after.",
             "After.",
           ]);
-          await undoInNote(editor);
+          await roundTripComposition(editor, before);
         } else await ime.cancel();
         expect(editor.getJSON()).toEqual(before);
       });
@@ -852,7 +861,7 @@ describe("a composition over a whole Note or table", () => {
         ime.show("chao");
         if (ending === "keep") {
           await ime.keep("潮汐");
-          await undoInNote(editor);
+          await roundTripComposition(editor, before);
         } else await ime.cancel();
         expect(editor.getJSON()).toEqual(before);
       });
