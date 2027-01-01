@@ -1,11 +1,6 @@
 import type * as Y from "yjs";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
-import {
-  movedAnchorFor,
-  type ToldVersionEntry,
-  type ToldVersionsState,
-  versionFromOtherNote,
-} from "./namedNotePlaces";
+import { movedAnchorFor, type ToldVersionEntry, type ToldVersionsState } from "./namedNotePlaces";
 import { type Beside, besideOf, changedCause, writtenOver, wroteSince } from "./noteWriteCause";
 import {
   type AskedChange,
@@ -60,6 +55,9 @@ export type InspectedNoteVersion =
 
 export type ValidNoteVersion = Extract<InspectedNoteVersion, { ok: true }>;
 
+/** The form `targetHash` gives a version; one from before a restart or of another Note has it too. */
+const ISSUED_VERSION = /^[0-9a-z]{8,11}$/;
+
 /**
  * Inspects a Note's live Yjs state against `version` once so both landed writes and streamed
  * drafts evaluate the exact same version rules without retaining the live `Y.XmlFragment`.
@@ -98,12 +96,9 @@ export function inspectNoteVersion(input: {
     );
     return { ok: true, kind: "no-record", note, currentBlocks };
   }
-  // A version nobody was told, such as "0", has nothing to write over in an empty Note.
-  if (
-    !then &&
-    isEmptyNoteForFirstWrite(blocks) &&
-    !versionFromOtherNote(versions, pairingId, mindId, version)
-  ) {
+  // A made-up version, such as "0", has nothing to write over in an empty Note. After this
+  // program's own write, the same call may be a retry of one the User has undone: it stays refused.
+  if (!then && !kept?.wrote && !ISSUED_VERSION.test(version) && isEmptyNoteForFirstWrite(blocks)) {
     return { ok: true, kind: "empty", note, emptyNote: true };
   }
   const settled = settledOf(blocks, pairingId, reaches);

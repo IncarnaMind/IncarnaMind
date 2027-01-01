@@ -6194,7 +6194,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     ]);
   }, 120_000);
 
-  // protects=text for an empty Note lands the first time when the AI makes up a version, so it isn't written twice; fails_when=the first write is refused as out of date, or a made-up version writes into a Note with words
+  // protects=text for an empty Note lands the first time when the AI makes up a version, so it isn't written twice; fails_when=the first write is refused as out of date, or a made-up version writes into a Note with words or repeats a write the User undid
   it("lands a first write with a made-up version in an empty Note, and not in one with words", async () => {
     const { core, folder, agent } = await setup();
     const write = (mindId: string, version: string) =>
@@ -6214,6 +6214,22 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(structured<Proposed>(await write(empty.id, "0")).status).toBe("applied");
     await emptyClient.settled();
     expect(lines(readMind(emptyClient).toJSON() as JSONContent)).toContain("Opening line.");
+
+    // The User undoes it, and the same call arrives again late.
+    writeMind(emptyClient, [heading(1, "Folder summary"), note("")]);
+    await emptyClient.settled();
+    refusal(await write(empty.id, "0"));
+    await emptyClient.settled();
+    expect(lines(readMind(emptyClient).toJSON() as JSONContent)).not.toContain("Opening line.");
+
+    // A version in the app's own form was told for something else, as before a restart.
+    const other = await core.createMind({ folderId: folder.id, title: "Second summary" });
+    const otherClient = await connectToMind(core, other.id);
+    writeMind(otherClient, [heading(1, "Second summary"), note("")]);
+    await otherClient.settled();
+    expect(refusal(await write(other.id, "1q2w3e4r5t6"))).toBe(
+      translate("en", "agents.problem.versionOutOfDate"),
+    );
 
     expect(refusal(await write(full.id, "0"))).toBe(
       translate("en", "agents.problem.versionOutOfDate"),
