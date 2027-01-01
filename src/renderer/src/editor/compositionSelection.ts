@@ -126,7 +126,6 @@ export function compositionSelectionPlugin(editor: Editor): Plugin {
             }
           });
           placeholders.set(editor, created);
-          if (view.hasFocus()) view.focus();
           return false;
         },
       },
