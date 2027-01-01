@@ -6,7 +6,7 @@ import { endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
 import { Properties } from "./properties";
 import type { CellOrigin } from "./tableChanges";
 import { CELL_ORDER, ROW_ORDER } from "./tableSize";
-import { importedChangeResolved } from "./wholeChanges";
+import { ownProposalResolved } from "./wholeChanges";
 
 export type CellTrackTag = "w:cellIns" | "w:cellDel";
 export type RowTrackTag = "w:ins" | "w:del";
@@ -52,6 +52,9 @@ const addCellWithContinued = (
 export interface TableResolvedFlags {
   del?: { author: string | null };
   ins?: { author: string | null };
+  waitingDel?: boolean;
+  waitingIns?: boolean;
+  hasTyped?: (row: NodeJSON, cell: NodeJSON) => boolean;
 }
 
 const matchesResolvedAuthor = (
@@ -84,6 +87,23 @@ export function resolvedTableMarks(
 
   for (const entry of entries) {
     let rowDeletedAndWaiting = false;
+    let rowInsertedAndWaiting = false;
+    let rowResolvedDel: { author: string | null } | undefined;
+    let rowResolvedIns: { author: string | null } | undefined;
+    const typedByCell = new Map<NodeJSON, boolean>();
+    const cellTyped = (cell: NodeJSON): boolean => {
+      const cached = typedByCell.get(cell);
+      if (cached !== undefined) return cached;
+      const result = Boolean(tableResolved?.hasTyped?.(entry.row, cell));
+      typedByCell.set(cell, result);
+      return result;
+    };
+    let rowTypedCache: boolean | undefined;
+    const rowTyped = (): boolean => {
+      if (rowTypedCache !== undefined) return rowTypedCache;
+      rowTypedCache = (entry.row.content ?? []).some(cellTyped);
+      return rowTypedCache;
+    };
     if (entry.tr && entry.baseRow) {
       const trPr = child(entry.tr, "w:trPr");
       if (trPr) {
@@ -91,23 +111,42 @@ export function resolvedTableMarks(
         if (trDel) {
           if (
             matchesResolvedAuthor(trDel, tableResolved?.del) ||
-            importedChangeResolved(entry.baseRow, entry.row, "delete")
+            ownProposalResolved(
+              entry.baseRow,
+              entry.row,
+              "delete",
+              Boolean(tableResolved?.waitingDel),
+            ) ||
+            rowTyped()
           ) {
             addTag(rows, entry.tr, "w:del");
+            rowResolvedDel = { author: wordAuthor(trDel.attrs["w:author"]) };
           } else {
             rowDeletedAndWaiting = true;
           }
         }
         const trIns = child(trPr, "w:ins");
-        if (
-          trIns &&
-          (matchesResolvedAuthor(trIns, tableResolved?.ins) ||
-            importedChangeResolved(entry.baseRow, entry.row, "insert"))
-        ) {
-          addTag(rows, entry.tr, "w:ins");
+        if (trIns) {
+          if (
+            matchesResolvedAuthor(trIns, tableResolved?.ins) ||
+            ownProposalResolved(
+              entry.baseRow,
+              entry.row,
+              "insert",
+              Boolean(tableResolved?.waitingIns),
+            ) ||
+            rowTyped()
+          ) {
+            addTag(rows, entry.tr, "w:ins");
+            rowResolvedIns = { author: wordAuthor(trIns.attrs["w:author"]) };
+          } else {
+            rowInsertedAndWaiting = true;
+          }
         }
       }
     }
+    const waitingDel = rowDeletedAndWaiting || Boolean(tableResolved?.waitingDel);
+    const waitingIns = rowInsertedAndWaiting || Boolean(tableResolved?.waitingIns);
     for (const each of entry.cells) {
       const tcPr = child(each.tc, "w:tcPr");
       const cellDel = tcPr && child(tcPr, "w:cellDel");
@@ -118,7 +157,9 @@ export function resolvedTableMarks(
       if (
         hasDel &&
         (matchesResolvedAuthor(cellDel, tableResolved?.del) ||
-          importedChangeResolved(each.baseCell, each.cell, "delete"))
+          matchesResolvedAuthor(cellDel, rowResolvedDel) ||
+          ownProposalResolved(each.baseCell, each.cell, "delete", waitingDel) ||
+          cellTyped(each.cell))
       ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellDel");
         cellResolved = true;
@@ -126,7 +167,9 @@ export function resolvedTableMarks(
       if (
         hasIns &&
         (matchesResolvedAuthor(cellIns, tableResolved?.ins) ||
-          importedChangeResolved(each.baseCell, each.cell, "insert"))
+          matchesResolvedAuthor(cellIns, rowResolvedIns) ||
+          ownProposalResolved(each.baseCell, each.cell, "insert", waitingIns) ||
+          cellTyped(each.cell))
       ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellIns");
         cellResolved = true;

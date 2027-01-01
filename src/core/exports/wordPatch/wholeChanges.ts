@@ -1,13 +1,7 @@
 import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
-import { INVISIBLE_WORD_ATOMS, readWordAtom, wordAtomText } from "../../../shared/wordFiles";
-import {
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  WORD_CHANGE_ID,
-} from "../../api";
+import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../../api";
 import { isWordChange, type Pendings } from "../../mindText";
 import { changesWithin, importedChangesWithin } from "./mind";
 import { alignTokens, type Token } from "./paragraph";
@@ -43,20 +37,26 @@ export function waitingWordChangesOf(
   return ids;
 }
 
+const isUserToken = (token: Token | undefined): boolean =>
+  token !== undefined && (!token.pending.inserted || isWordChange(token.pending.inserted));
+
 /**
- * Tokens with someone's change to their whole paragraph from the file
- * (#108): kept as it was there, or resolved, word by word like the others.
- * What the User typed in a paragraph someone added isn't theirs, and never
- * goes out under their name.
+ * Aligns a paragraph's current tokens against its imported base under an enclosing Word change
+ * (`pending`), returning both the tokens with the enclosing change applied (leaving User-typed
+ * tokens unmarked) and whether any User-typed token stands in the paragraph.
  */
-export function withWordChanges(
+export function wordChangeTokens(
   tokens: Token[],
   pending: Pendings,
   base?: () => readonly Token[],
-): Token[] {
+): { tokens: Token[]; hasTyped: boolean } {
   const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
   const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
-  if (!inserted && !deleted) return tokens;
+  if (!inserted && !deleted) {
+    if (!base) return { tokens, hasTyped: false };
+    const hasTyped = alignTokens(base(), tokens).some((each) => each.step === "insert");
+    return { tokens, hasTyped };
+  }
   const changed = tokens.map((token) =>
     token.kind === "special" ||
     isWordChange(token.pending.inserted) ||
@@ -71,7 +71,7 @@ export function withWordChanges(
           },
         },
   );
-  if (!base) return changed;
+  if (!base) return { tokens: changed, hasTyped: false };
   const baseList = base();
   // Exact prefix/suffix match handles typing directly at the edge of an absorbed Word token
   // without a space, while word-level alignTokens prevents a replaced figure from inheriting
@@ -88,7 +88,10 @@ export function withWordChanges(
     if (
       baseList.every((token, at) => !tokens[at]?.pending.inserted && changed[at]?.key === token.key)
     ) {
-      return changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token)));
+      return {
+        tokens: changed.map((token, at) => (at < baseList.length ? token : (tokens[at] ?? token))),
+        hasTyped: tokens.slice(baseList.length).some(isUserToken),
+      };
     }
     const shift = changed.length - baseList.length;
     if (
@@ -97,111 +100,70 @@ export function withWordChanges(
           !tokens[shift + at]?.pending.inserted && changed[shift + at]?.key === token.key,
       )
     ) {
-      return changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token)));
+      return {
+        tokens: changed.map((token, at) => (at >= shift ? token : (tokens[at] ?? token))),
+        hasTyped: tokens.slice(0, shift).some(isUserToken),
+      };
     }
   }
-  const ownWaiting = new Set<string>();
-  for (const token of tokens) {
-    if (isWordChange(token.pending.inserted)) ownWaiting.add(token.pending.inserted.id);
-    if (isWordChange(token.pending.deleted)) ownWaiting.add(token.pending.deleted.id);
-  }
-  const outer = {
-    ...(inserted && { inserted }),
-    ...(deleted && { deleted }),
-  };
-  const alignBase = baseList.map((token) => {
-    const innerIns = isWordChange(token.pending.inserted) ? token.pending.inserted : undefined;
-    const innerDel = isWordChange(token.pending.deleted) ? token.pending.deleted : undefined;
-    const resolvedInner =
-      (innerIns !== undefined && innerIns.id !== inserted?.id && !ownWaiting.has(innerIns.id)) ||
-      (innerDel !== undefined && innerDel.id !== deleted?.id && !ownWaiting.has(innerDel.id));
-    return resolvedInner ? { ...token, pending: outer } : token;
-  });
   const typed = new Set(
-    alignTokens(alignBase, changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
+    alignTokens(baseList, changed, undefined, pending).flatMap((each) =>
+      each.step === "insert" ? [each.y] : [],
+    ),
   );
-  return changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token));
+  return {
+    tokens: changed.map((token, at) => (typed.has(at) ? (tokens[at] ?? token) : token)),
+    hasTyped: typed.size > 0,
+  };
 }
 
-const INLINE_LEAVES = new Set([
-  "citation",
-  "calculatedFigure",
-  "inlineMath",
-  "wordAtom",
-  "footnote",
-  "image",
-]);
+/**
+ * Tokens with someone's change to their whole paragraph from the file
+ * (#108): kept as it was there, or resolved, word by word like the others.
+ * What the User typed in a paragraph someone added isn't theirs, and never
+ * goes out under their name.
+ */
+export function withWordChanges(
+  tokens: Token[],
+  pending: Pendings,
+  base?: () => readonly Token[],
+): Token[] {
+  return wordChangeTokens(tokens, pending, base).tokens;
+}
 
 function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> {
   const suffix = ` ${kind}`;
   const found = new Set<string>();
-  const own = readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE]);
-  if (own && own.kind === kind && own.id.startsWith(WORD_CHANGE_ID)) {
-    found.add(`${own.id} ${own.kind}`);
-  }
   for (const key of importedChangesWithin(node).keys()) {
     if (key.startsWith(WORD_CHANGE_ID) && key.endsWith(suffix)) found.add(key);
   }
   return found;
 }
 
-function stableJson(value: unknown): string {
-  if (!value || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
-}
-
-function liveContent(node: NodeJSON, skipKind: "insert" | "delete"): string {
-  const skipMark = skipKind === "delete" ? PROPOSAL_DELETE_MARK : PROPOSAL_INSERT_MARK;
-  if (node.type === "text") {
-    return typeof node.text === "string" &&
-      node.text.length > 0 &&
-      !(node.marks ?? []).some((mark) => mark.type === skipMark)
-      ? node.text
-      : "";
-  }
-  if (node.type && INLINE_LEAVES.has(node.type)) {
-    if (readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === skipKind) return "";
-    if (node.type === "wordAtom") {
-      const atom = readWordAtom(node.attrs ?? {});
-      if (
-        INVISIBLE_WORD_ATOMS.has(atom.kind) ||
-        atom.kind === "comment" ||
-        atom.kind === "deletion" ||
-        (atom.kind === "insertion" && (skipKind === "insert" || wordAtomText(atom) === ""))
-      )
-        return "";
-      return `\u0001atom:${atom.kind}:${atom.source}:${wordAtomText(atom)}\u0001`;
-    }
-    const inner = (node.content ?? []).map((each) => liveContent(each, skipKind)).join("");
-    return `\u0001${node.type}:${stableJson(node.attrs ?? {})}:${inner}\u0001`;
-  }
-  return (node.content ?? []).map((each) => liveContent(each, skipKind)).join("");
-}
-
 /**
- * Whether an imported Word revision mark (`w:cellDel`, `w:cellIns`, or `w:trPr`'s `w:del`/`w:ins`)
- * was resolved in the Note (accepted or refused) or superseded by live User edits.
+ * Whether an imported Word row/cell proposal (`w:trPr/w:del|ins`, `w:cellDel|cellIns`) was
+ * decided in the Note. For absorbed proposals, only the node's own Proposal decides it (deciding
+ * another author's inner change inside the row/cell never does). For unabsorbed pre-upgrade
+ * Notes (`ownedByAncestor === false` and no Proposal on the node itself), resolving any imported
+ * inline mark of that kind inside the node decides it.
  */
-export function importedChangeResolved(
+export function ownProposalResolved(
   baseNode: NodeJSON,
   currentNode: NodeJSON,
   kind: "insert" | "delete",
+  ownedByAncestor = false,
 ): boolean {
-  const baseKeys = wordChangeKeys(baseNode, kind);
-  if (baseKeys.size > 0) {
-    const currentKeys = wordChangeKeys(currentNode, kind);
-    for (const key of baseKeys) {
-      if (!currentKeys.has(key)) return true;
-    }
+  const baseOwn = readProposalAttribute(baseNode.attrs?.[PROPOSAL_ATTRIBUTE]);
+  if (baseOwn && baseOwn.kind === kind && baseOwn.id.startsWith(WORD_CHANGE_ID)) {
+    const curOwn = readProposalAttribute(currentNode.attrs?.[PROPOSAL_ATTRIBUTE]);
+    return !curOwn || curOwn.id !== baseOwn.id || curOwn.kind !== kind;
   }
-  const before = liveContent(baseNode, kind);
-  const now = liveContent(currentNode, kind);
-  const absorbedOwn = readProposalAttribute(baseNode.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === kind;
-  return kind === "delete" || absorbedOwn
-    ? now !== "" && now !== before
-    : before === "" && now !== "";
+  if (ownedByAncestor) return false;
+  const baseKeys = wordChangeKeys(baseNode, kind);
+  if (baseKeys.size === 0) return false;
+  const currentKeys = wordChangeKeys(currentNode, kind);
+  for (const key of baseKeys) {
+    if (!currentKeys.has(key)) return true;
+  }
+  return false;
 }

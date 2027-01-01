@@ -248,7 +248,7 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
             const delCell = (val: string, bold = false) =>
               delBody ? delRun(who, val) : run(val, bold ? { b: true } : {});
             const thirdCell = nestedOther
-              ? `${delCell(`${pick(words.subjects)} `)}${tracked("del", id(), other, `${pick(words.subjects)} ${figure()}`)}`
+              ? `${delCell(`${pick(words.subjects)} ${figure()} `)}${tracked(next() < 0.5 ? "ins" : "del", id(), other, `${pick(words.subjects)} ${figure()} `)}${delCell(figure())}`
               : delCell(`${figure()} ${figure()}`, true);
             return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
               row(
@@ -282,7 +282,7 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
             const row = (cells: string, trPr = "") => `<w:tr>${trPr}${cells}</w:tr>`;
             const secondCell =
               other !== who
-                ? `${tracked("ins", id(), who, `${figure()} `)}${tracked("del", id(), other, `${pick(words.subjects)} ${figure()}`)}`
+                ? `${tracked("ins", id(), who, `${figure()} ${figure()} `)}${tracked("del", id(), other, `${pick(words.subjects)} ${figure()} `)}${tracked("ins", id(), who, figure())}`
                 : tracked("ins", id(), who, figure());
             return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
               row(cell(run(pick(words.headings))) + cell(run(figure()))),

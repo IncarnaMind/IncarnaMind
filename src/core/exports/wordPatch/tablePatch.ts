@@ -35,6 +35,7 @@ export interface TablePatchHost {
   review: Review;
   ids: WordIds;
   currentOf: (blocks: readonly NodeJSON[]) => Counterpart[];
+  hasTypedInCell: (cell: NodeJSON, enclosing: Pendings) => boolean;
   cell: (
     tc: XmlElement,
     baseCell: NodeJSON,
@@ -201,7 +202,11 @@ function sameShapeTableSplices(
     : { splices: [...sizes, ...taken, ...resolved], resolvedMarks };
 }
 
-function tableResolvedFlags(counterpart: Counterpart, based: Counterpart): TableResolvedFlags {
+function tableResolvedFlags(
+  counterpart: Counterpart,
+  based: Counterpart,
+  host: TablePatchHost,
+): TableResolvedFlags {
   const baseTable = based.pending;
   const curTable = counterpart.pending;
   return {
@@ -213,6 +218,10 @@ function tableResolvedFlags(counterpart: Counterpart, based: Counterpart): Table
       curTable.inserted?.id !== baseTable.inserted.id && {
         ins: { author: wordAuthor(baseTable.inserted.by) },
       }),
+    ...(isWordChange(curTable.deleted) && { waitingDel: true }),
+    ...(isWordChange(curTable.inserted) && { waitingIns: true }),
+    hasTyped: (row, cell) =>
+      host.hasTypedInCell(cell, { ...curTable, ...nodePendings(row, host.reading) }),
   };
 }
 
@@ -226,7 +235,7 @@ export function patchTableXml(
   const { element } = based;
   const baseRows = based.counterpart.node.content ?? [];
   const rows = counterpart.node.content ?? [];
-  const tableResolved = tableResolvedFlags(counterpart, based.counterpart);
+  const tableResolved = tableResolvedFlags(counterpart, based.counterpart, host);
   if (hasFilledPadding(baseRows, rows, host.origins)) {
     return [
       {

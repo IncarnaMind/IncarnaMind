@@ -33,7 +33,6 @@ import {
   type ReviewReading,
   samePendings,
 } from "../../mindText";
-import { diffSteps } from "../../proposals/diff";
 import { surroundingChars } from "../footnoteCitations";
 import {
   closeTag,
@@ -58,7 +57,7 @@ import {
   withFileFormat,
 } from "./mind";
 import { marksOfRun, Properties, runPropertiesFor, withoutFormatChange } from "./properties";
-import { diffTokens } from "./tokenDiff";
+import { diffTokens, remapResolvedInner, wordDiffCostAgainst } from "./tokenDiff";
 
 export { keptKindOf, sourceOf };
 
@@ -305,6 +304,7 @@ export function alignTokens(
   base: readonly Token[],
   current: readonly Token[],
   stillWaiting?: ReadonlySet<string>,
+  enclosing?: Pendings,
 ): Aligned[] {
   const accepted = current.flatMap((token, index) =>
     token.pending.inserted && !isWordChange(token.pending.inserted) ? [] : [index],
@@ -312,10 +312,8 @@ export function alignTokens(
   const now = accepted.map((index) => current[index] as Token);
   const gone = resolvedAway(base, now, stillWaiting);
   const compared = base.flatMap((_, index) => (gone.has(index) ? [] : [index]));
-  const steps = diffTokens(
-    compared.map((index) => base[index] as Token),
-    now,
-  );
+  const baseCompared = compared.map((index) => base[index] as Token);
+  const steps = diffTokens(remapResolvedInner(baseCompared, now, enclosing), now);
   const aligned: Aligned[] = [];
   let x = 0;
   let next = 0;
@@ -399,11 +397,8 @@ function resolvedAway(
     return !change || change.adds === (acceptedIds.get(change.id) ?? true);
   };
   if (!exact) {
-    const cost = () =>
-      diffSteps(
-        base.flatMap((token, index) => (kept(index) ? [token.key] : [])),
-        keysNow,
-      ).filter((step) => step !== "equal").length;
+    const score = wordDiffCostAgainst(now);
+    const cost = () => score(base.filter((_, i) => kept(i)));
     const all = (accepted: boolean) => {
       for (const id of ids) acceptedIds.set(id, accepted);
       return cost();
@@ -533,6 +528,8 @@ export interface ParagraphInput {
   track: boolean;
   /** What the User's words go in, in a paragraph a change still waiting adds that isn't all its own. */
   typed?: Tracking;
+  /** Enclosing Word change (whole paragraph, row, cell or table) still waiting on this paragraph. */
+  enclosing?: Pendings;
 }
 
 /** A child of the paragraph, or several a field spans, written as one. */
@@ -625,7 +622,7 @@ export function writeParagraph(
   };
 
   // What changed, word by word, as Proposals compare text.
-  const aligned = alignTokens(baseList, current, context.waitingWordChanges);
+  const aligned = alignTokens(baseList, current, context.waitingWordChanges, input.enclosing);
   /** For each current token, the base token it is (equal), or -1 (new). */
   const baseOf = new Array<number>(current.length).fill(-1);
   /** Each new token's child: that of the base token before it in the comparison, else after. */

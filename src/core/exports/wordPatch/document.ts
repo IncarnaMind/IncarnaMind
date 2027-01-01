@@ -82,7 +82,7 @@ import {
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import { patchTableXml } from "./tablePatch";
-import { waitingWordChangesOf, withWordChanges } from "./wholeChanges";
+import { waitingWordChangesOf, withWordChanges, wordChangeTokens } from "./wholeChanges";
 
 export interface DocumentPatchInput {
   base: WordDocument;
@@ -500,31 +500,57 @@ export class DocumentPatch {
    */
   private readonly writtenTokens = new Map<NodeJSON, Token[]>();
 
-  private tokensOfWritten(counterpart: Counterpart, based: Based | null): Token[] {
-    const cached = this.writtenTokens.get(counterpart.node);
-    if (cached) return cached;
+  private rawTokensOf(node: NodeJSON, recordCopy: boolean): Token[] {
     const { plan } = this.input;
-    const tokens = this.input.tokensOf(counterpart.node).flatMap((token): Token[] => {
-      const { node } = token;
-      if (token.kind !== "atom" || !token.source || !node) return [token];
-      if (plan.writes(token.source, node, keptKindOf(node))) {
+    return this.input.tokensOf(node).flatMap((token): Token[] => {
+      const { node: atomNode } = token;
+      if (token.kind !== "atom" || !token.source || !atomNode) return [token];
+      if (plan.writes(token.source, atomNode, keptKindOf(atomNode))) {
         const mathKey = this.math.keyForAtom(token.source);
         return [mathKey !== undefined ? { ...token, key: mathKey } : token];
       }
       if (token.inline) {
         // A note kept as is is a new footnote with only its text, so it is said, as a copy is.
-        if (node.type === WORD_ATOM_NODE) plan.copied(node);
+        if (recordCopy && atomNode.type === WORD_ATOM_NODE) plan.copied(atomNode);
         return [{ ...special(token.inline), ...(token.noted && { noted: token.noted }) }];
       }
-      if (!plan.isForeign(node) && !plan.written(token.source)) return [];
-      plan.copied(node);
-      return asCharacters(token, copiedText(node));
+      if (!plan.isForeign(atomNode) && !plan.written(token.source)) return [];
+      if (recordCopy) plan.copied(atomNode);
+      return asCharacters(token, copiedText(atomNode));
     });
+  }
+
+  private tokensOfWritten(counterpart: Counterpart, based: Based | null): Token[] {
+    const cached = this.writtenTokens.get(counterpart.node);
+    if (cached) return cached;
+    const tokens = this.rawTokensOf(counterpart.node, true);
     const result = based
       ? withWordChanges(tokens, counterpart.pending, () => this.baseTokensOf(based))
       : tokens;
     this.writtenTokens.set(counterpart.node, result);
     return result;
+  }
+
+  private hasTypedInCell(cell: NodeJSON, enclosing: Pendings): boolean {
+    const cellPending = { ...enclosing, ...nodePendings(cell, this.input.reading) };
+    for (const inner of this.currentOf(cell.content ?? [])) {
+      const based = inner.key ? this.based.get(inner.key) : undefined;
+      if (!based) {
+        if (
+          this.rawTokensOf(inner.node, false).some(
+            (t) => (!t.pending.inserted || isWordChange(t.pending.inserted)) && !t.pending.deleted,
+          )
+        )
+          return true;
+        continue;
+      }
+      const pending = { ...cellPending, ...inner.pending };
+      const { hasTyped } = wordChangeTokens(this.rawTokensOf(inner.node, false), pending, () =>
+        this.baseTokensOf(based),
+      );
+      if (hasTyped) return true;
+    }
+    return false;
   }
 
   /** The main part's text with every change made. */
@@ -956,6 +982,7 @@ export class DocumentPatch {
         scope,
         track: !counterpart.pending.inserted || isWordChange(counterpart.pending.inserted),
         ...(counterpart.pending.inserted?.keepsTyped && { typed: this.input.review.typed() }),
+        enclosing: counterpart.pending,
       },
       {
         ...this.context,
@@ -1313,6 +1340,7 @@ export class DocumentPatch {
         review: this.input.review,
         ids: this.input.ids,
         currentOf: (blocks) => this.currentOf(blocks),
+        hasTypedInCell: (cell, enclosing) => this.hasTypedInCell(cell, enclosing),
         cell: (tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped) =>
           this.cell(tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped),
         counterpartXml: (each) =>

@@ -289,3 +289,181 @@ describe("authorless tracked tables and partial deletion of struck text", () => 
     }
   }
 });
+
+describe("row mark preservation across inner change decisions, cuts, and joined tokens", () => {
+  const plainRow = (a: string, b: string) =>
+    `<w:tr>${cell(paragraph(run(a)))}${cell(paragraph(run(b)))}</w:tr>`;
+  const findText = (blocks: Y.XmlFragment, sub: string) =>
+    allTexts(blocks).find((each) => each.toString().includes(sub));
+
+  test("row mark stays on none, other-row edits, inner decisions, and cuts; leaves only when User types in the row", async () => {
+    const edits: Record<string, (client: MindClient) => Promise<void>> = {
+      none: async () => {},
+      "other row": async (client) => {
+        const text = findText(client.blocks, "Rope");
+        client.doc.transact(() => text?.insert(4, "s"), "editor");
+        await client.settled();
+      },
+      "cut word": async (client) => {
+        const text = findText(client.blocks, "long");
+        client.doc.transact(() => text?.delete(6, 5), "editor");
+        await client.settled();
+      },
+      "type end": async (client) => {
+        const text = findText(client.blocks, "Cable");
+        client.doc.transact(() => text?.insert(text.length, " red", {}), "editor");
+        await client.settled();
+      },
+      "type middle": async (client) => {
+        const text = findText(client.blocks, "Cable");
+        client.doc.transact(() => text?.insert(2, "Z"), "editor");
+        await client.settled();
+      },
+    };
+
+    for (const kind of ["ins", "del"] as const) {
+      for (const bob of [false, true]) {
+        for (const how of bob ? (["accept", "reject"] as const) : ([null] as const)) {
+          for (const [editName, applyEdit] of Object.entries(edits)) {
+            const inner = bob
+              ? kind === "ins"
+                ? tracked("del", 40, "Bob Lee", "old ")
+                : tracked("ins", 40, "Bob Lee", "new ")
+              : "";
+            const row = `<w:tr><w:trPr><w:${kind} w:id="29" ${DANA}/></w:trPr>${cell(
+              paragraph(
+                tracked(kind, 30, "Dana Kim", "Cable long ") +
+                  inner +
+                  tracked(kind, 33, "Dana Kim", "450"),
+              ),
+            )}${cell(paragraph(tracked(kind, 34, "Dana Kim", "EUR")))}</w:tr>`;
+            const body = tbl(2, [plainRow("Item", "Cur"), row, plainRow("Rope", "GBP")]);
+            const { core, mindId, client } = await openWordBody(body);
+            try {
+              if (how) {
+                await resolveChanges(client, how, (id) =>
+                  id.includes(kind === "ins" ? "del" : "ins"),
+                );
+              }
+              await applyEdit(client);
+              const typedInRow = editName === "type end" || editName === "type middle";
+              const bobWord =
+                (kind === "del" && how === "accept" ? "new " : "") +
+                (kind === "ins" && how === "reject" ? "old " : "");
+              const mid = editName === "cut word" ? "" : "long ";
+              const head = editName === "type middle" ? "CaZble " : "Cable ";
+              const tail = editName === "type end" ? "450 red" : "450";
+              const expectedCell = `${head}${mid}${bobWord}${tail}`;
+              const label = `${kind}|bob:${how ?? "-"}|${editName}`;
+
+              for (const trackChanges of [false, true]) {
+                const { data } = await core.exportMind(mindId, {
+                  format: "docx",
+                  ...(trackChanges && { trackChanges: true }),
+                });
+                const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+                const rowMark = /<w:trPr>.*?<w:(ins|del)\b/.exec(xml)?.[1] ?? "none";
+                const acc = acceptedParagraphs(xml);
+                const rej = rejectedParagraphs(xml);
+                const rope = editName === "other row" ? "Ropes" : "Rope";
+                const ropeRej = editName === "other row" && !trackChanges ? "Ropes" : "Rope";
+
+                expect(rowMark, `${label}|track:${trackChanges} rowMark`).toBe(
+                  typedInRow ? "none" : kind,
+                );
+                if (!typedInRow) {
+                  if (kind === "del") {
+                    expect(acc, `${label}|track:${trackChanges} acc`).toEqual([
+                      "Item",
+                      "Cur",
+                      rope,
+                      "GBP",
+                    ]);
+                    expect(rej, `${label}|track:${trackChanges} rej`).toEqual([
+                      "Item",
+                      "Cur",
+                      expectedCell,
+                      "EUR",
+                      ropeRej,
+                      "GBP",
+                    ]);
+                  } else {
+                    expect(acc, `${label}|track:${trackChanges} acc`).toEqual([
+                      "Item",
+                      "Cur",
+                      expectedCell,
+                      "EUR",
+                      rope,
+                      "GBP",
+                    ]);
+                    expect(rej, `${label}|track:${trackChanges} rej`).toEqual([
+                      "Item",
+                      "Cur",
+                      ropeRej,
+                      "GBP",
+                    ]);
+                  }
+                } else {
+                  const typedWord = editName === "type end" ? "red" : "CaZble";
+                  expect(
+                    acc.some((line) => line.includes(typedWord)),
+                    `${label}|track:${trackChanges} typed word survives Accept All`,
+                  ).toBe(true);
+                  if (kind === "del") {
+                    // Accepted Bob insertion stays under Dana's deletion, never leaking into Accept All.
+                    expect(
+                      acc.some((line) => line.includes("new")),
+                      `${label}|track:${trackChanges} Bob's accepted word stays deleted`,
+                    ).toBe(false);
+                  }
+                }
+              }
+            } finally {
+              core.close();
+            }
+          }
+        }
+      }
+    }
+  }, 60_000);
+
+  test("accepting or refusing an inner deletion that joins a number keeps Dana's inserted row rejectable", async () => {
+    const BOB = 'w:author="Bob Lee" w:date="2026-10-03T09:00:00Z"';
+    const cases = [
+      { a: "12", x: "x", b: "00", accepted: "1200", refused: "12x00" },
+      { a: "12 ", x: "old ", b: "00", accepted: "12 00", refused: "12 old 00" },
+    ];
+    for (const each of cases) {
+      for (const how of ["accept", "reject"] as const) {
+        const inner = paragraph(
+          tracked("ins", 30, "Dana Kim", each.a) +
+            `<w:del w:id="32" ${BOB}><w:r><w:delText xml:space="preserve">${each.x}</w:delText></w:r></w:del>` +
+            tracked("ins", 33, "Dana Kim", each.b),
+        );
+        const body = tbl(1, [
+          `<w:tr>${cell(paragraph(run("Top")))}</w:tr>`,
+          `<w:tr><w:trPr><w:ins w:id="29" ${DANA}/></w:trPr>${cell(inner)}</w:tr>`,
+          `<w:tr>${cell(paragraph(run("End")))}</w:tr>`,
+        ]);
+        const { core, mindId, client } = await openWordBody(body);
+        try {
+          await resolveChanges(client, how, (id) => id.includes("del"));
+          expect(pendingProposals(client.blocks)).toHaveLength(1);
+          const expected = how === "accept" ? each.accepted : each.refused;
+          for (const trackChanges of [false, true]) {
+            const { data } = await core.exportMind(mindId, {
+              format: "docx",
+              ...(trackChanges && { trackChanges: true }),
+            });
+            const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+            expect(/<w:trPr>.*?<w:ins\b/.test(xml)).toBe(true);
+            expect(acceptedParagraphs(xml)).toEqual(["Top", expected, "End"]);
+            expect(rejectedParagraphs(xml)).toEqual(["Top", "End"]);
+          }
+        } finally {
+          core.close();
+        }
+      }
+    }
+  });
+});
