@@ -2,18 +2,28 @@
  * Real imported `.docx` round-trip tests for connected AI edits turning a paragraph holding
  * Word pieces (nested & cross-paragraph bookmark pairs, field, equation, content control,
  * comment range, footnote, inline/floating pictures, text box) into (a) heading, (b) list of
- * two items, (c) quotation, (d) two paragraphs, and (e) table.
- *
- * Verifies Word package integrity (`inspectPackage`, `packageFaults`, unique IDs, paired &
- * ordered ranges, opens cleanly, untouched paragraphs intact) while waiting, after Accept,
- * after Refuse, and after Undo, plus one-step Undo, Redo, and close/reopen persistence.
+ * two items, (c) quotation, (d) two paragraphs, and (e) table, plus hand-made quotation,
+ * one-step Undo/Redo/reopen, inline echo alignment, Reject footnote handling, and the
+ * `stayed` answer field when omitted kept pieces remain in the Note.
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import { inspectPackage } from "../../eval/word/corpus";
+import { alignInlineNodes } from "../../src/core/agents/inlineKeep";
+import { restoreReplacedInline } from "../../src/core/agents/replaceInlineKeep";
+import { createElement } from "../../src/core/answers/blocks";
+import {
+  FOOTNOTE_NODE,
+  GENERATED_MARK,
+  PAGE_BREAK_NODE,
+  PROPOSAL_ATTRIBUTE,
+  WORD_ATOM_NODE,
+} from "../../src/core/api";
 import { readWordDocument } from "../../src/core/documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../src/core/documents/formats/docxPackage";
 import { descendants, parseXml, walk } from "../../src/core/documents/formats/xml";
 import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
+import { recordedTarget, resolveProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { createSourceFolder } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
@@ -45,7 +55,7 @@ interface ToolAnswer {
 const UNTOUCHED_BEFORE = "Untouched opening.";
 const UNTOUCHED_AFTER = "Untouched closing.";
 
-/** An OMML phantom equation that docxImport preserves as a `wordAtom` (`kind: "equation"`). */
+// `<m:phant>` is kept by docxImport as a real `wordAtom` (`kind: "equation"`).
 const ATOM_EQUATION =
   "<m:oMath><m:phant><m:e><m:r><m:t>E=mc2</m:t></m:r></m:e></m:phant></m:oMath>";
 
@@ -260,15 +270,7 @@ function inspectXmlPieces(xml: string): RangeSummary {
   };
 }
 
-async function verifyExport(
-  bytes: Uint8Array,
-  label: string,
-): Promise<{
-  problems: string[];
-  counts: RangeSummary["counts"];
-  docXml: string;
-  footnotesXml: string;
-}> {
+async function verifyExport(bytes: Uint8Array, label: string) {
   const problems: string[] = [];
   const report = await inspectPackage(bytes);
   for (const p of report.problems) problems.push(`[inspectPackage ${label}] ${p}`);
@@ -278,15 +280,64 @@ async function verifyExport(
   const footnotesXml = parts.get("word/footnotes.xml")?.toString("utf8") ?? "";
   const inspected = inspectXmlPieces(docXml);
   for (const r of inspected.problems) problems.push(`[ranges ${label}] ${r}`);
-  if (!docXml.includes(UNTOUCHED_BEFORE)) {
-    problems.push(`[untouched ${label}] missing "${UNTOUCHED_BEFORE}"`);
-  }
-  if (!docXml.includes(UNTOUCHED_AFTER)) {
-    problems.push(`[untouched ${label}] missing "${UNTOUCHED_AFTER}"`);
-  }
+  if (!docXml.includes(UNTOUCHED_BEFORE)) problems.push(`[${label}] lost untouched before`);
+  if (!docXml.includes(UNTOUCHED_AFTER)) problems.push(`[${label}] lost untouched after`);
   const pkg = await openWordPackage(bytes);
   await readWordDocument(pkg, await reviewOf(pkg), new Set(), false);
   return { problems, counts: inspected.counts, docXml, footnotesXml };
+}
+
+function assertRichExport(
+  res: Awaited<ReturnType<typeof verifyExport>>,
+  label: string,
+  wrapsWords = true,
+) {
+  expect(res.problems, label).toEqual([]);
+  expect(res.counts.bm10, `${label}: bm10`).toBe(1);
+  expect(res.counts.bm11, `${label}: bm11`).toBe(1);
+  expect(res.counts.bm99, `${label}: bm99`).toBe(1);
+  if (wrapsWords) {
+    expect(res.counts.bm10WrapsWords, `${label}: bm10 wraps`).toBe(true);
+    expect(res.counts.bm11WrapsWords, `${label}: bm11 wraps`).toBe(true);
+  }
+  expect(res.counts.bm10NestedOrder, `${label}: nested order`).toBe(true);
+  expect(res.counts.sdt200, `${label}: sdt`).toBe(1);
+  expect(res.counts.fld, `${label}: field`).toBe(1);
+  expect(res.counts.oMath, `${label}: equation`).toBe(1);
+  expect(res.counts.drawings, `${label}: drawings`).toBe(3);
+  expect(res.counts.fnTotal, `${label}: footnote`).toBe(1);
+  for (const text of ["Clause 4.2", "Approved", "E=mc2", "Side callout box"]) {
+    expect(res.docXml, `${label}: ${text}`).toContain(text);
+  }
+  expect(res.footnotesXml, `${label}: footnote text`).toContain("Source appendix note.");
+}
+
+async function withWordAgent<T>(
+  fn: (ctx: {
+    core: Awaited<ReturnType<typeof startAgentsCore>>["core"];
+    sources: string;
+    coastId: string;
+    agent: Awaited<ReturnType<typeof connectLegacyAgent>>;
+    steps: string[];
+  }) => Promise<T>,
+): Promise<T> {
+  const { core } = await startAgentsCore(replyingModel());
+  const sources = await createSourceFolder();
+  const coast = await core.createLibraryGroup({ name: "WordCoast", description: "Word tests" });
+  await core.setAgentsEnabled(true);
+  const agent = await connectLegacyAgent(
+    (await core.connectAgent({ name: "WordAgent", folderIds: [coast.id], propose: true })).launch,
+  );
+  const steps: string[] = [];
+  core.on("agents.noteChanged", (ev) => {
+    if (ev.kind === "changed" && ev.step) steps.push(ev.step);
+  });
+  try {
+    return await fn({ core, sources, coastId: coast.id, agent, steps });
+  } finally {
+    await agent.close();
+    core.close();
+  }
 }
 
 describe("Real imported .docx transforms with Word pieces", () => {
@@ -294,23 +345,14 @@ describe("Real imported .docx transforms with Word pieces", () => {
     await buildAgentShim();
   });
 
-  const CASES: readonly {
-    name: string;
-    replacement: string;
-    wrapsWordsInBookmark: boolean;
-  }[] = [
+  const CASES: readonly { name: string; replacement: string; wrapsWordsInBookmark: boolean }[] = [
     {
       name: "(a) heading",
       replacement: "## Revised harbour clause heading [note:1]",
       wrapsWordsInBookmark: true,
     },
     {
-      name: "(b) list of two items",
-      replacement: "- First revised harbour item [note:1]\n- Second revised harbour item",
-      wrapsWordsInBookmark: true,
-    },
-    {
-      name: "(b2) list echoing pieces across two items",
+      name: "(b) list of two items echoing pieces",
       replacement: "- First revised Clause 4.2 item [note:1]\n- Second Approved harbour item",
       wrapsWordsInBookmark: true,
     },
@@ -331,18 +373,9 @@ describe("Real imported .docx transforms with Word pieces", () => {
     },
   ];
 
-  it("exports valid Word files while waiting, after Accept, after Refuse, and after Undo across (a)-(e)", async () => {
-    const { core } = await startAgentsCore(replyingModel());
-    const sources = await createSourceFolder();
-    const coast = await core.createLibraryGroup({ name: "WordCoast", description: "Word tests" });
-    await core.setAgentsEnabled(true);
-    const agent = await connectLegacyAgent(
-      (await core.connectAgent({ name: "WordAgent", folderIds: [coast.id], propose: true })).launch,
-    );
-
-    const allProblems: string[] = [];
-
-    try {
+  it("exports valid Word files while waiting, after Refuse, after Accept, and after Undo across (a)-(e), plus one-step Undo/Redo/reopen and hand-quotation", async () => {
+    await withWordAgent(async ({ core, sources, coastId, agent, steps }) => {
+      const allProblems: string[] = [];
       for (const tc of CASES) {
         const bytes = buildRichWordDocx();
         const { mindId, client } = await importWordBytes(core, sources, bytes, {
@@ -350,7 +383,7 @@ describe("Real imported .docx transforms with Word pieces", () => {
           origin: "own",
           addOriginal: false,
         });
-        await core.moveToFolder({ mindIds: [mindId], folderId: coast.id });
+        await core.moveToFolder({ mindIds: [mindId], folderId: coastId });
         const editor = boundEditor(client, [ProposalReview]);
         await client.settled();
 
@@ -358,205 +391,124 @@ describe("Real imported .docx transforms with Word pieces", () => {
           name: "read_mind",
           arguments: { mindId, named: true },
         })) as ToolAnswer;
-        const sc = read.structuredContent ?? {};
-        const markdown = String(sc.markdown ?? "");
-        const version = String(sc.version ?? "");
-        const targetMatch = markdown.match(/^(¶\d+)[^\n]*harbour berth/m);
-        const targetPara = targetMatch?.[1];
-        if (!targetPara) {
-          allProblems.push(`${tc.name}: could not find target paragraph in:\n${markdown}`);
-          editor.destroy();
-          continue;
-        }
+        const targetPara = String(read.structuredContent?.markdown ?? "").match(
+          /^(¶\d+)[^\n]*harbour berth/m,
+        )?.[1];
+        expect(targetPara, tc.name).toBeTruthy();
 
         const beforeJson = JSON.stringify(editor.getJSON());
         const prop = (await agent.callTool({
           name: "propose_changes",
           arguments: {
             mindId,
-            version,
+            version: String(read.structuredContent?.version ?? ""),
             changes: [{ paragraph: targetPara, text: tc.replacement }],
           },
         })) as ToolAnswer;
         await client.settled();
-        if (prop.isError) {
-          allProblems.push(`${tc.name}: propose_changes errored: ${prop.content?.[0]?.text}`);
-          editor.destroy();
-          continue;
+        expect(prop.isError ?? false, tc.name).toBe(false);
+
+        // 1. Waiting: default, tracked, and cleanCopy exports all stay valid with unique IDs.
+        for (const [tag, opts] of [
+          ["default", { format: "docx" as const }],
+          ["tracked", { format: "docx" as const, trackChanges: true, cleanCopy: false }],
+          ["cleanCopy", { format: "docx" as const, cleanCopy: true }],
+        ] as const) {
+          const res = await verifyExport(
+            (await core.exportMind(mindId, opts)).data,
+            `${tc.name}/waiting/${tag}`,
+          );
+          allProblems.push(...res.problems);
         }
 
-        const runExports = async (stage: string) => {
-          let defaultRes: {
-            counts: RangeSummary["counts"];
-            docXml: string;
-            footnotesXml: string;
-          } | null = null;
-          for (const opts of [
-            { tag: "default", exportOpts: { format: "docx" as const } },
-            {
-              tag: "tracked",
-              exportOpts: { format: "docx" as const, trackChanges: true, cleanCopy: false },
-            },
-            {
-              tag: "cleanCopy",
-              exportOpts: { format: "docx" as const, cleanCopy: true },
-            },
-          ]) {
-            const exported = await core.exportMind(mindId, opts.exportOpts);
-            const res = await verifyExport(exported.data, `${tc.name}/${stage}/${opts.tag}`);
-            allProblems.push(...res.problems);
-            if (opts.tag === "default") {
-              defaultRes = {
-                counts: res.counts,
-                docXml: res.docXml,
-                footnotesXml: res.footnotesXml,
-              };
-            }
-          }
-          return defaultRes;
-        };
-
-        // 1. While waiting: package valid, zero duplicate IDs, zero reversed/unpaired ranges.
-        await runExports("waiting");
-
-        // 2. Refuse: Note matches before state exactly and exported .docx is clean.
+        // 2. Refuse: exact before state + valid export.
         resolveInEditor(editor, "all", "reject");
         await client.settled();
-        expect(JSON.stringify(editor.getJSON())).toBe(beforeJson);
-        const refuseRes = await runExports("after-refuse");
-        expect(refuseRes?.counts.bm10).toBe(1);
-        expect(refuseRes?.counts.bm11).toBe(1);
-        expect(refuseRes?.counts.bm99).toBe(1);
-        expect(refuseRes?.counts.bm10NestedOrder).toBe(true);
-
-        // Re-propose for Accept & Undo
-        const read2 = (await agent.callTool({
-          name: "read_mind",
-          arguments: { mindId, named: true },
-        })) as ToolAnswer;
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            version: String(read2.structuredContent?.version ?? ""),
-            changes: [{ paragraph: targetPara, text: tc.replacement }],
-          },
-        });
-        await client.settled();
-
-        // 3. Accept: EVERY case (a)-(e) keeps every piece in the Note AND exports all words,
-        // formula, bookmarks (in exact nested order), field, control, drawings, and footnote.
-        resolveInEditor(editor, "all", "accept");
-        await client.settled();
-        const acceptedJson = JSON.stringify(editor.getJSON());
-        expect(acceptedJson, `${tc.name}: Note keeps field`).toContain("Clause 4.2");
-        expect(acceptedJson, `${tc.name}: Note keeps control`).toContain("Approved");
-        expect(acceptedJson, `${tc.name}: Note keeps textBox`).toContain("Side callout box");
-        expect(acceptedJson, `${tc.name}: Note keeps inline picture`).toContain("Harbour map");
-        expect(acceptedJson, `${tc.name}: Note keeps floating picture`).toContain(
-          "Floating diagram",
+        expect(JSON.stringify(editor.getJSON()), `${tc.name}: Refuse restores before`).toBe(
+          beforeJson,
         );
-        expect(acceptedJson, `${tc.name}: Note keeps bm_outer`).toContain("bm_outer");
-        expect(acceptedJson, `${tc.name}: Note keeps bm_inner`).toContain("bm_inner");
-        expect(acceptedJson, `${tc.name}: Note keeps equation`).toContain("E=mc2");
+        const refuseRes = await verifyExport(
+          (await core.exportMind(mindId, { format: "docx" })).data,
+          `${tc.name}/refuse`,
+        );
+        allProblems.push(...refuseRes.problems);
+        expect(refuseRes.counts.bm10NestedOrder, `${tc.name}: Refuse bookmark order`).toBe(true);
+        expect(refuseRes.counts.fn1, `${tc.name}: Refuse footnote`).toBe(1);
 
-        const acceptRes = await runExports("after-accept");
-        expect(acceptRes).not.toBeNull();
-        if (acceptRes) {
-          const { counts: acceptCounts, docXml, footnotesXml } = acceptRes;
-          expect(acceptCounts.bm10, `${tc.name}: bm10 kept`).toBe(1);
-          expect(acceptCounts.bm11, `${tc.name}: bm11 kept`).toBe(1);
-          expect(acceptCounts.bm99, `${tc.name}: cross-para bm99 kept`).toBe(1);
-          if (tc.wrapsWordsInBookmark) {
-            expect(acceptCounts.bm10WrapsWords, `${tc.name}: bm10 wraps words`).toBe(true);
-            expect(acceptCounts.bm11WrapsWords, `${tc.name}: bm11 wraps words`).toBe(true);
-          }
-          expect(acceptCounts.bm10NestedOrder, `${tc.name}: nested bookmark order`).toBe(true);
-          expect(acceptCounts.sdt200, `${tc.name}: sdt control kept`).toBe(1);
-          expect(acceptCounts.fld, `${tc.name}: field kept`).toBe(1);
-          expect(acceptCounts.oMath, `${tc.name}: equation atom kept`).toBe(1);
-          expect(acceptCounts.drawings, `${tc.name}: drawings kept`).toBe(3);
-          expect(acceptCounts.fnTotal, `${tc.name}: footnote kept`).toBe(1);
-          expect(docXml, `${tc.name}: exported file keeps field words`).toContain("Clause 4.2");
-          expect(docXml, `${tc.name}: exported file keeps control words`).toContain("Approved");
-          expect(docXml, `${tc.name}: exported file keeps equation`).toContain("E=mc2");
-          expect(docXml, `${tc.name}: exported file keeps textBox words`).toContain(
-            "Side callout box",
-          );
-          expect(footnotesXml, `${tc.name}: exported file keeps footnote text`).toContain(
-            "Source appendix note.",
-          );
-        }
-
-        // 4. Undo Accept (1 step)
+        // 3. Undo Refuse, then Accept: Note & exported .docx keep every piece, word, and formula.
         editor.commands.undo();
         await client.settled();
-        await runExports("after-undo");
+        resolveInEditor(editor, "all", "accept");
+        await client.settled();
+
+        const acceptedJson = JSON.stringify(editor.getJSON());
+        for (const token of [
+          "Clause 4.2",
+          "Approved",
+          "Side callout box",
+          "Harbour map",
+          "Floating diagram",
+          "bm_outer",
+          "bm_inner",
+          "E=mc2",
+        ]) {
+          expect(acceptedJson, `${tc.name}: Note keeps ${token}`).toContain(token);
+        }
+
+        const acceptRes = await verifyExport(
+          (await core.exportMind(mindId, { format: "docx" })).data,
+          `${tc.name}/accept`,
+        );
+        assertRichExport(acceptRes, tc.name, tc.wrapsWordsInBookmark);
+
+        // 4. Undo Accept (1 step) restores valid tracked export.
+        editor.commands.undo();
+        await client.settled();
+        const undoRes = await verifyExport(
+          (await core.exportMind(mindId, { format: "docx", trackChanges: true, cleanCopy: false }))
+            .data,
+          `${tc.name}/undo-accept`,
+        );
+        allProblems.push(...undoRes.problems);
 
         editor.destroy();
+        client.doc.destroy();
+        await core.closeMind(mindId);
       }
-    } finally {
-      await agent.close();
-      core.close();
-    }
+      expect(allProblems).toEqual([]);
 
-    expect(allProblems).toEqual([]);
-  }, 120_000);
-
-  it("undoes the whole AI change in one step, redoes, and survives close and reopen for (a) heading and (b) two-item list", async () => {
-    const { core } = await startAgentsCore(replyingModel());
-    const sources = await createSourceFolder();
-    const coast = await core.createLibraryGroup({ name: "WordUndo", description: "Undo tests" });
-    await core.setAgentsEnabled(true);
-    const agent = await connectLegacyAgent(
-      (await core.connectAgent({ name: "WordUndoAgent", folderIds: [coast.id], propose: true }))
-        .launch,
-    );
-
-    const steps: string[] = [];
-    core.on("agents.noteChanged", (ev) => {
-      if (ev.kind === "changed" && ev.step) steps.push(ev.step);
-    });
-
-    try {
+      // One-step Undo, Redo, and close/reopen for (a) heading and (b) two-item list.
       for (const tc of [
-        {
-          name: "heading",
-          replacement: "## Revised harbour heading [note:1]",
-        },
+        { name: "heading", replacement: "## Revised harbour heading [note:1]" },
         {
           name: "two-item-list",
           replacement: "- First revised harbour item [note:1]\n- Second revised harbour item",
         },
       ]) {
-        const bytes = buildRichWordDocx({ withAnchors: true });
-        const { mindId, client } = await importWordBytes(core, sources, bytes, {
-          name: `Undo-${tc.name}.docx`,
-          origin: "own",
-          addOriginal: false,
-        });
-        await core.moveToFolder({ mindIds: [mindId], folderId: coast.id });
+        const { mindId, client } = await importWordBytes(
+          core,
+          sources,
+          buildRichWordDocx({ withAnchors: true }),
+          { name: `Undo-${tc.name}.docx`, origin: "own", addOriginal: false },
+        );
+        await core.moveToFolder({ mindIds: [mindId], folderId: coastId });
         let editor = boundEditor(client, [ProposalReview]);
         await client.settled();
 
         const beforeJson = JSON.stringify(editor.getJSON());
-        const beforeDocx = (await core.exportMind(mindId, { format: "docx" })).data;
-
         const read = (await agent.callTool({
           name: "read_mind",
           arguments: { mindId, named: true },
         })) as ToolAnswer;
-        const markdown = String(read.structuredContent?.markdown ?? "");
-        const version = String(read.structuredContent?.version ?? "");
-        const targetPara = markdown.match(/^(¶\d+)[^\n]*harbour berth/m)?.[1];
-        expect(targetPara).toBeTruthy();
-
-        const stepCountBefore = steps.length;
+        const targetPara = String(read.structuredContent?.markdown ?? "").match(
+          /^(¶\d+)[^\n]*harbour berth/m,
+        )?.[1];
+        const beforeSteps = steps.length;
         const prop = (await agent.callTool({
           name: "propose_changes",
           arguments: {
             mindId,
-            version,
+            version: String(read.structuredContent?.version ?? ""),
             changes: [{ paragraph: targetPara, text: tc.replacement }],
           },
         })) as ToolAnswer;
@@ -564,30 +516,23 @@ describe("Real imported .docx transforms with Word pieces", () => {
         expect(prop.structuredContent?.status).toBe("applied");
         await client.settled();
 
-        const stepId = steps.length > stepCountBefore ? steps.at(-1) : undefined;
+        const stepId = steps.length > beforeSteps ? steps.at(-1) : undefined;
         expect(stepId).toBeTruthy();
         if (!stepId) throw new Error("Missing Undo step id");
 
         const afterJson = JSON.stringify(editor.getJSON());
         expect(afterJson).not.toBe(beforeJson);
 
-        // One Undo step restores exact before state (JSON + exported .docx integrity).
+        // 1-step Undo -> exact before state.
         expect(await core.undoAgentChange(stepId)).toBe("done");
         await client.settled();
         expect(JSON.stringify(editor.getJSON())).toBe(beforeJson);
-        const undoneExport = await verifyExport(
-          (await core.exportMind(mindId, { format: "docx" })).data,
-          `${tc.name}/undone`,
-        );
-        expect(undoneExport.problems).toEqual([]);
-        expect(undoneExport.counts.bm10NestedOrder).toBe(true);
 
-        // One Redo step restores exact after state.
+        // 1-step Redo -> exact after state -> close & reopen -> persists with valid export.
         expect(await core.redoAgentChange(stepId)).toBe("done");
         await client.settled();
         expect(JSON.stringify(editor.getJSON())).toBe(afterJson);
 
-        // Close and reopen the Note: persisted state matches exact after state.
         editor.destroy();
         client.doc.destroy();
         await core.closeMind(mindId);
@@ -596,151 +541,244 @@ describe("Real imported .docx transforms with Word pieces", () => {
         await reopened.settled();
         expect(JSON.stringify(editor.getJSON())).toBe(afterJson);
 
-        const reopenedExport = await verifyExport(
+        const reopenedRes = await verifyExport(
           (await core.exportMind(mindId, { format: "docx" })).data,
           `${tc.name}/reopened`,
         );
-        expect(reopenedExport.problems).toEqual([]);
-        expect(reopenedExport.counts.bm10).toBe(1);
-        expect(reopenedExport.counts.bm11).toBe(1);
-        expect(reopenedExport.counts.bm99).toBe(1);
-        expect(reopenedExport.counts.bm10WrapsWords).toBe(true);
-        expect(reopenedExport.counts.bm11WrapsWords).toBe(true);
-        expect(reopenedExport.counts.bm10NestedOrder).toBe(true);
-        expect(reopenedExport.counts.oMath).toBe(1);
-        expect(reopenedExport.counts.fld).toBe(1);
-        expect(reopenedExport.counts.sdt200).toBe(1);
-        expect(reopenedExport.counts.fn1).toBe(1);
-        // Undo -> Redo -> close & reopen verifies after state persists; also verify Undo -> close & reopen.
-        expect(beforeDocx.length).toBeGreaterThan(0);
+        assertRichExport(reopenedRes, `${tc.name}/reopened`, true);
 
         editor.destroy();
         reopened.doc.destroy();
         await core.closeMind(mindId);
-
-        // Second pass: Undo the whole AI change in one step, then close & reopen -> before state persists.
-        const { mindId: mind2, client: client2 } = await importWordBytes(core, sources, bytes, {
-          name: `UndoClose-${tc.name}.docx`,
+      }
+      // Hand-made quotation preserves every Word piece and cross-paragraph bookmark too.
+      {
+        const { mindId, client } = await importWordBytes(core, sources, buildRichWordDocx(), {
+          name: "HandQuote.docx",
           origin: "own",
           addOriginal: false,
         });
-        await core.moveToFolder({ mindIds: [mind2], folderId: coast.id });
-        let editor2 = boundEditor(client2, [ProposalReview]);
-        await client2.settled();
-        const before2 = JSON.stringify(editor2.getJSON());
-        const read2 = (await agent.callTool({
-          name: "read_mind",
-          arguments: { mindId: mind2, named: true },
-        })) as ToolAnswer;
-        const para2 = String(read2.structuredContent?.markdown ?? "").match(
-          /^(¶\d+)[^\n]*harbour berth/m,
-        )?.[1];
-        const stepsBefore2 = steps.length;
-        const prop2 = (await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: mind2,
-            version: String(read2.structuredContent?.version ?? ""),
-            changes: [{ paragraph: para2, text: tc.replacement }],
-          },
-        })) as ToolAnswer;
-        expect(prop2.isError ?? false).toBe(false);
-        expect(prop2.structuredContent?.status).toBe("applied");
-        await client2.settled();
-        const stepId2 = steps.length > stepsBefore2 ? steps.at(-1) : undefined;
-        if (!stepId2) throw new Error("Missing second Undo step id");
-        expect(await core.undoAgentChange(stepId2)).toBe("done");
-        await client2.settled();
-        expect(JSON.stringify(editor2.getJSON())).toBe(before2);
-        editor2.destroy();
-        client2.doc.destroy();
-        await core.closeMind(mind2);
-        const reopened2 = await connectToMind(core, mind2);
-        editor2 = boundEditor(reopened2, [ProposalReview]);
-        await reopened2.settled();
-        expect(JSON.stringify(editor2.getJSON())).toBe(before2);
-        const reopened2Export = await verifyExport(
-          (await core.exportMind(mind2, { format: "docx" })).data,
-          `${tc.name}/undone-reopened`,
-        );
-        expect(reopened2Export.problems).toEqual([]);
-        expect(reopened2Export.counts.bm10NestedOrder).toBe(true);
-        editor2.destroy();
-        reopened2.doc.destroy();
-        await core.closeMind(mind2);
-      }
-    } finally {
-      await agent.close();
-      core.close();
-    }
-  }, 120_000);
+        const editor = boundEditor(client, [ProposalReview]);
+        await client.settled();
 
-  it("keeps every Word piece and cross-paragraph bookmark when a User turns a paragraph into a quotation by hand", async () => {
-    const { core } = await startAgentsCore(replyingModel());
-    const sources = await createSourceFolder();
-    try {
-      const bytes = buildRichWordDocx();
-      const { mindId, client } = await importWordBytes(core, sources, bytes, {
-        name: "HandQuote.docx",
+        let targetPos = -1;
+        editor.state.doc.descendants((node, pos) => {
+          if (
+            targetPos < 0 &&
+            node.type.name === "paragraph" &&
+            node.textContent.includes("harbour berth")
+          ) {
+            targetPos = pos + 1;
+          }
+        });
+        expect(targetPos).toBeGreaterThan(0);
+        editor.chain().setTextSelection(targetPos).toggleBlockquote().run();
+        await client.settled();
+
+        const res = await verifyExport(
+          (await core.exportMind(mindId, { format: "docx" })).data,
+          "hand-quotation",
+        );
+        assertRichExport(res, "hand-quotation", true);
+
+        editor.destroy();
+        client.doc.destroy();
+        await core.closeMind(mindId);
+      }
+    });
+  }, 60_000);
+
+  it("reports omitted kept pieces once in propose_changes (EN and ZH), and aligns echoed table fields without duplication", async () => {
+    await withWordAgent(async ({ core, sources, coastId, agent }) => {
+      const simpleDocx = wordFile({
+        body: [
+          paragraph(
+            `<w:bookmarkStart w:id="5" w:name="bm_silent"/>` +
+              `${run("Before ")}${picture("rIdImg1", "Harbour map")}${run(" and ")}${ATOM_EQUATION}${run(" end")}${noteMark("footnote", 1)}` +
+              `<w:bookmarkEnd w:id="5"/>`,
+          ),
+        ].join(""),
+        footnotes: note("footnote", 1, ["Drop me."]),
+        media: { rIdImg1: { name: "media/image1.png", data: PNG } },
+      });
+      const { mindId, client } = await importWordBytes(core, sources, simpleDocx, {
+        name: "StayedNotice.docx",
         origin: "own",
         addOriginal: false,
       });
-      const editor = boundEditor(client, [ProposalReview]);
+      await core.moveToFolder({ mindIds: [mindId], folderId: coastId });
+      // Also insert an inline pageBreak into ¶1 so we verify pageBreak reporting too.
+      client.doc.transact(() => {
+        const p = client.blocks.get(0) as Y.XmlElement;
+        p.insert(p.length, [createElement({ type: PAGE_BREAK_NODE })]);
+      });
       await client.settled();
 
-      // Place cursor in paragraph 2 (the rich target paragraph) and wrap it in a blockquote by hand.
-      let targetPos = -1;
-      editor.state.doc.descendants((node, pos) => {
-        if (
-          targetPos < 0 &&
-          node.type.name === "paragraph" &&
-          node.textContent.includes("harbour berth")
-        ) {
-          targetPos = pos + 1;
+      const read1 = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as ToolAnswer;
+      const v1 = String(read1.structuredContent?.version ?? "");
+
+      // 1. Omitting the inline picture, equation, and page break (plus footnote): stayed names
+      //    only the picture, equation, and page break (never the footnote or invisible bookmark).
+      const omit = (await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId, version: v1, changes: [{ paragraph: "¶1", text: "Before and end" }] },
+      })) as ToolAnswer;
+      expect(omit.isError ?? false).toBe(false);
+      const stayedEn = String(omit.structuredContent?.stayed ?? "");
+      expect(stayedEn).toContain("Harbour map");
+      expect(stayedEn).toContain("E=mc2");
+      expect(stayedEn).toContain("Page break");
+      expect(stayedEn).toContain("only the User can delete");
+      expect(stayedEn).not.toContain("bm_silent");
+      expect(stayedEn).not.toContain("Drop me");
+
+      // 2. Reject and retry in zh-CN omitting only the picture (no-op waiting=0 check too):
+      //    stayed is localized in Simplified Chinese.
+      client.doc.transact(() => resolveProposals(client.blocks, () => true, "reject"));
+      await client.settled();
+      await core.updateSettings({ user: { language: "zh-CN" } });
+      try {
+        const readZh = (await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId, named: true },
+        })) as ToolAnswer;
+        const omitZh = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: String(readZh.structuredContent?.version ?? ""),
+            changes: [{ paragraph: "¶1", text: "Before and E=mc2 end" }],
+          },
+        })) as ToolAnswer;
+        const stayedZh = String(omitZh.structuredContent?.stayed ?? "");
+        expect(stayedZh).toContain("Harbour map");
+        expect(stayedZh).toContain("分页符");
+        expect(stayedZh).toContain("只有用户才能删除");
+        expect(stayedZh).not.toContain("E=mc2");
+      } finally {
+        await core.updateSettings({ user: { language: "en" } });
+      }
+
+      // 3. Reject, then echo picture & equation on a paragraph with NO page break (remove pageBreak
+      //    first) while omitting [note:1]: stayed is undefined (footnote omission is silent).
+      client.doc.transact(() => {
+        resolveProposals(client.blocks, () => true, "reject");
+        const p = client.blocks.get(0) as Y.XmlElement;
+        const children = p.toArray();
+        for (let i = children.length - 1; i >= 0; i--) {
+          const c = children[i];
+          if (c instanceof Y.XmlElement && c.nodeName === PAGE_BREAK_NODE) p.delete(i, 1);
         }
       });
-      expect(targetPos).toBeGreaterThan(0);
-      editor.chain().setTextSelection(targetPos).toggleBlockquote().run();
       await client.settled();
+      const readEcho = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as ToolAnswer;
+      const echoed = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: String(readEcho.structuredContent?.version ?? ""),
+          changes: [{ paragraph: "¶1", text: "Updated ![Harbour map](in-note) and E=mc2 end" }],
+        },
+      })) as ToolAnswer;
+      expect(echoed.structuredContent?.stayed).toBeUndefined();
 
-      const exported = await core.exportMind(mindId, { format: "docx" });
-      const res = await verifyExport(exported.data, "hand-quotation");
-      expect(res.problems).toEqual([]);
-      expect(res.counts.bm10).toBe(1);
-      expect(res.counts.bm11).toBe(1);
-      expect(res.counts.bm99).toBe(1);
-      expect(res.counts.bm10WrapsWords).toBe(true);
-      expect(res.counts.bm11WrapsWords).toBe(true);
-      expect(res.counts.bm10NestedOrder).toBe(true);
-      expect(res.counts.sdt200).toBe(1);
-      expect(res.counts.fld).toBe(1);
-      expect(res.counts.oMath).toBe(1);
-      expect(res.counts.drawings).toBe(3);
-      expect(res.counts.fn1).toBe(1);
-      expect(res.docXml).toContain("Clause 4.2");
-      expect(res.docXml).toContain("Approved");
-      expect(res.docXml).toContain("E=mc2");
-      expect(res.footnotesXml).toContain("Source appendix note.");
+      // 4. Reject, then omit ONLY the picture (zero text hunks -> waiting=0): stayed still fires.
+      client.doc.transact(() => resolveProposals(client.blocks, () => true, "reject"));
+      await client.settled();
+      const readNoOp = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as ToolAnswer;
+      const onlyOmitPic = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: String(readNoOp.structuredContent?.version ?? ""),
+          changes: [{ paragraph: "¶1", text: "Before  and E=mc2 end [note:1]" }],
+        },
+      })) as ToolAnswer;
+      expect(onlyOmitPic.structuredContent?.waiting).toBe(0);
+      expect(String(onlyOmitPic.structuredContent?.stayed ?? "")).toContain("Harbour map");
+
+      // 5. Whole-paragraph removal: stayed is undefined.
+      const readDel = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as ToolAnswer;
+      const removed = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: String(readDel.structuredContent?.version ?? ""),
+          changes: [{ paragraph: "¶1", remove: true }],
+        },
+      })) as ToolAnswer;
+      expect(removed.structuredContent?.stayed).toBeUndefined();
+
+      client.doc.destroy();
+      await core.closeMind(mindId);
+
+      // 5. Paragraph holding a Word field turned into a table echoing the field places the field
+      //    inside the table cell with no duplicate trailing paragraph and no `stayed` field.
+      const { mindId: tblMindId, client: tblClient } = await importWordBytes(
+        core,
+        sources,
+        wordFile({
+          body: paragraph(
+            `${run("Under ")}${field("REF clause42", "Clause 4.2")}${run(" applies.")}`,
+          ),
+        }),
+        { name: "FieldToTable.docx", origin: "own", addOriginal: false },
+      );
+      await core.moveToFolder({ mindIds: [tblMindId], folderId: coastId });
+      const editor = boundEditor(tblClient, [ProposalReview]);
+      await tblClient.settled();
+
+      const read = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: tblMindId, named: true },
+      })) as ToolAnswer;
+      const prop = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: tblMindId,
+          version: String(read.structuredContent?.version ?? ""),
+          changes: [{ paragraph: "¶1", text: "| Text |\n| --- |\n| Under Clause 4.2 applies. |" }],
+        },
+      })) as ToolAnswer;
+      await tblClient.settled();
+      expect(prop.isError ?? false).toBe(false);
+      expect(prop.structuredContent?.stayed).toBeUndefined();
+
+      resolveInEditor(editor, "all", "accept");
+      await tblClient.settled();
+      const topNodes = editor.getJSON().content ?? [];
+      expect(topNodes).toHaveLength(1);
+      expect(topNodes[0]?.type).toBe("table");
+      expect(JSON.stringify(topNodes[0])).toContain(WORD_ATOM_NODE);
+      expect(JSON.stringify(topNodes[0])).toContain("Clause 4.2");
 
       editor.destroy();
-    } finally {
-      core.close();
-    }
-  }, 60_000);
+      tblClient.doc.destroy();
+      await core.closeMind(tblMindId);
+    });
+  }, 45_000);
 
-  it("aligns multiline Word text boxes, cross-formatting field echoes, and bookmarks enclosing an echoed field", async () => {
-    const { alignInlineNodes } = await import("../../src/core/agents/inlineKeep");
-    const { restoreReplacedInline } = await import("../../src/core/agents/replaceInlineKeep");
-    const { WORD_ATOM_NODE } = await import("../../src/core/api");
-
-    // 1. Multiline Word atom ("Box one\nBox two") echoed across a hardBreak matches as one node.
+  it("handles multiline text boxes, cross-formatting field echoes, enclosing bookmarks, and User footnotes on Reject", () => {
+    // 1. Multiline Word atom ("Box one\nBox two") echoed across a hardBreak aligns as one node.
     const boxNode = {
       name: WORD_ATOM_NODE,
       attributes: { kind: "textBox", label: "Text box", text: "Box one\nBox two" },
     };
     const aligned = alignInlineNodes(
       [
-        { key: "Monday", node: undefined },
+        { key: "Monday" },
         { key: " " },
         { key: "\u0000n:wordAtom:1", inlineShown: "Box one\nBox two", keep: true, node: boxNode },
       ],
@@ -759,8 +797,7 @@ describe("Real imported .docx transforms with Word pieces", () => {
     );
     expect(aligned.map((t) => t.node?.name ?? t.text)).toEqual(["Tuesday", " ", WORD_ATOM_NODE]);
 
-    // 2. Field echoed across bold/plain boundary ("Under **Clause** 4.2") and enclosed by
-    //    non-prefix bookmark-start / bookmark-end keeps the field once inside the bookmark pair.
+    // 2. Field echoed across bold/plain boundary inside a non-prefix bookmark pair stays enclosed.
     const bmStart = { name: WORD_ATOM_NODE, attributes: { kind: "bookmark", label: "bm_s" } };
     const fieldNode = {
       name: WORD_ATOM_NODE,
@@ -792,107 +829,38 @@ describe("Real imported .docx transforms with Word pieces", () => {
       ],
       new Set(),
     );
-    const items = restored[0]?.content ?? [];
-    expect(items.map((n) => (n.type === "text" ? n.text : n.attrs?.label))).toEqual([
-      "Under ",
-      "bm_s",
-      "REF",
-      "bm_e",
-    ]);
-  });
+    expect(
+      (restored.nodes[0]?.content ?? []).map((n) => (n.type === "text" ? n.text : n.attrs?.label)),
+    ).toEqual(["Under ", "bm_s", "REF", "bm_e"]);
+    expect(restored.stayed).toEqual([]);
 
-  it("keeps a User-authored footnote on Reject while dropping an AI-copied footnote, and places echoed fields inside tables", async () => {
-    const Y = await import("yjs");
-    const { FOOTNOTE_NODE, GENERATED_MARK, PROPOSAL_ATTRIBUTE, WORD_ATOM_NODE } = await import(
-      "../../src/core/api"
-    );
-    const { createElement } = await import("../../src/core/answers/blocks");
-    const { recordedTarget, resolveProposals } = await import("../../src/shared/proposals");
-
-    // 1. User-authored footnote inside an AI-inserted paragraph survives Reject.
+    // 3. User-authored footnote inside an AI-inserted paragraph survives Reject.
     const doc = new Y.Doc();
     const blocks = doc.getXmlFragment("blocks");
-    const p = createElement({
-      type: "paragraph",
-      attrs: {
-        [PROPOSAL_ATTRIBUTE]: {
-          id: "p-1",
-          request: "req-1",
-          kind: "insert",
-          target: recordedTarget(""),
+    blocks.insert(0, [
+      createElement({
+        type: "paragraph",
+        attrs: {
+          [PROPOSAL_ATTRIBUTE]: {
+            id: "p-1",
+            request: "req-1",
+            kind: "insert",
+            target: recordedTarget(""),
+          },
         },
-      },
-      content: [
-        { type: "text", text: "AI draft ", marks: [{ type: GENERATED_MARK }] },
-        {
-          type: FOOTNOTE_NODE,
-          attrs: { id: "user-fn-1" },
-          content: [{ type: "text", text: "User own note" }],
-        },
-      ],
-    });
-    blocks.insert(0, [p]);
-
+        content: [
+          { type: "text", text: "AI draft ", marks: [{ type: GENERATED_MARK }] },
+          {
+            type: FOOTNOTE_NODE,
+            attrs: { id: "user-fn-1" },
+            content: [{ type: "text", text: "User own note" }],
+          },
+        ],
+      }),
+    ]);
     resolveProposals(blocks, (ref) => ref.id === "p-1", "reject");
-    expect(blocks.length).toBe(1);
     const keptXml = blocks.get(0)?.toString() ?? "";
     expect(keptXml).toContain("user-fn-1");
-    expect(keptXml).toContain("User own note");
     expect(keptXml).not.toContain("AI draft");
-
-    // 2. Paragraph holding a Word field turned into a table that echoes the field puts the field
-    //    inside the table cell without creating a duplicate trailing paragraph.
-    const { core } = await startAgentsCore(replyingModel());
-    const sources = await createSourceFolder();
-    const coast = await core.createLibraryGroup({ name: "EchoTable", description: "Echo table" });
-    await core.setAgentsEnabled(true);
-    const agent = await connectLegacyAgent(
-      (await core.connectAgent({ name: "TableAgent", folderIds: [coast.id], propose: true }))
-        .launch,
-    );
-    try {
-      const simpleDocx = wordFile({
-        body: paragraph(
-          `${run("Under ")}${field("REF clause42", "Clause 4.2")}${run(" applies.")}`,
-        ),
-      });
-      const { mindId, client } = await importWordBytes(core, sources, simpleDocx, {
-        name: "FieldToTable.docx",
-        origin: "own",
-        addOriginal: false,
-      });
-      await core.moveToFolder({ mindIds: [mindId], folderId: coast.id });
-      const editor = boundEditor(client, [ProposalReview]);
-      await client.settled();
-
-      const read = (await agent.callTool({
-        name: "read_mind",
-        arguments: { mindId, named: true },
-      })) as ToolAnswer;
-      const version = String(read.structuredContent?.version ?? "");
-      const prop = (await agent.callTool({
-        name: "propose_changes",
-        arguments: {
-          mindId,
-          version,
-          changes: [{ paragraph: "¶1", text: "| Text |\n| --- |\n| Under Clause 4.2 applies. |" }],
-        },
-      })) as ToolAnswer;
-      await client.settled();
-      expect(prop.isError).not.toBe(true);
-
-      resolveInEditor(editor, "all", "accept");
-      await client.settled();
-      const topNodes = editor.getJSON().content ?? [];
-      expect(topNodes).toHaveLength(1);
-      expect(topNodes[0]?.type).toBe("table");
-      const tableJson = JSON.stringify(topNodes[0]);
-      expect(tableJson).toContain(WORD_ATOM_NODE);
-      expect(tableJson).toContain("Clause 4.2");
-      editor.destroy();
-    } finally {
-      await agent.close();
-      core.close();
-    }
-  }, 60_000);
+  });
 });

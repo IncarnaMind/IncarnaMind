@@ -55,6 +55,7 @@ import {
   prepareRewriteTokens,
   splitHunksAroundKept,
 } from "../agents/inlineKeep";
+import { collectOmittedKept } from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   emphasisOf,
@@ -1617,6 +1618,8 @@ export interface Written {
   aside?: string[];
   /** The text names no paragraph, writes over none and takes none out: what it would add is only `aside`. */
   onlyAside?: true;
+  /** Words the AI read for kept inline pieces it left out that stayed in the Note. */
+  stayed?: string[];
   /**
    * What it wrote changed a Citation, footnote or figure that was there, or added one its text
    * doesn't place (#2424): the change is refused.
@@ -2183,8 +2186,16 @@ function writeHunks(
   next: (target: string) => ProposalRef,
   newId: () => string,
   notes: CitationNotes,
+  stayed?: string[],
 ): void {
   const { tokens, looked } = prepareRewriteTokens(segment.tokens, written, wordsIn);
+  if (stayed) {
+    collectOmittedKept(
+      segment.tokens,
+      new Set(tokens.filter((t) => t.node).map((t) => t.key)),
+      stayed,
+    );
+  }
   const steps = diffSteps(
     segment.tokens.map((token) =>
       looked ? lookedKey(token.key, token.text, lookOf(token.attributes)) : token.key,
@@ -2747,8 +2758,6 @@ export type RewritePlace = { over: Y.XmlElement } | { after: Y.XmlElement };
  * selection's; nothing is written before it. A rewrite that leaves out a <removed> the
  * User typed is `droppedTypedTag`, refused too.
  */
-const tokenizeWords = wordsIn;
-
 export function createRewriteStream(
   selection: Selection,
   request: string,
@@ -2784,14 +2793,14 @@ export function createRewriteStream(
   const citingBefore = blocks && splitCiting(blocks, request);
   /** The text may leave paragraphs out, which stay: where a new one stands may say nothing of which it is (#2333). */
   const keeps = onLeftOut === "keep";
-  const wordsIn = segments.map((segment) => new Set(wordsOf(segment.tokens)));
+  const segmentWords = segments.map((segment) => new Set(wordsOf(segment.tokens)));
   /** Each paragraph's words that none of the selection's others has. */
   const ownWords = new Map(
     segments.map((segment, index) => [
       segment,
       new Set(
-        [...(wordsIn[index] ?? [])].filter((word) =>
-          wordsIn.every((words, other) => other === index || !words.has(word)),
+        [...(segmentWords[index] ?? [])].filter((word) =>
+          segmentWords.every((words, other) => other === index || !words.has(word)),
         ),
       ),
     ]),
@@ -3055,7 +3064,7 @@ export function createRewriteStream(
     notes.characters.written += lengthOf(paragraph.tokens);
     removeUpTo(index, true);
     writtenOver.set(segment, newCharsOf(paragraph.tokens));
-    writeHunks(segment, paragraph.tokens, next, newId, notes);
+    writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
     place = { element: segment.element, kind: segment.kind, side: "after" };
     at = index + 1;
     pairedSoFar++;
@@ -3070,6 +3079,7 @@ export function createRewriteStream(
     return true;
   };
 
+  const stayed: string[] = [];
   const placedInTable = new Set<string>();
 
   const addNew = (paragraph: NewParagraph) => {
@@ -3084,7 +3094,7 @@ export function createRewriteStream(
     if (paragraph.table) {
       const table =
         oneForOne && segments[0]
-          ? alignTableInline(segments[0].tokens, paragraph.table, tokenizeWords, placedInTable)
+          ? alignTableInline(segments[0].tokens, paragraph.table, wordsIn, placedInTable)
           : paragraph.table;
       place = {
         element: addTable(place, table, next(""), newId),
@@ -3349,7 +3359,7 @@ export function createRewriteStream(
       addNotes(notesWritten, paragraph.notes);
       notes.characters.written += lengthOf(paragraph.tokens);
       const before = proposals.length;
-      writeHunks(segment, paragraph.tokens, next, newId, notes);
+      writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
       // Named with its words as they were, it is left as it is, and a quote may still take it out.
       if (proposals.length === before) unchangedNamed.add(segment);
       else writtenOver.set(segment, newCharsOf(paragraph.tokens));
@@ -3706,7 +3716,7 @@ export function createRewriteStream(
           }
           addNotes(notesWritten, paragraph.notes);
           notes.characters.written += lengthOf(paragraph.tokens);
-          writeHunks(segment, paragraph.tokens, next, newId, notes);
+          writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
           place = { element: segment.element, kind: segment.kind, side: "after" };
           at += 1;
         }
@@ -3734,6 +3744,7 @@ export function createRewriteStream(
             const keptNodes: NewToken[] = replacedByBlock.tokens.flatMap((t) =>
               t.keep && t.node && !placedInTable.has(t.key) ? [{ key: t.key, node: t.node }] : [],
             );
+            collectOmittedKept(replacedByBlock.tokens, placedInTable, stayed);
             if (keptNodes.length > 0) {
               place = {
                 element: addBlock(place, "paragraph", keptNodes, next(""), newId),
@@ -3799,6 +3810,7 @@ export function createRewriteStream(
         ...(droppedTypedTag && { droppedTypedTag: true }),
         ...(aside.length > 0 && { aside: [...aside] }),
         ...(onlyAside && { onlyAside: true }),
+        ...(stayed.length > 0 && { stayed: [...stayed] }),
         notes: { ...notesWritten },
       };
     },

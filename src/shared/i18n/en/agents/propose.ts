@@ -234,6 +234,9 @@ export const messages = {
     "1 sentence of the note holds no check result now: check it before you finish, with check_mind_yourself, which gives only that one.",
   "agents.propose.keptMoved":
     "{handle} belongs to the sentence it stands on. Keep it with that sentence’s words, then send the changes again.",
+  "agents.propose.stayedInPlace.one": "Kept in the note ({items}): only the User can delete it.",
+  "agents.propose.stayedInPlace.other":
+    "Kept in the note ({items}): only the User can delete them.",
   "agents.propose.unplaced":
     "These changes would add a Citation, footnote or figure IncarnaMind didn’t place, so nothing was written. Cite only with [:…] handles or [cite:…] tokens.",
   "agents.propose.unreadName":

@@ -9,6 +9,7 @@ import { withoutEmphasisEscapes } from "../answers/markdown";
 import { COMMENT_MARK, IMAGE_NODE, PROPOSAL_ATTRIBUTE } from "../api";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { keptComments } from "../proposals/newWordMarks";
+import { stayedLabelOf } from "./stayedInPlace";
 
 export interface ReplacedToken {
   key: string;
@@ -195,12 +196,12 @@ function restoreInlineNodes(
   nodes: NodeJSON[],
   oldTokens: readonly ReplacedToken[],
   heldKeys: ReadonlySet<string>,
-): void {
+): string[] {
   const hasCandidate = oldTokens.some(
     (token) =>
       token.node && (token.keep || token.inlineShown !== undefined) && !heldKeys.has(token.key),
   );
-  if (!hasCandidate) return;
+  if (!hasCandidate) return [];
 
   const textblocks = collectTextblocks(nodes);
   const placedNodes = new Map<number, NodeJSON>();
@@ -222,6 +223,7 @@ function restoreInlineNodes(
   const leading: NodeJSON[] = [];
   const beforeAnchor = new Map<NodeJSON, NodeJSON[]>();
   const trailing: NodeJSON[] = [];
+  const stayed: string[] = [];
   const placedEntries = [...placedNodes.entries()];
   let inLeading = true;
   for (const [index, token] of oldTokens.entries()) {
@@ -235,6 +237,8 @@ function restoreInlineNodes(
       continue;
     }
     if (!token.node) continue;
+    const label = stayedLabelOf(token);
+    if (label !== null) stayed.push(label);
     const json = inlineNodeJson(token.node);
     if (inLeading) leading.push(json);
     else {
@@ -243,7 +247,7 @@ function restoreInlineNodes(
       else trailing.push(json);
     }
   }
-  if (leading.length === 0 && beforeAnchor.size === 0 && trailing.length === 0) return;
+  if (leading.length === 0 && beforeAnchor.size === 0 && trailing.length === 0) return stayed;
 
   let first = textblocks[0];
   let last = textblocks[textblocks.length - 1];
@@ -257,6 +261,7 @@ function restoreInlineNodes(
     if (!insertBeforeNode(textblocks, anchor, group)) trailing.unshift(...group);
   }
   if (trailing.length > 0) last.content = [...(last.content ?? []), ...trailing];
+  return stayed;
 }
 
 interface FlatPiece {
@@ -316,11 +321,11 @@ export function restoreReplacedInline(
   nodes: readonly NodeJSON[],
   segments: readonly ReplacedSegment[],
   heldKeys: ReadonlySet<string>,
-): NodeJSON[] {
+): { nodes: NodeJSON[]; stayed: string[] } {
   const oldTokens = segments.flatMap((segment) => segment.tokens);
-  if (oldTokens.length === 0) return [...nodes];
+  if (oldTokens.length === 0) return { nodes: [...nodes], stayed: [] };
   const cloned = cloneNodes(nodes);
-  restoreInlineNodes(cloned, oldTokens, heldKeys);
+  const stayed = restoreInlineNodes(cloned, oldTokens, heldKeys);
   restoreComments(cloned, oldTokens);
-  return cloned;
+  return { nodes: cloned, stayed };
 }

@@ -1626,7 +1626,13 @@ export function newBlocks(
   options: Pick<ProposeOptions, "cited" | "notFound" | "visuals" | "userName" | "userNameOptions">,
   before: NodeJSON | null = null,
   keeps?: Keeps,
-): { nodes: NodeJSON[]; cited: Attributes[]; refused: VisualRefused[]; kept: Kept } {
+): {
+  nodes: NodeJSON[];
+  cited: Attributes[];
+  refused: VisualRefused[];
+  kept: Kept;
+  stayed: string[];
+} {
   const handles: {
     citation?: Attributes;
     footnote?: Y.XmlElement;
@@ -1797,14 +1803,15 @@ export function newBlocks(
     handles.some((each) => !each.back) ||
     kept.search(HOLDING_KEPT) >= 0;
   if (lost) throw new ChangeRefused("agents.propose.lost", name);
-  const finalNodes =
+  const restored =
     keeps?.replace && keeps.selection.segments
       ? restoreReplacedInline(placeTabs(nodes), keeps.selection.segments, heldInline.heldKeys)
-      : placeTabs(nodes);
+      : { nodes: placeTabs(nodes), stayed: [] };
   return {
-    nodes: finalNodes,
+    nodes: restored.nodes,
     cited,
     refused,
+    stayed: restored.stayed,
     kept: {
       citations: handles.flatMap((each) => (each.citation ? [each.citation] : [])),
       footnotes: handles.flatMap((each) => (each.footnote ? [each.footnote] : [])),
@@ -2004,20 +2011,28 @@ export function proposeNamed(
     made,
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
-  const outcome = change.write((copy) =>
-    withoutStaleCites(
+  let unchangedStayed: string[] = [];
+  const outcome = change.write((copy) => {
+    const wrote = writeNamed(copy, note, changes, options);
+    if (wrote.value.stayed?.length) unchangedStayed = wrote.value.stayed;
+    return withoutStaleCites(
       copy,
-      checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, (reason) => {
+      checkedUpdateCitation(copy, wrote, options, (reason) => {
         throw new ChangeRefused(reason, "");
       }),
       options,
-    ),
-  );
+    );
+  });
   switch (outcome.kind) {
     case "written":
       return outcome.value;
     case "unchanged":
-      return { waiting: 0, uncited: [], refused: [] };
+      return {
+        waiting: 0,
+        uncited: [],
+        refused: [],
+        ...(unchangedStayed.length > 0 && { stayed: unchangedStayed }),
+      };
     case "changed":
       throw new Error(
         `An outside agent's request ${options.request} would change the User's text.`,
@@ -2536,6 +2551,7 @@ function writeChanges(
     value: { waiting: 0, uncited: [], refused: [] },
     ...report,
   });
+  const stayed: string[] = [];
   for (const { selection, name, text, fresh, kept } of rewrites) {
     const written = proposeRewrite(selection, text, options.request, options.newId, fresh, {
       oneForOne: true,
@@ -2546,6 +2562,7 @@ function writeChanges(
     for (const attributes of written.droppedRepeats ?? []) {
       tally(placed, citationKey(attributes), -1);
     }
+    if (written.stayed) stayed.push(...written.stayed);
   }
 
   // Drawn once the rewrites are written: a chart is drawn from its table as these changes leave it.
@@ -2599,6 +2616,7 @@ function writeChanges(
     citedAnew.push(...made.cited);
     if (keeps) tallyKept(placed, element, options.request, made.kept);
     else tallyCiting(placed, element, options.request, -1);
+    if (made.stayed.length > 0) stayed.push(...made.stayed);
     replaceWhole(element, made.nodes);
   }
   for (const { target, nodes } of rebuiltFrom(boxed, (name) => {
@@ -2736,7 +2754,12 @@ function writeChanges(
   const waiting = waitingChanges(blocks, (each) => each.request === options.request);
   return {
     changed: waiting > 0,
-    value: { waiting, uncited: uncitedOf(blocks, options.request), refused: leftOut },
+    value: {
+      waiting,
+      uncited: uncitedOf(blocks, options.request),
+      refused: leftOut,
+      ...(stayed.length > 0 && { stayed }),
+    },
   };
 }
 
@@ -4068,4 +4091,5 @@ interface Written {
   waiting: number;
   uncited: UncitedSentence[];
   refused: VisualRefused[];
+  stayed?: string[];
 }
