@@ -7,30 +7,44 @@ import type {
   WorkbookSentencePassages,
 } from "./workbookRowPassages";
 
-const TURN_YIELD_MS = 8;
-const PAUSE_MS = 2;
+const IDLE_TURN_YIELD_MS = 12;
+const TYPING_TURN_YIELD_MS = 4;
+const TYPING_WINDOW_MS = 250;
+const TYPING_PAUSE_MS = 16;
 
-let lastCheckYield = 0;
+let lastInteractiveAt = 0;
+let sliceBudgetStarted = 0;
 let checkTail: Promise<void> = Promise.resolve();
 
-const pauseMacrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+/** Marks that the User just typed in a Note so background Check slices yield promptly for keys. */
+export function noteInteractiveEdit(): void {
+  lastInteractiveAt = Date.now();
+}
+
+const isUserTyping = (now: number): boolean =>
+  lastInteractiveAt > 0 && now - lastInteractiveAt < TYPING_WINDOW_MS;
+
+const pauseForTurn = (now: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, isUserTyping(now) ? TYPING_PAUSE_MS : 0));
 
 /**
- * Yields to the macrotask queue once synchronous work in the current turn passes `TURN_YIELD_MS`.
+ * Yields to the macrotask queue once synchronous work in the current turn passes the slice budget.
  * Uses `Date.now()` so fake-timer unit tests (where `Date.now()` stays frozen) never stall.
  */
 export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
-  if (Date.now() - turnStarted < TURN_YIELD_MS) return turnStarted;
-  await pauseMacrotask();
-  lastCheckYield = Date.now();
-  return lastCheckYield;
+  const now = Date.now();
+  const limit = isUserTyping(now) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
+  if (now - turnStarted < limit) return turnStarted;
+  await pauseForTurn(now);
+  sliceBudgetStarted = Date.now();
+  return sliceBudgetStarted;
 }
 
 /**
- * Serializes synchronous main-thread Check steps across parallel workers and inserts a short
- * macrotask pause whenever Check work has held the event loop for `TURN_YIELD_MS`, so typing and
- * UI events never queue behind back-to-back worker bursts. Uses `Date.now()` so fake-timer unit
- * tests never stall.
+ * Serializes synchronous main-thread Check steps across parallel workers and inserts a pause
+ * whenever Check work has held the event loop past the current slice budget (shorter slices and
+ * a one-frame pause while the User is actively typing, full speed otherwise). Uses `Date.now()`
+ * so fake-timer unit tests never stall.
  */
 export async function inCheckTurn<T>(work: () => T | Promise<T>): Promise<T> {
   const prev = checkTail;
@@ -40,17 +54,19 @@ export async function inCheckTurn<T>(work: () => T | Promise<T>): Promise<T> {
   });
   await prev;
   try {
-    if (lastCheckYield > 0 && Date.now() - lastCheckYield >= TURN_YIELD_MS) {
-      await pauseMacrotask();
+    const before = Date.now();
+    const limit = isUserTyping(before) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
+    if (sliceBudgetStarted === 0) sliceBudgetStarted = before;
+    if (before - sliceBudgetStarted >= limit) {
+      await pauseForTurn(before);
+      sliceBudgetStarted = Date.now();
     }
-    const started = Date.now();
     const result = await work();
-    const ended = Date.now();
-    if (ended - started >= TURN_YIELD_MS) {
-      await pauseMacrotask();
-      lastCheckYield = Date.now();
-    } else if (lastCheckYield === 0) {
-      lastCheckYield = ended;
+    const after = Date.now();
+    const afterLimit = isUserTyping(after) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
+    if (after - sliceBudgetStarted >= afterLimit) {
+      await pauseForTurn(after);
+      sliceBudgetStarted = Date.now();
     }
     return result;
   } finally {

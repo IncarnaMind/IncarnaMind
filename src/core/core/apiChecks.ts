@@ -154,16 +154,22 @@ export function apiChecks(
     judgedWithNow: async (mindId) => {
       const title = checkTargets.title(mindId);
       if (fileCheckIdOf(mindId) === null && content.isLoaded(mindId)) {
-        const live = content.read(mindId, (fragment) => ({
-          fragment,
-          basis: fingerprintOfBlocks(fragment),
-        }));
-        const sliced = await judgedNowSliced(live.fragment, title, live.basis, () =>
-          content.isLoaded(mindId),
-        );
-        if (sliced !== null) {
-          return { mindId, basis: live.basis, lines: Object.fromEntries(sliced) };
+        let lastBasis = "";
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (!content.isLoaded(mindId)) break;
+          const live = content.read(mindId, (fragment) => ({
+            fragment,
+            basis: fingerprintOfBlocks(fragment),
+          }));
+          lastBasis = live.basis;
+          const sliced = await judgedNowSliced(live.fragment, title, live.basis, () =>
+            content.isLoaded(mindId),
+          );
+          if (sliced !== null) {
+            return { mindId, basis: live.basis, lines: Object.fromEntries(sliced) };
+          }
         }
+        if (lastBasis !== "") return { mindId, basis: lastBasis, lines: {} };
       }
       return checkTargets.peek(mindId, (fragment) => ({
         mindId,

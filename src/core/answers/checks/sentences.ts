@@ -366,10 +366,7 @@ function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: 
   return { touched, sentence: words("text"), said: words("said") };
 }
 
-function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
-  const inWorkbookCell =
-    isTableCellParagraph(element) &&
-    (isPerCellWorkbook ? isPerCellWorkbook() : tableReading(element.doc).perCellWorkbook());
+function buildClaimFrame(element: Y.XmlElement, inWorkbookCell: boolean) {
   const frame = claimSentenceFrame(inlinePieces(element), {
     waitingProposals: waitingProposalRanges(element),
     workbookCell: inWorkbookCell,
@@ -386,6 +383,16 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
     };
   });
   return { text: frame.projection.said, pieces: frame.pieces, projection: frame.projection, spans };
+}
+
+const claimFramePlain = perElement((element: Y.XmlElement) => buildClaimFrame(element, false));
+const claimFrameCell = perElement((element: Y.XmlElement) => buildClaimFrame(element, true));
+
+function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
+  const inWorkbookCell =
+    isTableCellParagraph(element) &&
+    (isPerCellWorkbook ? isPerCellWorkbook() : tableReading(element.doc).perCellWorkbook());
+  return inWorkbookCell ? claimFrameCell(element) : claimFramePlain(element);
 }
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */

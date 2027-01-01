@@ -22,33 +22,43 @@ export function trackPersistedTouch(doc: Y.Doc): {
 } {
   let checkMarks = false;
   let figures = false;
+  const seenChecks = new Map<string, string>();
+  const clearSeenOnDelete = () => {
+    seenChecks.clear();
+  };
   doc.getMap(MIND_FIGURE_RUNS_FIELD).observeDeep(() => {
     figures = true;
   });
   doc.getXmlFragment(MIND_CONTENT_FIELD).observeDeep((events) => {
-    if (checkMarks && figures) return;
     for (const event of events) {
       if (!(event instanceof Y.YTextEvent)) {
         checkMarks = true;
         figures = true;
+        clearSeenOnDelete();
         return;
       }
       for (const op of event.delta) {
         if (op.delete !== undefined || (op.insert !== undefined && typeof op.insert !== "string")) {
           checkMarks = true;
           figures = true;
+          clearSeenOnDelete();
           return;
         }
         if (op.attributes) {
           for (const [key, val] of Object.entries(op.attributes)) {
-            if (isCheckKey(key)) {
+            if (!isCheckKey(key)) continue;
+            if (val == null) {
+              seenChecks.delete(key);
               checkMarks = true;
-              if (
-                val == null ||
-                (typeof val === "object" && "figures" in val && val.figures != null)
-              ) {
-                figures = true;
-              }
+              figures = true;
+              continue;
+            }
+            const sig = typeof val === "object" ? JSON.stringify(val) : String(val);
+            if (seenChecks.get(key) === sig) continue;
+            seenChecks.set(key, sig);
+            checkMarks = true;
+            if (typeof val === "object" && "figures" in val && val.figures != null) {
+              figures = true;
             }
           }
         }

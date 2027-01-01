@@ -170,16 +170,23 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
     const mind = deps.getMind(mindId);
     const title = mindName(mind);
     const scope = deps.readMindScope(mind.id);
-    const slice = deps.readBlocks(mind.id, (blocks) => ({
-      blocks,
-      basis: fingerprintOfBlocks(blocks),
-    }));
-    const judged = await judgedNowSliced(slice.blocks, title, slice.basis, () =>
-      Boolean(deps.isLoadedBlock?.(mindId)),
-    );
-    if (judged === null) return readFigureSchedule(mindId);
+    let judged: ReadonlyMap<string, JudgedWith> | null = null;
+    let basis = "";
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (!deps.isLoadedBlock?.(mindId)) return readFigureSchedule(mindId);
+      const slice = deps.readBlocks(mind.id, (blocks) => ({
+        blocks,
+        basis: fingerprintOfBlocks(blocks),
+      }));
+      basis = slice.basis;
+      judged = await judgedNowSliced(slice.blocks, title, slice.basis, () =>
+        Boolean(deps.isLoadedBlock?.(mindId)),
+      );
+      if (judged !== null) break;
+    }
     return deps.readBlocks(mind.id, (blocks) => {
-      if (fingerprintOfBlocks(blocks) !== slice.basis) return readFigureSchedule(mindId);
+      const nowBasis = fingerprintOfBlocks(blocks);
+      const validJudged = judged !== null && nowBasis === basis ? judged : undefined;
       const language = deps.language();
       const hasFigures =
         figuresInMind(blocks).length > 0 ||
@@ -206,7 +213,7 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
         mindId: mind.id,
         name: resolvedTitle || translate(language, "mind.untitled"),
         title: resolvedTitle,
-        basis: slice.basis,
+        basis: nowBasis,
         blocks,
         versions,
         folderId: mind.folderId,
@@ -218,7 +225,7 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
             ? null
             : (deps.walledFolderName(documentId) ?? documentId),
         documents: deps.scheduleDocuments,
-        ...(resolvedTitle === title && { judged }),
+        ...(validJudged && resolvedTitle === title && { judged: validJudged }),
       });
     });
   }

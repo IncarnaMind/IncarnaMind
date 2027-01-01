@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { FiguresNotRead, holdsFigures } from "../../../shared/figures";
+import { perBlockText, perElement } from "../../../shared/memo";
 import { statesUnitOrScale } from "../../../shared/unitLines";
 import type { Verification } from "../../../shared/verification";
 import type { JudgedWith } from "../../api";
@@ -37,19 +38,8 @@ export type UnitLinesCache = Map<Y.XmlElement, readonly string[]>;
 export const unitLinesCache = (): UnitLinesCache => new Map();
 
 const byTableCache = new WeakMap<TableCache, UnitLinesCache>();
-const spansByCache = new WeakMap<UnitLinesCache, Map<Y.XmlElement, readonly UnitSentenceSpan[]>>();
 
-function unitSpansInBlock(
-  element: Y.XmlElement,
-  cache: UnitLinesCache,
-): readonly UnitSentenceSpan[] {
-  let byElement = spansByCache.get(cache);
-  if (!byElement) {
-    byElement = new Map();
-    spansByCache.set(cache, byElement);
-  }
-  const hit = byElement.get(element);
-  if (hit !== undefined) return hit;
+function computeUnitSpans(element: Y.XmlElement): readonly UnitSentenceSpan[] {
   const read = readTextOf(element);
   const found: UnitSentenceSpan[] = [];
   for (const span of sentenceSpansIn(element, read)) {
@@ -58,9 +48,16 @@ function unitSpansInBlock(
       found.push({ start: read.at(span.from), end: read.at(span.to), text });
     }
   }
-  const stored = found.length > 0 ? found : EMPTY_SPANS;
-  byElement.set(element, stored);
-  return stored;
+  return found.length > 0 ? found : EMPTY_SPANS;
+}
+
+const unitSpansPerBlock = perBlockText(computeUnitSpans);
+const unitSpansPerElement = perElement(computeUnitSpans);
+
+function unitSpansInBlock(element: Y.XmlElement): readonly UnitSentenceSpan[] {
+  return element.parent?.parent === null
+    ? unitSpansPerBlock(element)
+    : unitSpansPerElement(element);
 }
 
 /** Reuses one `UnitLinesCache` per `TableCache` so multi-sentence runs stay O(N) without extra plumbing. */
@@ -174,7 +171,7 @@ export function ownSectionUnitLines(
     omit?.wholeElements.has(place.element)
   )
     return before;
-  const spans = unitSpansInBlock(place.element, cache);
+  const spans = unitSpansInBlock(place.element);
   if (spans.length === 0) return before;
   const extra: string[] = [];
   for (const span of spans) {

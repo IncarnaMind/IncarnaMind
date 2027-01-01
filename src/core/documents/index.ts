@@ -163,6 +163,7 @@ import { writeQueued } from "./queuedStatus";
 import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
+import { cachedPageTexts } from "./readCache";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { createRefusedReads } from "./refusedReads";
 import { createRefusedScans } from "./refusedScans";
@@ -2124,19 +2125,7 @@ export function createDocuments(options: DocumentsOptions) {
     from: number | null,
     to: number | null,
   ): PageText[] {
-    const range = from === null || to === null ? "" : "AND dp.page BETWEEN ? AND ?";
-    const params = from === null || to === null ? [] : [BigInt(from), BigInt(to)];
-    return db
-      .all<UnitRow>(
-        `SELECT dp.page, dp.text, dp.kind, dp.label, dp.anchors, dp.scale_marker
-         FROM document_pages dp
-         JOIN documents d ON d.id = dp.document_id
-         WHERE dp.document_id = ? AND dp.content_hash = ? AND dp.deleted_at IS NULL
-           AND d.deleted_at IS NULL AND d.processing_version != 0 ${range}
-         ORDER BY dp.page`,
-        [documentId, contentHash, ...params],
-      )
-      .map(toUnitText);
+    return cachedPageTexts<UnitRow, PageText>(db, documentId, contentHash, from, to, toUnitText);
   }
 
   const saidAt = (match: DocumentTextMatch, query?: string): DocumentTextMatch => {

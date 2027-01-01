@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { noteInteractiveEdit } from "./agents/passagesWithPauses";
 import {
   CONTENT_SCHEMA_VERSION,
   type EditCause,
@@ -551,6 +552,7 @@ export function createMindContent(
       if (!(update instanceof Uint8Array) || update.byteLength === 0) {
         throw new InvalidInputError("A Note update must be a non-empty Uint8Array.");
       }
+      noteInteractiveEdit();
       const mind = load(mindId);
       requireWritable(mind);
       let failure: unknown;
