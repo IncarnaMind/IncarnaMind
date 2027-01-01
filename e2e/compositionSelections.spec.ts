@@ -1,6 +1,6 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { type CDPSession, expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
@@ -383,31 +383,39 @@ for (const language of ["en", "zh-CN"] as const)
         const data = await createDataFolder();
         const home = await realpath(await createDataFolder());
         const { app, window } = await launchApp(data, { home });
+        let cdp: CDPSession | undefined;
         try {
           await dismissChatSetup(window);
           await setLanguage(window, language);
           const words = new Y.XmlText();
           words.insert(0, "This is a scripted Answer to the question.", { [GENERATED_MARK]: {} });
-          const blocks = kind === "word"
-            ? [mindNode("paragraph", { id: "line" }, [words])]
-            : [
-                mindNode("paragraph", { id: "before" }, ["Before words."]),
-                ...target(kind, ""),
-                mindNode("paragraph", { id: "after" }, ["After words."]),
-              ];
+          const blocks =
+            kind === "word"
+              ? [mindNode("paragraph", { id: "line" }, [words])]
+              : [
+                  mindNode("paragraph", { id: "before" }, ["Before words."]),
+                  ...target(kind, ""),
+                  mindNode("paragraph", { id: "after" }, ["After words."]),
+                ];
           const id = await makeNote(window, "Arrow input", blocks);
           await openFromAllByKey(window, `mind:${id}`);
           const editor = frontMind(window).getByTestId("mind-editor");
+          cdp = await window.context().newCDPSession(window);
           const selectTarget = async () => {
-            if (kind === "word") await slideSelect(window, editor.locator('p[data-id="line"]'), "Answer");
+            if (kind === "word")
+              await slideSelect(window, editor.locator('p[data-id="line"]'), "Answer");
             else if (kind === "picture") {
               await editor.getByTestId("mind-picture").click();
-              await expect.poll(() => editor.evaluate((dom) => {
-                const selection = (dom as unknown as { editor: Editor }).editor.state.selection;
-                return "node" in selection
-                  ? (selection.node as { type: { name: string } }).type.name
-                  : null;
-              })).toBe("picture");
+              await expect
+                .poll(() =>
+                  editor.evaluate((dom) => {
+                    const selection = (dom as unknown as { editor: Editor }).editor.state.selection;
+                    return "node" in selection
+                      ? (selection.node as { type: { name: string } }).type.name
+                      : null;
+                  }),
+                )
+                .toBe("picture");
             } else await select(window, "chart");
           };
           const before = await savedAsShown(window, id);
@@ -419,12 +427,55 @@ for (const language of ["en", "zh-CN"] as const)
           await expect.poll(() => saved(window, id)).toEqual(before);
           await selectTarget();
           await window.keyboard.press(direction);
-          await compose(window, "潮汐");
+          await cdp.send("Input.imeSetComposition", {
+            text: "chao", selectionStart: 4, selectionEnd: 4,
+          });
+          await cdp.send("Input.insertText", { text: "潮汐" });
+          await expect.poll(() => editor.evaluate(
+            (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
+          )).toBe(false);
           const composed = await savedAsShown(window, id);
           expect(comparable(composed)).toEqual(comparable(letter, true));
           await window.keyboard.press("ControlOrMeta+z");
           await expect.poll(() => saved(window, id)).toEqual(before);
+          await selectTarget();
+          await window.keyboard.press(direction);
+          await cdp.send("Input.imeSetComposition", {
+            text: "chao",
+            selectionStart: 4,
+            selectionEnd: 4,
+          });
+          await expect
+            .poll(() =>
+              editor.evaluate(
+                (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
+              ),
+            )
+            .toBe(true);
+          await window.keyboard.press("Escape");
+          await cdp.send("Input.imeSetComposition", {
+            text: "",
+            selectionStart: 0,
+            selectionEnd: 0,
+          });
+          await expect
+            .poll(() =>
+              editor.evaluate(
+                (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
+              ),
+            )
+            .toBe(false);
+          await expect.poll(() => saved(window, id)).toEqual(before);
+          await cdp.send("Input.imeSetComposition", {
+            text: "chao", selectionStart: 4, selectionEnd: 4,
+          });
+          await cdp.send("Input.insertText", { text: "潮汐" });
+          await expect.poll(() => editor.evaluate(
+            (dom) => (dom as unknown as { editor: Editor }).editor.view.composing,
+          )).toBe(false);
+          expect(comparable(await savedAsShown(window, id))).toEqual(comparable(letter, true));
         } finally {
+          await cdp?.detach();
           await app.close();
           await removeDataFolder(data);
           await removeDataFolder(home);
