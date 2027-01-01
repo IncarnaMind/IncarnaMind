@@ -1,4 +1,3 @@
-import { awakeClock } from "../../shared/awakeClock";
 import type { SleepTracker } from "../sleepTracker";
 
 /**
@@ -55,14 +54,11 @@ export function createStartLimit(
   return {
     begin() {
       if (heard || timer !== undefined || stopping.aborted) return;
-      const everyMs = Math.min(1_000, Math.max(5, ms / 4));
-      const clock = awakeClock(everyMs);
+      const everyMs = Math.min(1_000, Math.max(5, Math.floor(ms / 4)));
       let left = ms;
-      let at = clock();
       timer = setInterval(() => {
-        const now = clock();
-        if (!sleep?.sleeping()) left -= now - at;
-        at = now;
+        if (sleep?.sleeping()) return;
+        left -= everyMs;
         if (left > 0) return;
         end();
         silent();

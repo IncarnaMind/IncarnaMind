@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { core } from "./core";
+import type { CoreBridge } from "../../core/api";
+import { BRIDGE_KEY } from "../../shared/bridge";
 
 export { dayZoneKey } from "../../shared/dates";
 
@@ -18,8 +19,12 @@ export function tickMinuteClock(): void {
 function ensureWatching(): void {
   if (stopWatching) return;
   const timer = setInterval(tickMinuteClock, MINUTE_MS);
+  const bridge =
+    typeof window !== "undefined"
+      ? (window as unknown as Record<string, CoreBridge | undefined>)[BRIDGE_KEY]
+      : undefined;
   const offAwake =
-    typeof core?.on === "function" ? core.on("system.awake", tickMinuteClock) : undefined;
+    typeof bridge?.on === "function" ? bridge.on("system.awake", tickMinuteClock) : undefined;
   const onVisible = () => {
     if (typeof document === "undefined" || document.visibilityState === "visible") {
       tickMinuteClock();

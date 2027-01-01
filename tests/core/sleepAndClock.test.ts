@@ -110,6 +110,10 @@ describe("sleep and clock safeguards in core", () => {
 
   test("built-in claim check does not time out while the computer sleeps past claimTimeLimitMs", async () => {
     let release = () => {};
+    let markEntered = () => {};
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
     const hold = new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -119,6 +123,7 @@ describe("sleep and clock safeguards in core", () => {
       (call) => {
         const reply = checkReply(call, plans);
         if (typeof reply === "object" && "text" in reply) {
+          markEntered();
           return { ...reply, pause: { after: 0, until: hold } };
         }
         return reply;
@@ -129,7 +134,7 @@ describe("sleep and clock safeguards in core", () => {
     const sources = await createTempDataFolder();
     const core = startCore(dataDir, {
       createChatModel: () => model,
-      contradictionWatch: { delayMs: 60_000, claimTimeLimitMs: 80 },
+      contradictionWatch: { delayMs: 60_000, claimTimeLimitMs: 300 },
     });
     try {
       await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
@@ -138,10 +143,10 @@ describe("sleep and clock safeguards in core", () => {
       ]);
 
       const pending = core.checkClaim({ claim: "Revenue was £400 million in 2026." });
-      await new Promise((r) => setTimeout(r, 15));
+      await entered;
       core.systemSleeping();
-      // Sleep longer than the 80ms limit!
-      await new Promise((r) => setTimeout(r, 160));
+      // Sleep longer than the 300ms limit!
+      await new Promise((r) => setTimeout(r, 360));
       core.systemAwake();
       release();
 
