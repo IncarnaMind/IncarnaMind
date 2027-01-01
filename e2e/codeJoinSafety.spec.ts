@@ -1,9 +1,7 @@
 import { realpath } from "node:fs/promises";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
-import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
-import * as Y from "yjs";
-import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
+import { blockProposal } from "../src/core/proposals/write";
 import { openFromAllByKey } from "./all";
 import {
   createDataFolder,
@@ -15,36 +13,8 @@ import {
   runCommandNamed,
   setLanguage,
 } from "./app";
+import { savedAsShown } from "./noteSaved";
 import { makeNote } from "./stress/walkEngine";
-
-async function savedAsShown(window: Page, mindId: string) {
-  const editor = frontMind(window).getByTestId("mind-editor");
-  const read = async () => {
-    const state = await window.evaluate(async (id) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const opened = await core.openMind(id);
-      await core.closeMind(id);
-      return Array.from(opened.state);
-    }, mindId);
-    const doc = new Y.Doc();
-    try {
-      Y.applyUpdate(doc, new Uint8Array(state));
-      return yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(MIND_CONTENT_FIELD));
-    } finally {
-      doc.destroy();
-    }
-  };
-  await expect
-    .poll(async () => {
-      const content = await read();
-      return editor.evaluate((dom, json) => {
-        const note = (dom as unknown as { editor: Editor }).editor;
-        return note.schema.nodeFromJSON(json).eq(note.state.doc);
-      }, content);
-    })
-    .toBe(true);
-  return editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON());
-}
 
 for (const language of ["en", "zh-CN"] as const)
   for (const key of ["Backspace", "Delete"] as const)
@@ -139,7 +109,7 @@ test("answering a pending Block change keeps neighbouring words", async () => {
         "paragraph",
         {
           id: "removed",
-          proposal: { id: "change", request: "request", kind: "delete" },
+          proposal: blockProposal({ id: "change", request: "request" }, "delete", "Old words."),
         },
         ["Old words."],
       ),
@@ -191,7 +161,7 @@ for (const language of ["en", "zh-CN"] as const)
             "paragraph",
             {
               id: "removed",
-              proposal: { id: "change", request: "request", kind: "delete" },
+              proposal: blockProposal({ id: "change", request: "request" }, "delete", "Old words."),
             },
             ["Old words."],
           ),
@@ -231,8 +201,10 @@ for (const language of ["en", "zh-CN"] as const)
         );
         await expect(editor).toContainText("r words.");
         expect(JSON.stringify(await savedAsShown(window, id))).toContain("r words.");
-        await window.keyboard.press("ControlOrMeta+z");
-        expect(await savedAsShown(window, id)).toEqual(after);
+        if (outcome === "reject") {
+          await window.keyboard.press("ControlOrMeta+z");
+          expect(await savedAsShown(window, id)).toEqual(after);
+        } else expect(await savedAsShown(window, id)).toEqual(after);
         await window.keyboard.press("ControlOrMeta+z");
         expect(await savedAsShown(window, id)).toEqual(before);
       } finally {

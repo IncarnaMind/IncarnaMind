@@ -4,6 +4,7 @@ import { updateYFragment } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
+import { blockProposal } from "../../src/core/proposals/write";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { ProposalReview, pendingAtSelection } from "../../src/renderer/src/editor/proposalReview";
 import {
@@ -133,7 +134,7 @@ describe("a content Block next to a paragraph", () => {
           ...candidate,
           attrs: {
             ...candidate.attrs,
-            [PROPOSAL_ATTRIBUTE]: { id: "change", request: "request", kind },
+            [PROPOSAL_ATTRIBUTE]: blockProposal({ id: "change", request: "request" }, kind, ""),
           },
         };
         const editor = noteWith(atom, "body", "before", "Kept text.", [ProposalReview]);

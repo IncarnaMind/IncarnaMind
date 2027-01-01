@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import { type CoreBridge, MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../src/core/api";
+import { blockProposal } from "../src/core/proposals/write";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { openFromAllByKey } from "./all";
 import {
@@ -68,7 +69,8 @@ test("picture change shortcuts match the buttons for either selected picture", a
   const { app, window } = await launchApp(data, { home });
   try {
     await dismissChatSetup(window);
-    const proposal = (kind: "insert" | "delete") => ({ id: "change", request: "request", kind });
+    const proposal = (kind: "insert" | "delete") =>
+      blockProposal({ id: "change", request: "request" }, kind, "");
     const picture = (id: string, kind: "insert" | "delete") =>
       mindNode("picture", {
         id,

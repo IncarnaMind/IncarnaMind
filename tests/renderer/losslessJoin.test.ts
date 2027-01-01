@@ -4,9 +4,11 @@ import { updateYFragment } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
+import { blockProposal } from "../../src/core/proposals/write";
 import { DISCARDABLE_BLOCK_MARKS } from "../../src/renderer/src/editor/blockKindLoss";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
+import { recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo, typeText } from "../helpers/editor";
 import { stubEditorDom } from "../helpers/editorDom";
 
@@ -16,6 +18,8 @@ afterAll(() => vi.unstubAllGlobals());
 const schema = getSchema(noteExtensions());
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 const formula: JSONContent = { type: "inlineMath", attrs: { latex: "a+b" } };
+const waiting = (kind: "insert" | "delete", value: string, id = "change", request = "request") =>
+  blockProposal({ id, request }, kind, kind === "delete" ? value : "");
 
 function noteWithBlocks(content: JSONContent[], review = false) {
   const doc = new Y.Doc();
@@ -94,7 +98,7 @@ describe("joining Blocks with incompatible content", () => {
         { type: "paragraph", attrs: { id: "before" }, content: [text("User words.")] },
         {
           type: "paragraph",
-          attrs: { id: "after", proposal: { id: "change", request: "request", kind: "delete" } },
+          attrs: { id: "after", proposal: waiting("delete", "Old words.") },
           content: [text("Old words.")],
         },
       ],
@@ -143,7 +147,19 @@ describe("joining Blocks with incompatible content", () => {
     ...["comment", "proposalInsert", "proposalDelete"].map((type) => ({
       type: "text",
       text: "marked",
-      marks: [{ type, attrs: { id: "one" } }],
+      marks: [
+        {
+          type,
+          attrs:
+            type === "comment"
+              ? { id: "one" }
+              : {
+                  id: "one",
+                  request: "request",
+                  target: recordedTarget(type === "proposalDelete" ? "marked" : ""),
+                },
+        },
+      ],
     })),
   ];
   const modifiers = [
@@ -266,7 +282,7 @@ describe("joining Blocks with incompatible content", () => {
         { type: "codeBlock", attrs: { id: "before" }, content: [text("before")] },
         {
           type: "paragraph",
-          attrs: { id: "after", proposal: { id: "change", request: "request", kind: "insert" } },
+          attrs: { id: "after", proposal: waiting("insert", "waiting") },
           content: [{ ...text("waiting"), ...(generated && { marks: [{ type: "generated" }] }) }],
         },
       ]);
@@ -286,7 +302,7 @@ describe("joining Blocks with incompatible content", () => {
           test(`${key} keeps a waiting ${kind} ${pendingFirst ? "before" : "after"} a ${neighbour}`, () => {
             const pending: JSONContent = {
               type: "paragraph",
-              attrs: { id: "pending", proposal: { id: "change", request: "request", kind } },
+              attrs: { id: "pending", proposal: waiting(kind, "WAITING") },
               content: [
                 {
                   ...text("WAITING"),
@@ -369,7 +385,7 @@ describe("joining Blocks with incompatible content", () => {
     test(`deleting across a waiting Block ${pendingFirst ? "before" : "after"} ordinary words keeps each remainder`, () => {
       const pending: JSONContent = {
         type: "paragraph",
-        attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+        attrs: { id: "pending", proposal: waiting("delete", "WAITING") },
         content: [text("WAITING")],
       };
       const ordinary: JSONContent = {
@@ -393,7 +409,7 @@ describe("joining Blocks with incompatible content", () => {
       expect(editor.getJSON()).toEqual(before);
       editor.commands.redo();
       expect(editor.getJSON()).toEqual(after);
-      expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(1);
+      expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(0);
       expect(editor.state.doc.textContent).toContain(pendingFirst ? "INARY" : "ORD");
     });
 
@@ -402,7 +418,7 @@ describe("joining Blocks with incompatible content", () => {
       [
         {
           type: "paragraph",
-          attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+          attrs: { id: "pending", proposal: waiting("delete", "WAITING") },
           content: [text("WAITING")],
         },
         {
@@ -430,7 +446,7 @@ describe("joining Blocks with incompatible content", () => {
     expect(editor.getJSON()).toEqual(before);
     editor.commands.redo();
     expect(editor.getJSON()).toEqual(after);
-    expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(1);
+    expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(0);
     expect(editor.state.doc.textContent).toContain("INARY");
   });
 
@@ -439,7 +455,7 @@ describe("joining Blocks with incompatible content", () => {
       [
         {
           type: "paragraph",
-          attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+          attrs: { id: "pending", proposal: waiting("delete", "WAITING") },
           content: [text("WAITING")],
         },
         { type: "paragraph", attrs: { id: "ordinary" }, content: [text("ORDINARY")] },
@@ -461,7 +477,7 @@ describe("joining Blocks with incompatible content", () => {
       [
         {
           type: "paragraph",
-          attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+          attrs: { id: "pending", proposal: waiting("delete", "WAITING") },
           content: [text("WAITING")],
         },
         {
@@ -523,7 +539,7 @@ describe("joining Blocks with incompatible content", () => {
     expect(editor.getJSON()).toEqual(before);
     editor.commands.redo();
     expect(editor.getJSON()).toEqual(after);
-    expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(1);
+    expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(0);
     expect(editor.state.doc.textContent).toContain("INARY");
   });
 
@@ -531,7 +547,7 @@ describe("joining Blocks with incompatible content", () => {
     test(`a selection with the waiting Block ${pendingFirst ? "before" : "after"} a list keeps the unselected words`, () => {
       const pending: JSONContent = {
         type: "paragraph",
-        attrs: { id: "pending", proposal: { id: "change", request: "request", kind: "delete" } },
+        attrs: { id: "pending", proposal: waiting("delete", "WAITING") },
         content: [text("WAITING")],
       };
       const list: JSONContent = {
@@ -570,13 +586,13 @@ describe("joining Blocks with incompatible content", () => {
       expect(editor.getJSON()).toEqual(before);
       editor.commands.redo();
       expect(editor.getJSON()).toEqual(after);
-      expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(1);
+      expect(resolveInEditor(editor, new Set(["change"]), "accept")).toHaveLength(0);
       expect(editor.state.doc.textContent).toContain(pendingFirst ? "INARY" : "ORD");
     });
 
   for (const kind of ["insert", "delete"] as const)
     test(`two Blocks in the same waiting ${kind} remain waiting`, () => {
-      const proposal = { id: "change", request: "request", kind };
+      const proposal = waiting(kind, "firstsecond");
       const editor = noteWithBlocks([
         { type: "paragraph", attrs: { id: "before", proposal }, content: [text("first")] },
         { type: "paragraph", attrs: { id: "after", proposal }, content: [text("second")] },
@@ -595,12 +611,12 @@ describe("joining Blocks with incompatible content", () => {
     const editor = noteWithBlocks([
       {
         type: "paragraph",
-        attrs: { id: "before", proposal: { id: "first", request: "first", kind: "insert" } },
+        attrs: { id: "before", proposal: waiting("insert", "first", "first", "first") },
         content: [{ ...text("first"), marks: [{ type: "generated" }] }],
       },
       {
         type: "paragraph",
-        attrs: { id: "after", proposal: { id: "second", request: "second", kind: "delete" } },
+        attrs: { id: "after", proposal: waiting("delete", "second", "second", "second") },
         content: [text("second")],
       },
     ]);
@@ -633,14 +649,21 @@ describe("joining Blocks with incompatible content", () => {
       { type: "paragraph", attrs: { id: "before" }, content: [text("User words")] },
       {
         type: "paragraph",
-        attrs: { id: "after", proposal: { id: "outer", request: "outer-request", kind: "insert" } },
+        attrs: { id: "after", proposal: waiting("insert", "AI words", "outer", "outer-request") },
         content: [
           {
             type: "text",
             text: "AI words",
             marks: [
               { type: "generated" },
-              { type: "proposalDelete", attrs: { id: "inner", request: "inner-request" } },
+              {
+                type: "proposalDelete",
+                attrs: {
+                  id: "inner",
+                  request: "inner-request",
+                  target: recordedTarget("AI words"),
+                },
+              },
             ],
           },
         ],
@@ -667,7 +690,7 @@ describe("joining Blocks with incompatible content", () => {
             };
             const pending: JSONContent = {
               type: "paragraph",
-              attrs: { id: "pending", proposal: { id: "change", request: "request", kind } },
+              attrs: { id: "pending", proposal: waiting(kind, "Waiting words") },
               content: [
                 {
                   type: "text",

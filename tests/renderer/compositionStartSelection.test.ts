@@ -10,6 +10,7 @@ import {
   ProposalRewrites,
 } from "../../src/renderer/src/editor/proposalRewrites";
 import { markKeyOf } from "../../src/shared/markKeys";
+import { recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo } from "../helpers/editor";
 import { stubEditorDom } from "../helpers/editorDom";
 
@@ -22,7 +23,7 @@ test("reads the page caret before handlers see an earlier selection across hidde
   const paragraph = new Y.XmlElement("paragraph");
   paragraph.setAttribute("id", "paragraph");
   const text = new Y.XmlText();
-  const ref = { id: "change", request: "request" };
+  const ref = { id: "change", request: "request", target: recordedTarget("OLD ") };
   text.insert(0, "alpha ");
   text.insert(6, "OLD ", { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
   text.insert(10, "omega");
