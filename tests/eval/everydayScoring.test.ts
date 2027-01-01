@@ -209,6 +209,25 @@ describe("everyday request scoring functions (#4392)", () => {
     expect(noOpen.passed).toBe(false);
   });
 
+  it.each([
+    ["38.45 MW，见 **187 页**", true],
+    ["38.45 MW on pages 187 and 188", true],
+    ["38.45 MW on pages 186 and 187", true],
+    ["38.45 MW on pages 186 and 188", false],
+    ["38.45 MW on pages 187, 188 and 189", false],
+    ["38.45 MW on pages 187, 188, and 189", false],
+    ["38.45 MW，见第 188 页", false],
+  ])("scores named pages in %s", (reply, expected) => {
+    expect(
+      scoreEverydayQuestion({
+        reply,
+        expectedFigure: "38.45",
+        expectedPage: 187,
+        openedDocuments: ["report.pdf"],
+      }).pageMatches,
+    ).toBe(expected);
+  });
+
   it("scores Folder summaries across all 12 planted facts with passing and failing cases", () => {
     const folder = buildEverydayFolderDocs("en");
     const allFactsText = folder.facts.map((f) => `- ${f.sentence}`).join("\n");
