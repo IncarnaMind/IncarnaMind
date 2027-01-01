@@ -196,7 +196,7 @@ async function runKeyTable(part: number): Promise<void> {
       const allPlaces = await placesOf(window);
       const places = allPlaces.filter((place) =>
         place.names.some((name) =>
-          /^(?:Note:start|wordBlock:.*:before|picture:picture:after|chart:chart:(?:before|after)|horizontalRule:divider:before|picture:picture-old:after|picture:picture-new:before)$/.test(
+          /^(?:footnote:footnote-one:selected|inlineMath:.*:selected|paragraph:removed:end|paragraph:rewrite-before:end|heading:folded-heading:start|picture:picture-(?:old|new):(?:before|after|selected))$/.test(
             name,
           ),
         ),
@@ -230,7 +230,9 @@ async function runKeyTable(part: number): Promise<void> {
         `${JSON.stringify({ type: "places", mode: presentation, part, total: allPlaces.length, places })}\n`,
       );
       for (const place of places) {
-        const keys: KeyAction[] = KEYS.filter((key) => key === "composition");
+        const keys: KeyAction[] = KEYS.filter((key) =>
+          ["Enter", "Backspace", "Delete"].includes(key),
+        );
         expectedCases += keys.length;
         for (const key of keys) {
           let resetDone = false;
