@@ -1,9 +1,9 @@
-import { appendFile, mkdir, realpath, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
 import { openFromAllByKey } from "./all";
-import { createDataFolder, dismissChatSetup, frontMind, launchApp, removeDataFolder } from "./app";
+import { createDataFolder, dismissChatSetup, frontMind, launchApp, removeDataFolder, slideToHandle } from "./app";
 import { readContent, reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
 
 const pieces = [
@@ -14,7 +14,7 @@ type Piece = (typeof pieces)[number];
 async function selected(window: Page, piece: Piece) {
   return frontMind(window).getByTestId("mind-editor").evaluate((dom, wanted) => {
     const editor = (dom as unknown as { editor: Editor }).editor;
-    let found: { from: number; to: number; index: number; type: string } | null = null;
+    let found: { from: number; to: number; index: number; type: string; node: JSONContent } | null = null;
     editor.state.doc.descendants((node, pos) => {
       if (found) return false;
       const matched = wanted === "figure" ? node.attrs.id === "figure-one"
@@ -32,11 +32,11 @@ async function selected(window: Page, piece: Piece) {
         : wanted === "divider" ? node.attrs.id === "divider"
         : wanted === "cell" ? node.type.name === "tableCell"
         : wanted === "list" ? node.attrs.id === "bullets" : false;
-      if (matched) found = { from: pos, to: pos + node.nodeSize, index: editor.state.doc.resolve(pos).index(0), type: node.type.name };
+      if (matched) found = { from: pos, to: pos + node.nodeSize, index: editor.state.doc.resolve(pos).index(0), type: node.type.name, node: node.toJSON() };
       return !matched;
     });
     if (!found) throw new Error(`Missing ${wanted}`);
-    const target = found as { from: number; to: number; index: number; type: string };
+    const target = found as { from: number; to: number; index: number; type: string; node: JSONContent };
     const selection = editor.state.selection;
     const json = selection.toJSON() as { type?: string };
     return {
@@ -75,7 +75,46 @@ async function clickPiece(window: Page, piece: Piece) {
     await window.mouse.down();
     await window.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 8 });
     await window.mouse.up();
-  } else await target.click({ timeout: 5000 });
+  } else if (piece === "chart") await target.click({ position: { x: 3, y: 3 }, timeout: 5000 });
+  else await target.click({ timeout: 5000 });
+}
+
+async function selectAfterClick(window: Page, piece: Piece): Promise<string> {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  await window.keyboard.press("Escape");
+  const initial = await selected(window, piece);
+  if (initial.whole && initial.focused) return "click-escape";
+  if (piece === "citation" || piece === "footnote" || piece === "inline-formula") {
+    const id = piece === "citation" ? "cited" : piece === "footnote" ? "footnote" : "formula";
+    const prefix = piece === "citation" ? "" : piece === "footnote" ? "Footnote before" : "Formula ";
+    const line = editor.locator(`p[data-id="${id}"]`);
+    await line.click({ position: { x: 25, y: 8 } });
+    await window.keyboard.press("Home");
+    for (let step = 0; step < prefix.length; step++) await window.keyboard.press("ArrowRight");
+    await window.keyboard.press("ArrowRight");
+    return "click-escape-arrows";
+  }
+  if (piece === "block-formula") {
+    await editor.locator('p[data-id="finish"]').click();
+    await window.keyboard.press("End");
+    await window.keyboard.press("ArrowRight");
+    return "click-escape-arrow";
+  }
+  if (piece === "chart") {
+    await editor.getByTestId("mind-picture").first().click();
+    for (let step = 0; step < 3; step++) {
+      await window.keyboard.press("ArrowRight");
+      if ((await selected(window, piece)).whole) break;
+    }
+    return "click-escape-arrows";
+  }
+  if (piece === "list") {
+    const handle = await slideToHandle(window, editor.locator('ul[data-id="bullets"]'));
+    await handle.click();
+    await window.keyboard.press("Escape");
+    return "click-handle-escape";
+  }
+  return "click-escape";
 }
 
 async function saved(window: Page, id: string) {
@@ -99,6 +138,10 @@ function changedOutside(before: JSONContent, after: JSONContent, index: number):
     const found = newBlocks.find((next) => id && next.attrs?.id === id);
     return JSON.stringify(found) === JSON.stringify(block) ? [] : [String(id ?? block.type)];
   });
+}
+
+function retains(document: JSONContent, target: JSONContent): boolean {
+  return JSON.stringify(document) === JSON.stringify(target) || (document.content ?? []).some((child) => retains(child, target));
 }
 
 test("composition table on selected pieces", async ({}, info) => {
@@ -126,9 +169,14 @@ test("composition table on selected pieces", async ({}, info) => {
         await window.keyboard.press("Escape");
         await reset(window, id, original, editorBefore);
         await clickPiece(window, piece);
-        const chosen = await selected(window, piece);
+        let chosen = await selected(window, piece);
+        let route = "click";
         if (!chosen.whole || !chosen.focused) {
-          await appendFile(file, `${JSON.stringify({ piece, attempt, chosen, result: "not-selected" })}\n`);
+          route = await selectAfterClick(window, piece);
+          chosen = await selected(window, piece);
+        }
+        if (!chosen.whole || !chosen.focused) {
+          await appendFile(file, `${JSON.stringify({ piece, attempt, route, chosen, result: "not-selected" })}\n`);
           continue;
         }
         const before = await saved(window, id);
@@ -148,13 +196,14 @@ test("composition table on selected pieces", async ({}, info) => {
         const after = await saved(window, id);
         const encoded = JSON.stringify(after);
         const changed = changedOutside(before, after, chosen.index);
+        const retained = retains(after, chosen.node);
         const composing = await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing);
         const rightPlace = JSON.stringify(after.content?.[chosen.index] ?? null).includes("潮汐");
         const words = encoded.split("潮汐").length === 2 && !/(?:chaoxi|chaox|chao|cha|ch|c)潮汐|潮汐(?:chaoxi|chaox|chao|cha|ch|c)/.test(encoded) && rightPlace && !composing;
         await window.keyboard.press("ControlOrMeta+z");
         const undone = await saved(window, id);
         const undo = JSON.stringify(undone) === JSON.stringify(before);
-        const record = { piece, attempt, chosen, changed, words, rightPlace, composing, undo, ...(changed.length || !words || !undo ? { before, after, undone } : {}) };
+        const record = { piece, attempt, route, chosen, changed, words, rightPlace, retained, composing, undo, ...(changed.length || !words || !undo ? { before, after, undone } : {}) };
         await appendFile(file, `${JSON.stringify(record)}\n`);
       } catch (error) {
         problems.push(`${piece} ${attempt}: ${String(error)}`);
@@ -164,6 +213,15 @@ test("composition table on selected pieces", async ({}, info) => {
     await cdp.detach();
     original.destroy();
     await info.attach("composition-cells", { path: file, contentType: "application/x-ndjson" });
+    const summary = (await readFile(file, "utf8")).trim().split("\n").filter(Boolean).map((line) => {
+      const { before: _before, after: _after, undone: _undone, ...row } = JSON.parse(line) as Record<string, unknown>;
+      if (row.chosen && typeof row.chosen === "object") {
+        const { node: _node, ...chosen } = row.chosen as Record<string, unknown>;
+        row.chosen = chosen;
+      }
+      return row;
+    });
+    await info.attach("composition-summary", { body: JSON.stringify(summary), contentType: "application/json" });
     expect(problems).toEqual([]);
   } finally {
     await app.close();
