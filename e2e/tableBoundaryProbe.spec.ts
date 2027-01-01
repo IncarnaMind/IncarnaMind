@@ -78,7 +78,7 @@ test("keys at a paragraph and table boundary", async () => {
                 };
                 return {
                   content: note.getJSON(),
-                  selection: selected.constructor.name,
+                  selection: selected.toJSON(),
                   selected: selected.node?.type.name ?? null,
                 };
               });

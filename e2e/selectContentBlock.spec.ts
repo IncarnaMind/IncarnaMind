@@ -73,7 +73,7 @@ test("a key selects the Block next to a paragraph before removing it", async () 
   const { app, window } = await launchApp(data, { home });
   try {
     await dismissChatSetup(window);
-    for (const kind of ["picture", "chart", "wordBlock"] as const) {
+    for (const kind of ["picture", "chart", "wordBlock", "tableOfContents"] as const) {
       for (const side of ["before", "after"] as const) {
         for (const text of ["", "Ordinary paragraph."]) {
           const line = () => mindNode("paragraph", { id: "line" }, text ? [text] : []);
@@ -90,7 +90,9 @@ test("a key selects the Block next to a paragraph before removing it", async () 
                     width: 240,
                     height: 120,
                   })
-                : chart();
+                : kind === "chart"
+                  ? chart()
+                  : mindNode("tableOfContents", { id: "contents" });
             id = await makeNote(
               window,
               `Block ${kind} ${side} ${text}`,
@@ -100,7 +102,13 @@ test("a key selects the Block next to a paragraph before removing it", async () 
           await openFromAllByKey(window, `mind:${id}`);
           const editor = frontMind(window).getByTestId("mind-editor");
           const target = editor.getByTestId(
-            kind === "wordBlock" ? "word-block" : kind === "picture" ? "mind-picture" : "chart",
+            kind === "wordBlock"
+              ? "word-block"
+              : kind === "picture"
+                ? "mind-picture"
+                : kind === "chart"
+                  ? "chart"
+                  : "table-of-contents",
           );
           await expect(target).toBeVisible();
           await editor.evaluate((dom, direction) => {
@@ -118,7 +126,17 @@ test("a key selects the Block next to a paragraph before removing it", async () 
           );
           const key = side === "before" ? "Backspace" : "Delete";
           await window.keyboard.press(key);
-          await expect(target).toHaveClass(/ProseMirror-selectednode/);
+          await expect
+            .poll(() =>
+              editor.evaluate((dom) => {
+                const note = (dom as unknown as { editor: Editor }).editor;
+                const selected = note.state.selection as typeof note.state.selection & {
+                  node?: { type: { name: string } };
+                };
+                return selected.node?.type.name ?? null;
+              }),
+            )
+            .toBe(kind);
           const outline =
             kind === "picture"
               ? target.getByTestId("mind-picture-image")
@@ -128,6 +146,11 @@ test("a key selects the Block next to a paragraph before removing it", async () 
           await expect
             .poll(() => outline.evaluate((el) => getComputedStyle(el).outlineStyle))
             .toBe("solid");
+          if (kind === "tableOfContents" && side === "before" && text)
+            await test.info().attach("selected-block", {
+              body: await window.screenshot(),
+              contentType: "image/png",
+            });
           expect(
             await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
           ).toEqual(before);

@@ -5,7 +5,8 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { boundEditorTo } from "../helpers/editor";
+import { selectContentBlockKey } from "../../src/renderer/src/editor/selectContentBlock";
+import { boundEditorTo, typeText } from "../helpers/editor";
 
 const schema = getSchema(noteExtensions());
 const line = (text: string): JSONContent => ({
@@ -70,7 +71,7 @@ function noteWith(atom: JSONContent, context: Context, side: Side, text: string)
     schema.nodeFromJSON({ type: "doc", content }),
     { mapping: new Map(), isOMark: new Map() },
   );
-  const editor = boundEditorTo(doc);
+  const editor = boundEditorTo(doc, [], true);
   let at = -1;
   editor.state.doc.descendants((node, pos) => {
     if (node.type.name === "paragraph" && node.attrs.id === "line")
@@ -97,6 +98,78 @@ function press(editor: ReturnType<typeof noteWith>, key: "Backspace" | "Delete")
 }
 
 describe("a content Block next to a paragraph", () => {
+  test("covers every selectable atomic Block in the Note schema", () => {
+    const types = Object.values(schema.nodes)
+      .filter(
+        (type) =>
+          type.isBlock &&
+          type.isAtom &&
+          type.spec.selectable !== false &&
+          type.name !== "horizontalRule",
+      )
+      .map((type) => type.name)
+      .sort();
+    expect(types).toEqual(atoms.map((atom) => atom.type).sort());
+  });
+  test("does not select or remove a hidden Block", () => {
+    const editor = noteWith(atoms[0] as JSONContent, "body", "before", "Kept text.");
+    const target = editor.view.nodeDOM(0);
+    if (!(target instanceof HTMLElement)) throw new Error("The Block has no element.");
+    target.hidden = true;
+    const before = editor.getJSON();
+    expect(press(editor, "Backspace")).toBe(true);
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection).toBeInstanceOf(TextSelection);
+  });
+  test("does not remove a Block that cannot be selected", () => {
+    const editor = noteWith(
+      { type: "noteTab", attrs: { title: "Another tab" } },
+      "body",
+      "before",
+      "Kept text.",
+    );
+    const before = editor.getJSON();
+    expect(press(editor, "Backspace")).toBe(true);
+    expect(editor.getJSON()).toEqual(before);
+    expect(editor.state.selection).toBeInstanceOf(TextSelection);
+  });
+  test("leaves a composition, modified keys and read-only Notes to their own handlers", () => {
+    const editor = noteWith(atoms[0] as JSONContent, "body", "before", "Kept text.");
+    const plugin = selectContentBlockKey.get(editor.state);
+    if (!plugin?.props.handleKeyDown) throw new Error("The key handler is missing.");
+    const event = {
+      key: "Backspace",
+      keyCode: 8,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      isComposing: false,
+    };
+    const handle = (value: typeof event) =>
+      plugin.props.handleKeyDown?.call(plugin, editor.view, value as KeyboardEvent);
+    expect(handle({ ...event, isComposing: true })).toBe(false);
+    expect(handle({ ...event, ctrlKey: true })).toBe(false);
+    expect(handle({ ...event, metaKey: true })).toBe(false);
+    expect(handle({ ...event, altKey: true })).toBe(false);
+    expect(handle({ ...event, shiftKey: true })).toBe(false);
+    editor.setEditable(false);
+    expect(handle(event)).toBe(false);
+  });
+  for (const atom of [atoms[0] as JSONContent, { type: "horizontalRule" }])
+    test(`Undo returns ${atom.type} without taking back preceding typing`, () => {
+      const editor = noteWith(atom, "body", "before", "Kept text.");
+      typeText(editor, "X");
+      const typed = editor.getJSON();
+      const pos = editor.state.selection.from - 1;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, pos)),
+      );
+      expect(press(editor, "Backspace")).toBe(true);
+      if (atom.type !== "horizontalRule") expect(press(editor, "Backspace")).toBe(true);
+      editor.commands.undo();
+      expect(editor.getJSON()).toEqual(typed);
+    });
   for (const atom of atoms)
     for (const context of ["body", "list", "cell"] as const)
       for (const side of ["before", "after"] as const)
@@ -133,5 +206,34 @@ describe("a divider next to a paragraph", () => {
           expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"horizontalRule"');
           editor.commands.undo();
           expect(editor.getJSON()).toEqual(before);
+        });
+});
+
+describe("a table next to a paragraph", () => {
+  for (const context of ["body", "list", "cell"] as const)
+    for (const side of ["before", "after"] as const)
+      for (const text of ["", "Kept text."])
+        test(`${context} ${side} ${text ? "text" : "empty"}`, () => {
+          const table: JSONContent = {
+            type: "table",
+            attrs: { id: "target" },
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [
+                      { type: "paragraph", content: [{ type: "text", text: "Table words." }] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          };
+          const editor = noteWith(table, context, side, text);
+          expect(press(editor, side === "before" ? "Backspace" : "Delete")).toBe(true);
+          expect(editor.state.doc.textContent).toContain("Table words.");
+          if (text) expect(editor.state.doc.textContent).toContain(text);
         });
 });

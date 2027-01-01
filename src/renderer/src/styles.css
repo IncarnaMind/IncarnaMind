@@ -10962,6 +10962,12 @@
     border-left: 2px solid var(--color-rule-strong);
     color: var(--color-ink-secondary);
 
+    &.ProseMirror-selectednode,
+    .ProseMirror-selectednode & {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+
     .table-of-contents-title {
       color: var(--color-ink);
     }
@@ -12531,7 +12537,8 @@
     cursor: default;
     user-select: none;
   }
-  .chart-block.ProseMirror-selectednode .chart-body {
+  .chart-block.ProseMirror-selectednode .chart-body,
+  .ProseMirror-selectednode .chart-block .chart-body {
     outline: 2px solid var(--color-accent);
     outline-offset: -1px;
   }
