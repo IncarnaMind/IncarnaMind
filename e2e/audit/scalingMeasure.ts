@@ -79,6 +79,11 @@ export async function measureScaling(
       if (Math.abs(actualZoom - zoom) > 0.01)
         throw new Error(`App zoom reached ${actualZoom}, expected ${zoom}.`);
       await window.waitForTimeout(200);
+      try {
+        await surfaceProbe?.open();
+      } catch (error) {
+        openError = String(error);
+      }
       const result = await window.evaluate((screenName) => {
         const viewport = { width: innerWidth, height: innerHeight, deviceScale: devicePixelRatio };
         const selector =

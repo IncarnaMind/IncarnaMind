@@ -154,7 +154,7 @@ for (const scale of [1, 1.5]) {
         await expect(menu).toBeHidden();
         await searchAll(window, "Harbour notes");
         await openFromAllByKey(window, `mind:${note}`);
-        await window.getByTestId("mind-editor").first().click();
+        await window.getByTestId("mind-editor").first().locator("p").first().click();
         await capture("note-table-picture-change");
         await openExportOptions(window);
         await expect(window.getByTestId("export-dialog")).toBeVisible();
