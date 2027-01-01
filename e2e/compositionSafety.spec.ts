@@ -15,7 +15,7 @@ import {
   removeDataFolder,
   setLanguage,
 } from "./app";
-import { makeNote } from "./stress/walkEngine";
+import { makeNote, PICTURE } from "./stress/walkEngine";
 
 type Kind = "equation" | "table";
 
@@ -182,3 +182,49 @@ for (const language of ["en", "zh-CN"] as const)
           await removeDataFolder(home);
         }
       });
+
+test("composition after selecting a picture by Backspace keeps the Note", async ({}, info) => {
+  test.setTimeout(120_000);
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    const id = await makeNote(window, "Input after selection", [
+      mindNode("paragraph", { id: "before" }, ["Before words."]),
+      mindNode("picture", { id: "picture", src: PICTURE, alt: "Picture", width: 240, height: 120 }),
+      mindNode("paragraph", { id: "after" }, ["After words."]),
+    ]);
+    await openFromAllByKey(window, `mind:${id}`);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await editor.getByText("After words.", { exact: true }).click();
+    await window.keyboard.press("Home");
+    const before = await savedAsShown(window, id);
+    await window.keyboard.press("Backspace");
+    await expect.poll(() => editor.evaluate((dom) => {
+      const selection = (dom as unknown as { editor: Editor }).editor.state.selection as { node?: { type: { name: string } } };
+      return selection.node?.type.name ?? null;
+    })).toBe("picture");
+    const cdp = await window.context().newCDPSession(window);
+    await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
+    await cdp.send("Input.insertText", { text: "潮汐" });
+    await cdp.detach();
+    const after = await savedAsShown(window, id);
+    const isComposing = await composing(window);
+    await window.keyboard.press("ControlOrMeta+z");
+    const undone = await savedAsShown(window, id);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    const redone = await savedAsShown(window, id);
+    const encoded = JSON.stringify(after);
+    await info.attach("picture-input", { body: JSON.stringify({ before, after, undone, redone, isComposing }), contentType: "application/json" });
+    expect(encoded.split("潮汐")).toHaveLength(2);
+    expect(encoded).not.toContain("chao");
+    expect(encoded.replace("潮汐", "")).toBe(JSON.stringify(before));
+    expect(undone).toEqual(before);
+    expect(redone).toEqual(after);
+  } finally {
+    await app.close();
+    await removeDataFolder(data);
+    await removeDataFolder(home);
+  }
+});
