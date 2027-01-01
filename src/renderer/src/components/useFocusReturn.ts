@@ -116,6 +116,14 @@ export function rememberFocus(): Remembered | null {
   return focused ? { element: focused, caret: caretOf(focused) } : null;
 }
 
+const inClosedLayer = (element: Element): boolean => {
+  try {
+    return element.closest?.("dialog:not([open]), [popover]:not(:popover-open)") != null;
+  } catch {
+    return element.closest?.("dialog:not([open])") != null;
+  }
+};
+
 /** Moves focus to a sensible visible control on the page when an overlay's opener is gone. */
 export function focusPageFallback(overlay: Element | null): boolean {
   if (typeof document.querySelector !== "function") return false;
@@ -128,7 +136,7 @@ export function focusPageFallback(overlay: Element | null): boolean {
     if (!region || typeof region.querySelectorAll !== "function") continue;
     for (const candidate of region.querySelectorAll<HTMLElement>(FOCUSABLE)) {
       if (overlay?.contains(candidate)) continue;
-      if (candidate.closest?.("dialog:not([open]), [popover]:not(:popover-open)")) continue;
+      if (inClosedLayer(candidate)) continue;
       if (!usable(candidate)) continue;
       candidate.focus();
       if (document.activeElement === candidate) return true;
