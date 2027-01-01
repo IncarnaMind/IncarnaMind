@@ -20,6 +20,7 @@ import {
   snapshotFragment,
 } from "../../../shared/appliedBlockRevert";
 import { originMaps } from "../../../shared/blockOrigins";
+import { textEventChangedContent } from "../../../shared/yTextEvent";
 import { showCapturedAgentLine } from "../appliedEdits";
 import { core } from "../core";
 import { putsBack } from "../keptTyping";
@@ -107,8 +108,8 @@ function textTouchedByStep(
   steps: readonly UndoStep[],
 ): boolean {
   for (const event of events) {
-    if (!(event.target instanceof Y.Text)) continue;
-    if (!event.delta.some((op) => op.insert !== undefined || op.delete !== undefined)) continue;
+    if (!(event instanceof Y.YTextEvent)) continue;
+    if (!textEventChangedContent(event)) continue;
     for (let item = event.target._start; item; item = item.right) {
       if (steps.some((step) => Y.isDeleted(step.insertions, item.id))) return true;
     }
