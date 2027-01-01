@@ -185,12 +185,20 @@ test("a changed PDF keeps the right words and says when a highlight is gone", {
   const folder = await createSourceFolder();
   try {
     for (const seed of seeds) {
-      const amount = 1000 + Math.floor(random(seed).next() * 8000);
+      const choice = random(seed);
+      const amount = 1000 + Math.floor(choice.next() * 8000);
       const kept = `The quay handled ${amount} vessels this year.`;
       const changed = `The harbour earned ${amount} pounds this year.`;
       const first = { lines: [`The harbour report covers year ${2000 + seed}.`] };
-      const second = { placed: [{ text: kept, x: 72, y: 500 }], size: [842, 595] as const };
-      const third = { lines: [changed], rotation: 90 };
+      const second = {
+        placed: [{ text: kept, x: 72, y: 500 }],
+        size: choice.pick([
+          [842, 595],
+          [612, 792],
+        ] as const),
+      };
+      const rotation = choice.pick([0, 90, 180, 270]);
+      const third = { lines: [changed], rotation };
       const path = await writeSourceFile(
         folder,
         `life-${seed}.pdf`,
@@ -209,15 +217,11 @@ test("a changed PDF keeps the right words and says when a highlight is gone", {
         colour: "pink",
       });
       const cover = { lines: ["A new report cover."] };
+      const corrected = { lines: [changed.replace(String(amount), String(amount + 1))], rotation };
       await writeSourceFile(
         folder,
         `life-${seed}.pdf`,
-        buildPdf([
-          cover,
-          first,
-          second,
-          { lines: [changed.replace(String(amount), String(amount + 1))], rotation: 90 },
-        ]),
+        buildPdf([cover, first, second, corrected]),
       );
       await core.reconcileDocuments();
       await waitForProcessing(core, [document.id]);
@@ -256,7 +260,8 @@ test("a changed PDF keeps the right words and says when a highlight is gone", {
         after.find((each) => each.id === gone.id),
         `seed ${seed}: the old figure is gone`,
       ).toMatchObject({ missing: true, check: "not-found" });
-      await writeSourceFile(folder, `life-${seed}.pdf`, buildPdf([cover, second]));
+      const remaining = choice.pick([cover, first]);
+      await writeSourceFile(folder, `life-${seed}.pdf`, buildPdf([remaining, second, corrected]));
       await core.reconcileDocuments();
       await waitForProcessing(core, [document.id]);
       expect(
