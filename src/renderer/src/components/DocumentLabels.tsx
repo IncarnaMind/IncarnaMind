@@ -1,6 +1,6 @@
 import type { Document, DocumentStatus } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
-import { documentStatusText, showsFailureMessage } from "../documentStatus";
+import { documentStatusText } from "../documentStatus";
 import { useLanguage, useT } from "../i18n";
 import { fileStatusLabel } from "../linkedFolders";
 import { scanWords } from "../scanStatus";
@@ -87,8 +87,7 @@ export function DocumentStatusLabel({ item }: { item: Document }) {
   const short = item.stillReading
     ? scanning?.short
     : shortKey && (scanning?.short ?? t(shortKey, { percent }));
-  const title =
-    showsFailureMessage(item) && item.failure?.message ? `${full}\n${item.failure.message}` : full;
+  const title = full;
   if (!short) return null;
   return (
     <span

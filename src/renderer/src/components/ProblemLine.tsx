@@ -79,6 +79,7 @@ export function ProblemLine({
   role = "alert",
   testId,
   title,
+  serviceSaid,
   className = "",
 }: {
   children: ReactNode;
@@ -97,6 +98,8 @@ export function ProblemLine({
   testId?: string;
   /** More to read on hover, such as the provider's own words. */
   title?: string | undefined;
+  /** The service's own refusal words on hover for an unknown refusal, marked for language checks. */
+  serviceSaid?: string | undefined;
   className?: string;
 }) {
   const button = (each: ProblemAction | undefined) =>
@@ -106,7 +109,8 @@ export function ProblemLine({
     <div
       role={role}
       data-testid={testId}
-      title={title}
+      title={serviceSaid ?? title}
+      data-service-said={serviceSaid ? "true" : undefined}
       className={`font-sans text-ui leading-5 break-words text-ink-meta ${className}`}
     >
       <MetaLine

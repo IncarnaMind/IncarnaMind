@@ -46,16 +46,15 @@ export function rerankingModelStatus(
     };
   }
   if (model.state === "failed" && model.error) {
-    const { kind, message } = model.error;
+    const { kind } = model.error;
     return {
       testId: "reranking-model-failed",
       tone: "error",
       short: t(kind === "load" ? "status.rerankModelFailed" : "status.rerankDownloadFailed"),
-      full: `${
+      full:
         kind === "load"
           ? t("rerank.settings.loadFailed")
-          : t("rerank.settings.failed", { reason: t(failures[kind]) })
-      }\n${message}`,
+          : t("rerank.settings.failed", { reason: t(failures[kind]) }),
       retry: true,
     };
   }

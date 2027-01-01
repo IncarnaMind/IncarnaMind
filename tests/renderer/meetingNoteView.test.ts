@@ -516,7 +516,7 @@ describe("the Meeting's Transcript sheet over its Note", () => {
           ? /Opening the Document/
           : state === "missing"
             ? /missing|found/i
-            : /couldn.t be read/i,
+            : /couldn.t be shown/i,
       );
       expect(actions.changeLayout).not.toHaveBeenCalled();
     },

@@ -834,7 +834,7 @@ test("a Word file over 500 MB fails as too large to open with its limit, in Engl
     );
     await expect(status).toHaveAttribute(
       "title",
-      "Failed: the file is too large to open (limit 500 MB)\nToo large to open (limit 500 MB).",
+      "Failed: the file is too large to open (limit 500 MB)",
     );
     await screenshot(window, "too-large");
 
@@ -844,10 +844,7 @@ test("a Word file over 500 MB fails as too large to open with its limit, in Engl
       }),
     );
     await expect(status.locator(".sr-only")).toHaveText("失败：文件太大，无法打开（上限 500 MB）");
-    await expect(status).toHaveAttribute(
-      "title",
-      "失败：文件太大，无法打开（上限 500 MB）\nToo large to open (limit 500 MB).",
-    );
+    await expect(status).toHaveAttribute("title", "失败：文件太大，无法打开（上限 500 MB）");
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
         user: { language: "en" },

@@ -22,7 +22,7 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { modelName } from "../../../../shared/modelName";
 import { core } from "../../core";
 import { dayOf } from "../../dates";
-import { errorMessage } from "../../errors";
+import { errorMessage, serviceSaidText } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
 import type { KeyRefusal } from "../../keyRefusals";
 import { KeyCharacterLine } from "../KeyCharacterLine";
@@ -572,16 +572,23 @@ export function TestResult({
   const line = badKey
     ? t(badKey.key, badKey.values)
     : (ownLine ?? t(testErrorKey(result.error.kind), { model: model ?? "" }));
+  const serviceSaid =
+    !badKey && result.error.kind === "unknown"
+      ? serviceSaidText(readableMessage(result.error.message), t)
+      : undefined;
   return (
     <div data-testid="connection-test" role="alert" className={errorTextClass}>
       <div className="flex items-baseline">
         <ProblemMark className="mr-1.5 shrink-0 translate-y-0.5" />
         <MetaLine parts={[line, action && <LineAction action={action} />]} />
       </div>
-      {/* The provider's own words help with its errors. */}
-      {!badKey && result.error.message && (
-        <p className="mt-1 text-small leading-[18px] break-words text-ink-meta">
-          {readableMessage(result.error.message)}
+      {/* For an unknown refusal, the provider's own words are often the only clue. */}
+      {serviceSaid && (
+        <p
+          data-service-said="true"
+          className="mt-1 text-small leading-[18px] break-words text-ink-meta"
+        >
+          {serviceSaid}
         </p>
       )}
     </div>

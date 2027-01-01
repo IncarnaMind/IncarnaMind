@@ -61,6 +61,7 @@ export function AllPreview({ item, snippet }: { item: AllItem; snippet: string |
   return (
     <div
       aria-hidden="true"
+      data-testid="all-preview"
       className="min-h-0 flex-1 overflow-hidden border-b border-rule bg-wash px-3.5 pt-2.5"
     >
       {item.kind === "pptx" ? (

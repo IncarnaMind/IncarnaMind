@@ -361,7 +361,6 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
         <span
           className="comparison-cell-problem"
           data-testid="comparison-cell-problem"
-          title={cell.message ?? ""}
           contentEditable={false}
         >
           <span className="comparison-cell-mark" aria-hidden="true">

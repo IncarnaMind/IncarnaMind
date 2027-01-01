@@ -284,7 +284,7 @@ function useStatuses(): Status[] {
   };
 
   if (model?.state === "failed" && model.error) {
-    const { kind, message } = model.error;
+    const { kind } = model.error;
     const full =
       kind === "load"
         ? t("embedding.model.loadFailed")
@@ -295,7 +295,7 @@ function useStatuses(): Status[] {
       short: failedEverySource(model.error)
         ? t("status.downloadFailed.everySource")
         : t(kind === "load" ? "status.modelFailed" : "status.downloadFailed"),
-      full: `${full}\n${message}`,
+      full,
       action: {
         label: t(embeddingSources.toggle ? "modelSource.tryAgain" : "status.retry"),
         testId: "embedding-model-retry",
@@ -325,10 +325,10 @@ function useStatuses(): Status[] {
       testId: "embedding-provider-error",
       tone: "error",
       short: t("status.searchError", { provider }),
-      full: `${t("embeddingProviders.error.notice", {
+      full: t("embeddingProviders.error.notice", {
         provider,
         reason: t(testErrorKey(embedding.error.kind)),
-      })}\n${embedding.error.message}`,
+      }),
       action: { label: t("status.retry"), run: () => void retryEmbedding() },
     });
   }
@@ -349,9 +349,7 @@ function useStatuses(): Status[] {
       testId: `web-page-problem:${problem.key}`,
       tone: refused ? "waiting" : "error",
       short,
-      full: held
-        ? `${fullMessage}\n${problem.address}`
-        : `${fullMessage}\n${problem.address}\n${problem.message}`,
+      full: `${fullMessage}\n${problem.address}`,
       ...(refused
         ? {}
         : {

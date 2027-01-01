@@ -13,10 +13,12 @@ function report(
   kind: RendererErrorReport["kind"],
   reason: unknown,
   panel?: Pick<RendererErrorReport, "panel" | "componentStack">,
+  step?: string,
 ): void {
   const error = reason instanceof Error ? reason : null;
-  const message = error ? error.message : typeof reason === "string" ? reason : "";
-  if (RESIZE_OBSERVER_NOTICE.test(message)) return;
+  const raw = error ? error.message : typeof reason === "string" ? reason : "";
+  if (RESIZE_OBSERVER_NOTICE.test(raw)) return;
+  const message = step ? (raw ? `${step}: ${raw}` : step) : raw;
   try {
     files.logError({
       kind,
@@ -30,7 +32,8 @@ function report(
   }
 }
 
-export const logCaught = (reason: unknown): void => report("error", reason);
+export const logCaught = (reason: unknown, step?: string): void =>
+  report("error", reason, undefined, step);
 
 /** An error a panel's boundary caught while it drew, with the components it was drawing. */
 export const logPanelFailure = (panel: PanelName, reason: unknown, componentStack: string): void =>

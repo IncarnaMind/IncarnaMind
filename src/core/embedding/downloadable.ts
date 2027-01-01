@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { EmbeddingModelSource } from "../adapters";
 import type { EmbeddingModelError, EmbeddingModelStatus } from "../api";
 import { ChannelClosedError } from "../channelRequests";
+import { redactMessage } from "../redact";
 import { downloadModel, isModelDownloaded, ModelDownloadError, progressReporter } from "./download";
 import type { ModelSources } from "./modelSources";
 
@@ -120,7 +121,10 @@ export function createDownloadableModel<Files>(
     if (!lifetime.signal.aborted) emitStatus(status);
   };
 
-  const fail = (error: EmbeddingModelError) => update({ state: "failed", error });
+  const fail = (error: EmbeddingModelError) => {
+    console.warn("model.downloadFailed", error.kind, redactMessage(error.message));
+    update({ state: "failed", error });
+  };
 
   function start(): void {
     if (downloading || lifetime.signal.aborted) return;

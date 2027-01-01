@@ -36,6 +36,7 @@ import {
   LocalModeError,
 } from "../errors";
 import { readApiKey } from "../providers/apiKey";
+import { redactMessage } from "../redact";
 import { fillReference, linkReference, writeUnlinkedReference } from "../referenceRecords/store";
 import type { Secrets } from "../secrets";
 import { createSendGate } from "../sendGate";
@@ -341,10 +342,9 @@ export function createSources(options: SourcesOptions) {
         };
       }
       if (!(error instanceof SourceError)) throw error;
-      return {
-        works: [],
-        outcome: outcome(0, { reason: FAILURES[error.reason], message: error.message }),
-      };
+      console.warn("findSources.provider", provider.id, error.reason, redactMessage(error.message));
+      const failure = { reason: FAILURES[error.reason], message: error.message };
+      return { works: [], outcome: outcome(0, failure) };
     }
   }
 
