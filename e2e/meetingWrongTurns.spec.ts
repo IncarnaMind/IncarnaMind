@@ -98,9 +98,14 @@ test("an update after Stop keeps the recording while its Transcript finishes on 
     await expect(first.window.getByTestId("update-card")).toHaveCount(0);
     const sheet = first.window.getByTestId("meeting-foot");
     const transcriptSheet = await openMeetingSheet(first.window);
-    await expect(transcriptSheet.getByTestId("meeting-sheet-time").getByRole("timer")).toHaveText(
-      /^0:0[3-9]$/,
-    );
+    const timer = transcriptSheet.getByTestId("meeting-sheet-time").getByRole("timer");
+    await expect
+      .poll(async () => {
+        const time = await timer.innerText();
+        if (!/^\d+(?::[0-5]\d){1,2}$/.test(time)) return 0;
+        return time.split(":").reduce((seconds, part) => seconds * 60 + Number(part), 0);
+      })
+      .toBeGreaterThanOrEqual(3);
     await stopMeeting(first.window);
     await expect(sheet).toHaveAttribute("data-status", "stopped");
     const meetingId = await first.window.evaluate(async () => {

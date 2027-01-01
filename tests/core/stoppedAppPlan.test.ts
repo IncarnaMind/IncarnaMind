@@ -135,3 +135,41 @@ test("after checkNote, not-checked stands only with reason evidence-unkept and w
   expect(notKept(wrongNote, expected, undefined, undefined, { "Note 15": 1 })).not.toEqual([]);
   expect(notKept(extraSlip, expected, undefined, undefined, { "Note 15": 1 })).not.toEqual([]);
 });
+
+test("an interrupted check may say not found when it records the source it missed", () => {
+  const sentence = "Station 128 logged 138 high tides in March.";
+  const note = (marks: string[], unreadByMark?: string[][]) => ({
+    folder: null,
+    text: [`paragraph: ${sentence}`],
+    marks,
+    versions: [],
+    suggestions: 0,
+    ...(unreadByMark && { unreadByMark }),
+  });
+  const view = (marks: string[], unread?: string[][]): View => ({
+    notes: { Report: note(marks, unread) },
+    documents: { "Log 17": { folder: null, status: "ready", text: sentence, notes: [] } },
+    folders: [],
+    linked: [],
+    deleted: [],
+    settings: {},
+    tabs: [],
+    requests: [],
+    calls: {},
+    output: {},
+    decks: {},
+  });
+  const before = view([]);
+  const after = view([`supported: ${sentence}`]);
+  const step = { do: "checkNote", note: "Report" } as const;
+  expect(notKept(view([`unsupported: ${sentence}`], [["Log 17"]]), before, after, step)).toEqual(
+    [],
+  );
+  expect(notKept(view([`unsupported: ${sentence}`]), before, after, step)).not.toEqual([]);
+  expect(notKept(view([`unsupported: ${sentence}`], [["Other"]]), before, after, step)).not.toEqual(
+    [],
+  );
+  expect(
+    notKept(view([`not-checked (failed): ${sentence}`], [["Log 17"]]), before, after, step),
+  ).not.toEqual([]);
+});

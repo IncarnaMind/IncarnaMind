@@ -3,6 +3,7 @@
  * instead of staying "being read", and is read again by itself, less and less often, until its
  * text is kept. The refusal may be all a full disk lets us say, so it is held here too.
  */
+import type { UnreadFile } from "../api";
 import { createWriteRest } from "../refusedWrites";
 import type { Database } from "../storage";
 import { unsavedReason } from "../unsavedChanges";
@@ -47,6 +48,22 @@ export function createRefusedReads(deps: {
   }
 
   return {
+    matching(ids: readonly string[], allowed?: readonly string[]): string[] {
+      const wanted = allowed === undefined ? null : new Set(allowed);
+      return [
+        ...new Set([
+          ...ids,
+          ...[...refused].flatMap(([id, message]) =>
+            message !== null && (wanted === null || wanted.has(id)) ? [id] : [],
+          ),
+        ]),
+      ];
+    },
+    unread(file: UnreadFile): UnreadFile {
+      return refused.get(file.id) != null && file.reason === "damaged"
+        ? { ...file, reason: "not-saved" }
+        : file;
+    },
     add(documentId: string, error: unknown): void {
       deps.reportError(error);
       if (unsavedReason(error) === "busy" && rest.passing()) {
