@@ -19,6 +19,7 @@ import { createLibraryCopiesAdapter } from "../../src/main/libraryCopyStore";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
 import { migrateOffThread } from "../../src/main/storageStart";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -64,6 +65,38 @@ function damage(file: string, table: string): void {
 }
 
 describe("a copy of the Library's database", () => {
+  it("keeps deleted keyword-index bytes in the next copy while search no longer finds them", async () => {
+    const dataDir = await createTempDataFolder();
+    const source = await createSourceFolder();
+    const core = startCore(dataDir);
+    const [document] = await addAndProcess(core, [
+      await writeSourceFile(source, "report.md", "xenolithquartz is a made-up Document word."),
+    ]);
+    if (!document) throw new Error("The Document was not added.");
+    expect((await core.searchPassages("xenolithquartz")).length).toBeGreaterThan(0);
+    await core.deleteDocument(document.id);
+    await core.deletePermanently([{ kind: "document", id: document.id }]);
+    expect(await core.searchPassages("xenolithquartz")).toEqual([]);
+    await core.close();
+    expect((await readFile(join(dataDir, DATABASE_FILE))).includes("xenolithquartz")).toBe(true);
+    expect(makeLibraryCopy(dataDir).outcome).toBe("made");
+    const [copy] = libraryCopiesIn(dataDir);
+    if (!copy) throw new Error("No copy.");
+    const bytes = await readFile(libraryCopyPath(dataDir, copy));
+    expect(bytes.includes("xenolithquartz")).toBe(true);
+    const db = new DatabaseSync(libraryCopyPath(dataDir, copy), { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT block FROM passages_fts_data").all();
+      expect(
+        rows.some(
+          ({ block }) =>
+            block instanceof Uint8Array && Buffer.from(block).includes("xenolithquartz"),
+        ),
+      ).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
   it("replaces every older copy, including the one from before an update, after a Note is deleted for good", async () => {
     const dataDir = await createTempDataFolder();
     const clock = manualClock();
