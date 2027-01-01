@@ -56,6 +56,7 @@ import {
   savedWindows,
   type WindowPlace,
 } from "./windowState";
+import { limitAppZoomOnLoad } from "./zoom";
 
 const CHECK_ENGINES_SWITCH = "check-engines";
 
@@ -472,6 +473,7 @@ function createWindow(options?: {
       ...(testNoFocus && { backgroundThrottling: false }),
     },
   });
+  limitAppZoomOnLoad(window);
   const shouldFocus = options?.focus !== false;
   windowIds.set(window, id);
   if (shouldFocus) rememberMru(window);
