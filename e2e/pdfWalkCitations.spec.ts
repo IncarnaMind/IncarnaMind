@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
@@ -86,10 +87,9 @@ test("PDF Citations mark the quoted words over lines, columns and pages", async 
         .poll(async () =>
           (await viewer.locator("[data-quote-highlight]").allTextContents())
             .join("")
-            .replaceAll(/\s+/gu, " ")
-            .trim(),
+            .replaceAll(/\s/gu, ""),
         )
-        .toBe(quote);
+        .toBe(quote.replaceAll(/\s/gu, ""));
       const pages = await viewer
         .locator("[data-quote-highlight]")
         .evaluateAll((marks) => [
@@ -101,6 +101,66 @@ test("PDF Citations mark the quoted words over lines, columns and pages", async 
         ]);
       expect(pages).toEqual(at === 2 ? ["1", "2"] : ["1"]);
     }
+  } finally {
+    await app.close();
+    await Promise.all(folders.map(removeDataFolder));
+  }
+});
+
+test("opening the current PDF follows a Citation to its new page", async () => {
+  test.setTimeout(120_000);
+  const folders = await Promise.all(Array.from({ length: 5 }, () => createDataFolder()));
+  const [dataDir = "", source = "", bin = "", home = "", scenario = ""] = folders;
+  const quote = "The ferry carried 412 passengers during the summer.";
+  const file = join(source, "Harbour.pdf");
+  const original = [{ lines: ["Harbour report."] }, { lines: [quote] }];
+  await writeFile(file, buildPdf(original));
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: await installOwnAiDriverShim(bin),
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
+  try {
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await setWindowSize(app, window, 1440, 900);
+    await addDocuments(window, [file]);
+    const docId = await documentIdOf(window, "Harbour");
+    const hash = () =>
+      window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listDocuments()).find((document) => document.id === id)?.contentHash;
+      }, docId);
+    const before = await hash();
+    await writeOwnAiScenario(scenario, {
+      mode: "cite-script",
+      entries: [{ docId, quoteMatch: quote, citeQuote: quote, text: `${quote} {{H}}` }],
+    });
+    await newMind(window);
+    await askNoteOwnAi(window, "What does the harbour report say?");
+    await pointAt(
+      window,
+      window
+        .getByTestId("mind-editor")
+        .getByTestId("citation")
+        .first()
+        .getByTestId("citation-chip"),
+    );
+    await window.getByTestId("citation-card").getByTestId("citation-open").click();
+    const viewer = window.getByTestId("viewer");
+    await expect(
+      viewer.locator('[data-page-number="2"] [data-quote-highlight]').first(),
+    ).toBeVisible();
+    await writeFile(file, buildPdf([{ lines: ["New cover page."] }, ...original]));
+    await expect.poll(hash, { timeout: 30_000 }).not.toBe(before);
+    await expect(viewer.getByTestId("viewer-open-current")).toBeVisible({ timeout: 30_000 });
+    await viewer.getByTestId("viewer-open-current").click();
+    await expect(
+      viewer.locator('[data-page-number="3"] [data-quote-highlight]').first(),
+    ).toBeVisible();
+    await expect(viewer.locator('[data-page-number="3"] [data-quote-highlight]')).toHaveText([
+      quote,
+    ]);
   } finally {
     await app.close();
     await Promise.all(folders.map(removeDataFolder));

@@ -19,7 +19,7 @@ test("a changed PDF makes a Note's and a Word report's results need a new check"
   timeout: 120_000,
 }, async () => {
   let verdict = "supported";
-  const { core, press } = await checkingCore(() => verdict);
+  const { core, press, asked } = await checkingCore(() => verdict);
   const folder = await createSourceFolder();
   try {
     const coast = await core.createLibraryGroup({
@@ -43,12 +43,14 @@ test("a changed PDF makes a Note's and a Word report's results need a new check"
     const client = await connectToMind(core, mind.id);
     writeMind(client, [note(sentence)]);
     await client.settled();
+    await press({ kind: "note", mindId: mind.id });
+    expect(asked.documents[sentence]).toContain(source.name);
     const [word] = await addAndProcess(core, [
       await writeSourceFile(folder, "Report.docx", wordFile({ body: paragraph(sentence) })),
     ]);
     if (!word) throw new Error("The Word report was not added.");
     await core.assignDocumentGroup(word.id, coast.id);
-    await press({ kind: "note", mindId: mind.id });
+    await core.setNotCited(word.id, true);
     await press({ kind: "file", documentId: word.id });
     const file = await connectToFileCheck(core, word.id);
     expect(resultsIn(client).map((each) => each.check.state)).toContain("supported");

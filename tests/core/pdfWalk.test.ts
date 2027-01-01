@@ -157,9 +157,11 @@ test("a table continued on the next page keeps each row and its heading", { time
       const { pages } = await core.readDocumentText(document.id);
       for (const [at, row] of rows.entries()) {
         const read = pages[at]?.text ?? "";
-        for (const cell of row)
-          if (!read.includes(cell))
-            findings.push(`seed ${seed}: page ${at + 1} lost ${cell}: ${read}`);
+        const expectedRow = row.join(" ");
+        if (normaliseText(read).split(expectedRow).length !== 2)
+          findings.push(
+            `seed ${seed}: page ${at + 1} lost, joined or repeated ${expectedRow}: ${read}`,
+          );
         const hasHeadings = headings.every(
           (heading) =>
             read.includes(heading) ||
@@ -218,6 +220,32 @@ test("a changed PDF keeps the right words and says when a highlight is gone", {
       );
       await core.reconcileDocuments();
       await waitForProcessing(core, [document.id]);
+      expect(
+        await core.recheckCitation({
+          mindId: null,
+          documentId: document.id,
+          contentHash: document.contentHash,
+          quote: kept,
+          pageFrom: 2,
+          pageTo: 2,
+          lookElsewhere: true,
+        }),
+        `seed ${seed}: the Citation opens the unchanged words on their new page`,
+      ).toMatchObject({
+        check: "not-found",
+        elsewhere: { location: { kind: "page", from: 3, to: 3 } },
+      });
+      expect(
+        await core.recheckCitation({
+          mindId: null,
+          documentId: document.id,
+          contentHash: document.contentHash,
+          quote: changed,
+          pageFrom: 3,
+          pageTo: 3,
+        }),
+        `seed ${seed}: the Citation does not stand on the corrected figure`,
+      ).toMatchObject({ check: "not-found" });
       const after = await core.listAnnotations(document.id);
       expect(
         after.find((each) => each.id === stay.id),
@@ -230,6 +258,17 @@ test("a changed PDF keeps the right words and says when a highlight is gone", {
       await writeSourceFile(folder, `life-${seed}.pdf`, buildPdf([cover, second]));
       await core.reconcileDocuments();
       await waitForProcessing(core, [document.id]);
+      expect(
+        await core.recheckCitation({
+          mindId: null,
+          documentId: document.id,
+          contentHash: document.contentHash,
+          quote: kept,
+          pageFrom: 2,
+          pageTo: 2,
+        }),
+        `seed ${seed}: the Citation follows the words after a page is removed`,
+      ).toMatchObject({ check: "found", pageFrom: 2, pageTo: 2 });
       const removed = await core.listAnnotations(document.id);
       expect(
         removed.find((each) => each.id === stay.id),
@@ -268,7 +307,190 @@ test("every page of a short or long PDF is read on its own page", {
         pages.map(({ page, text }) => [page, normaliseText(text)]),
         `${count} pages: a sentence was lost or put on another page`,
       ).toEqual(sentences.map((sentence, at) => [at + 1, sentence]));
+      for (const [at, sentence] of sentences.entries()) {
+        const passages = await core.searchPassages(String(10000 + at), {
+          mode: "keyword",
+          documentIds: [document.id],
+          limit: 20,
+        });
+        expect(
+          passages.some((passage) => normaliseText(passage.text).includes(sentence)),
+          `${count} pages: page ${at + 1}'s sentence is absent from Passages`,
+        ).toBe(true);
+      }
     }
+  } finally {
+    await core.close();
+  }
+});
+
+test("selections across lines, columns and pages keep their own words and pages", {
+  timeout,
+}, async () => {
+  const core = startCore(await createTempDataFolder());
+  const folder = await createSourceFolder();
+  try {
+    for (const seed of seeds) {
+      const amount = 1000 + Math.floor(random(seed).next() * 8000);
+      const line = [`The ferry carried ${amount} passengers`, "during the summer."];
+      const column = ["The northern quay opened in April", "and welcomed vessels in May."];
+      const page = ["The council paid for the harbour repairs", "from its own reserves this year."];
+      const place = (texts: readonly string[], x: number) =>
+        texts.map((text, at) => ({ text, x, y: 720 - at * 15 }));
+      const path = await writeSourceFile(
+        folder,
+        `quotes-${seed}.pdf`,
+        buildPdf([
+          {
+            placed: [
+              ...place([...line, column[0] ?? ""], 72),
+              ...place([column[1] ?? "", page[0] ?? ""], 330),
+            ],
+          },
+          { lines: [page[1] ?? ""] },
+        ]),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error(`seed ${seed}: the PDF was not added`);
+      for (const [name, parts, words, to] of [
+        ["line", [{ unit: 1, text: line.join("\n") }], line.join(" "), 1],
+        ["column", [{ unit: 1, text: column.join("\n") }], column.join(" "), 1],
+        [
+          "page",
+          [
+            { unit: 1, text: page[0] ?? "" },
+            { unit: 2, text: page[1] ?? "" },
+          ],
+          page.join(" "),
+          2,
+        ],
+      ] as const) {
+        const citation = await core.citeSelection({ documentId: document.id, parts: [...parts] });
+        expect(citation, `seed ${seed}: ${name} quote opens its pages`).toMatchObject({
+          check: "found",
+          location: { kind: "page", from: 1, to },
+        });
+        expect(
+          normaliseText(citation.quote),
+          `seed ${seed}: ${name} quote has only its words`,
+        ).toBe(words);
+      }
+    }
+  } finally {
+    await core.close();
+  }
+});
+
+test("running lines, footnotes and figures do not join a page's sentences", {
+  timeout,
+}, async () => {
+  const core = startCore(await createTempDataFolder());
+  const folder = await createSourceFolder();
+  const findings: string[] = [];
+  try {
+    for (const seed of seeds) {
+      const amount = (10000 + Math.floor(random(seed).next() * 8000)).toLocaleString("en-US");
+      const body = `Net revenue was −€${amount} (12.5%) per m².`;
+      const note = "1 The figures exclude the western quay.";
+      const pages = Array.from({ length: 3 }, (_, at) => ({
+        placed: [
+          { text: "Harbour annual report", x: 72, y: 760, size: 9 },
+          { text: body, x: 72, y: 700 },
+          { text: note, x: 72, y: 126, size: 8 },
+          { text: String(at + 1), x: 300, y: 40, size: 9 },
+        ],
+        drawn: [{ rule: [72, 140, 220, 140] as const, width: 0.5 }],
+      }));
+      const path = await writeSourceFile(
+        folder,
+        `headers-${seed}.pdf`,
+        buildPdf(pages, {
+          symbols: [{ as: "−", glyph: "minus", text: "−" }],
+        }),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error(`seed ${seed}: the PDF was not added`);
+      const read = await core.readDocumentText(document.id);
+      expect(read.pages, `seed ${seed}: all three pages were read`).toHaveLength(3);
+      for (const page of read.pages) {
+        const lines = page.text.split("\n").map(normaliseText);
+        if (!lines.includes(normaliseText(body)))
+          findings.push(
+            `seed ${seed}: page ${page.page} altered its figure or joined a running line: ${page.text}`,
+          );
+        if (!lines.includes(normaliseText(note)))
+          findings.push(
+            `seed ${seed}: page ${page.page} lost or joined its footnote: ${page.text}`,
+          );
+      }
+    }
+    expect(findings).toEqual([]);
+  } finally {
+    await core.close();
+  }
+});
+
+test("a Citation does not guess between repeated words in a new PDF", {
+  timeout: 60_000,
+}, async () => {
+  const core = startCore(await createTempDataFolder());
+  const folder = await createSourceFolder();
+  try {
+    const quote = "The quay handled 432 vessels this year.";
+    const path = await writeSourceFile(folder, "Repeated.pdf", buildPdf([{ lines: [quote] }]));
+    const [document] = await addAndProcess(core, [path]);
+    if (!document) throw new Error("The PDF was not added");
+    await writeSourceFile(
+      folder,
+      "Repeated.pdf",
+      buildPdf([{ lines: ["A new report cover."] }, { lines: [quote] }, { lines: [quote] }]),
+    );
+    await core.reconcileDocuments();
+    await waitForProcessing(core, [document.id]);
+    expect(
+      await core.recheckCitation({
+        mindId: null,
+        documentId: document.id,
+        contentHash: document.contentHash,
+        quote,
+        pageFrom: 1,
+        pageTo: 1,
+        lookElsewhere: true,
+      }),
+    ).toMatchObject({ check: "not-found", pageFrom: 1, pageTo: 1, elsewhere: { location: null } });
+  } finally {
+    await core.close();
+  }
+});
+
+test("an empty page between text pages does not move their words", {
+  timeout: 60_000,
+}, async () => {
+  const core = startCore(await createTempDataFolder());
+  const folder = await createSourceFolder();
+  try {
+    const path = await writeSourceFile(
+      folder,
+      "Blank.pdf",
+      buildPdf([
+        { lines: ["The ferry leaves at noon."] },
+        {},
+        { lines: ["The ferry returns before dusk."] },
+      ]),
+    );
+    const [document] = await addAndProcess(core, [path]);
+    if (!document) throw new Error("The PDF was not added");
+    const { pages } = await core.readDocumentText(document.id);
+    expect(pages.map(({ page, text }) => [page, normaliseText(text)])).toEqual([
+      [1, "The ferry leaves at noon."],
+      [2, ""],
+      [3, "The ferry returns before dusk."],
+    ]);
+    const citation = await core.citeSelection({
+      documentId: document.id,
+      parts: [{ unit: 3, text: "The ferry returns before dusk." }],
+    });
+    expect(citation).toMatchObject({ check: "found", pageFrom: 3, pageTo: 3 });
   } finally {
     await core.close();
   }
