@@ -798,7 +798,15 @@ export function runCutDragSeed(seed: number, store: WalkStore): string[] {
           findings.push(`${labelBase} drag-block-same: duplicated "${word}"`);
         }
       }
-      note.editor.commands.undo();
+      const posB2 = moved.indexOf(b2);
+      const posB3 = moved.indexOf(b3);
+      const posB1 = moved.indexOf(b1);
+      if (!(posB2 >= 0 && posB2 < posB3 && posB3 < posB1)) {
+        findings.push(`${labelBase} drag-block-same: expected order b2,b3,b1; got "${moved}"`);
+      }
+      if (!note.editor.commands.undo()) {
+        findings.push(`${labelBase} drag-block-same: Undo returned false`);
+      }
       if (JSON.stringify(stripIds(note.editor.state.doc.toJSON())) !== JSON.stringify(before)) {
         findings.push(`${labelBase} drag-block-same: one Undo did not restore original Note`);
       }

@@ -13,21 +13,53 @@ const FROM_A_MAIL =
 const PART_OF_A_TABLE =
   /^(?:\s|<meta[^>]*>|<!--.*?-->)*<(?:thead|tbody|tfoot|caption|col|tr|td|th)\b/i;
 
-const HIDDEN_STYLE = /\b(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all)\b/i;
+function parseInlineStyle(style: string): Map<string, string> {
+  const declarations = new Map<string, string>();
+  for (const part of style.split(";")) {
+    const colon = part.indexOf(":");
+    if (colon < 0) continue;
+    const prop = part.slice(0, colon).trim().toLowerCase();
+    if (!prop || prop.startsWith("--")) continue;
+    const value = part
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, "")
+      .trim()
+      .toLowerCase();
+    if (value) declarations.set(prop, value);
+  }
+  return declarations;
+}
 
 function pixelDimension(element: Element, name: "width" | "height"): number | null {
-  const attr = element.getAttribute(name);
-  if (attr !== null) {
+  const styleVal = parseInlineStyle(element.getAttribute("style") ?? "").get(name);
+  if (styleVal !== undefined) {
+    const px = /^([\d.]+)\s*px$/i.exec(styleVal) ?? /^(0)$/.exec(styleVal);
+    if (px?.[1]) {
+      const parsed = Number.parseFloat(px[1]);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+  const attr = element.getAttribute(name)?.trim();
+  if (attr && /^\d+(?:\.\d+)?(?:px)?$/i.test(attr)) {
     const parsed = Number.parseFloat(attr);
     if (Number.isFinite(parsed)) return parsed;
   }
-  const style = element.getAttribute("style") ?? "";
-  const match = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([\\d.]+)\\s*px`, "i").exec(style);
-  if (match?.[1]) {
-    const parsed = Number.parseFloat(match[1]);
-    if (Number.isFinite(parsed)) return parsed;
-  }
   return null;
+}
+
+function pruneVisibilityHidden(element: Element): void {
+  const visibleBranches: Element[] = [];
+  const collectVisible = (node: Element) => {
+    for (const child of [...node.children]) {
+      const vis = parseInlineStyle(child.getAttribute("style") ?? "").get("visibility");
+      if (vis === "visible") visibleBranches.push(child);
+      else collectVisible(child);
+    }
+  };
+  collectVisible(element);
+  if (visibleBranches.length === 0) element.remove();
+  else element.replaceWith(...visibleBranches);
 }
 
 /**
@@ -38,14 +70,24 @@ function pixelDimension(element: Element, name: "width" | "height"): number | nu
 export function dropInvisible(body: HTMLElement): void {
   for (const element of [...body.querySelectorAll("template, noscript")]) element.remove();
   for (const element of [...body.querySelectorAll("[hidden], [style]")]) {
+    if (!element.isConnected) continue;
     if (
       element.hasAttribute("data-incarnamind-figure-runs") ||
       element.getAttribute("data-type") === "noteTab"
     ) {
       continue;
     }
-    if (element.hasAttribute("hidden") || HIDDEN_STYLE.test(element.getAttribute("style") ?? "")) {
+    const decls = parseInlineStyle(element.getAttribute("style") ?? "");
+    if (
+      element.hasAttribute("hidden") ||
+      decls.get("display") === "none" ||
+      decls.get("mso-hide") === "all"
+    ) {
       element.remove();
+      continue;
+    }
+    if (decls.get("visibility") === "hidden") {
+      pruneVisibilityHidden(element);
     }
   }
   for (const img of [...body.querySelectorAll("img")]) {

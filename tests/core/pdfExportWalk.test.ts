@@ -283,15 +283,40 @@ describe("PDF export seeded walk (Step 6)", () => {
           continue;
         }
 
-        // 1. Check PrintDocument body & notes for every expected word in order.
+        // 1. Check PrintDocument body & notes for every expected word in order,
+        // including waiting changes and exported table structure (rows, cells, colspan).
         const bodyText = htmlLines(printed.body).join(" ");
         const notesText = printed.notes
           .map((n) => parseHTML(`<html><body>${n}</body></html>`).document.body.textContent ?? "")
           .join(" ");
 
-        const expectedBody = [h1, p1, offContext, listA, listB, tblBanner, tblVal, "0099"];
+        const expectedBody = [
+          h1,
+          p1,
+          offContext,
+          pendingDel,
+          pendingIns,
+          listA,
+          listB,
+          tblBanner,
+          tblVal,
+          "0099",
+        ];
         const orderErr = checkOrder(bodyText, expectedBody);
         if (orderErr) findings.push(`${label}: PrintDocument body ${orderErr}`);
+        const parsedBody = parseHTML(`<html><body>${printed.body}</body></html>`).document;
+        const exportedTable = parsedBody.querySelector("table");
+        const tableRows = exportedTable ? [...exportedTable.querySelectorAll("tr")] : [];
+        const headerCell = tableRows[0]?.querySelector("th");
+        const dataCells = tableRows[1] ? [...tableRows[1].querySelectorAll("td")] : [];
+        if (
+          !exportedTable ||
+          tableRows.length !== 2 ||
+          headerCell?.getAttribute("colspan") !== "2" ||
+          dataCells.length !== 2
+        ) {
+          findings.push(`${label}: PrintDocument table structure lost (rows=${tableRows.length})`);
+        }
         if (!notesText.includes(openDoc.name)) {
           findings.push(`${label}: PrintDocument notes missing open Document "${openDoc.name}"`);
         }
@@ -337,8 +362,21 @@ describe("PDF export seeded walk (Step 6)", () => {
             .replace(/\s+/g, " ");
           const asciiTokens =
             lang === "en"
-              ? [h1, p1, offContext, listA, listB, tblBanner, tblVal, "0099", openDoc.name, fnBody]
-              : [tag, amount, pct, "0042", "0099"];
+              ? [
+                  h1,
+                  p1,
+                  offContext,
+                  pendingDel,
+                  pendingIns,
+                  listA,
+                  listB,
+                  tblBanner,
+                  tblVal,
+                  "0099",
+                  openDoc.name,
+                  fnBody,
+                ]
+              : [tag, amount, pct, pendingDel, pendingIns, "0042", "0099"];
           const pdfOrderErr = checkOrder(readText, asciiTokens);
           if (pdfOrderErr) findings.push(`${label}: read-back PDF ${pdfOrderErr}`);
           for (const forbidden of [questionText, commentSecret, secretDoc.name, secretQuote]) {

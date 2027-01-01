@@ -47,6 +47,16 @@ describe("Chinese text in a printed PDF", () => {
     expect(await textOf(chromiumLikePdf(heiti, "AB", "BAAAAA+STHeitiSC-Light"))).toBe("广东");
   });
 
+  test("户 copies as 户 from Noto CJK SC, which draws it for radical ⼾ instead of 戶", async () => {
+    const cmap = "2 beginbfchar\n<41> <7528>\n<42> <2F3E>\nendbfchar\n";
+    const sc = chromiumLikePdf(cmap, "AB", "AAAAAA+NotoSerifCJKsc-Regular");
+    expect(await textOf(unifyIdeographs(sc))).toBe("用户");
+    const scSans = chromiumLikePdf(cmap, "AB", "AAAAAA+NotoSansCJKsc-Regular");
+    expect(await textOf(unifyIdeographs(scSans))).toBe("用户");
+    const tc = chromiumLikePdf(cmap, "AB", "AAAAAA+NotoSerifCJKtc-Regular");
+    expect(await textOf(unifyIdeographs(tc))).toBe("用戶");
+  });
+
   test("a PDF with no radicals, or one not laid out as expected, comes back as it was", async () => {
     const plain = chromiumLikePdf("1 beginbfchar\n<41> <6F6E>\nendbfchar\n", "A");
     expect(unifyIdeographs(plain)).toBe(plain);

@@ -163,3 +163,19 @@ test("invisible elements and 1x1 tracking pixels are dropped on paste while visi
   expect(typed(doc, "image")).toHaveLength(0);
   expect(typed(doc, "picture")).toHaveLength(0);
 });
+
+test("effective CSS precedence and visible descendants are preserved on paste", () => {
+  const html =
+    '<div><p style="display:none;display:block">Overridden</p>' +
+    '<p style="--display:none">CustomProp</p>' +
+    '<div style="visibility:hidden">HiddenParent<span style="visibility:visible">VisibleChild</span></div>' +
+    '<img src="data:image/png;base64,AA" width="1" height="100" style="width:400px;height:300px">' +
+    '<img src="data:image/png;base64,BB" width="1%" height="100">' +
+    "</div>";
+  const doc = pasted(html);
+  expect(doc.textContent).toContain("Overridden");
+  expect(doc.textContent).toContain("CustomProp");
+  expect(doc.textContent).toContain("VisibleChild");
+  expect(doc.textContent).not.toContain("HiddenParent");
+  expect(typed(doc, "image")).toHaveLength(2);
+});
