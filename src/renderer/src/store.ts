@@ -114,7 +114,12 @@ import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
 import { saveSpeakers } from "./speakersInNotes";
 import { preloadTabCopy } from "./tabCopies";
-import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
+import {
+  focusOpenedMind,
+  focusTabContent,
+  rememberTabReturn,
+  returnFocusAfterTabClose,
+} from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
@@ -1580,12 +1585,17 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     openMind(id, options) {
       showNotesOf(id);
-      void get().changeLayout({
-        type: "open",
-        item: { kind: "mind", mindId: id },
-        where: options?.newTab || options?.behind ? { in: "group" } : { in: "place" },
-        ...(options?.behind && { behind: true }),
-      });
+      const before = get().layout;
+      void get()
+        .changeLayout({
+          type: "open",
+          item: { kind: "mind", mindId: id },
+          where: options?.newTab || options?.behind ? { in: "group" } : { in: "place" },
+          ...(options?.behind && { behind: true }),
+        })
+        .then((next) => {
+          if (!options?.behind) focusOpenedMind(before, next, id);
+        });
     },
 
     closeTab(tabId) {
@@ -1623,7 +1633,11 @@ export const useAppStore = create<AppState>()((set, get) => {
       const source = get().minds.find((mind) => mind.id === id);
       await attempt(async () => {
         const copy = await core.duplicateMind(id);
-        if (!(await get().showNewMind(copy))) return;
+        set({ bodyToFocus: copy.id });
+        if (!(await get().showNewMind(copy))) {
+          if (get().bodyToFocus === copy.id) get().bodyFocused();
+          return;
+        }
         push({
           said: (t) =>
             t("mind.duplicated", { name: (source && mindName(source)) || t("mind.untitled") }),
