@@ -2,6 +2,9 @@ import { getSchema } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { descendants, parseXml } from "../../src/core/documents/formats/xml";
+import { NO_MARKS } from "../../src/core/exports/wordPatch/mind";
+import type { Token } from "../../src/core/exports/wordPatch/paragraph";
+import { carriedRanges } from "../../src/core/exports/wordPatch/splitCarry";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { proposalsIn } from "../../src/renderer/src/editor/proposalReview";
 import {
@@ -1001,5 +1004,45 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
         }
       }
     }
+  });
+
+  test("carriedRanges consumes a differing source token only when both tokens are figures", () => {
+    const tokensOf = (text: string): Token[] =>
+      Array.from(text, (ch) => ({
+        kind: "char",
+        key: ch,
+        char: ch,
+        marks: NO_MARKS,
+        run: null,
+        source: null,
+        inline: null,
+        pending: {},
+        ai: false,
+      }));
+    const runCase = (base: string, own: string, after: readonly string[]) =>
+      carriedRanges(
+        tokensOf(base),
+        tokensOf(own),
+        after.map((each) => tokensOf(each)),
+      );
+
+    expect(runCase("Intro. cats sleep well", "Intro. ", ["cars", "cats sleep well"])).toEqual([
+      null,
+      { from: 0, to: 15 },
+    ]);
+    expect(
+      runCase("Intro. The fee is 12 euros", "Intro. ", ["Then we met", "The fee is 12 euros"]),
+    ).toEqual([null, { from: 0, to: 19 }]);
+    expect(runCase("Intro. 合同金额为十万元", "Intro. ", ["合计如下", "合同金额为十万元"])).toEqual(
+      [null, { from: 0, to: 8 }],
+    );
+    expect(runCase("Intro. costs 12 euros", "Intro. ", ["costs 15", "12"])).toEqual([
+      { from: 0, to: 6 },
+      null,
+    ]);
+    expect(runCase("Intro. 12 euros due", "Intro. ", ["15 euros due", "12"])).toEqual([null, null]);
+    expect(runCase("Cable 450", "Ca", ["ble 4500", "450"])).toEqual([{ from: 0, to: 4 }, null]);
+    expect(runCase("Cable 450", "Cable ", ["450%", "450"])).toEqual([null, null]);
+    expect(runCase("Cable 450", "Cable ", ["450/2", "450"])).toEqual([null, null]);
   });
 });
