@@ -396,6 +396,14 @@ test("a long day of work and hidden idle", async () => {
               (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
                 Date;
             });
+            const timer = await window.evaluate(() => {
+              const probe = { ticks: 0 };
+              (globalThis as unknown as { longDayTimerProbe: typeof probe }).longDayTimerProbe =
+                probe;
+              return window.setInterval(() => {
+                probe.ticks += 1;
+              }, 20);
+            });
             const mainTime = await app.evaluate(() => {
               const realDate = Date;
               (globalThis as unknown as { longDayRealDate: DateConstructor }).longDayRealDate =
@@ -422,6 +430,19 @@ test("a long day of work and hidden idle", async () => {
             const nextDay = Date.now() + 86_400_000;
             await window.clock.setFixedTime(new Date(nextDay));
             expect(await window.evaluate(() => Date.now())).toBe(nextDay);
+            const stoppedAt = await window.evaluate((id) => {
+              window.clearInterval(id);
+              return (globalThis as unknown as { longDayTimerProbe: { ticks: number } })
+                .longDayTimerProbe.ticks;
+            }, timer);
+            await delay(150);
+            expect(
+              await window.evaluate(
+                () =>
+                  (globalThis as unknown as { longDayTimerProbe: { ticks: number } })
+                    .longDayTimerProbe.ticks,
+              ),
+            ).toBe(stoppedAt);
             await delay(1000);
             await expect(window.getByTestId("note-ask-stop")).toBeVisible();
             await window.context().setOffline(false);
