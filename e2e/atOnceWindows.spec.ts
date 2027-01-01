@@ -3,7 +3,6 @@ import { realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
-import { DATABASE_FILE } from "../src/core";
 import { openDatabase } from "../src/core/storage";
 import { setMindScope } from "../src/shared/mindScope";
 import { paragraph, run, tracked, wordFile } from "../tests/helpers/word";
@@ -223,7 +222,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // visibly updates Window 2's live Tag chip via `tags.changed`.
       const tagOneId = randomUUID();
       const nowIso = new Date().toISOString();
-      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      const db = openDatabase(join(dataDir, "incarnamind.db"));
       try {
         db.run(
           `INSERT INTO tags (id, name, description, preset, kind, made_by_user, colour, created_at, updated_at, deleted_at)
