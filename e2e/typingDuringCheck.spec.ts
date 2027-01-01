@@ -35,6 +35,8 @@ const SENTENCES = 500;
 const KEYS_TO_TYPE = "The dredger returns on Monday morning ok"; // 40 keys
 const CORPUS_COUNT = 120;
 
+test.use({ trace: "off" });
+
 interface CpuProfileNode {
   id: number;
   callFrame: { functionName: string; url: string; lineNumber: number };
@@ -53,6 +55,10 @@ interface KeyStats {
   medianMs: number;
   p95Ms: number;
   maxMs: number;
+  pressMedianMs: number;
+  pressMaxMs: number;
+  domWaitMedianMs: number;
+  domWaitMaxMs: number;
   totalMs: number;
   rendererMedianMs: number;
   rendererMaxMs: number;
@@ -184,6 +190,8 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
   await takeKeyLatency(window);
 
   const perKey: number[] = [];
+  const pressTimes: number[] = [];
+  const domWaitTimes: number[] = [];
   const totalStart = performance.now();
   let typedSoFar = "";
   for (const ch of text) {
@@ -191,12 +199,17 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
     const expected = typedSoFar;
     const t0 = performance.now();
     await window.keyboard.press(ch === " " ? "Space" : ch);
+    const t1 = performance.now();
     await window.evaluate(
       (want) =>
         new Promise<void>((resolve) => {
           const check = () => {
-            const editorEl = document.querySelector('[data-testid="mind-editor"]');
-            if (editorEl?.textContent?.includes(want)) {
+            const selNode = window.getSelection()?.anchorNode;
+            const para = selNode instanceof Element ? selNode : (selNode?.parentElement ?? null);
+            const found =
+              para?.textContent?.includes(want) ||
+              document.querySelector('[data-testid="mind-editor"]')?.textContent?.includes(want);
+            if (found) {
               requestAnimationFrame(() => {
                 const channel = new MessageChannel();
                 channel.port1.onmessage = () => resolve();
@@ -210,16 +223,25 @@ async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
         }),
       expected,
     );
-    perKey.push(performance.now() - t0);
+    const t2 = performance.now();
+    pressTimes.push(t1 - t0);
+    domWaitTimes.push(t2 - t1);
+    perKey.push(t2 - t0);
   }
   const totalMs = Math.round(performance.now() - totalStart);
   const renderer = await takeKeyLatency(window);
   const sorted = [...perKey].sort((a, b) => a - b);
+  const sortedPress = [...pressTimes].sort((a, b) => a - b);
+  const sortedWait = [...domWaitTimes].sort((a, b) => a - b);
   return {
     count: perKey.length,
     medianMs: pct(sorted, 0.5),
     p95Ms: pct(sorted, 0.95),
     maxMs: pct(sorted, 1),
+    pressMedianMs: pct(sortedPress, 0.5),
+    pressMaxMs: pct(sortedPress, 1),
+    domWaitMedianMs: pct(sortedWait, 0.5),
+    domWaitMaxMs: pct(sortedWait, 1),
     totalMs,
     rendererMedianMs: Math.round(renderer.median * 10) / 10,
     rendererMaxMs: Math.round(renderer.max * 10) / 10,
