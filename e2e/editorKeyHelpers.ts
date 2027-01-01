@@ -153,6 +153,7 @@ export async function seedKeyNote(window: Page, sources: string): Promise<string
       id: "figure-pending-line",
       [PROPOSAL_ATTRIBUTE]: blockProposal({ id: "figure-pending-change", request: "request-figure" }, "insert", `Pending figure ${NODE_CHARACTER} after.`),
     }, ["Pending figure ", pendingFigure, " after."]),
+    mindNode("paragraph", { id: "empty-probe" }, []),
     mindNode("paragraph", { id: "tail-one" }, ["Tail one."]),
     mindNode("paragraph", { id: "tail-two" }, ["Tail two."]),
   ]);
