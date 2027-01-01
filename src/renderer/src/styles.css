@@ -757,6 +757,9 @@
   }
   .tab-groups > .pane-divider {
     background: var(--color-rule-strong);
+    &:focus-visible {
+      background-color: var(--color-accent);
+    }
   }
   .tab-body {
     display: flex;

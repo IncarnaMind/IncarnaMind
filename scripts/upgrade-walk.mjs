@@ -81,6 +81,9 @@ try {
   ]) {
     cpSync(join(nowDir, "e2e", "stress", file), join(beforeDir, "e2e", "stress", file));
   }
+  for (const file of ["a11yAudit.ts", "interfaceLanguageDetector.ts"]) {
+    cpSync(join(nowDir, "e2e", file), join(beforeDir, "e2e", file));
+  }
   cpSync(
     join(nowDir, "tests", "helpers", "fakeCalendars.ts"),
     join(beforeDir, "tests", "helpers", "fakeCalendars.ts"),

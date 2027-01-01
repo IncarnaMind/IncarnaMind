@@ -578,7 +578,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
             line={sendProblem ?? (otherNoteNews ? null : line)}
             unread={sendProblem || otherNoteNews ? null : persistedUnread}
             onOpen={() => {
-              focusNoteAsk(mindId);
+              focusNoteAsk(mindId, foot.current);
               if (!otherNoteNews && !line && persistedUnread && !upward) {
                 openColumnAt(persistedUnread.turnId);
               } else {

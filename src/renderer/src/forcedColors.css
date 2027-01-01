@@ -19,7 +19,14 @@
     border: 1px solid CanvasText;
   }
 
-  [data-testid="home-ask-box"]:focus-within {
+  [data-testid="home-ask-box"]:focus-within,
+  .note-ask-box:focus-within {
+    outline: 2px solid Highlight;
+  }
+
+  .pane-divider:focus-visible {
+    forced-color-adjust: none;
+    background-color: Highlight;
     outline: 2px solid Highlight;
   }
 
@@ -51,6 +58,7 @@
 
   [role="progressbar"] {
     forced-color-adjust: none;
+    min-height: 6px;
     border: 1px solid CanvasText;
     background-color: Canvas;
 

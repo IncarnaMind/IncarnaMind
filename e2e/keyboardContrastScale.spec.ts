@@ -424,13 +424,18 @@ for (const language of ["en", "zh-CN"] as const) {
           probe.remove();
           const barStyle = getComputedStyle(bar);
           const fillStyle = getComputedStyle(fill);
+          const fillRect = fill.getBoundingClientRect();
           return {
             barBorder: Number.parseFloat(barStyle.borderTopWidth),
             fillBg: fillStyle.backgroundColor,
             canvas,
+            fillWidth: fillRect.width,
+            fillHeight: fillRect.height,
             fillVisible:
-              fillStyle.backgroundColor !== canvas ||
-              Number.parseFloat(fillStyle.borderTopWidth) > 0,
+              fillRect.width > 0 &&
+              fillRect.height > 0 &&
+              (fillStyle.backgroundColor !== canvas ||
+                Number.parseFloat(fillStyle.borderTopWidth) > 0),
           };
         });
         expect(progressAudit, `${scheme} contrast: progress bar exists`).not.toBeNull();

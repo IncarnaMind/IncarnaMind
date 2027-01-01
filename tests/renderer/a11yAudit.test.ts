@@ -111,4 +111,17 @@ describe("Chromium AX-tree accessibility audit", () => {
       "generic or icon control name",
     ]);
   });
+
+  test("checks dialog titles for wrong interface language", () => {
+    const foreignDialog: AxNode[] = [
+      {
+        nodeId: "dlg",
+        role: { value: "dialog" },
+        name: { value: "Open in default app" },
+      },
+    ];
+    expect(analyzeAxTree(foreignDialog, "zh-CN").map((fault) => fault.kind)).toEqual([
+      "accessible name in the other language",
+    ]);
+  });
 });

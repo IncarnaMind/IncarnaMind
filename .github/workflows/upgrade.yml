@@ -283,6 +283,8 @@ jobs:
           for file in walkEngine.ts noteOwnAiDriver.mjs checkDriverHelper.mjs meetingDriverHelpers.mjs; do
             cp "now/e2e/stress/$file" "before/e2e/stress/$file"
           done
+          cp now/e2e/a11yAudit.ts before/e2e/a11yAudit.ts
+          cp now/e2e/interfaceLanguageDetector.ts before/e2e/interfaceLanguageDetector.ts
           cp now/e2e/fixtures/plainHeading.mjs before/e2e/fixtures/plainHeading.mjs
           cp now/eval/ownAiLive/workbookDryRunJudge.mjs before/eval/ownAiLive/workbookDryRunJudge.mjs
           cp now/tests/helpers/fakeCalendars.ts before/tests/helpers/fakeCalendars.ts

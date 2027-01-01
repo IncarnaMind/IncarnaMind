@@ -137,6 +137,8 @@ export function NoteAskInput({
   }, [tagKey, documents]);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
+  const actionButton = useRef<HTMLButtonElement | null>(null);
+  const actionFocused = useRef(false);
   const underRef = useRef<HTMLDivElement | null>(null);
   useNoteAskUnderFit(underRef);
   const questionHere = useAppStore((state) => state.questionToStart?.mindId === mindId);
@@ -185,6 +187,28 @@ export function NoteAskInput({
   const wordsTooLong = trimmedLength > MAX_NOTE_ASK_CHARS;
   const selectionTooLong = quote.length > MAX_NOTE_ASK_CHARS;
   const tooLong = wordsTooLong || selectionTooLong;
+  const actionDisabled = canStop && trimmedLength === 0 ? stopping : trimmedLength === 0 || tooLong;
+  useLayoutEffect(() => {
+    if (!actionDisabled || !actionFocused.current) return;
+    const active = document.activeElement;
+    if (
+      active === actionButton.current ||
+      active === document.body ||
+      active === document.documentElement
+    ) {
+      actionFocused.current = false;
+      input.current?.focus();
+    }
+  }, [actionDisabled]);
+  const actionFocusProps = {
+    ref: actionButton,
+    onFocus: () => {
+      actionFocused.current = true;
+    },
+    onBlur: (event: { currentTarget: HTMLButtonElement }) => {
+      if (!event.currentTarget.disabled) actionFocused.current = false;
+    },
+  };
   const workingElsewhere =
     working && workingMindId !== null && workingMindId !== "" && workingMindId !== mindId;
   return (
@@ -238,6 +262,7 @@ export function NoteAskInput({
         />
         {canStop && trimmedLength === 0 ? (
           <button
+            {...actionFocusProps}
             type="button"
             data-testid="note-ask-stop"
             data-stopping={stopping ? "" : undefined}
@@ -253,6 +278,7 @@ export function NoteAskInput({
           </button>
         ) : (
           <button
+            {...actionFocusProps}
             type="button"
             data-testid="note-ask-send"
             aria-label={t("noteAsk.send")}

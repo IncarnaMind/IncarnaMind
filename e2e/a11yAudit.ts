@@ -145,6 +145,23 @@ export function analyzeAxTree(
       });
     }
 
+    if (
+      name &&
+      options.checkLanguage !== false &&
+      CHROME_NAME_ROLES.has(role) &&
+      !name.startsWith("The service said:") &&
+      !name.startsWith("服务返回的原文：")
+    ) {
+      const langFault = findLanguageFault(name, language, matchers);
+      if (langFault) {
+        faults.push({
+          kind: "accessible name in the other language",
+          where: role,
+          text: `${role} “${name.slice(0, 100)}” (${langFault.matched})`,
+        });
+      }
+    }
+
     if (INTERACTIVE_ROLES.has(role)) {
       const parentId = parentOf.get(node.nodeId);
       if (parentId) {
@@ -167,20 +184,6 @@ export function analyzeAxTree(
           where: role,
           text: `${role} is named “${name}”`,
         });
-      } else if (
-        options.checkLanguage !== false &&
-        CHROME_NAME_ROLES.has(role) &&
-        !name.startsWith("The service said:") &&
-        !name.startsWith("服务返回的原文：")
-      ) {
-        const langFault = findLanguageFault(name, language, matchers);
-        if (langFault) {
-          faults.push({
-            kind: "accessible name in the other language",
-            where: role,
-            text: `${role} “${name.slice(0, 100)}” (${langFault.matched})`,
-          });
-        }
       }
 
       if (CHECKABLE_ROLES.has(role) && !propOf(node, "checked")) {
@@ -347,7 +350,6 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
 
     const caret = active.isContentEditable || active.matches('[data-testid="palette-search"]');
     const field = active.matches("textarea, select, input:not([type=radio], [type=checkbox])");
-    const forced = window.matchMedia("(forced-colors: active)").matches;
     const fieldWrap = field ? active.parentElement : null;
     const hasAccentBox = (target: Element | null) => {
       if (!target) return false;
@@ -366,14 +368,11 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
       (active.matches(".row-main") && hasOutline(active.closest(".group"), 1.5)) ||
       (active.matches(".tab") && hasOutline(active.querySelector(".tab-inner"), 1.5)) ||
       (active.matches(".pane-divider") &&
-        (forced ||
-          getComputedStyle(active).backgroundColor === accent ||
+        (getComputedStyle(active).backgroundColor === accent ||
           (active.matches(".pane-divider--gap") &&
             getComputedStyle(active).backgroundImage.includes(accent)))) ||
-      (askBox !== null && (forced || hasAccentBox(askBox))) ||
-      (field &&
-        (getComputedStyle(active).borderTopColor === accent ||
-          (fieldWrap !== null && (forced || hasAccentBox(fieldWrap)))));
+      (askBox !== null && hasAccentBox(askBox)) ||
+      (field && (getComputedStyle(active).borderTopColor === accent || hasAccentBox(fieldWrap)));
 
     const testId = active.closest("[data-testid]")?.getAttribute("data-testid") ?? "";
     const role = active.getAttribute("role") ?? active.tagName.toLowerCase();
