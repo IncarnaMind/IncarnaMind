@@ -606,7 +606,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     if (cfg.mode === "wait") {
       while (readCfg().mode === "wait") await sleep(80);
     }
-    if (cfg.holdFile) {
+    if (cfg.holdFile && round >= (cfg.holdAfter ?? 0)) {
       while (existsSync(cfg.holdFile)) await sleep(60);
     }
     if (typeof cfg.limitAfter === "number" && round >= cfg.limitAfter) {

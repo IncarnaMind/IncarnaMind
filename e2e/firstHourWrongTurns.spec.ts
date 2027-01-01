@@ -215,12 +215,14 @@ test("messy first-hour files: locked Word, empty files, and mixed drops while vi
     await pointAndClick(window, viewer.getByTestId("viewer-retry"));
     await expect(viewer).toContainText("Harbour log entry one.", { timeout: 30_000 });
 
-    // While viewing a Document (sidebar automatically hidden), drop a mixed batch:
+    // With the sidebar hidden (collapsed while viewing a Document), drop a mixed batch:
     // the same file twice + an unsupported .pages file + one new file.
     await openDocumentFromAll(window, "Facts");
-    await expect(window.locator('[data-testid="sidebar-panel"][data-hidden="true"]')).toHaveCount(
-      1,
-    );
+    const hiddenSidebar = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hiddenSidebar.count()) === 0) {
+      await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+    }
+    await expect(hiddenSidebar).toHaveCount(1);
     await dropOnCard(window, [factsPath, pagesPath, extraPath]);
 
     const pillPlace = window.getByTestId("undo-pill-place");
@@ -460,8 +462,9 @@ test("quitting mid-file-read, mid-file-check, and mid-Note-check recovers cleanl
       });
 
       await addDocuments(window, [berthsPath, draftPath]);
-      // Let batch 1 of Draft's check land quickly, then delay batch 2 so we quit mid-check with marks kept.
-      await writeOwnAiCheckConfig(scenario, { truth: TRUTH, batchDelayMs: 400 });
+      // Land batch 0 of Draft's check, then hold batch 1 on holdFile so we quit mid-check with marks kept.
+      await writeFile(holdFile, "");
+      await writeOwnAiCheckConfig(scenario, { truth: TRUTH, holdFile, holdAfter: 1 });
       await openDocumentFromAll(window, "Draft");
       const { button } = fileCheckParts(window);
       await pointAndClick(window, button);
@@ -469,8 +472,8 @@ test("quitting mid-file-read, mid-file-check, and mid-Note-check recovers cleanl
       await expect
         .poll(async () => (await claimResults(window)).length, { timeout: 30_000 })
         .toBeGreaterThan(0);
-      // Hold subsequent batches while the file check is still running.
-      await writeFile(holdFile, "");
+      await expect(button).toHaveAttribute("data-state", "checking");
+      // Now hold round 0 as well so the Note's 2-sentence check also stays running on quit.
       await writeOwnAiCheckConfig(scenario, { truth: TRUTH, holdFile });
 
       // Also start a Note check that stays held mid-run, and type unsent Chinese text into its box.

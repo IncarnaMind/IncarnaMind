@@ -140,6 +140,8 @@ export interface OwnAiCheckConfig {
   /** Its model's safety rules refuse any part of the check with this text in it. */
   refuses?: string;
   holdFile?: string;
+  /** Holds on `holdFile` starting at this round (0-indexed; defaults to 0). */
+  holdAfter?: number;
   stepFile?: string;
   readyFile?: string;
   logFile?: string;
