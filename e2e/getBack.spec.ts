@@ -97,6 +97,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, version.locator("button.version-row"));
       await pointAndClick(window, window.getByTestId("version-bar-put-back"));
       await expect(editor).not.toContainText("Later words remain.");
+      await expect(editor).toContainText(quote);
+      await expect(editor.getByTestId("citation-chip")).toBeVisible();
       await pointAndClick(window, window.getByTestId("undo-action"));
       await expect(editor).toContainText("Later words remain.");
       await expect(editor.getByTestId("citation-chip")).toBeVisible();

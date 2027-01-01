@@ -522,8 +522,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - if: ${{ inputs.only != 'get-back' }}
-        run: |
+      - run: |
           COUNT="${INPUT_COUNT:-100}"
           if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
             echo "Invalid count: $COUNT" >&2
@@ -545,6 +544,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
           INPUT_COUNT: ${{ inputs.count }}
+        if: ${{ inputs.only != 'get-back' }}
 
       - name: Get work back
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'get-back' }}
