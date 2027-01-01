@@ -22,7 +22,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await dismissChatSetup(window);
       await setLanguage(window, language);
       const control = await recordMeeting(window);
-      const line = window.getByTestId("meeting-line-microphone");
+      const line = (await openMeetingSheet(window)).getByTestId("meeting-line-microphone");
       await expect(line).toContainText(translate(language, "meetings.line.microphoneDenied"));
       await expect(control).toHaveAttribute("data-status", "recording");
       await pointAndClick(window, line.getByTestId("meeting-settings-microphone"));
@@ -42,6 +42,41 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+test("a microphone lost during recording explains the problem and clears when it returns", async () => {
+  const dataDir = await createDataFolder();
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    const control = await recordMeeting(window);
+    const sheet = await openMeetingSheet(window);
+    for (const [state, key] of [
+      ["ended", "meetings.line.microphoneEnded"],
+      ["unavailable", "meetings.line.microphoneUnavailable"],
+      ["denied", "meetings.line.microphoneDenied"],
+    ] as const) {
+      await app.evaluate((_electron, next) => {
+        const fake = (globalThis as { incarnamindFakeAudio?: FakeCapture }).incarnamindFakeAudio;
+        if (!fake) throw new Error("The fake capture is missing.");
+        fake.report("microphone", next);
+      }, state);
+      const line = sheet.getByTestId("meeting-line-microphone");
+      await expect(line).toContainText(translate("en", key));
+      await expect(line.getByTestId("meeting-settings-microphone")).toBeVisible();
+      await expect(control).toHaveAttribute("data-status", "recording");
+    }
+    await app.evaluate(() => {
+      const fake = (globalThis as { incarnamindFakeAudio?: FakeCapture }).incarnamindFakeAudio;
+      if (!fake) throw new Error("The fake capture is missing.");
+      fake.report("microphone", "recording");
+    });
+    await expect(sheet.getByTestId("meeting-line-microphone")).toHaveCount(0);
+    await stopMeeting(window);
+  } finally {
+    await app.close();
+    await removeDataFolder(dataDir);
+  }
+});
 
 test("an update after Stop keeps the recording while its Transcript finishes on the next start", async () => {
   test.setTimeout(120_000);
