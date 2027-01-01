@@ -238,7 +238,9 @@ export function createDeliveredContext() {
       numbers: readonly number[],
       contexts: readonly C[],
       more: readonly S[],
-      contextOf: (sentence: S) => C,
+      contextOf: ((sentence: S) => C) & {
+        readonly hasOpening?: (element: Y.XmlElement) => boolean;
+      },
       gate: OutsideWallGate | null,
     ) {
       const slides = slidesForTask(blocks, verification, contexts, gate);
@@ -259,7 +261,9 @@ export function createDeliveredContext() {
         framed: hasTaskFrame(built.frames, contexts, more, contextOf),
         opening:
           built.frames.some((each) => each.opening !== undefined) ||
-          more.some((sentence) => contextOf(sentence).frame?.opening !== undefined),
+          (contextOf.hasOpening
+            ? more.some((sentence) => contextOf.hasOpening?.(sentence.element) === true)
+            : more.some((sentence) => contextOf(sentence).frame?.opening !== undefined)),
       };
     },
   };

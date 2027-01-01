@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import * as Y from "yjs";
+import { createDeliveredContext } from "../../src/core/answers/checks/contextStanding";
 import { contextReader } from "../../src/core/answers/checks/lineContext";
 import { createTableCache } from "../../src/core/answers/checks/verifyTables";
 import * as figures from "../../src/shared/figures";
@@ -92,6 +93,67 @@ it("reads earlier unit lines once across Check pages", () => {
     edited.insert(0, "All amounts are in USD thousands.");
     const afterEdit = contextReader(null, createTableCache(), "")(line);
     expect(afterEdit.frame?.above).toContain("All amounts are in USD thousands.");
+  } finally {
+    readUnit.mockRestore();
+    doc.destroy();
+  }
+});
+
+// protects=buildForTask checks whether later sections have opening lines without reading unit lines across every undelivered sentence in a long Note; fails_when=buildForTask scans undelivered sentences through full contextReader and triggers statesUnitOrScale on later sections
+it("checks opening lines across remaining sentences without reading unit lines in later sections", () => {
+  const doc = new Y.Doc();
+  const blocks = doc.getXmlFragment("content");
+  const makeEl = (tag: string, words: string) => {
+    const el = new Y.XmlElement(tag);
+    const t = new Y.XmlText();
+    t.insert(0, words);
+    el.insert(0, [t]);
+    return el;
+  };
+  const h1 = makeEl("heading", "Section 1");
+  const p1 = makeEl("paragraph", "First sentence. Second sentence.");
+  const h2 = makeEl("heading", "Section 2");
+  const p2 = makeEl("paragraph", "Third sentence. Fourth sentence.");
+  blocks.insert(0, [h1, p1, h2, p2]);
+  const s1 = { element: p1, from: 0, to: 15, text: "First sentence." };
+  const s2 = { element: p2, from: 16, to: 32, text: "Fourth sentence." };
+  const readUnit = vi.spyOn(unitLines, "statesUnitOrScale");
+  try {
+    const contextOf = contextReader(null, createTableCache(), "Survey");
+    const delivered = createDeliveredContext();
+    const res = delivered.buildForTask(
+      "t1",
+      false,
+      blocks,
+      null,
+      [s1],
+      [1],
+      [contextOf(s1)],
+      [s1, s2],
+      contextOf,
+      null,
+    );
+    expect(res.framed).toBe(true);
+    expect(res.opening).toBe(false);
+    expect(readUnit).not.toHaveBeenCalled();
+
+    const openingPara = makeEl("paragraph", "Note opening framing line.");
+    blocks.insert(0, [openingPara]);
+    const contextWithOpening = contextReader(null, createTableCache(), "Survey");
+    const resOpening = delivered.buildForTask(
+      "t2",
+      false,
+      blocks,
+      null,
+      [s1],
+      [1],
+      [contextWithOpening(s1)],
+      [s1, s2],
+      contextWithOpening,
+      null,
+    );
+    expect(resOpening.opening).toBe(true);
+    expect(contextWithOpening.hasOpening(p2)).toBe(true);
   } finally {
     readUnit.mockRestore();
     doc.destroy();
