@@ -1,0 +1,43 @@
+name: Agent Config & Lockfile Guard
+
+on:
+  pull_request:
+    paths:
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - '.mcp.json'
+      - '.claude/**'
+      - '.agents/**'
+      - '.cursor-plugin/**'
+      - '.claude-plugin/**'
+      - 'package-lock.json'
+      - '.github/workflows/agent-config-guard.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  agent-config-guard:
+    name: Audit AI agent configs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run agent-config-guard
+        uses: vovanmix-oss/agent-config-guard@v1
+        with:
+          path: '.'
+          fail-on: 'high'
+          sarif-file: 'agent-config-guard.sarif'
+
+  lockguard-ci:
+    name: Audit lockfile integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run lockguard-ci
+        uses: vovanmix-oss/lockguard-ci@v1
+        with:
+          lockfile: 'package-lock.json'
+          fail-on: 'high'
