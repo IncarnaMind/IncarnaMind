@@ -1,0 +1,267 @@
+import { execFile } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import { readdir, readFile, readlink, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { finished } from "node:stream/promises";
+import { promisify } from "node:util";
+import type { CDPSession, ElectronApplication, Page } from "@playwright/test";
+import { folderSize } from "../../src/main/programMeter";
+import { measureIdleCpuAndLoops, measureMemory } from "./helpers";
+
+const command = promisify(execFile);
+
+async function childrenOf(pid: number): Promise<number[]> {
+  try {
+    const { stdout } =
+      process.platform === "win32"
+        ? await command("powershell.exe", [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `(Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${pid}').ProcessId`,
+          ])
+        : await command("pgrep", ["-P", String(pid)]);
+    return stdout
+      .split(/\s+/)
+      .map(Number)
+      .filter((id) => Number.isSafeInteger(id) && id > 0);
+  } catch (error) {
+    if (process.platform !== "win32" && (error as { code?: string | number }).code === 1) return [];
+    throw error;
+  }
+}
+
+async function processTree(root: number): Promise<number[]> {
+  const found = new Set([root]);
+  const pending = [root];
+  while (pending.length) {
+    const parent = pending.shift();
+    if (parent === undefined) break;
+    for (const child of await childrenOf(parent)) {
+      if (!found.has(child)) {
+        found.add(child);
+        pending.push(child);
+      }
+    }
+  }
+  return [...found];
+}
+
+async function residentBytes(pid: number): Promise<number | null> {
+  if (process.platform === "linux") {
+    try {
+      const status = await readFile(`/proc/${pid}/status`, "utf8");
+      const kb = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status)?.[1];
+      return kb ? Number(kb) * 1024 : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  try {
+    const { stdout } =
+      process.platform === "win32"
+        ? await command("powershell.exe", [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `(Get-Process -Id ${pid} -ErrorAction Stop).WorkingSet64`,
+          ])
+        : await command("ps", ["-p", String(pid), "-o", "rss="]);
+    const value = Number(stdout.trim());
+    return Number.isFinite(value) ? value * (process.platform === "darwin" ? 1024 : 1) : null;
+  } catch (error) {
+    if ((error as { code?: number }).code === 1) return null;
+    throw error;
+  }
+}
+
+async function openFiles(
+  pid: number,
+): Promise<{ count: number | null; names: string[]; handles?: number }> {
+  if (process.platform === "linux") {
+    const folder = `/proc/${pid}/fd`;
+    const names: string[] = [];
+    for (const entry of await readdir(folder)) {
+      const file = join(folder, entry);
+      try {
+        if ((await stat(file)).isFile()) names.push(basename(await readlink(file)));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    return { count: names.length, names: names.sort() };
+  }
+  if (process.platform === "darwin") {
+    const { stdout } = await command("lsof", ["-a", "-p", String(pid), "-Ftn"]);
+    const names: string[] = [];
+    let regular = false;
+    for (const line of stdout.split("\n")) {
+      if (line.startsWith("t")) regular = line === "tREG";
+      else if (regular && line.startsWith("n")) names.push(basename(line.slice(1)));
+    }
+    return { count: names.length, names: names.sort() };
+  }
+  const { stdout } = await command("powershell.exe", [
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    `(Get-Process -Id ${pid} -ErrorAction Stop).HandleCount`,
+  ]);
+  const handles = Number(stdout.trim());
+  if (!Number.isSafeInteger(handles)) throw new Error(`No handle count for ${pid}.`);
+  return { count: null, names: [], handles };
+}
+
+const bytesAt = async (file: string) =>
+  (
+    await stat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    })
+  )?.size ?? 0;
+
+export async function minuteIdle(app: ElectronApplication, window: Page) {
+  const started = performance.now();
+  const samples = [];
+  do {
+    samples.push(await measureIdleCpuAndLoops(app, window));
+  } while (performance.now() - started < 60_000);
+  return { elapsedMs: Math.round(performance.now() - started), samples };
+}
+
+export async function measureDay(app: ElectronApplication, cdp: CDPSession, data: string) {
+  await cdp.send("HeapProfiler.collectGarbage");
+  const main = await app.evaluate(() => {
+    const v8 = require("node:v8") as typeof import("node:v8");
+    const vm = require("node:vm") as typeof import("node:vm");
+    v8.setFlagsFromString("--expose-gc");
+    (vm.runInNewContext("gc") as () => void)();
+    return process.memoryUsage();
+  });
+  const { metrics } = (await cdp.send("Performance.getMetrics")) as {
+    metrics: Array<{ name: string; value: number }>;
+  };
+  const performanceMetrics = Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
+  const dom = (await cdp.send("Memory.getDOMCounters")) as {
+    documents: number;
+    nodes: number;
+    jsEventListeners: number;
+  };
+  const electron = await app.evaluate(({ app: application }) =>
+    application.getAppMetrics().map((item) => ({
+      pid: item.pid,
+      type: item.type,
+      name: item.name ?? "",
+      workingSetKb: item.memory.workingSetSize,
+    })),
+  );
+  const root = app.process().pid;
+  if (!root) throw new Error("The app process has no PID.");
+  const pids = [...new Set([...(await processTree(root)), ...electron.map(({ pid }) => pid)])];
+  const processes = await Promise.all(
+    pids.map(async (pid) => ({
+      pid,
+      residentBytes: await residentBytes(pid),
+      ...(await openFiles(pid)),
+    })),
+  );
+  return {
+    main,
+    memory: await measureMemory(app),
+    electron,
+    processes,
+    dom,
+    heapBytes: performanceMetrics.JSHeapUsedSize ?? null,
+    dataBytes: await folderSize(data),
+    logBytes: await bytesAt(join(data, "logs", "incarnamind.log")),
+    databaseBytes: await bytesAt(join(data, "incarnamind.db")),
+    walBytes: await bytesAt(join(data, "incarnamind.db-wal")),
+  };
+}
+
+export async function takeHeap(cdp: CDPSession, file: string): Promise<void> {
+  const stream = createWriteStream(file);
+  const chunk = ({ chunk: text }: { chunk: string }) => {
+    stream.write(text);
+  };
+  cdp.on("HeapProfiler.addHeapSnapshotChunk", chunk);
+  try {
+    await cdp.send("HeapProfiler.takeHeapSnapshot", { reportProgress: false });
+  } finally {
+    cdp.off("HeapProfiler.addHeapSnapshotChunk", chunk);
+    stream.end();
+    await finished(stream);
+  }
+}
+
+export async function heapClasses(
+  file: string,
+): Promise<Record<string, { count: number; bytes: number }>> {
+  const snapshot = JSON.parse(await readFile(file, "utf8")) as {
+    snapshot: { meta: { node_fields: string[] } };
+    nodes: number[];
+    strings: string[];
+  };
+  const fields = snapshot.snapshot.meta.node_fields;
+  const nameAt = fields.indexOf("name");
+  const sizeAt = fields.indexOf("self_size");
+  if (nameAt < 0 || sizeAt < 0) throw new Error("Heap snapshot has no name or size.");
+  const classes: Record<string, { count: number; bytes: number }> = {};
+  for (let i = 0; i < snapshot.nodes.length; i += fields.length) {
+    const name = snapshot.strings[snapshot.nodes[i + nameAt] ?? 0] ?? "";
+    const item = classes[name] ?? { count: 0, bytes: 0 };
+    item.count += 1;
+    item.bytes += snapshot.nodes[i + sizeAt] ?? 0;
+    classes[name] = item;
+  }
+  return classes;
+}
+
+export async function heapRetainers(file: string, targetNames: readonly string[]) {
+  const snapshot = JSON.parse(await readFile(file, "utf8")) as {
+    snapshot: {
+      meta: { node_fields: string[]; edge_fields: string[]; edge_types: Array<string[] | string> };
+    };
+    nodes: number[];
+    edges: number[];
+    strings: string[];
+  };
+  const nodeFields = snapshot.snapshot.meta.node_fields;
+  const edgeFields = snapshot.snapshot.meta.edge_fields;
+  const nameAt = nodeFields.indexOf("name");
+  const countAt = nodeFields.indexOf("edge_count");
+  const toAt = edgeFields.indexOf("to_node");
+  const edgeNameAt = edgeFields.indexOf("name_or_index");
+  const typeAt = edgeFields.indexOf("type");
+  if ([nameAt, countAt, toAt, edgeNameAt, typeAt].some((at) => at < 0))
+    throw new Error("Heap snapshot has no edge information.");
+  const types = snapshot.snapshot.meta.edge_types[typeAt];
+  if (!Array.isArray(types)) throw new Error("Heap snapshot has no edge types.");
+  const wanted = new Set(targetNames);
+  const holders = new Map<string, number>();
+  let edge = 0;
+  for (let node = 0; node < snapshot.nodes.length; node += nodeFields.length) {
+    const holder = snapshot.strings[snapshot.nodes[node + nameAt] ?? 0] ?? "";
+    const count = snapshot.nodes[node + countAt] ?? 0;
+    for (let n = 0; n < count; n += 1, edge += edgeFields.length) {
+      const kind = types[snapshot.edges[edge + typeAt] ?? 0] ?? "";
+      if (kind === "weak") continue;
+      const target = snapshot.edges[edge + toAt] ?? 0;
+      const name = snapshot.strings[snapshot.nodes[target + nameAt] ?? 0] ?? "";
+      if (!wanted.has(name)) continue;
+      const raw = snapshot.edges[edge + edgeNameAt] ?? 0;
+      const field =
+        kind === "element" || kind === "hidden" ? String(raw) : (snapshot.strings[raw] ?? "");
+      const key = JSON.stringify({ target: name, holder, kind, field });
+      holders.set(key, (holders.get(key) ?? 0) + 1);
+    }
+  }
+  return [...holders]
+    .map(([key, count]) => ({
+      ...(JSON.parse(key) as { target: string; holder: string; kind: string; field: string }),
+      count,
+    }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 100);
+}

@@ -36,6 +36,7 @@ on:
           - refusals
           - calls
           - call-window
+          - long-day
       seed:
         description: "walk, refusals, calls, call-window: the first seed"
         type: string
@@ -65,7 +66,11 @@ on:
           - windows
           - macos
       minutes:
-        description: "calls: how long each lasts; empty for one and a half to five minutes"
+        description: "calls: minutes per call; long-day: minutes of work (default 300)"
+        type: string
+        default: ""
+      idle_seconds:
+        description: "long-day: hidden seconds per round (default 600; shorter only for a short trial)"
         type: string
         default: ""
 
@@ -395,6 +400,33 @@ jobs:
           path: test-results/call-window/
           retention-days: 7
 
+  stress-long-day:
+    name: "Stress: long day (${{ matrix.os }})"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 5 * * 0') || (github.event_name == 'workflow_dispatch' && inputs.suite == 'long-day') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || inputs.os == 'auto') && '["ubuntu-latest","macos-latest","windows-latest"]' || format('["{0}"]', fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os])) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    env:
+      LONG_DAY_MINUTES: ${{ inputs.minutes || '300' }}
+      LONG_DAY_IDLE_SECONDS: ${{ inputs.idle_seconds || '600' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: long-day-${{ matrix.os }}
+          script: stress:long-day
+      - name: Upload long-day measurements
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-long-day-${{ matrix.os }}
+          path: test-results/long-day/
+          if-no-files-found: warn
+          retention-days: 7
+
   summary:
     name: Summarize stress suites
     needs:
@@ -406,6 +438,7 @@ jobs:
       - stress-library
       - stress-meetings
       - stress-meetings-duration
+      - stress-long-day
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -434,6 +467,7 @@ jobs:
       - stress-library
       - stress-meetings
       - stress-meetings-duration
+      - stress-long-day
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
