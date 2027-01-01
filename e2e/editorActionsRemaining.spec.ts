@@ -263,7 +263,7 @@ test("remaining editor actions: Find & Replace, Turn into Table & Formula guards
         const tableItem = window.getByTestId("turn-into-table");
         await expect(tableItem).toBeVisible();
         await expect(tableItem).toHaveAttribute("aria-disabled", "true");
-        await tableItem.click();
+        await tableItem.click({ force: true });
         const afterTableTry = await takeSnapshot(window, mindId);
         expect(afterTableTry.visibleDomText).not.toContain(OLD);
         expect(afterTableTry.visibleDomText).toContain(NEW);
