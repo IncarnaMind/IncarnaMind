@@ -464,25 +464,22 @@ test("remaining editor actions: Find & Replace, Turn into Table & Formula guards
         await checkUndoRedoAndStored(window, mindId, before, afterHeader, violations);
         // Accept and Refuse the proposed column first (the first visible proposal in DOM order).
         await checkAcceptAndRefuse(window, mindId, "Added Col", "", violations, "table-header-col");
-        // Accept and Refuse the rewritten-hidden cell as well.
-        await editor.locator("td ins.proposal-insert").first().click();
+        // Settle the proposed column so only the rewritten-hidden cell's change card remains, then test Accept and Refuse on it too.
+        await editor.locator("[data-proposal]:visible").first().click();
         await frontMind(window)
           .getByTestId("change-card")
           .first()
           .getByTestId("change-accept")
           .click();
-        expect((await takeSnapshot(window, mindId)).visibleDomText).toContain(NEW_CELL);
-        await editor.focus();
-        await window.keyboard.press("ControlOrMeta+z");
-        await editor.locator("td ins.proposal-insert").first().click();
-        await frontMind(window)
-          .getByTestId("change-card")
-          .first()
-          .getByTestId("change-reject")
-          .click();
-        const refusedCell = await takeSnapshot(window, mindId);
-        expect(refusedCell.visibleDomText).toContain(OLD_CELL);
-        expect(refusedCell.visibleDomText).not.toContain(NEW_CELL);
+        await expect(editor.locator("[data-proposal]")).toHaveCount(0);
+        await checkAcceptAndRefuse(
+          window,
+          mindId,
+          NEW_CELL,
+          OLD_CELL,
+          violations,
+          "table-header-cell",
+        );
         expect(violations).toEqual([]);
       } finally {
         await closeActiveTabAndDelete(window, mindId);
