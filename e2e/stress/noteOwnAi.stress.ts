@@ -1742,6 +1742,7 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
   // Relaunch after mid-run quit: no stuck "working" state, zero leaked draft, next run succeeds
   {
     const { app, window } = await launchStress(claude);
+    let closed = false;
     await acceptPlainTextKeys(window);
     try {
       await dismissChatSetup(window);
@@ -1775,10 +1776,14 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
       });
       const appPid = app.process().pid;
       expect(appPid).toBeTruthy();
+      closed = true;
+      const closing = app.close().catch(() => {});
       if (appPid) process.kill(appPid, "SIGKILL");
-      await app.close().catch(() => {});
+      // Release the gated stand-in child after SIGKILL so its inherited pipes close on Linux.
+      await setGate("n13-hard", 1);
+      await closing;
     } finally {
-      await app.close().catch(() => {});
+      if (!closed) await app.close().catch(() => {});
     }
   }
 
