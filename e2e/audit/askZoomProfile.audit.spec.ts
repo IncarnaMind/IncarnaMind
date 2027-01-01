@@ -101,7 +101,7 @@ test("a repeated ask stays responsive at maximum zoom", async () => {
     await window.screenshot({ path: info.outputPath("ask-before-zoom.png") });
     const layouts: string[] = [];
     window.on("console", (message) => {
-      if (message.text().startsWith("AUDIT_LAYOUT ")) layouts.push(message.text());
+      if (/^AUDIT_(LAYOUT|MUTATION) /.test(message.text())) layouts.push(message.text());
     });
     await window.evaluate(() => {
       const oldRect = Element.prototype.getBoundingClientRect;
@@ -120,6 +120,27 @@ test("a repeated ask stays responsive at maximum zoom", async () => {
         record();
         return oldRanges.call(this);
       };
+      let mutations = 0;
+      new MutationObserver((records) => {
+        for (const change of records) {
+          const target = change.target;
+          if (
+            !(target instanceof HTMLElement) ||
+            !target.matches(".own-ask-actions, .undo-pill-place")
+          )
+            continue;
+          mutations += 1;
+          if (mutations <= 100)
+            console.log(
+              `AUDIT_MUTATION ${mutations} ${target.className} ${change.oldValue} => ${target.getAttribute("style")}`,
+            );
+        }
+      }).observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeOldValue: true,
+        attributeFilter: ["style"],
+      });
     });
     const cdp = await window.context().newCDPSession(window);
     await cdp.send("Profiler.enable");
