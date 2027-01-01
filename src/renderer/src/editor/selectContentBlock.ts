@@ -1,9 +1,28 @@
-import { Extension } from "@tiptap/core";
+import { Extension, isMacOS } from "@tiptap/core";
 import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 
 export const selectContentBlockKey = new PluginKey("selectContentBlock");
+
+export function deletingSide(event: KeyboardEvent, mac: boolean): "before" | "after" | null {
+  const primary = mac ? event.metaKey : event.ctrlKey;
+  const secondary = mac ? event.ctrlKey : event.metaKey;
+  if (event.key === "Backspace" && event.shiftKey && primary && !secondary && !event.altKey)
+    return null;
+  if (event.key === "Backspace") return "before";
+  if (event.key === "Delete") return "after";
+  if (
+    mac &&
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "h"
+  )
+    return "before";
+  return null;
+}
 
 function hidden(view: EditorView, at: number): boolean {
   const node = view.nodeDOM(at);
@@ -19,6 +38,16 @@ function hidden(view: EditorView, at: number): boolean {
 function selectBeside(view: EditorView, side: "before" | "after", rendered: boolean): boolean {
   const { state } = view;
   const { selection } = state;
+  if (selection instanceof NodeSelection) {
+    const block = selection.node;
+    if (!block.isBlock || !block.isAtom) return false;
+    if (rendered && hidden(view, selection.from)) return true;
+    const undo = yUndoPluginKey.getState(state)?.undoManager;
+    undo?.stopCapturing();
+    view.dispatch(state.tr.deleteSelection().scrollIntoView());
+    undo?.stopCapturing();
+    return true;
+  }
   if (!(selection instanceof TextSelection) || !selection.empty) return false;
   const { $cursor } = selection;
   if (!$cursor?.parent.isTextblock || $cursor.depth === 0) return false;
@@ -61,21 +90,10 @@ export const SelectContentBlock = Extension.create({
         key: selectContentBlockKey,
         props: {
           handleKeyDown(view, event) {
-            if (
-              !editor.isEditable ||
-              view.composing ||
-              event.isComposing ||
-              event.keyCode === 229 ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.altKey ||
-              event.shiftKey
-            )
+            if (!editor.isEditable || view.composing || event.isComposing || event.keyCode === 229)
               return false;
-            if (event.key === "Backspace")
-              return selectBeside(view, "before", editor.isInitialized);
-            if (event.key === "Delete") return selectBeside(view, "after", editor.isInitialized);
-            return false;
+            const side = deletingSide(event, isMacOS());
+            return side === null ? false : selectBeside(view, side, editor.isInitialized);
           },
         },
       }),

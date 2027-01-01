@@ -5,7 +5,10 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { selectContentBlockKey } from "../../src/renderer/src/editor/selectContentBlock";
+import {
+  deletingSide,
+  selectContentBlockKey,
+} from "../../src/renderer/src/editor/selectContentBlock";
 import { boundEditorTo, typeText } from "../helpers/editor";
 
 const schema = getSchema(noteExtensions());
@@ -82,7 +85,20 @@ function noteWith(atom: JSONContent, context: Context, side: Side, text: string)
   return editor;
 }
 
-function press(editor: ReturnType<typeof noteWith>, key: "Backspace" | "Delete"): boolean {
+type Modifiers = Partial<Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "shiftKey">>;
+const modifiers: Modifiers[] = [
+  {},
+  { ctrlKey: true },
+  { altKey: true },
+  { metaKey: true },
+  { shiftKey: true },
+];
+
+function press(
+  editor: ReturnType<typeof noteWith>,
+  key: "Backspace" | "Delete",
+  mods: Modifiers = {},
+): boolean {
   const event = {
     key,
     keyCode: key === "Backspace" ? 8 : 46,
@@ -90,6 +106,7 @@ function press(editor: ReturnType<typeof noteWith>, key: "Backspace" | "Delete")
     altKey: false,
     ctrlKey: false,
     metaKey: false,
+    ...mods,
     preventDefault() {},
   } as unknown as KeyboardEvent;
   return editor.state.plugins.some(
@@ -133,7 +150,7 @@ describe("a content Block next to a paragraph", () => {
     expect(editor.getJSON()).toEqual(before);
     expect(editor.state.selection).toBeInstanceOf(TextSelection);
   });
-  test("leaves a composition, modified keys and read-only Notes to their own handlers", () => {
+  test("leaves a composition and read-only Notes to their own handlers", () => {
     const editor = noteWith(atoms[0] as JSONContent, "body", "before", "Kept text.");
     const plugin = selectContentBlockKey.get(editor.state);
     if (!plugin?.props.handleKeyDown) throw new Error("The key handler is missing.");
@@ -149,12 +166,44 @@ describe("a content Block next to a paragraph", () => {
     const handle = (value: typeof event) =>
       plugin.props.handleKeyDown?.call(plugin, editor.view, value as KeyboardEvent);
     expect(handle({ ...event, isComposing: true })).toBe(false);
-    expect(handle({ ...event, ctrlKey: true })).toBe(false);
-    expect(handle({ ...event, metaKey: true })).toBe(false);
-    expect(handle({ ...event, altKey: true })).toBe(false);
-    expect(handle({ ...event, shiftKey: true })).toBe(false);
     editor.setEditable(false);
     expect(handle(event)).toBe(false);
+  });
+  test("keeps the whole-Block shortcut and recognizes Ctrl+H only on macOS", () => {
+    const event = {
+      key: "Backspace",
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: true,
+    } as KeyboardEvent;
+    expect(deletingSide(event, false)).toBeNull();
+    expect(deletingSide(event, true)).toBe("before");
+    expect(
+      deletingSide({ ...event, ctrlKey: false, metaKey: true } as KeyboardEvent, true),
+    ).toBeNull();
+    expect(deletingSide({ ...event, ctrlKey: false, metaKey: true } as KeyboardEvent, false)).toBe(
+      "before",
+    );
+    const ctrlH = { ...event, key: "h", shiftKey: false } as KeyboardEvent;
+    expect(deletingSide(ctrlH, true)).toBe("before");
+    expect(deletingSide(ctrlH, false)).toBeNull();
+  });
+  test("leaves a modified deletion inside a paragraph to the existing handler", () => {
+    const editor = noteWith(atoms[0] as JSONContent, "body", "before", "Kept text.");
+    editor.commands.setTextSelection(editor.state.selection.from + 2);
+    const plugin = selectContentBlockKey.get(editor.state);
+    if (!plugin?.props.handleKeyDown) throw new Error("The key handler is missing.");
+    const event = {
+      key: "Backspace",
+      keyCode: 8,
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      isComposing: false,
+    } as KeyboardEvent;
+    expect(plugin.props.handleKeyDown.call(plugin, editor.view, event)).toBe(false);
   });
   for (const atom of [atoms[0] as JSONContent, { type: "horizontalRule" }])
     test(`Undo returns ${atom.type} without taking back preceding typing`, () => {
@@ -175,18 +224,20 @@ describe("a content Block next to a paragraph", () => {
       for (const side of ["before", "after"] as const)
         for (const text of ["", "Kept text."])
           test(`${atom.type} ${context} ${side} ${text ? "text" : "empty"}`, () => {
-            const editor = noteWith(atom, context, side, text);
-            const before = editor.getJSON();
-            const key = side === "before" ? "Backspace" : "Delete";
-            expect(press(editor, key)).toBe(true);
-            expect(editor.getJSON()).toEqual(before);
-            expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-            const selected = editor.state.selection as NodeSelection;
-            expect(selected.node.type.name).toBe(atom.type);
-            expect(press(editor, key)).toBe(true);
-            expect(JSON.stringify(editor.getJSON())).not.toContain('"id":"target"');
-            editor.commands.undo();
-            expect(editor.getJSON()).toEqual(before);
+            for (const modifier of modifiers) {
+              const editor = noteWith(atom, context, side, text);
+              const before = editor.getJSON();
+              const key = side === "before" ? "Backspace" : "Delete";
+              expect(press(editor, key, modifier), JSON.stringify(modifier)).toBe(true);
+              expect(editor.getJSON()).toEqual(before);
+              expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+              const selected = editor.state.selection as NodeSelection;
+              expect(selected.node.type.name).toBe(atom.type);
+              expect(press(editor, key, modifier)).toBe(true);
+              expect(JSON.stringify(editor.getJSON())).not.toContain('"id":"target"');
+              editor.commands.undo();
+              expect(editor.getJSON()).toEqual(before);
+            }
           });
 });
 
@@ -195,17 +246,19 @@ describe("a divider next to a paragraph", () => {
     for (const side of ["before", "after"] as const)
       for (const text of ["", "Kept text."])
         test(`${context} ${side} ${text ? "text" : "empty"}`, () => {
-          const editor = noteWith(
-            { type: "horizontalRule", attrs: { id: "target" } },
-            context,
-            side,
-            text,
-          );
-          const before = editor.getJSON();
-          expect(press(editor, side === "before" ? "Backspace" : "Delete")).toBe(true);
-          expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"horizontalRule"');
-          editor.commands.undo();
-          expect(editor.getJSON()).toEqual(before);
+          for (const modifier of modifiers) {
+            const editor = noteWith(
+              { type: "horizontalRule", attrs: { id: "target" } },
+              context,
+              side,
+              text,
+            );
+            const before = editor.getJSON();
+            expect(press(editor, side === "before" ? "Backspace" : "Delete", modifier)).toBe(true);
+            expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"horizontalRule"');
+            editor.commands.undo();
+            expect(editor.getJSON()).toEqual(before);
+          }
         });
 });
 

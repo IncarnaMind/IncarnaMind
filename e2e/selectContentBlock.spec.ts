@@ -13,6 +13,8 @@ import {
   launchApp,
   mindNode,
   removeDataFolder,
+  setLanguage,
+  setWindowSize,
 } from "./app";
 import { makeNote, PICTURE } from "./stress/walkEngine";
 
@@ -73,96 +75,133 @@ test("a key selects the Block next to a paragraph before removing it", async () 
   const { app, window } = await launchApp(data, { home });
   try {
     await dismissChatSetup(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
     for (const kind of ["picture", "chart", "wordBlock", "tableOfContents"] as const) {
+      if (kind === "wordBlock") {
+        await setLanguage(window, "zh-CN");
+        await setWindowSize(app, window, 900, 700);
+      }
       for (const side of ["before", "after"] as const) {
         for (const text of ["", "Ordinary paragraph."]) {
-          const line = () => mindNode("paragraph", { id: "line" }, text ? [text] : []);
-          let id: string;
-          if (kind === "wordBlock") {
-            id = await wordNote(window, word, side === "after", text);
-          } else {
-            const object =
-              kind === "picture"
-                ? mindNode("picture", {
-                    id: "picture",
-                    src: PICTURE,
-                    alt: "Picture caption",
-                    width: 240,
-                    height: 120,
-                  })
-                : kind === "chart"
-                  ? chart()
-                  : mindNode("tableOfContents", { id: "contents" });
-            id = await makeNote(
-              window,
-              `Block ${kind} ${side} ${text}`,
-              side === "before" ? [object, line()] : [line(), object],
+          for (const modifier of [
+            "",
+            process.platform === "darwin" ? "Alt+" : "Control+",
+            ...(process.platform === "darwin" && side === "before" ? ["ControlH"] : []),
+          ]) {
+            const line = () => mindNode("paragraph", { id: "line" }, text ? [text] : []);
+            let id: string;
+            if (kind === "wordBlock") {
+              id = await wordNote(window, word, side === "after", text);
+            } else {
+              const object =
+                kind === "picture"
+                  ? mindNode("picture", {
+                      id: "picture",
+                      src: PICTURE,
+                      alt: "Picture caption",
+                      width: 240,
+                      height: 120,
+                    })
+                  : kind === "chart"
+                    ? chart()
+                    : mindNode("tableOfContents", { id: "contents" });
+              id = await makeNote(
+                window,
+                `Block ${kind} ${side} ${text} ${modifier}`,
+                side === "before" ? [object, line()] : [line(), object],
+              );
+            }
+            await openFromAllByKey(window, `mind:${id}`);
+            const editor = frontMind(window).getByTestId("mind-editor");
+            const target = editor.getByTestId(
+              kind === "wordBlock"
+                ? "word-block"
+                : kind === "picture"
+                  ? "mind-picture"
+                  : kind === "chart"
+                    ? "chart"
+                    : "table-of-contents",
             );
-          }
-          await openFromAllByKey(window, `mind:${id}`);
-          const editor = frontMind(window).getByTestId("mind-editor");
-          const target = editor.getByTestId(
-            kind === "wordBlock"
-              ? "word-block"
-              : kind === "picture"
-                ? "mind-picture"
-                : kind === "chart"
-                  ? "chart"
-                  : "table-of-contents",
-          );
-          await expect(target).toBeVisible();
-          await editor.evaluate((dom, direction) => {
-            const note = (dom as unknown as { editor: Editor }).editor;
-            let at = -1;
-            note.state.doc.descendants((node, pos) => {
-              if (node.isTextblock && node.attrs.id === "line")
-                at = pos + 1 + (direction === "after" ? node.content.size : 0);
-            });
-            if (at < 0) throw new Error("The paragraph is missing.");
-            note.commands.focus(at);
-          }, side);
-          const before = await editor.evaluate((dom) =>
-            (dom as unknown as { editor: Editor }).editor.getJSON(),
-          );
-          const key = side === "before" ? "Backspace" : "Delete";
-          await window.keyboard.press(key);
-          await expect
-            .poll(() =>
-              editor.evaluate((dom) => {
+            await expect(target).toBeVisible();
+            await editor.evaluate((dom, direction) => {
+              const note = (dom as unknown as { editor: Editor }).editor;
+              let at = -1;
+              note.state.doc.descendants((node, pos) => {
+                if (node.isTextblock && node.attrs.id === "line")
+                  at = pos + 1 + (direction === "after" ? node.content.size : 0);
+              });
+              if (at < 0) throw new Error("The paragraph is missing.");
+              note.commands.focus(at);
+            }, side);
+            const before = await editor.evaluate((dom) =>
+              (dom as unknown as { editor: Editor }).editor.getJSON(),
+            );
+            if (kind === "picture" && side === "before" && text && !modifier) {
+              await window.keyboard.press("ControlOrMeta+Shift+Backspace");
+              await expect(editor).not.toContainText(text);
+              await expect(target).toBeVisible();
+              await window.keyboard.press("ControlOrMeta+z");
+              await expect
+                .poll(() =>
+                  editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
+                )
+                .toEqual(before);
+              await editor.evaluate((dom) => {
                 const note = (dom as unknown as { editor: Editor }).editor;
-                const selected = note.state.selection as typeof note.state.selection & {
-                  node?: { type: { name: string } };
-                };
-                return selected.node?.type.name ?? null;
-              }),
-            )
-            .toBe(kind);
-          const outline =
-            kind === "picture"
-              ? target.getByTestId("mind-picture-image")
-              : kind === "chart"
-                ? target.getByTestId("chart-body")
-                : target;
-          await expect
-            .poll(() => outline.evaluate((el) => getComputedStyle(el).outlineStyle))
-            .toBe("solid");
-          if (kind === "tableOfContents" && side === "before" && text)
-            await test.info().attach("selected-block", {
-              body: await window.screenshot(),
-              contentType: "image/png",
-            });
-          expect(
-            await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
-          ).toEqual(before);
-          await window.keyboard.press(key);
-          await expect(target).toHaveCount(0);
-          await window.keyboard.press("ControlOrMeta+z");
-          await expect(target).toBeVisible();
-          await expect
-            .poll(() =>
-              editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
-            )
-            .toEqual(before);
+                let at = -1;
+                note.state.doc.descendants((node, pos) => {
+                  if (node.isTextblock && node.attrs.id === "line") at = pos + 1;
+                });
+                if (at < 0) throw new Error("The paragraph is missing after Undo.");
+                note.commands.focus(at);
+              });
+            }
+            const key =
+              modifier === "ControlH"
+                ? "Control+h"
+                : `${modifier}${side === "before" ? "Backspace" : "Delete"}`;
+            await window.keyboard.press(key);
+            await expect
+              .poll(() =>
+                editor.evaluate((dom) => {
+                  const note = (dom as unknown as { editor: Editor }).editor;
+                  const selected = note.state.selection as typeof note.state.selection & {
+                    node?: { type: { name: string } };
+                  };
+                  return selected.node?.type.name ?? null;
+                }),
+              )
+              .toBe(kind);
+            const outline =
+              kind === "picture"
+                ? target.getByTestId("mind-picture-image")
+                : kind === "chart"
+                  ? target.getByTestId("chart-body")
+                  : target;
+            await expect
+              .poll(() => outline.evaluate((el) => getComputedStyle(el).outlineStyle))
+              .toBe("solid");
+            if (kind === "tableOfContents" && side === "before" && text && !modifier)
+              await test.info().attach("selected-block", {
+                body: await window.screenshot(),
+                contentType: "image/png",
+              });
+            expect(
+              await editor.evaluate((dom) =>
+                (dom as unknown as { editor: Editor }).editor.getJSON(),
+              ),
+            ).toEqual(before);
+            await window.keyboard.press(key);
+            await expect(target).toHaveCount(0);
+            await window.keyboard.press("ControlOrMeta+z");
+            await expect(target).toBeVisible();
+            await expect
+              .poll(() =>
+                editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
+              )
+              .toEqual(before);
+          }
         }
       }
     }
