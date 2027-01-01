@@ -38,6 +38,12 @@ const HARMFUL_LABEL = /^(?:Close|Delete|Remove|关闭|删除|移除)\b/i;
 
 const menuOpeners = new WeakMap<HTMLElement, () => HTMLElement | null>();
 let recentMenuOpener: { element: HTMLElement; at: number } | null = null;
+let stopRecentMenuWatch: (() => void) | null = null;
+
+function unwatchRecentMenu(): void {
+  stopRecentMenuWatch?.();
+  stopRecentMenuWatch = null;
+}
 
 /** Records the control that opened a popover menu or submenu, so overlays opened from it return there. */
 export function registerMenuOpener(menu: HTMLElement, opener: () => HTMLElement | null): void {
@@ -65,10 +71,23 @@ export function resolveMenuOpener(start: FocusableElement): HTMLElement | null {
 export function noteClosingMenu(menu: HTMLElement | null): void {
   if (!menu) return;
   const opener = resolveMenuOpener(menu);
-  if (opener) recentMenuOpener = { element: opener, at: Date.now() };
+  if (!opener) return;
+  unwatchRecentMenu();
+  recentMenuOpener = { element: opener, at: Date.now() };
+  if (typeof document.addEventListener === "function") {
+    const onFocusIn = (event: Event) => {
+      const target = event.target;
+      if (target === document.body) return;
+      if (isFocusableElement(target) && target.closest?.('[role="menu"]') != null) return;
+      clearClosingMenu();
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    stopRecentMenuWatch = () => document.removeEventListener("focusin", onFocusIn, true);
+  }
 }
 
 export function clearClosingMenu(): void {
+  unwatchRecentMenu();
   recentMenuOpener = null;
 }
 
@@ -107,12 +126,12 @@ export function rememberFocus(): Remembered | null {
   const focused = isFocusableElement(document.activeElement) ? document.activeElement : null;
   if (focused && focused !== document.body) {
     const opener = resolveMenuOpener(focused);
-    recentMenuOpener = null;
+    clearClosingMenu();
     if (opener) return usable(opener) ? { element: opener, caret: caretOf(opener) } : null;
     return { element: focused, caret: caretOf(focused) };
   }
   const held = recentMenuOpener;
-  recentMenuOpener = null;
+  clearClosingMenu();
   if (held && Date.now() - held.at <= CLOSING_MENU_MS && usable(held.element)) {
     return { element: held.element, caret: caretOf(held.element) };
   }

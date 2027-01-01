@@ -250,6 +250,30 @@ test("an overlay opened from a menu or submenu remembers the control that opened
   expect(rememberFocus()?.element).toBe(plusButton);
   // Consumed once remembered so later overlays don't inherit a stale menu opener.
   expect(rememberFocus()?.element).toBe(page.body);
+
+  // If focus moves to a new element outside the menu (e.g. a newly opened Note), the held menu opener is cleared.
+  const listeners = new Set<(event: Event) => void>();
+  const doc = page as unknown as {
+    addEventListener?: (type: string, fn: (event: Event) => void) => void;
+    removeEventListener?: (type: string, fn: (event: Event) => void) => void;
+  };
+  doc.addEventListener = (type, fn) => {
+    if (type === "focusin") listeners.add(fn);
+  };
+  doc.removeEventListener = (type, fn) => {
+    if (type === "focusin") listeners.delete(fn);
+  };
+  try {
+    noteClosingMenu(node<HTMLElement>(menu));
+    const editor = new FakeElement();
+    for (const fn of [...listeners]) fn({ target: editor } as unknown as Event);
+    page.activeElement = page.body;
+    expect(rememberFocus()?.element).toBe(page.body);
+    expect(listeners.size).toBe(0);
+  } finally {
+    delete doc.addEventListener;
+    delete doc.removeEventListener;
+  }
 });
 
 test("focusPageFallback picks a visible control outside the overlay and skips hidden or closed-popover nodes", () => {

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { allItems, openAll, openFolderInAll } from "./all";
 import {
+  checkCard,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -220,6 +221,11 @@ test("with three tabs open and the last shown, fallback lands on the shown tab a
     // Open the Note's check card and press Escape: focus lands on the check button and Cmd+K offers the Note's commands.
     const noteCheck = window.getByTestId("note-head-badge").getByTestId("note-check");
     await expect(noteCheck).toBeVisible();
+    const card = await checkCard(window);
+    await expect(card).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await expect(noteCheck).toBeFocused();
     await window.keyboard.press("ControlOrMeta+k");
     const search = window.getByTestId("palette-search");
     await expect(search).toBeFocused();

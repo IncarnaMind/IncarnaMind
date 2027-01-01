@@ -280,9 +280,12 @@ export function MeetingAudioLine({
         '[data-testid="meeting-sheet"], [data-testid="meeting-bar"]',
       ) ?? container;
     const fallback =
+      host?.querySelector<HTMLElement>('[data-testid="meeting-details-toggle"]') ??
+      host?.querySelector<HTMLElement>('[data-testid="meeting-sheet-hide"]') ??
       host?.querySelector<HTMLElement>(
-        '[data-testid="meeting-details-toggle"], [data-testid="meeting-sheet-hide"], button:not([disabled]):not([data-testid="meeting-audio-delete"])',
-      ) ?? null;
+        'button:not([disabled]):not([data-testid="meeting-audio-delete"])',
+      ) ??
+      null;
     if (fallback) fallback.focus();
     else focusPageFallback(null);
   }, [asking]);
