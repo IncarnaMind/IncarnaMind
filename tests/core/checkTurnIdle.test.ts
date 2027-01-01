@@ -49,12 +49,19 @@ test("assembled refreshes read scope after an idle pause", async () => {
     {
       scope: ["doc-a", "doc-b"],
       search: async () => [],
-      windowFor: () => ({ text: "", location: null }),
+      windowFor: () => ({ start: 0, end: 0, location: null }),
       refreshScope: () => {
         refreshes += 1;
         return {
           inScope: new Set(allowed),
-          formatWindow: () => ({ ref: "p", passageId: "p", document: "d", text: "" }),
+          formatWindow: () => ({
+            ref: "p",
+            passageId: "p",
+            documentId: "d",
+            document: "d",
+            location: null,
+            text: "",
+          }),
           resolveCited: () => [],
         };
       },
