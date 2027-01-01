@@ -1,10 +1,11 @@
-import { getSchema, type JSONContent } from "@tiptap/core";
+import { type Extensions, getSchema, isMacOS, type JSONContent } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { updateYFragment } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import { MIND_CONTENT_FIELD } from "../../src/core/api";
+import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { ProposalReview, pendingAtSelection } from "../../src/renderer/src/editor/proposalReview";
 import {
   deletingSide,
   selectContentBlockKey,
@@ -42,7 +43,13 @@ const atoms: JSONContent[] = [
 type Context = "body" | "list" | "cell";
 type Side = "before" | "after";
 
-function noteWith(atom: JSONContent, context: Context, side: Side, text: string) {
+function noteWith(
+  atom: JSONContent,
+  context: Context,
+  side: Side,
+  text: string,
+  extra: Extensions = [],
+) {
   const pair = side === "before" ? [atom, line(text)] : [line(text), atom];
   const content: JSONContent[] =
     context === "body"
@@ -78,7 +85,7 @@ function noteWith(atom: JSONContent, context: Context, side: Side, text: string)
     schema.nodeFromJSON({ type: "doc", content }),
     { mapping: new Map(), isOMark: new Map() },
   );
-  const editor = boundEditorTo(doc, [], true);
+  const editor = boundEditorTo(doc, extra, true);
   let at = -1;
   editor.state.doc.descendants((node, pos) => {
     if (node.type.name === "paragraph" && node.attrs.id === "line")
@@ -119,6 +126,44 @@ function press(
 }
 
 describe("a content Block next to a paragraph", () => {
+  for (const candidate of atoms)
+    for (const kind of ["insert", "delete"] as const)
+      test(`leaves Reject to the current ${kind} ${candidate.type} change`, () => {
+        const atom = {
+          ...candidate,
+          attrs: {
+            ...candidate.attrs,
+            [PROPOSAL_ATTRIBUTE]: { id: "change", request: "request", kind },
+          },
+        };
+        const editor = noteWith(atom, "body", "before", "Kept text.", [ProposalReview]);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)),
+        );
+        expect(pendingAtSelection(editor.state)).toHaveLength(1);
+        const before = editor.getJSON();
+        const plugin = selectContentBlockKey.get(editor.state);
+        if (!plugin?.props.handleKeyDown) throw new Error("The key handler is missing.");
+        const event = {
+          key: "Backspace",
+          keyCode: 8,
+          ctrlKey: !isMacOS(),
+          metaKey: isMacOS(),
+          altKey: false,
+          shiftKey: false,
+          isComposing: false,
+        } as KeyboardEvent;
+        expect(plugin.props.handleKeyDown.call(plugin, editor.view, event)).toBe(false);
+        expect(editor.getJSON()).toEqual(before);
+        expect(
+          plugin.props.handleKeyDown.call(plugin, editor.view, {
+            ...event,
+            ctrlKey: false,
+            metaKey: false,
+          } as KeyboardEvent),
+        ).toBe(true);
+        expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
+      });
   test("covers every selectable atomic Block in the Note schema", () => {
     const types = Object.values(schema.nodes)
       .filter(

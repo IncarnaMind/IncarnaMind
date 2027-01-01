@@ -1,9 +1,30 @@
 import { Extension, isMacOS } from "@tiptap/core";
-import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import {
+  type EditorState,
+  NodeSelection,
+  Plugin,
+  PluginKey,
+  TextSelection,
+} from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
+import { pendingAtSelection } from "./proposalReview";
 
 export const selectContentBlockKey = new PluginKey("selectContentBlock");
+
+export function isProposalRejectShortcut(
+  state: EditorState,
+  event: KeyboardEvent,
+  mac: boolean,
+): boolean {
+  return (
+    event.key === "Backspace" &&
+    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    pendingAtSelection(state).length > 0
+  );
+}
 
 export function deletingSide(event: KeyboardEvent, mac: boolean): "before" | "after" | null {
   const primary = mac ? event.metaKey : event.ctrlKey;
@@ -92,6 +113,7 @@ export const SelectContentBlock = Extension.create({
           handleKeyDown(view, event) {
             if (!editor.isEditable || view.composing || event.isComposing || event.keyCode === 229)
               return false;
+            if (isProposalRejectShortcut(view.state, event, isMacOS())) return false;
             const side = deletingSide(event, isMacOS());
             return side === null ? false : selectBeside(view, side, editor.isInitialized);
           },

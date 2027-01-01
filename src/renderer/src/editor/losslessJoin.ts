@@ -13,7 +13,7 @@ import {
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { blockLossesAs } from "./blockKindLoss";
 import { VisibleTextSelection } from "./myNotes";
-import { deletingSide } from "./selectContentBlock";
+import { deletingSide, isProposalRejectShortcut } from "./selectContentBlock";
 
 interface Line {
   node: ProseMirrorNode;
@@ -236,6 +236,7 @@ export const LosslessJoin = Extension.create({
           handleKeyDown(view, event) {
             if (!editor.isEditable || view.composing || event.isComposing || event.keyCode === 229)
               return false;
+            if (isProposalRejectShortcut(view.state, event, isMacOS())) return false;
             const side = deletingSide(event, isMacOS());
             return side === null ? false : selected(view) || collapsed(view, side);
           },
