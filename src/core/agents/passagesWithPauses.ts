@@ -10,7 +10,7 @@ import type {
 const IDLE_TURN_YIELD_MS = 12;
 const TYPING_TURN_YIELD_MS = 4;
 const TYPING_WINDOW_MS = 250;
-const TYPING_PAUSE_MS = 16;
+const TYPING_PAUSE_MS = 12;
 
 let lastInteractiveAt = 0;
 let sliceBudgetStarted = 0;
@@ -23,6 +23,9 @@ export function noteInteractiveEdit(): void {
 
 const isUserTyping = (now: number): boolean =>
   lastInteractiveAt > 0 && now - lastInteractiveAt < TYPING_WINDOW_MS;
+
+/** Whether the User typed in a Note within the last `TYPING_WINDOW_MS`. */
+export const isUserTypingNow = (): boolean => isUserTyping(Date.now());
 
 const pauseForTurn = (now: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, isUserTyping(now) ? TYPING_PAUSE_MS : 0));

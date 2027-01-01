@@ -13,6 +13,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { cutTitle } from "../shared/naming";
+import { isUserTypingNow } from "./agents/passagesWithPauses";
 import { type MindTextMatch, NOTE_TAB_NODE } from "./api";
 import { keywordText } from "./documents/keywords";
 import { InvalidInputError } from "./errors";
@@ -237,6 +238,16 @@ export function createMindIndex(options: {
 
   const MAX_SYNC_READ_SCOPED = 20;
 
+  const readChangedWhenIdle = () => {
+    if (isUserTypingNow()) {
+      clearTimeout(quiet);
+      quiet = setTimeout(readChangedWhenIdle, 300);
+      quiet.unref?.();
+      return;
+    }
+    readChanged();
+  };
+
   return {
     readChanged,
 
@@ -250,10 +261,10 @@ export function createMindIndex(options: {
       if (closed) return;
       dirty.add(mindId);
       clearTimeout(quiet);
-      quiet = setTimeout(readChanged, QUIET_MS);
+      quiet = setTimeout(readChangedWhenIdle, QUIET_MS);
       quiet.unref?.();
       if (longest === undefined) {
-        longest = setTimeout(readChanged, MAX_WAIT_MS);
+        longest = setTimeout(readChangedWhenIdle, MAX_WAIT_MS);
         longest.unref?.();
       }
     },

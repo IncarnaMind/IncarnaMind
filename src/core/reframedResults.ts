@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readJudgedWith } from "../shared/claimChecks";
 import { isRecord } from "../shared/record";
+import { isUserTypingNow } from "./agents/passagesWithPauses";
 import { reframedNowSliced } from "./answers/checks/judgedNowAsync";
 import { reframedNow } from "./answers/checks/reframedNow";
 import { framingTitle } from "./answers/checks/standing";
@@ -158,10 +159,20 @@ export function createReframedResults(options: {
     options.known(mindId);
   };
 
+  let deferTimer: ReturnType<typeof setTimeout> | undefined;
   const work = async () => {
     working = true;
     try {
       for (let [next] = waiting; next !== undefined && !closed; [next] = waiting) {
+        if (isUserTypingNow()) {
+          clearTimeout(deferTimer);
+          deferTimer = setTimeout(() => {
+            deferTimer = undefined;
+            if (!closed && !working && waiting.size > 0) void work();
+          }, 300);
+          deferTimer.unref?.();
+          return;
+        }
         waiting.delete(next);
         await workOut(next);
       }
@@ -260,6 +271,7 @@ export function createReframedResults(options: {
 
     close(): void {
       closed = true;
+      clearTimeout(deferTimer);
       waiting.clear();
     },
   };
