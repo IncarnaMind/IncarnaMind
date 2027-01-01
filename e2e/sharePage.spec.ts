@@ -367,7 +367,7 @@ test("page pictures: the sheet says what goes in the file and updates as a Docum
   await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(5);
   await expect
     .poll(() => Object.keys(savedPages(dataDir)).sort(), { timeout: 60_000 })
-    .toEqual(expect.arrayContaining(["Quarterly Research Update", "Tide Gauges"]));
+    .toEqual([...docNames].sort());
   await useOutputLocation(window, out);
 
   const sheet = window.getByTestId("share-dialog");
