@@ -1,8 +1,9 @@
 import type { Database } from "./storage";
 
 /** Clears Note words from calls while retaining their effects and counts. */
-export function forgetPurgedActivity(db: Database): void {
-  db.run(`WITH affected AS MATERIALIZED (
+export function forgetPurgedActivity(db: Database, at: string): void {
+  db.run(
+    `WITH affected AS MATERIALIZED (
     SELECT a.id, a.summary, a.effects,
       (SELECT json_group_array(json(CASE WHEN m.id IS NOT NULL THEN
         json_object('action', json_extract(e.value, '$.action'),
@@ -20,6 +21,8 @@ export function forgetPurgedActivity(db: Database): void {
       WHERE json_extract(e.value, '$.scope.kind') = 'mind'
     )
   )
-  UPDATE agent_activity SET summary = '', effects = (SELECT cleaned FROM affected WHERE affected.id = agent_activity.id)
-  WHERE id IN (SELECT id FROM affected WHERE summary <> '' OR effects <> cleaned)`);
+  UPDATE agent_activity SET summary = '', updated_at = ?, effects = (SELECT cleaned FROM affected WHERE affected.id = agent_activity.id)
+  WHERE id IN (SELECT id FROM affected WHERE summary <> '' OR effects <> cleaned)`,
+    [at],
+  );
 }

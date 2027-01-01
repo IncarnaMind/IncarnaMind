@@ -50,7 +50,7 @@ export function forgetPurged(db: Database, at: string): void {
     [at],
   );
   forgetNoteNames(db);
-  forgetPurgedActivity(db);
+  forgetPurgedActivity(db, at);
   forgetDocuments(db, at);
 }
 

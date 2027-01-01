@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 
 const time = "2026-10-06T09:00:00.000Z";
 const deleted = "2099-10-06T09:00:00.000Z";
@@ -31,7 +31,7 @@ function rows(dataDir: string) {
   try {
     return db
       .prepare(
-        "SELECT id, summary, effects, outcome, result_count, deleted_at FROM agent_activity ORDER BY id",
+        "SELECT id, summary, effects, outcome, result_count, deleted_at, updated_at FROM agent_activity ORDER BY id",
       )
       .all();
   } finally {
@@ -43,11 +43,13 @@ test.each(["delete", "restart"])(
   "permanent deletion clears Note words from activity on %s",
   async (way) => {
     const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir);
+    const clock = manualClock();
+    const core = startCore(dataDir, { now: clock.now });
     const gone = await core.createMind({ title: "Gone title" });
     const kept = await core.createMind({ title: "Kept title" });
     seed(dataDir, gone.id, kept.id);
     await core.deleteMind(gone.id);
+    clock.advance(1000);
     if (way === "delete") {
       await core.deletePermanently([{ kind: "mind", id: gone.id }]);
     } else {
@@ -56,10 +58,10 @@ test.each(["delete", "restart"])(
       db.prepare("UPDATE minds SET purged_at = deleted_at WHERE id = ?").run(gone.id);
       db.close();
     }
-    const reopened = way === "restart" ? startCore(dataDir) : core;
+    const reopened = way === "restart" ? startCore(dataDir, { now: clock.now }) : core;
     const activity = await reopened.listAgentActivity("pair");
     const entry = activity.find((item) => item.id === "live");
-    expect(entry).toMatchObject({ summary: "", outcome: "done", count: 2 });
+    expect(entry).toMatchObject({ summary: "", outcome: "done", count: 2, at: time });
     expect(entry?.effects).toEqual([
       { action: "read", scope: { kind: "mind", mindId: gone.id } },
       { action: "read", scope: { kind: "documents" } },
@@ -70,8 +72,15 @@ test.each(["delete", "restart"])(
     expect(stored.find((row) => row.id === "old")).toMatchObject({
       summary: "",
       deleted_at: deleted,
+      updated_at: clock.now().toISOString(),
     });
-    expect(stored.find((row) => row.id === "other")).toMatchObject({ summary: "Kept words" });
+    expect(stored.find((row) => row.id === "live")).toMatchObject({
+      updated_at: clock.now().toISOString(),
+    });
+    expect(stored.find((row) => row.id === "other")).toMatchObject({
+      summary: "Kept words",
+      updated_at: time,
+    });
     await reopened.close();
   },
 );
