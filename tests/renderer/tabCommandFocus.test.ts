@@ -129,9 +129,10 @@ test.each(["tab.closeOthers", "group.close"] as const)(
     await vi.waitFor(() =>
       expect(windowState.shown()).toBe(command === "tab.closeOthers" ? kept : undefined),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(oldFocus).not.toHaveBeenCalled();
-    expect(remainingFocus).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(oldFocus).not.toHaveBeenCalled();
+      expect(remainingFocus).toHaveBeenCalledOnce();
+    });
   },
 );
 
