@@ -9,6 +9,7 @@ import { openFromAllByKey } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
+  focusSettled,
   frontMind,
   launchApp,
   mindNode,
@@ -124,7 +125,7 @@ test("a key selects the Block next to a paragraph before removing it", async () 
                     : "table-of-contents",
             );
             await expect(target).toBeVisible();
-            await editor.evaluate((dom, direction) => {
+            const intended = await editor.evaluate((dom, direction) => {
               const note = (dom as unknown as { editor: Editor }).editor;
               let at = -1;
               note.state.doc.descendants((node, pos) => {
@@ -133,7 +134,16 @@ test("a key selects the Block next to a paragraph before removing it", async () 
               });
               if (at < 0) throw new Error("The paragraph is missing.");
               note.commands.focus(at);
+              return at;
             }, side);
+            await focusSettled(window, editor);
+            await expect
+              .poll(() =>
+                editor.evaluate(
+                  (dom) => (dom as unknown as { editor: Editor }).editor.state.selection.from,
+                ),
+              )
+              .toBe(intended);
             const before = await editor.evaluate((dom) =>
               (dom as unknown as { editor: Editor }).editor.getJSON(),
             );
@@ -156,6 +166,7 @@ test("a key selects the Block next to a paragraph before removing it", async () 
                 if (at < 0) throw new Error("The paragraph is missing after Undo.");
                 note.commands.focus(at);
               });
+              await focusSettled(window, editor);
             }
             const key =
               modifier === "ControlH"
