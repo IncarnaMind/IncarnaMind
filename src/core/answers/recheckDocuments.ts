@@ -1,6 +1,7 @@
 import { cleanQuote } from "../../shared/quotedSpans";
 import { findQuote } from "../../shared/quoteMatch";
 import type { RestatedQuote } from "../../shared/restated";
+import { repeatedLines } from "../../shared/units";
 import type {
   CitationLocation,
   CitationRecheck,
@@ -10,6 +11,20 @@ import type {
 } from "../api";
 import { quotesHidden } from "../documents/hiddenWords";
 import type { AnswerDocuments } from "./citations";
+
+/**
+ * When a Citation names a workbook sheet (`location.kind === "rows"` with a non-null `sheet`),
+ * restricts `units` to that sheet so reordering, adding, hiding or resizing earlier sheets never
+ * matches the quote on a different sheet.
+ */
+export function unitsOnCitedSheet<
+  U extends { kind?: string; label?: { sheet?: string | null } | null },
+>(units: readonly U[], location: CitationLocation | null | undefined): readonly U[] {
+  const sheet = location?.kind === "rows" ? location.sheet : null;
+  return sheet === null
+    ? units
+    : units.filter((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === sheet);
+}
 
 /** What re-checking a Citation against the current version needs from Documents. */
 export interface RecheckDocuments {
@@ -72,13 +87,108 @@ export function notOnPages(
   return { ...unread, location: input.location ?? null };
 }
 
+const MIN_SHEET_SHIFT_QUOTE = 16;
+
+function recheckOnItsSheet<
+  Cited extends Pick<
+    CitationToRecheck,
+    "documentId" | "location" | "pageFrom" | "pageTo" | "quote"
+  >,
+>(
+  documents: RecheckDocuments,
+  input: Cited,
+  now: CitationRecheck,
+  recheck: (documents: RecheckDocuments, input: Cited) => CitationRecheck,
+): CitationRecheck {
+  const { location } = input;
+  if (now.contentHash === null || location?.kind !== "rows" || location.sheet === null) return now;
+  const sheetUnits = documents
+    .pageTexts(input.documentId, now.contentHash, null, null)
+    .flatMap((unit) =>
+      unit.kind === "rows" && (unit.label?.sheet ?? null) === location.sheet && unit.page !== null
+        ? [{ unit, page: unit.page }]
+        : [],
+    )
+    .map(({ unit, page }, index) => {
+      const rows = unit.label?.rows ?? [];
+      const body = index === 0 ? rows : rows.slice(repeatedLines(unit.label));
+      return { page, body };
+    });
+  if (sheetUnits.length === 0) return now;
+  const allPages = sheetUnits.map((u) => u.page);
+  const overlapping = sheetUnits
+    .filter(({ body }) => {
+      const first = body[0];
+      const last = body.at(-1);
+      return (
+        first !== undefined && last !== undefined && first <= location.to && last >= location.from
+      );
+    })
+    .map((u) => u.page);
+  const span =
+    input.pageFrom !== null && input.pageTo !== null && input.pageTo >= input.pageFrom
+      ? input.pageTo - input.pageFrom + 1
+      : 1;
+  const candidates: [number, number][] = [];
+  const seen = new Set<string>();
+  const add = (from: number, to: number) => {
+    const key = `${from}:${to}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      candidates.push([from, to]);
+    }
+  };
+  const firstOverlap = overlapping[0];
+  const lastOverlap = overlapping.at(-1);
+  if (firstOverlap !== undefined && lastOverlap !== undefined) {
+    add(firstOverlap, lastOverlap);
+    for (const page of overlapping) add(page, page);
+  }
+  const solePage = allPages[0];
+  if (allPages.length === 1 && solePage !== undefined) {
+    add(solePage, solePage);
+  } else if (span > 1 && firstOverlap !== undefined) {
+    const firstIdx = allPages.indexOf(firstOverlap);
+    const endPage = allPages[firstIdx + span - 1];
+    if (firstIdx >= 0 && endPage !== undefined) add(firstOverlap, endPage);
+  }
+  // If rows were inserted or removed earlier on a multi-unit sheet, check its other units (nearest
+  // first) only for a row/multi-cell or long quote, so a short edited figure cannot jump copies.
+  const cleaned = cleanQuote(input.quote);
+  if (allPages.length > 1 && (cleaned.includes("\t") || cleaned.length >= MIN_SHEET_SHIFT_QUOTE)) {
+    const dist = ({ body }: (typeof sheetUnits)[number]) => {
+      const first = body[0];
+      const last = body.at(-1);
+      return first === undefined || last === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.abs((first + last) / 2 - location.from);
+    };
+    for (const u of [...sheetUnits].sort((a, b) => dist(a) - dist(b))) add(u.page, u.page);
+    for (let i = 1; i < allPages.length; i++) {
+      const prev = allPages[i - 1];
+      const curr = allPages[i];
+      if (prev !== undefined && curr !== undefined) add(prev, curr);
+    }
+  }
+  for (const [pageFrom, pageTo] of candidates) {
+    const there = recheck(documents, { ...input, pageFrom, pageTo });
+    if (there.check === "found" || there.checkReason === "unsure-word") return there;
+  }
+  return now;
+}
+
 /**
- * Checks a quote at its cited Units, and a Transcript's line that isn't there at its time in
- * whichever block that is now: lines filled in before it, as after a crash in a call, move it to a
- * later block (#5203).
+ * Checks a quote at its cited Units, and when not found there:
+ * - for a Transcript (`time`), checks whichever block holds that time now (#5203);
+ * - for a workbook (`rows` with a named sheet), checks that same sheet's current Units so
+ *   reordering sheets or resizing earlier sheets keeps Citations on their sheet without ever
+ *   matching on another sheet.
  */
 export function recheckAtItsTime<
-  Cited extends Pick<CitationToRecheck, "documentId" | "location" | "pageFrom" | "pageTo">,
+  Cited extends Pick<
+    CitationToRecheck,
+    "documentId" | "location" | "pageFrom" | "pageTo" | "quote"
+  >,
 >(
   documents: RecheckDocuments,
   input: Cited,
@@ -86,9 +196,11 @@ export function recheckAtItsTime<
 ): CitationRecheck {
   const now = recheck(documents, input);
   const { location } = input;
-  if (now.check !== "not-found" || now.contentHash === null || location?.kind !== "time") {
-    return now;
+  if (now.check !== "not-found" || now.contentHash === null) return now;
+  if (location?.kind === "rows" && location.sheet !== null) {
+    return recheckOnItsSheet(documents, input, now, recheck);
   }
+  if (location?.kind !== "time") return now;
   const pages = documents
     .pageTexts(input.documentId, now.contentHash, null, null)
     .filter(

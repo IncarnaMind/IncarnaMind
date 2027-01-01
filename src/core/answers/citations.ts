@@ -125,7 +125,12 @@ import {
 } from "./quotedWords";
 import { readDocumentPages } from "./readDocumentPages";
 import { toldOfPicture } from "./readFromPicture";
-import { notOnPages, type RecheckDocuments, recheckAtItsTime } from "./recheckDocuments";
+import {
+  notOnPages,
+  type RecheckDocuments,
+  recheckAtItsTime,
+  unitsOnCitedSheet,
+} from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
 import { workedValuesIn } from "./workedCells";
@@ -1126,7 +1131,8 @@ function recheckInCurrent(
     const hidden = quotesHidden(quote, documents.hiddenWords?.(input.documentId) ?? []);
     return result({ check: "cant-check", checkReason: hidden ? "hidden-text" : "no-text" }, cited);
   }
-  const range = inRange(cited);
+  const rawRange = inRange(cited);
+  const range = unitsOnCitedSheet(rawRange, input.location);
   const [first, second] = range;
   const whole = cited.pageFrom === null || cited.pageTo === null;
   const rowsSpan = isRowsSpan(range, input.location);
@@ -1150,10 +1156,17 @@ function recheckInCurrent(
         ? quoteForRecheck(range, quote, matching, input.location, false, speakers)
         : null);
     if (found) {
+      const matchedRange =
+        range.length < rawRange.length
+          ? {
+              pageFrom: range[0]?.page ?? cited.pageFrom,
+              pageTo: range.at(-1)?.page ?? cited.pageTo,
+            }
+          : cited;
       const unsure = unsureWordsCovered(range, found);
       const checked = result(
         unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND,
-        cited,
+        matchedRange,
         found,
       );
       const inputLocation = input.location;
@@ -1168,7 +1181,12 @@ function recheckInCurrent(
       return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
     }
   }
-  return notOnPages(documents, input, (check) => result(check, cited));
+  const wrongSheet =
+    input.location?.kind === "rows" && input.location.sheet !== null && range.length === 0;
+  return notOnPages(documents, input, (check) => {
+    const out = result(check, cited);
+    return wrongSheet ? { ...out, location: input.location ?? null } : out;
+  });
 }
 
 /** About this many characters of a version are matched between yields: some 15 ms of the matcher. */
