@@ -86,6 +86,31 @@ async function residentBytes(pid: number): Promise<number | null> {
   }
 }
 
+async function processName(pid: number): Promise<string | null> {
+  try {
+    if (process.platform === "linux") {
+      const name = (await readFile(`/proc/${pid}/comm`, "utf8")).trim();
+      return name || null;
+    }
+    const { stdout } =
+      process.platform === "win32"
+        ? await command("powershell.exe", [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `(Get-Process -Id ${pid} -ErrorAction Stop).ProcessName`,
+          ])
+        : await command("ps", ["-p", String(pid), "-o", "comm="]);
+    const name = stdout.trim();
+    return name ? basename(name) : null;
+  } catch (error) {
+    if (process.platform === "linux" && (error as NodeJS.ErrnoException).code === "ENOENT")
+      return null;
+    if (process.platform !== "linux" && (error as { code?: number }).code === 1) return null;
+    throw error;
+  }
+}
+
 async function openFiles(
   pid: number,
 ): Promise<{ count: number | null; names: string[]; handles?: number }> {
@@ -180,6 +205,7 @@ export async function measureDay(app: ElectronApplication, cdp: CDPSession, data
   const processes = await Promise.all(
     pids.map(async (pid) => ({
       pid,
+      name: await processName(pid),
       residentBytes: await residentBytes(pid),
       ...(await openFiles(pid)),
     })),
