@@ -637,12 +637,33 @@ for (const cfg of CASES) {
           });
           const fromBox = await wordsBox(wordsP, cfg.wordsNew);
           const toBox = await wordsBox(bottomP, "anchor.");
-          await window.keyboard.down(COPY_DRAG_KEY);
-          await window.mouse.move((fromBox.left + fromBox.right) / 2, fromBox.y);
+          await editor.evaluate((dom) => {
+            const state = dom as unknown as { __textDragStarted?: boolean };
+            state.__textDragStarted = false;
+            dom.addEventListener(
+              "dragstart",
+              () => {
+                state.__textDragStarted = true;
+              },
+              { once: true },
+            );
+          });
+          const startX = (fromBox.left + fromBox.right) / 2;
+          await window.mouse.move(startX, fromBox.y);
           await window.mouse.down();
+          // Chromium on macOS requires a short hold (kTextDragDelay, 150ms) before moving to drag
+          // selected text instead of starting a new selection.
+          await window.evaluate(() => new Promise((done) => setTimeout(done, 250)));
+          await window.mouse.move(startX + 12, fromBox.y + 12, { steps: 4 });
+          await window.keyboard.down(COPY_DRAG_KEY);
           await window.mouse.move(toBox.end.x, toBox.end.y, { steps: 12 });
           await window.mouse.up();
           await window.keyboard.up(COPY_DRAG_KEY);
+          expect(
+            await editor.evaluate(
+              (dom) => (dom as unknown as { __textDragStarted?: boolean }).__textDragStarted,
+            ),
+          ).toBe(true);
 
           await expect
             .poll(async () => (await inspectBlock(editor, 5)).text)

@@ -6,7 +6,7 @@ import { Extension, getTextBetween, getTextSerializersFromSchema } from "@tiptap
 import UniqueID from "@tiptap/extension-unique-id";
 import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { DOMSerializer, Fragment, Slice } from "@tiptap/pm/model";
-import { type EditorState, Plugin } from "@tiptap/pm/state";
+import { type EditorState, Plugin, type Selection } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import {
@@ -431,14 +431,15 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
           // (where the copy modifier may be pressed or released mid-drag), while external drags
           // stay sanitized (#4059).
           const restoreInternalMove = (event: Event) => {
-            const original = draggedOriginal;
+            const selectedOriginal = draggedOriginal;
             draggedOriginal = null;
             const restrictedPlain = lastRestrictedPlain;
             lastRestrictedPlain = null;
             if (restrictedPlain !== null) {
               (event as DragEvent).dataTransfer?.setData("text/plain", restrictedPlain);
             }
-            const dragging = view.dragging;
+            const dragging = view.dragging as (typeof view.dragging & { node?: Selection }) | null;
+            const original = dragging?.node ? dragging.node.content() : selectedOriginal;
             if (dragging && original) dragging.slice = original;
           };
           view.dom.addEventListener("copy", rewrite);

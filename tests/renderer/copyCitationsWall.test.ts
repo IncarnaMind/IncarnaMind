@@ -29,6 +29,7 @@ import {
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
+  IMAGE_NODE,
   MIND_FIGURE_RUNS_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -5031,4 +5032,106 @@ describe("comparison table cell copy under a wall", () => {
       "HIDDEN_WALLED_ORIGINAL",
     );
   });
+
+  test.each([
+    { label: "copy", copyDrag: true },
+    { label: "move", copyDrag: false },
+  ])(
+    "dragging a picture ($label) while unrelated words are selected drags the picture, not the words",
+    ({ copyDrag }) => {
+      const IMG_SRC = "data:image/png;base64,iVBORw0KGgo=";
+      const editor = mountEditor({
+        extraExtensions: [ProposalReview],
+        content: {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Selected words " },
+                { type: IMAGE_NODE, attrs: { src: IMG_SRC, alt: "Harbour map" } },
+              ],
+            },
+            { type: "paragraph", content: [{ type: "text", text: "Destination." }] },
+          ],
+        },
+      });
+      editor.view.focus = () => {};
+      // Keep "Selected words" selected while dragging the image node outside the selection.
+      editor.commands.setTextSelection({ from: 1, to: 1 + "Selected words".length });
+      const imgEl = editor.view.dom.querySelector("img.mind-image");
+      if (!imgEl) throw new Error("Missing rendered image element");
+
+      const firstBlockSize = editor.state.doc.firstChild?.nodeSize ?? 0;
+      const imagePos = firstBlockSize - 2;
+      const destPos = editor.state.doc.content.size - 1;
+      const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+      const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+
+      const dragged: Record<string, string> = {};
+      const dataTransfer = {
+        files: [],
+        items: [],
+        types: [] as string[],
+        clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+          if (!dataTransfer.types.includes(type)) dataTransfer.types.push(type);
+        },
+        setDragImage: () => {},
+      };
+
+      // Dragstart on the image element while words elsewhere stay selected.
+      editor.view.posAtCoords = () => ({ pos: imagePos, inside: 0 });
+      const dragEvent = new ViewEvent("dragstart", {
+        bubbles: true,
+        cancelable: true,
+      }) as DragEvent;
+      Object.defineProperty(dragEvent, "altKey", { value: copyDrag });
+      Object.defineProperty(dragEvent, "ctrlKey", { value: copyDrag });
+      Object.defineProperty(dragEvent, "clientX", { value: 10 });
+      Object.defineProperty(dragEvent, "clientY", { value: 10 });
+      Object.defineProperty(dragEvent, "dataTransfer", { value: dataTransfer });
+      try {
+        imgEl.dispatchEvent(dragEvent);
+      } finally {
+        editor.view.posAtCoords = origPosAtCoords;
+      }
+
+      const draggedSlice = editor.view.dragging?.slice;
+      expect(draggedSlice?.content.firstChild?.type.name).toBe(IMAGE_NODE);
+      expect(draggedSlice?.content.textBetween(0, draggedSlice.content.size)).not.toContain(
+        "Selected words",
+      );
+
+      // Drop onto the destination paragraph: the picture lands there, never the unrelated selected words.
+      editor.view.posAtCoords = () => ({ pos: destPos, inside: firstBlockSize });
+      const dropEvent = new ViewEvent("drop", { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(dropEvent, "altKey", { value: copyDrag });
+      Object.defineProperty(dropEvent, "ctrlKey", { value: copyDrag });
+      Object.defineProperty(dropEvent, "clientX", { value: 20 });
+      Object.defineProperty(dropEvent, "clientY", { value: 40 });
+      Object.defineProperty(dropEvent, "dataTransfer", { value: dataTransfer });
+      try {
+        editor.view.dom.dispatchEvent(dropEvent);
+      } finally {
+        editor.view.posAtCoords = origPosAtCoords;
+      }
+
+      const countImages = (node: typeof editor.state.doc.firstChild) => {
+        let count = 0;
+        node?.descendants((child) => {
+          if (child.type.name === IMAGE_NODE) count += 1;
+        });
+        return count;
+      };
+      const firstBlock = editor.state.doc.firstChild;
+      const lastBlock = editor.state.doc.lastChild;
+      expect(firstBlock?.textContent).toContain("Selected words");
+      expect(lastBlock?.textContent).not.toContain("Selected words");
+      expect(countImages(lastBlock)).toBe(1);
+      expect(countImages(firstBlock)).toBe(copyDrag ? 1 : 0);
+    },
+  );
 });
