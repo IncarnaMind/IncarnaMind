@@ -20,6 +20,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  slideSelect,
   widthOf,
   writeNote,
 } from "./app";
@@ -1397,18 +1398,11 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
     // the second chip to the next line when shortening both isn't enough), and pressing the quote's
     // remove button works in English and Chinese down to the narrowest column (196 px).
     const checkNarrowQuoteRemove = async (label: string, widthPx: number) => {
-      const editor = frontMind(window).getByTestId("mind-editor");
-      await editor.evaluate((el) => {
-        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        const node = walker.nextNode();
-        if (!node?.textContent) throw new Error("No Note text to select.");
-        const range = document.createRange();
-        range.setStart(node, 0);
-        range.setEnd(node, Math.min(24, node.textContent.length));
-        const sel = el.ownerDocument.defaultView?.getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
-      });
+      await slideSelect(
+        window,
+        frontMind(window).locator("p", { hasText: "Column width and scope chip" }).first(),
+        "Column width and scope chip",
+      );
       const quoteChip = footAsk.getByTestId("note-ask-quote");
       const removeBtn = footAsk.getByTestId("note-ask-quote-remove");
       const scopeChip = footAsk.getByTestId("note-ask-scope-chip");

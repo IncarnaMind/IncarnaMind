@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { allItems, openAll } from "./all";
+import { allItems, openAll, openFolderInAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -157,17 +157,13 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
     await expect(webDialog).toBeHidden();
     await expect(plus).toBeFocused();
 
-    // 2. Export notes dialog opened from a Folder row's ⋯ menu returns focus to that row's ⋯ button on Escape.
-    const folderRow = window
-      .getByTestId("sidebar")
-      .locator('[data-object-row^="folder:"]')
-      .filter({ hasText: "Harbour pack" });
-    const moreButton = folderRow.getByTestId("folder-menu");
-    await folderRow.hover();
+    // 2. Export notes dialog opened from a Folder's ⋯ menu in All returns focus to that ⋯ button on Escape.
+    const folder = await openFolderInAll(window, "Harbour pack");
+    const moreButton = folder.getByTestId("folder-menu");
     await pointAndClick(window, moreButton);
-    const rowMenu = window.getByTestId("folder-actions").filter({ visible: true });
-    await expect(rowMenu).toBeVisible();
-    await pointAndClick(window, rowMenu.getByTestId("notes.export"));
+    const exportItem = window.getByTestId("notes.export").filter({ visible: true });
+    await expect(exportItem).toBeVisible();
+    await pointAndClick(window, exportItem);
     const exportDialog = window.getByTestId("notes-export");
     await expect(exportDialog).toBeVisible();
     await window.keyboard.press("Escape");
@@ -175,13 +171,12 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
     await expect(moreButton).toBeFocused();
 
     // 3. If the menu opener disappears before Escape, focus lands on a visible page control, never body.
-    await folderRow.hover();
     await pointAndClick(window, moreButton);
-    await expect(rowMenu).toBeVisible();
-    await pointAndClick(window, rowMenu.getByTestId("notes.export"));
+    await expect(exportItem).toBeVisible();
+    await pointAndClick(window, exportItem);
     await expect(exportDialog).toBeVisible();
     await (await coreOf(window)).evaluate((core, id) => core.deleteLibraryGroup(id), folderId);
-    await expect(folderRow).toHaveCount(0);
+    await expect(moreButton).toHaveCount(0);
     await window.keyboard.press("Escape");
     await expect(exportDialog).toBeHidden();
     const landed = await window.evaluate(() => {
