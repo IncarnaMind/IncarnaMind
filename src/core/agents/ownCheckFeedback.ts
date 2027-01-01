@@ -8,6 +8,7 @@ import type {
   OwnAiCheckStart,
   OwnAiCheckStarted,
 } from "../api";
+import { NotFoundError } from "../errors";
 import { monotonicProgress, type ProgressFloor } from "./noteCheckShares";
 
 export type OwnCheckShareChangeKind = "drawn" | "landed" | "given-back";
@@ -95,6 +96,7 @@ export function createOwnCheckFeedback(options: {
     try {
       sentences = options.heldEarly(options.mindId, options.share);
     } catch (error) {
+      if (error instanceof NotFoundError) return;
       options.log.warn("agents.ownCheckEarly", {
         error: error instanceof Error ? error.name : "unknown",
       });
@@ -315,6 +317,7 @@ export function createSharedCheckFeedback(
     try {
       return progress(run.mindId, share);
     } catch (error) {
+      if (error instanceof NotFoundError) return null;
       deps.log.warn("agents.ownCheckProgress", {
         error: error instanceof Error ? error.name : "unknown",
       });
