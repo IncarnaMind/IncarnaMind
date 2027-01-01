@@ -2,9 +2,8 @@
  * Pure geometry and range collection for hidden Proposal stretches: collapsed `.change-rewritten`
  * originals, `.change-hidden` removed blocks, and `.proposal-applying` struck words.
  */
-import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
-import type { EditorState, Transaction } from "@tiptap/pm/state";
-import { Transform } from "@tiptap/pm/transform";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Transaction } from "@tiptap/pm/state";
 import {
   NOTE_TAB_NODE,
   PROPOSAL_ATTRIBUTE,
@@ -12,14 +11,15 @@ import {
   type ProposalAttribute,
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
-import { type ChangedBlock, originalShown, type RewrittenSection } from "./changeOriginals";
+import {
+  type ChangedBlock,
+  type HiddenProposalRange,
+  originalShown,
+  type RewrittenSection,
+} from "./changeOriginals";
 import { type PendingProposal, proposalsIn } from "./proposalReview";
 
-export interface HiddenProposalRange {
-  readonly from: number;
-  readonly to: number;
-  readonly kind: "inline" | "block";
-}
+export type { HiddenProposalRange };
 
 export type DeleteUnit = "char" | "word" | "line";
 
@@ -278,31 +278,4 @@ export function visibleDeleteRange(
   }
   const next = segs.find((s) => s.index + s.segment.length > visIdx);
   return [visIdx, next ? next.index + next.segment.length : Math.min(text.length, visIdx + 1)];
-}
-
-/** Strips hidden Proposal stretches from a copied selection slice while keeping visible formatting and nodes. */
-export function stripHiddenFromSelection(
-  state: EditorState,
-  slice: Slice,
-  hidden: readonly HiddenProposalRange[],
-): Slice {
-  const { selection } = state;
-  if (hidden.length === 0 || selection.empty || !slice.eq(selection.content())) return slice;
-  const overlapping = hidden.filter((h) => h.from < selection.to && h.to > selection.from);
-  if (overlapping.length === 0) return slice;
-  const tr = new Transform(state.doc);
-  for (let i = overlapping.length - 1; i >= 0; i--) {
-    const h = overlapping[i];
-    if (!h) continue;
-    if (h.kind === "block") {
-      if (h.from >= selection.from && h.to <= selection.to) tr.delete(h.from, h.to);
-    } else {
-      const a = Math.max(h.from, selection.from);
-      const b = Math.min(h.to, selection.to);
-      if (b > a) tr.delete(a, b);
-    }
-  }
-  const from = tr.mapping.map(selection.from, 1);
-  const to = tr.mapping.map(selection.to, -1);
-  return tr.doc.slice(from, Math.max(from, to), true);
 }

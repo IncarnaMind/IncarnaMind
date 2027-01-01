@@ -1282,8 +1282,8 @@ describe("hidden Proposal zero-width editing table", () => {
           p.props.handleDOMEvents?.cut?.call(p, view, cutEvent),
         );
         expect(handled && prevented).toBe(true);
-        // Copy/Cut of a pending change copies the text it would replace (`acceptedSlice`), while deleting only visible words.
-        expect(copied).toBe("Old original words.");
+        // Copy/Cut of a pending change copies the visible shown words while deleting only visible words.
+        expect(copied).toBe("New replacement words.");
         expect(allText(editor)).toBe("First line.\nOld original words.\nLast line.");
       }
       // Paste
