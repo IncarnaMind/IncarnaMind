@@ -267,23 +267,21 @@ test("zh-CN problem screens have no leftover English or technical error text", a
     await expectNoLanguageLeak(window, "Note check with no AI connected");
     await window.keyboard.press("Escape");
 
-    // Export menu + Share dialog.
+    // Export menu + More submenu + Share dialog.
     const exportBtn = window.locator('[data-testid="export-mind"]:visible');
     if ((await exportBtn.count()) > 0) {
       await pointAndClick(window, exportBtn.first());
       await expect(window.getByTestId("export-menu")).toBeVisible();
       await expectNoLanguageLeak(window, "Export menu");
-      const shareItem = window.getByTestId("export-share-web-page");
-      if ((await shareItem.count()) > 0) {
-        await pointAndClick(window, shareItem);
-        const shareDialog = window.getByTestId("share-dialog");
-        await expect(shareDialog).toBeVisible();
-        await expectNoLanguageLeak(window, "Share dialog");
-        await pointAndClick(window, shareDialog.getByTestId("share-close"));
-        await expect(shareDialog).toBeHidden();
-      } else {
-        await window.keyboard.press("Escape");
-      }
+      await pointAndClick(window, window.getByTestId("export-more"));
+      await expect(window.getByTestId("export-more-menu")).toBeVisible();
+      await expectNoLanguageLeak(window, "Export › More menu");
+      await pointAndClick(window, window.getByTestId("export-share-web-page"));
+      const shareDialog = window.getByTestId("share-dialog");
+      await expect(shareDialog).toBeVisible();
+      await expectNoLanguageLeak(window, "Share dialog");
+      await pointAndClick(window, shareDialog.getByTestId("share-close"));
+      await expect(shareDialog).toBeHidden();
     }
 
     // 5. Connect 1 AI program and exercise signed-out, too-old, offline, plan-limit, and stopped.
