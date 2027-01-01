@@ -19,8 +19,9 @@ async function saved(window: Page, id: string) {
   return editor.evaluate((dom, json) => (dom as unknown as { editor: Editor }).editor.schema.nodeFromJSON(json).toJSON(), content);
 }
 
-for (const kind of ["picture", "chart", "word"] as const)
-  test(`trace composition on ${kind}`, async ({}, info) => {
+for (const mode of ["normal", "no-placeholder"] as const)
+ for (const kind of ["picture", "chart", "word"] as const)
+  test(`trace composition on ${kind} (${mode})`, async ({}, info) => {
     test.setTimeout(120_000);
     const data = await createDataFolder();
     const home = await realpath(await createDataFolder());
@@ -32,6 +33,12 @@ for (const kind of ["picture", "chart", "word"] as const)
       await openFromAllByKey(window, `mind:${id}`);
       const editor = frontMind(window).getByTestId("mind-editor");
       await expect(editor).toContainText("Tail two.");
+      if (mode === "no-placeholder") await editor.evaluate((dom) => {
+        const note = (dom as unknown as { editor: Editor }).editor;
+        const plugins = note.state.plugins.filter((plugin) => !String((plugin as unknown as { key: string }).key).startsWith("tiptap__placeholder$"));
+        if (plugins.length === note.state.plugins.length) throw new Error("Placeholder plugin not found");
+        note.view.updateState(note.state.reconfigure({ plugins }));
+      });
       if (kind === "picture") await editor.getByTestId("mind-picture").first().click();
       else if (kind === "word") await editor.getByTestId("word-block").first().click();
       else {
@@ -112,7 +119,7 @@ for (const kind of ["picture", "chart", "word"] as const)
       await window.keyboard.press("ControlOrMeta+z");
       await window.waitForTimeout(300);
       const twice = await saved(window, id);
-      await info.attach("block-trace", { body: JSON.stringify({ kind, chosen, trace, before, after, once, twice }), contentType: "application/json" });
+      await info.attach("block-trace", { body: JSON.stringify({ kind, mode, chosen, trace, before, after, once, twice }), contentType: "application/json" });
     } finally {
       await app.close();
       await removeDataFolder(data);
