@@ -6,7 +6,14 @@
  */
 import type { Editor, JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
-import { NodeSelection, type PluginView, TextSelection, type Transaction } from "@tiptap/pm/state";
+import {
+  AllSelection,
+  NodeSelection,
+  type PluginView,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -743,6 +750,40 @@ describe("a composition over a Block", () => {
         if (ending === "keep") {
           await ime.keep("潮汐");
           expect(read(editor)).toEqual(["Before.", "潮汐", "After."]);
+          await undoInNote(editor);
+        } else await ime.cancel();
+        expect(editor.getJSON()).toEqual(before);
+      });
+});
+
+describe("a composition over a whole Note or table", () => {
+  for (const kind of ["all", "table"] as const)
+    for (const ending of ["keep", "cancel"] as const)
+      it(`${kind} ${ending} restores the Note`, async () => {
+        const { editor } =
+          kind === "all" ? note(["Before.", "After."]) : note([[["One", "Two"]], "After."]);
+        undoStackOf(editor)?.clear();
+        const before = editor.getJSON();
+        if (kind === "all")
+          editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+        else {
+          const cells: number[] = [];
+          editor.state.doc.descendants((node, at) => {
+            if (node.type.name === "tableCell") cells.push(at);
+          });
+          const first = cells[0];
+          const last = cells.at(-1);
+          if (first === undefined || last === undefined)
+            throw new Error("The table cells are missing.");
+          editor.view.dispatch(
+            editor.state.tr.setSelection(CellSelection.create(editor.state.doc, first, last)),
+          );
+        }
+        const ime = compose(editor);
+        expect(editor.state.selection.empty).toBe(true);
+        ime.show("chao");
+        if (ending === "keep") {
+          await ime.keep("潮汐");
           await undoInNote(editor);
         } else await ime.cancel();
         expect(editor.getJSON()).toEqual(before);

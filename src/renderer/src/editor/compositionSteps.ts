@@ -41,13 +41,13 @@ export function compositionEnded(
   stack: UndoStack,
   committed: string | null,
   undoTop: (() => void) | null,
-  placeholderId: string | null = null,
+  placeholderIds: ReadonlySet<string> = new Set(),
 ): void {
   const entry = open.get(stack);
   if (!entry) return;
   const step = stack.undoStack.at(-1);
   const own = step !== undefined && step !== entry.below && stack.undoStack.at(-2) === entry.below;
-  const left = own && !committed ? leftBy(entry.doc, step, placeholderId) : "kept";
+  const left = own && !committed ? leftBy(entry.doc, step, placeholderIds) : "kept";
   const cancelled = left === "nothing" || (left === "typedOver" && undoTop !== null);
   if (left === "nothing" && step) takeOutOfHistory(stack, new Set([step]));
   else if (cancelled && step && undoTop) undoOnly(stack, step, undoTop);
@@ -80,8 +80,8 @@ const emptyText = (item: Y.Item) =>
   item.content.type instanceof Y.XmlText &&
   item.content.type.length === 0;
 
-function emptyPlaceholder(item: Y.Item, id: string | null): boolean {
-  if (!id) return false;
+function emptyPlaceholder(item: Y.Item, ids: ReadonlySet<string>): boolean {
+  if (!ids.size) return false;
   const node =
     item.content instanceof Y.ContentType
       ? item.content.type
@@ -91,7 +91,7 @@ function emptyPlaceholder(item: Y.Item, id: string | null): boolean {
   return (
     node instanceof Y.XmlElement &&
     node.nodeName === "paragraph" &&
-    node.getAttribute("id") === id &&
+    ids.has(node.getAttribute("id") ?? "") &&
     node.toArray().every((child) => child instanceof Y.XmlText && child.length === 0)
   );
 }
@@ -103,7 +103,7 @@ function emptyPlaceholder(item: Y.Item, id: string | null): boolean {
 function leftBy(
   doc: Y.Doc,
   step: UndoStep,
-  placeholderId: string | null,
+  placeholderIds: ReadonlySet<string>,
 ): "kept" | "typedOver" | "nothing" {
   const written: string[] = [];
   let other = false;
@@ -114,7 +114,7 @@ function leftBy(
         return;
       }
       if (struct.content instanceof Y.ContentString) written.push(struct.content.str);
-      else if (!emptyPlaceholder(struct, placeholderId)) other = true;
+      else if (!emptyPlaceholder(struct, placeholderIds)) other = true;
     });
     Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
       if (

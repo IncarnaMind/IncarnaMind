@@ -6,7 +6,7 @@ import {
   ySyncPluginKey,
 } from "@tiptap/y-tiptap";
 import { type Undoable, undoSettled, useUndo } from "../undo";
-import { compositionSelectionPlugin, takeCompositionPlaceholder } from "./compositionSelection";
+import { compositionSelectionPlugin, takeCompositionPlaceholders } from "./compositionSelection";
 import { compositionEnded, compositionEnds, compositionStarted } from "./compositionSteps";
 import { type UndoStack, undoStackOf } from "./editorUndo";
 import { keptHistory } from "./keptHistories";
@@ -141,7 +141,7 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
     compositionEnds.delete(editor);
     const stack = composedOn;
     composedOn = null;
-    const placeholder = takeCompositionPlaceholder(editor);
+    const placeholders = takeCompositionPlaceholders(editor);
     if (!stack) return;
     const shown = !closing && undoStackOf(editor) === stack;
     const selected = typedOver;
@@ -150,7 +150,7 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
       stack,
       committed,
       shown ? () => undoTypedOver(editor, selected) : null,
-      placeholder,
+      placeholders,
     );
   };
 
