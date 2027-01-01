@@ -2,6 +2,7 @@ import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { blockProposal } from "../../src/core/proposals/write";
+import { CompositionStartSelection } from "../../src/renderer/src/editor/compositionStartSelection";
 import { NoteUndoKeys } from "../../src/renderer/src/editor/noteUndoKeys";
 import { recordedTarget } from "../../src/shared/proposals";
 import { editorExtensions, headlessEditor } from "../helpers/editor";
@@ -12,7 +13,11 @@ afterEach(() => vi.restoreAllMocks());
 afterAll(() => vi.unstubAllGlobals());
 
 function startComposition(editor: ReturnType<typeof headlessEditor>, view: EditorView): void {
-  for (const name of ["compositionHistory$", "compositionSelection$"]) {
+  for (const name of [
+    "compositionStartSelection$",
+    "compositionHistory$",
+    "compositionSelection$",
+  ]) {
     const plugin = editor.state.plugins.find((each) => {
       const key = Reflect.get(each, "key");
       return typeof key === "string" && key.startsWith(name);
@@ -26,7 +31,7 @@ function startComposition(editor: ReturnType<typeof headlessEditor>, view: Edito
 describe("the page selection at composition start", () => {
   for (const place of ["selected", "before", "after", "inside"] as const)
     test(`leaves a picture ${place} a waiting Block to the input method`, () => {
-      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
       const pending = blockProposal({ id: "change", request: "request" }, "delete", "");
       const picture = {
         type: "picture",
@@ -65,7 +70,7 @@ describe("the page selection at composition start", () => {
 
   for (const side of ["before", "after"] as const)
     test(`leaves a picture next to a paragraph with a waiting mark ${side}`, () => {
-      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
       const mark = {
         type: "proposalDelete",
         attrs: { id: "change", request: "request", target: recordedTarget("Old words.") },
@@ -96,7 +101,7 @@ describe("the page selection at composition start", () => {
     });
 
   test("leaves a whole checklist to the input method", () => {
-    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
     editor.commands.setContent({
       type: "doc",
       content: [
@@ -120,7 +125,7 @@ describe("the page selection at composition start", () => {
   });
 
   test("leaves Select all containing a waiting change to the input method", () => {
-    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    const editor = headlessEditor([...editorExtensions(), CompositionStartSelection, NoteUndoKeys], true);
     editor.commands.setContent({
       type: "doc",
       content: [
@@ -144,7 +149,10 @@ describe("the page selection at composition start", () => {
 
   for (const stale of ["word", "picture"] as const)
     test(`reads the caret before acting on a stale ${stale} selection`, () => {
-      const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+      const editor = headlessEditor(
+        [...editorExtensions(), CompositionStartSelection, NoteUndoKeys],
+        true,
+      );
       editor.commands.setContent({
         type: "doc",
         content: [
@@ -188,7 +196,10 @@ describe("the page selection at composition start", () => {
     });
 
   test("leaves an ordinary text selection to the input method without refocusing", () => {
-    const editor = headlessEditor([...editorExtensions(), NoteUndoKeys], true);
+    const editor = headlessEditor(
+      [...editorExtensions(), CompositionStartSelection, NoteUndoKeys],
+      true,
+    );
     editor.commands.setContent({
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text: "Before words." }] }],

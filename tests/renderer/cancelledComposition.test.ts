@@ -19,6 +19,7 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core";
+import { CompositionStartSelection } from "../../src/renderer/src/editor/compositionStartSelection";
 import { asOneStep, offerEditorUndo, undoStackOf } from "../../src/renderer/src/editor/editorUndo";
 import { drawHistory, keepHistory } from "../../src/renderer/src/editor/keptHistories";
 import { NoteUndoKeys, redoInNote, undoInNote } from "../../src/renderer/src/editor/noteUndoKeys";
@@ -70,7 +71,7 @@ function note(blocks: readonly Block[]) {
       for (const other of all) if (other !== doc) Y.applyUpdate(other, update, FROM_HUB);
     });
   }
-  const editor = boundEditorTo(docs[0], [NoteUndoKeys], true);
+  const editor = boundEditorTo(docs[0], [CompositionStartSelection, NoteUndoKeys], true);
   const other = boundEditorTo(docs[1]);
   other.commands.setContent(contentOf(blocks));
   return { editor, other, core };
@@ -603,6 +604,7 @@ function tabEditor(doc: Y.Doc, history: Y.UndoManager) {
   const editor = headlessEditor(
     [
       ...editorExtensions(),
+      CompositionStartSelection,
       NoteUndoKeys,
       Collaboration.configure({
         document: doc,
