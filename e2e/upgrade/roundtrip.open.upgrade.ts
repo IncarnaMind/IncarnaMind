@@ -236,38 +236,55 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
     await pointAndClick(window, bar.getByTestId("change-reject"));
     await expect(cards).toHaveCount(initialCardCount - 2, { timeout: 10_000 });
 
-    // Also create one NEW waiting change from main so Step 3 tests alpha.14 reading main's write.
+    // Also create a small Note with a NEW waiting change written by main for Step 3 (alpha.14 reopen).
+    const mainWaitingMindTitle = "Main waiting roundtrip";
     const mainWaitingAddedText = "Waiting paragraph written by main after upgrade.";
-    const mainLaunch = await viaCore(
+    const { mainWaitingMindId, mainLaunch } = await viaCore(
       window,
-      async (core, [folderId, unfiled]) =>
-        (
-          await core.connectAgent({
-            name: "Main roundtrip agent",
-            folderIds: [folderId, unfiled],
-            propose: true,
-          })
-        ).launch,
-      [seed.folderId, NOT_IN_A_FOLDER_ID] as const,
+      async (core, [title, change, folderId, unfiled]) => {
+        const mind = await core.createMind({ title, folderId });
+        await core.applyMindUpdate(mind.id, new Uint8Array(change));
+        await core.closeMind(mind.id);
+        const connected = await core.connectAgent({
+          name: "Main roundtrip agent",
+          folderIds: [folderId, unfiled],
+          propose: true,
+        });
+        return { mainWaitingMindId: mind.id, mainLaunch: connected.launch };
+      },
+      [
+        mainWaitingMindTitle,
+        Array.from(
+          noteUpdate([
+            { runs: [{ text: "Original berth line written on main." }] },
+            { runs: [{ text: "Original tide line written on main." }] },
+          ]),
+        ),
+        seed.folderId,
+        NOT_IN_A_FOLDER_ID,
+      ] as const,
     );
     const mainAgent = new Client({ name: "main-roundtrip-agent", version: "1.0.0" });
     await mainAgent.connect(new StdioClientTransport({ ...mainLaunch, stderr: "pipe" }));
     try {
       const read = await callTool<{ version: string }>(mainAgent, "read_mind", {
-        mindId: seed.waitingMindId,
+        mindId: mainWaitingMindId,
         named: true,
       });
       const proposed = await callTool<{ status: string }>(mainAgent, "propose_changes", {
-        mindId: seed.waitingMindId,
+        mindId: mainWaitingMindId,
         version: read.version,
-        changes: [{ paragraph: "¶1+", text: mainWaitingAddedText }],
+        changes: [
+          { paragraph: "¶1", text: mainWaitingAddedText },
+          { paragraph: "¶2", text: "Second waiting paragraph written by main after upgrade." },
+        ],
       });
       expect(proposed.status).toBe("waiting");
     } finally {
       await mainAgent.close();
     }
 
-    // Verify comments and check marks on Note 1 survived all Accept/Reject/Undo operations!
+    // Verify comments on Note 1 and all 4 check marks on Checked marks Note survived!
     const waitingStateAfterMain = await viaCore(
       window,
       async (core, id) => {
@@ -279,9 +296,20 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
     );
     const waitingReadAfterMain = readNote(new Uint8Array(waitingStateAfterMain));
     expect(waitingReadAfterMain.comments).toEqual(seed.waitingReadBefore.comments);
-    const claimMarksBefore = seed.waitingReadBefore.marks.filter((m) => m.name === "claimCheck");
-    const claimMarksAfter = waitingReadAfterMain.marks.filter((m) => m.name === "claimCheck");
-    expect(claimMarksAfter).toEqual(claimMarksBefore);
+
+    const checkedMarksStateAfterMain = await viaCore(
+      window,
+      async (core, id) => {
+        const opened = await core.openMind(id);
+        await core.closeMind(id);
+        return Array.from(opened.state);
+      },
+      seed.checkedMarksMindId,
+    );
+    const checkedMarksReadAfterMain = readNote(new Uint8Array(checkedMarksStateAfterMain));
+    expect(checkedMarksReadAfterMain.marks.filter((m) => m.name === "claimCheck")).toEqual(
+      seed.checkedMarksReadBefore.marks.filter((m) => m.name === "claimCheck"),
+    );
 
     // 5. Word file: open in main (triggers wordTableChangesUpgrade), verify edits, export .docx!
     await openNote(window, seed.wordMindTitle);
@@ -374,6 +402,9 @@ test("roundtrip open in main: accept/reject/undo waiting changes, export edited 
     const afterMain: RoundtripAfterMainRecord = {
       seed,
       waitingReadAfterMain,
+      checkedMarksReadAfterMain,
+      mainWaitingMindId,
+      mainWaitingMindTitle,
       wordReadAfterMain,
       wordEditMain,
       halfCheckedMarksAfterMain,

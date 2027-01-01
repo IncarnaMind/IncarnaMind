@@ -124,7 +124,9 @@ for (const seed of SEEDS) {
             ? "en"
             : languageOf(seed);
 
-      const walk = new Walk(places, activeLang, `upgrade-after-seed-${seed}`, resultsDir);
+      const walk = new Walk(places, activeLang, `upgrade-after-seed-${seed}`, resultsDir, {
+        languageSwitchedBefore: seedRecord.language !== activeLang,
+      });
       await walk.random(seed * 1_009 + 7, AFTER_STEPS);
       const walkFaults = [...walk.faults].map(([key, fault]) => ({ key, ...fault }));
 

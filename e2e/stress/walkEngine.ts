@@ -299,6 +299,8 @@ export interface WalkOptions {
   largeWeights?: boolean;
   /** Runs the walk using keyboard input only (Tab, Shift+Tab, arrows, Enter, Space, Esc, menu keys, typing). */
   keyboardOnly?: boolean;
+  /** True when an earlier session on this same data folder switched languages, leaving stored default names in the other language. */
+  languageSwitchedBefore?: boolean;
 }
 
 interface WalkInWindow {
@@ -1325,7 +1327,9 @@ export class Walk {
         .catch(() => this.language);
       if (currentLang !== this.language) this.languageEverChanged = true;
       const languageSwitched =
-        this.languageEverChanged || this.steps.some((each) => each.kind === "language");
+        this.options.languageSwitchedBefore === true ||
+        this.languageEverChanged ||
+        this.steps.some((each) => each.kind === "language");
       const [scanned, a11y] = await Promise.all([
         scanInterfaceLanguages(page).catch(() => []),
         auditAccessibilityTree(page, {

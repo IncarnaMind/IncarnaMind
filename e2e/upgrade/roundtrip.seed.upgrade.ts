@@ -41,6 +41,7 @@ import { manifestPath, profileDirs, SNAPSHOTS, UPGRADE_ROOT, viaCore } from "./l
 import { noteUpdate, readNote } from "./notes";
 import { copyTree } from "./restore";
 import {
+  buildCheckedMarksNoteUpdate,
   buildRoundtripWordDocx,
   buildWaitingSeedNoteUpdate,
   ROUNDTRIP_PROFILE,
@@ -192,23 +193,39 @@ test("roundtrip seed from earlier release (waiting changes, Word edit, half chec
     );
 
     const waitingMindTitle = "Waiting changes roundtrip";
-    const initialUpdate = Array.from(buildWaitingSeedNoteUpdate(evidence));
-    const { folderId, waitingMindId, launch } = await viaCore(
+    const initialUpdate = Array.from(buildWaitingSeedNoteUpdate());
+    const checkedMarksMindTitle = "Checked marks roundtrip";
+    const checkedMarksUpdate = Array.from(buildCheckedMarksNoteUpdate(evidence));
+    const { folderId, waitingMindId, checkedMarksMindId, launch } = await viaCore(
       window,
-      async (core, [title, change, unfiled]) => {
+      async (core, [title, change, checkedTitle, checkedChange, unfiled]) => {
         const folder = await core.createLibraryGroup({ name: "Roundtrip Folder", description: "" });
         const mind = await core.createMind({ title, folderId: folder.id });
         await core.applyMindUpdate(mind.id, new Uint8Array(change));
         await core.closeMind(mind.id);
+        const checkedMind = await core.createMind({ title: checkedTitle, folderId: folder.id });
+        await core.applyMindUpdate(checkedMind.id, new Uint8Array(checkedChange));
+        await core.closeMind(checkedMind.id);
         await core.setAgentsEnabled(true);
         const connected = await core.connectAgent({
           name: "Roundtrip outside agent",
           folderIds: [folder.id, unfiled],
           propose: true,
         });
-        return { folderId: folder.id, waitingMindId: mind.id, launch: connected.launch };
+        return {
+          folderId: folder.id,
+          waitingMindId: mind.id,
+          checkedMarksMindId: checkedMind.id,
+          launch: connected.launch,
+        };
       },
-      [waitingMindTitle, initialUpdate, NOT_IN_A_FOLDER_ID] as const,
+      [
+        waitingMindTitle,
+        initialUpdate,
+        checkedMarksMindTitle,
+        checkedMarksUpdate,
+        NOT_IN_A_FOLDER_ID,
+      ] as const,
     );
 
     // Propose waiting AI changes of every kind via MCP on the User-created Note.
@@ -281,6 +298,16 @@ test("roundtrip seed from earlier release (waiting changes, Word edit, half chec
       waitingMindId,
     );
     const waitingReadBefore = readNote(new Uint8Array(waitingStateBefore));
+    const checkedMarksStateBefore = await viaCore(
+      window,
+      async (core, id) => {
+        const opened = await core.openMind(id);
+        await core.closeMind(id);
+        return Array.from(opened.state);
+      },
+      checkedMarksMindId,
+    );
+    const checkedMarksReadBefore = readNote(new Uint8Array(checkedMarksStateBefore));
 
     // 3. Half-finished check on a 20-sentence Note: stop once >= 1 sentence is checked and < 20.
     await writeOwnAiCheckConfig(scenario, {
@@ -474,6 +501,9 @@ test("roundtrip seed from earlier release (waiting changes, Word edit, half chec
       waitingMindId,
       waitingMindTitle,
       waitingReadBefore,
+      checkedMarksMindId,
+      checkedMarksMindTitle,
+      checkedMarksReadBefore,
       halfCheckedMindId,
       halfCheckedMindTitle,
       halfCheckedDoneBefore,

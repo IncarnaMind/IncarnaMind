@@ -23,6 +23,9 @@ export interface RoundtripSeedRecord {
   waitingMindId: string;
   waitingMindTitle: string;
   waitingReadBefore: NoteRead;
+  checkedMarksMindId: string;
+  checkedMarksMindTitle: string;
+  checkedMarksReadBefore: NoteRead;
   halfCheckedMindId: string;
   halfCheckedMindTitle: string;
   halfCheckedDoneBefore: number;
@@ -45,6 +48,9 @@ export interface RoundtripSeedRecord {
 export interface RoundtripAfterMainRecord {
   seed: RoundtripSeedRecord;
   waitingReadAfterMain: NoteRead;
+  checkedMarksReadAfterMain: NoteRead;
+  mainWaitingMindId: string;
+  mainWaitingMindTitle: string;
   wordReadAfterMain: NoteRead;
   wordEditMain: string;
   halfCheckedMarksAfterMain: number;
@@ -112,11 +118,10 @@ function appendTextParagraph(parent: Y.XmlElement | Y.XmlFragment, text: string)
 }
 
 /**
- * Builds the initial Note for waiting AI changes of every kind, plus comments and check marks.
- * Paragraphs ¶1..¶3 cover inline rewrite, full replacement and whole-Block removal; ¶4 is a
- * checklist (taskList); ¶5 is a table; comments and 4 check-mark states follow.
+ * Builds the initial Note for waiting AI changes of every kind plus comments.
+ * Kept compact so `propose_changes` rewrites most of the Note and always enters `waiting` (#3839).
  */
-export function buildWaitingSeedNoteUpdate(evidence: Citation | null): Uint8Array {
+export function buildWaitingSeedNoteUpdate(): Uint8Array {
   const doc = new Y.Doc();
   const comments = doc.getMap(MIND_COMMENTS_FIELD);
   const blocks = doc.getXmlFragment("blocks");
@@ -165,21 +170,21 @@ export function buildWaitingSeedNoteUpdate(evidence: Citation | null): Uint8Arra
     }
   }
 
-  // Paragraph with an open comment and a resolved comment.
+  // Short comment paragraph with one open and one resolved comment.
   const commentP = new Y.XmlElement("paragraph");
   blocks.push([commentP]);
   commentP.setAttribute("id", crypto.randomUUID());
   const commentText = new Y.XmlText();
   commentP.push([commentText]);
-  commentText.insert(0, "Review ");
+  commentText.insert(0, "Check ");
   commentText.insert(commentText.length, "berth depth", {
     [markKeyOf(COMMENT_MARK, "rt-comment-open")]: { id: "rt-comment-open" },
   });
-  commentText.insert(commentText.length, " and ");
+  commentText.insert(commentText.length, " & ");
   commentText.insert(commentText.length, "pilot roster", {
     [markKeyOf(COMMENT_MARK, "rt-comment-resolved")]: { id: "rt-comment-resolved" },
   });
-  commentText.insert(commentText.length, " before Friday.");
+  commentText.insert(commentText.length, ".");
   comments.set("rt-comment-open", {
     id: "rt-comment-open",
     author: null,
@@ -204,7 +209,13 @@ export function buildWaitingSeedNoteUpdate(evidence: Citation | null): Uint8Arra
     replies: [],
   });
 
-  // Four check-mark states.
+  return Y.encodeStateAsUpdate(doc);
+}
+
+/** Builds a Note holding all four check-mark states (supported, unsupported, contradicted, not-checked). */
+export function buildCheckedMarksNoteUpdate(evidence: Citation | null): Uint8Array {
+  const doc = new Y.Doc();
+  const blocks = doc.getXmlFragment("blocks");
   for (const [index, state] of CHECK_STATES.entries()) {
     const p = new Y.XmlElement("paragraph");
     blocks.push([p]);
@@ -244,6 +255,5 @@ export function buildWaitingSeedNoteUpdate(evidence: Citation | null): Uint8Arra
       },
     });
   }
-
   return Y.encodeStateAsUpdate(doc);
 }

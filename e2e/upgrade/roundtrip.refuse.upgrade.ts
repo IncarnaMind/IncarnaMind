@@ -114,7 +114,7 @@ test("earlier release reopens the roundtrip folder after main wrote to it (works
     await setWindowSize(app, window, 1440, 900);
     await expect(window.getByTestId("sidebar-home")).toBeVisible({ timeout: 30_000 });
 
-    // 1. Waiting-changes Note (including main's accepted/rejected/new waiting changes, comments, check marks).
+    // 1. Waiting-changes Note, Checked-marks Note, and Main's new waiting-changes Note.
     const waitingStateBack = await viaCore(
       window,
       async (core, id) => {
@@ -126,16 +126,40 @@ test("earlier release reopens the roundtrip folder after main wrote to it (works
     );
     const waitingReadBack = readNote(new Uint8Array(waitingStateBack));
     expect(waitingReadBack.comments).toEqual(afterMain.waitingReadAfterMain.comments);
-    expect(waitingReadBack.text).toContain(afterMain.mainWaitingAddedText);
-    const claimMarksBack = waitingReadBack.marks.filter((m) => m.name === "claimCheck");
-    expect(claimMarksBack).toEqual(
-      afterMain.waitingReadAfterMain.marks.filter((m) => m.name === "claimCheck"),
+
+    const checkedMarksStateBack = await viaCore(
+      window,
+      async (core, id) => {
+        const opened = await core.openMind(id);
+        await core.closeMind(id);
+        return Array.from(opened.state);
+      },
+      seed.checkedMarksMindId,
+    );
+    const checkedMarksReadBack = readNote(new Uint8Array(checkedMarksStateBack));
+    expect(checkedMarksReadBack.marks.filter((m) => m.name === "claimCheck")).toEqual(
+      afterMain.checkedMarksReadAfterMain.marks.filter((m) => m.name === "claimCheck"),
     );
 
-    // Open Note 1 in alpha.14's editor in both EN and ZH to verify TipTap renders main's edits cleanly.
+    const mainWaitingStateBack = await viaCore(
+      window,
+      async (core, id) => {
+        const opened = await core.openMind(id);
+        await core.closeMind(id);
+        return Array.from(opened.state);
+      },
+      afterMain.mainWaitingMindId,
+    );
+    expect(readNote(new Uint8Array(mainWaitingStateBack)).text).toContain(
+      afterMain.mainWaitingAddedText,
+    );
+
+    // Open both waiting Notes in alpha.14's editor in EN and ZH to verify TipTap renders main's writes cleanly.
     for (const lang of ["en", "zh-CN"] as const) {
       await setLanguage(window, lang);
       await openNote(window, seed.waitingMindTitle);
+      await expect(window.getByTestId("mind-editor")).toBeVisible({ timeout: 15_000 });
+      await openNote(window, afterMain.mainWaitingMindTitle);
       await expect(window.getByTestId("mind-editor")).toContainText(
         afterMain.mainWaitingAddedText,
         {
