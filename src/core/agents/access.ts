@@ -2315,6 +2315,9 @@ export function createAgentAccess(
   const checkShareMod = createCheckShare(stage3, readPartsMod, checkSheetsMod, checkFactsMod);
   const { standingShareState, redoLeadOf, redoOf, rowsAsked, packDrawn, inItsTask } = checkShareMod;
 
+  const checkTaskTurn = (...args: Parameters<typeof deps.checkTask>) =>
+    inCheckTurn(() => deps.checkTask(...args));
+
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
@@ -2377,7 +2380,7 @@ export function createAgentAccess(
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
       for (;;) {
-        const peeked = deps.checkTask(
+        const peeked = await checkTaskTurn(
           mindId,
           checkReach(pairing),
           every,
@@ -2466,7 +2469,7 @@ export function createAgentAccess(
             return { ok: true, value: { task: provisionalTask, sentences: [] } };
           }
           const longIds = new Set(tooLongIds);
-          const claimedLong = deps.checkTask(
+          const claimedLong = await checkTaskTurn(
             mindId,
             checkReach(pairing),
             every,
@@ -2584,7 +2587,7 @@ export function createAgentAccess(
         }
         const keptIds = allPending.slice(0, shownCount).map(sentenceIdOf);
         const keptSet = new Set(keptIds);
-        const claimed = deps.checkTask(
+        const claimed = await checkTaskTurn(
           mindId,
           checkReach(pairing),
           every,
@@ -2725,11 +2728,12 @@ export function createAgentAccess(
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
       const { taskLimits, rollback } = claimSharedDraw(share, draws, deps);
-      const drawn = await inCheckTurn(() =>
-        deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
-          ...sharedTask,
-          ...taskLimits,
-        }),
+      const drawn = await checkTaskTurn(
+        mindId,
+        checkReach(pairing),
+        every,
+        libraryVersionOf(pairing, mindId),
+        { ...sharedTask, ...taskLimits },
       );
       if (!drawn.ok || drawn.value.sentences.length === 0) {
         rollback();
@@ -6968,7 +6972,7 @@ export function createAgentAccess(
               if (left && !leftOutNow) {
                 moreAgainPending = left.unskipped().some((id) => !trackedAgain.ids.has(id));
               } else {
-                const leftAgain = deps.checkTask(
+                const leftAgain = await checkTaskTurn(
                   mind.id,
                   inScope,
                   true,
@@ -6991,9 +6995,9 @@ export function createAgentAccess(
           // Told to report again what didn't land, or with more bounded pages to judge, keep the ask
           // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
           const again = unconfirmed.length > 0 || unreported.length > 0;
-          const pendingNow = () => {
+          const pendingNow = async () => {
             if (left && !leftOutNow) return left.pending();
-            const leftNow = deps.checkTask(
+            const leftNow = await checkTaskTurn(
               mind.id,
               inScope,
               false,
@@ -7004,7 +7008,7 @@ export function createAgentAccess(
             );
             return leftNow.ok && leftNow.value.sentences.length > 0;
           };
-          const morePending = !share && (moreAgainPending || pendingNow());
+          const morePending = !share && (moreAgainPending || (await pendingNow()));
           const isConversation = grant?.kind === "conversation";
           const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
             items.flatMap(({ n, text }) =>

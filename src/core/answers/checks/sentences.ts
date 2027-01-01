@@ -33,7 +33,7 @@ import { perBlockText, perElement, perNote } from "../../../shared/memo";
 import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
 import { INLINE_NODE, numbersItsLine, wordsAt } from "../../../shared/sentences";
-import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
+import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { isUnitLine } from "../../../shared/unitLines";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
@@ -374,15 +374,27 @@ function buildClaimFrame(element: Y.XmlElement, inWorkbookCell: boolean) {
     results: earlierCutsOf(element),
   });
   const nodes = citationNodesOf(element);
+  const inCell = cellAround(element) !== null;
   const spans = frame.spans.map((span) => {
     const inside = nodes.filter(({ start }) => start >= span.from && start < span.extent);
+    const citations = inside.map(({ attributes }) => citationAttributesOf(attributes));
     return {
       ...span,
       cited: inside.flatMap(({ attributes }) => citedQuoteOf(attributes) ?? []),
-      citations: inside.map(({ attributes }) => citationAttributesOf(attributes)),
+      citations,
+      textBlank:
+        onlyNamesItsSource(span.text, citations) ||
+        isLeftBlank(span.text) ||
+        isUnitLine(span.text, inCell),
     };
   });
-  return { text: frame.projection.said, pieces: frame.pieces, projection: frame.projection, spans };
+  const built = {
+    text: frame.projection.said,
+    pieces: frame.pieces,
+    projection: frame.projection,
+    spans,
+  };
+  return { ...built, checkable: checkableSentenceSpans(built) };
 }
 
 const claimFramePlain = perElement((element: Y.XmlElement) => buildClaimFrame(element, false));
@@ -434,12 +446,10 @@ export const isTableCaption = (element: Y.XmlElement): boolean => {
  */
 const statesNothing = (
   element: Y.XmlElement,
-  span: { text: string; citations: readonly CitedSource[]; from: number; to: number },
+  span: { text: string; textBlank: boolean; from: number; to: number },
   tables: TableReading,
 ) =>
-  onlyNamesItsSource(span.text, span.citations) ||
-  isLeftBlank(span.text) ||
-  isUnitLine(span.text, cellAround(element) !== null) ||
+  span.textBlank ||
   tables.isNoFigure(element, span.text) ||
   tables.isFormLabel(element) ||
   (tables.isRowName(element) &&
@@ -598,7 +608,7 @@ export function everySentence(
     if (!isText(element, options.headings || options.noteHeadings)) return [];
     const frame = claimFrame(element, tables.perCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
-    return checkableSentenceSpans(frame)
+    return frame.checkable
       .filter((span) => !statesNothing(element, span, tables))
       .map((span) => ({
         element,
@@ -621,7 +631,7 @@ export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const tables = tableReading(blocks.doc);
   return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
     if (busy || !isText(element)) return [];
-    return checkableSentenceSpans(claimFrame(element, tables.perCellWorkbook)).flatMap((span) =>
+    return claimFrame(element, tables.perCellWorkbook).checkable.flatMap((span) =>
       statesNothing(element, span, tables) ? [{ element, from: span.from, to: span.extent }] : [],
     );
   });
