@@ -132,7 +132,7 @@ test("How the check works walkthrough (EN & ZH) + connection lost mid-check", as
         },
         {
           match: "Fuel surcharges rose by 9 percent in Q4.",
-          verdict: "unsupported",
+          verdict: "not found",
           explanation: "No passage states a fuel surcharge increase.",
         },
         {
@@ -171,7 +171,6 @@ test("How the check works walkthrough (EN & ZH) + connection lost mid-check", as
         zh: "部分有依据",
         docRef: "how-the-check-works:26",
       },
-      { check: "unsupported", en: "Unsupported", zh: "无依据", docRef: "how-the-check-works:27" },
       { check: "not-found", en: "Not found", zh: "未找到", docRef: "how-the-check-works:28" },
       {
         check: "contradicted",

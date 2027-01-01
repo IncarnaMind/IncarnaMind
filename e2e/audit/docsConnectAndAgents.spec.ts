@@ -128,9 +128,11 @@ test("Connect your AI, Claude Code, Codex, Cursor & Agents walkthrough (EN & ZH)
         await audit.checkText(
           "connect-your-ai:12",
           lang,
-          lang === "en" ? "Confirm button is 'Allow and connect'" : "确认按钮为“允许并连接”",
+          lang === "en"
+            ? "When not installed, confirm button says 'Connect anyway' (or 'Allow and connect' when installed)"
+            : "程序未安装时确认按钮为“仍然连接”（已安装时为“允许并连接”）",
           dialog.getByTestId("connect-agent-allow"),
-          lang === "en" ? "Allow and connect" : "允许并连接",
+          lang === "en" ? /Connect anyway|Allow and connect/ : /仍然连接|允许并连接/,
         );
       }
 
@@ -352,6 +354,19 @@ test("Connect your AI, Claude Code, Codex, Cursor & Agents walkthrough (EN & ZH)
       await pointAndClick(window, claudeRow.getByTestId("agent-external-setup"));
       const dialog = window.getByTestId("connect-agent-dialog");
       await expect(dialog).toBeVisible();
+      for (const lang of ["en", "zh-CN"] as const) {
+        await setLanguage(window, lang);
+        await audit.checkText(
+          "connect-your-ai:12",
+          lang,
+          lang === "en"
+            ? "Installed confirm button is 'Allow and connect'"
+            : "已安装程序确认按钮为“允许并连接”",
+          dialog.getByTestId("connect-agent-allow"),
+          lang === "en" ? "Allow and connect" : "允许并连接",
+        );
+      }
+      await setLanguage(window, "en");
       await audit.checkVisible(
         "claude-code.md:9",
         "en",

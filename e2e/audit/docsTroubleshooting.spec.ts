@@ -358,6 +358,7 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
       await setLanguage(window, "en");
       await writeOwnAiScenario(scenario, {
         mode: "cite-script",
+        target: "reply",
         entries: [],
         reply: "Dock maintenance is scheduled for May.",
       });

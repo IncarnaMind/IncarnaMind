@@ -342,6 +342,7 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
   const ownAi = await installOwnAiDriverShim(bin);
   await writeOwnAiScenario(scenario, {
     mode: "cite-script",
+    target: "reply",
     entries: [],
     reply: "Berth 4 charges 1,250 EUR per vessel call and the cancellation period is 14 days.",
   });

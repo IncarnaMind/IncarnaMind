@@ -80,6 +80,7 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
   const ownAi = await installOwnAiDriverShim(bin);
   await writeOwnAiScenario(scenario, {
     mode: "cite-script",
+    target: "reply",
     entries: [],
     reply: `Noted: ${sentinelPhrase} confirms berth 7 is open.`,
   });
@@ -96,6 +97,7 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
   const { app, window } = await launchApp(dataDir, {
     home,
     ownAi,
+    agentApps: [bin],
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
   });
   try {
@@ -162,28 +164,38 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
       true,
     );
 
-    // PRIVACY CHECK B: request-traces/ holds trace files and deletes them when disconnecting the program!
+    // PRIVACY CHECK B: request-traces/ holds .jsonl trace files and deletes them when disconnecting the program!
     const tracesDir = join(dataDir, "request-traces");
-    const tracesBefore = await listFilesRecursive(tracesDir);
+    const jsonlTraces = async () =>
+      (await listFilesRecursive(tracesDir)).filter((file) => file.endsWith(".jsonl"));
+    const tracesBefore = await jsonlTraces();
     audit.check(
       "where-your-data-goes:67",
       "en",
-      "request-traces/ in data folder stores a trace for the Note request / background Check",
+      "request-traces/ in data folder stores a .jsonl trace for the Note request / background Check",
       tracesBefore.length > 0,
-      `Expected trace files in ${tracesDir}, found 0.`,
+      `Expected .jsonl trace files in ${tracesDir}, found 0.`,
     );
 
-    // PRIVACY CHECK C: Conversations folder beside dataDir (IncarnaMind Own AI conversations*).
-    const parentEntries = await readdir(dirname(dataDir)).catch(() => []);
-    const convFolder = parentEntries.find((name) =>
-      name.startsWith("IncarnaMind Own AI conversations"),
-    );
+    // PRIVACY CHECK C: Conversations folder in appData starts with 'IncarnaMind Own AI conversations'.
+    const appDataDirs = [
+      dirname(dataDir),
+      join(home, ".config"),
+      join(home, "AppData", "Roaming"),
+      join(home, "Library", "Application Support"),
+    ];
+    let convFolder: string | undefined;
+    for (const dir of appDataDirs) {
+      const entries = await readdir(dir).catch(() => []);
+      convFolder = entries.find((name) => name.startsWith("IncarnaMind Own AI conversations"));
+      if (convFolder) break;
+    }
     audit.check(
       "where-your-data-goes:43",
       "en",
-      "Conversations folder sits beside data folder starting with 'IncarnaMind Own AI conversations'",
+      "Conversations folder sits in application-data folder starting with 'IncarnaMind Own AI conversations'",
       convFolder !== undefined,
-      `Parent folder ${dirname(dataDir)} entries: ${JSON.stringify(parentEntries.slice(0, 20))}`,
+      `Checked ${JSON.stringify(appDataDirs)} and found no folder starting with 'IncarnaMind Own AI conversations'.`,
     );
 
     // 3. Settings → Privacy & Keep everything on this computer (where-your-data-goes:5,51).
@@ -243,13 +255,14 @@ test("README, Where your data goes (with real log/trace privacy checks) & Keyboa
     }
     // Wait briefly for trace cleanup if disconnect removed the pairing.
     await window.waitForTimeout(1_000);
-    const tracesAfter = await listFilesRecursive(tracesDir);
+    const tracesAfter = await jsonlTraces();
     if (tracesBefore.length > 0 && tracesAfter.length > 0) {
       audit.record({
         page: "where-your-data-goes:69",
         lang: "en",
         docSays: "Traces are deleted sooner when you disconnect the program.",
-        appDoes: `After toggling off / disconnecting Claude Code, ${tracesAfter.length} trace file(s) remained in request-traces/ (check whether switch-off counts as disconnect).`,
+        appDoes: `After disconnecting Claude Code (${tracesBefore.length} .jsonl trace(s) before), ${tracesAfter.length} .jsonl trace file(s) remained in request-traces/: ${JSON.stringify(tracesAfter)}.`,
+        privacy: true,
       });
     }
     await window.keyboard.press("Escape");
