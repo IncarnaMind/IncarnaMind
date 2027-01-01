@@ -16,6 +16,50 @@ vi.stubGlobal("document", page);
 
 describe("Note write reasons", () => {
   test.each(["en", "zh-CN"] as const)(
+    "a call about a deleted note has a name in %s",
+    async (language) => {
+      const { activityWords } = await import("../../src/renderer/src/components/agents/agentWords");
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      const line = activityWords(
+        {
+          id: "a",
+          pairingId: "p",
+          tool: "read_mind",
+          summary: "",
+          outcome: "done",
+          problem: null,
+          count: null,
+          request: null,
+          documentIds: [],
+          effects: [{ action: "read", scope: { kind: "mind", mindId: "gone" } }],
+          durationMs: 0,
+          at: "2026-01-01T00:00:00.000Z",
+        },
+        t,
+      );
+      expect(line).toContain(t("mind.deleted"));
+      const noRequest = activityWords(
+        {
+          id: "b",
+          pairingId: "p",
+          tool: "read_request",
+          summary: "",
+          outcome: "done",
+          problem: null,
+          count: null,
+          request: null,
+          documentIds: [],
+          effects: [],
+          durationMs: 0,
+          at: "2026-01-01T00:00:00.000Z",
+        },
+        t,
+      );
+      expect(noRequest).toBe(t("agents.activity.read_request.none"));
+    },
+  );
+  test.each(["en", "zh-CN"] as const)(
     "unsuccessful Note creation never says it was written in %s",
     async (language) => {
       const { activityWords } = await import("../../src/renderer/src/components/agents/agentWords");
