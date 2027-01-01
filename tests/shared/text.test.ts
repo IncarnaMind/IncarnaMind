@@ -105,6 +105,84 @@ describe("normalising text", () => {
       "d",
     ]);
   });
+
+  // protects=ASCII fast path in normaliseText and normaliseWithOffsets agrees with full Unicode normalisation across spaces, line breaks, control chars, backticks, and hyphens; fails_when=offsets drift or any ASCII edge case diverges from the full Unicode path
+  test("agrees with the full Unicode path across 3,000 seeded ASCII strings and offsets", () => {
+    const alphabet = [
+      "a",
+      "b",
+      "Z",
+      "E",
+      "0",
+      "9",
+      " ",
+      "\t",
+      "\n",
+      "\r",
+      "\v",
+      "\f",
+      "-",
+      "`",
+      "'",
+      '"',
+      ".",
+      ",",
+      "\u0000",
+      "\u007f",
+      "-\n",
+      "-\r\n",
+      "- \n ",
+      "-\v",
+      "-\f",
+    ];
+    let state = 0x51a7c3d1;
+    const next = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const samples = [
+      "",
+      " ",
+      "\t\r\n\v\f",
+      "inter-\n",
+      "English-\n",
+      "a-b-\n",
+      "1990-\n",
+      "`quote`\u0000\u007f",
+      "  Alpha\t\tbeta\r\ninter-\nnational   end  ",
+    ];
+    for (let i = 0; i < 3_000; i += 1) {
+      const len = Math.floor(next() * 24);
+      let s = "";
+      for (let j = 0; j < len; j += 1) {
+        s += alphabet[Math.floor(next() * alphabet.length)];
+      }
+      samples.push(s);
+    }
+    for (const s of samples) {
+      // Appending "e" stays on the pure-ASCII fast path; "é" forces the full Unicode path with identical letter class.
+      const fastText = normaliseText(`${s}e`);
+      const fullText = normaliseText(`${s}é`);
+      expect(fastText.slice(0, -1), `normaliseText mismatch for ${JSON.stringify(s)}`).toBe(
+        fullText.slice(0, -1),
+      );
+      expect(fastText.at(-1)).toBe("e");
+      expect(fullText.at(-1)).toBe("é");
+
+      const fastOff = normaliseWithOffsets(`${s}e`);
+      const fullOff = normaliseWithOffsets(`${s}é`);
+      expect(
+        fastOff.text.slice(0, -1),
+        `normaliseWithOffsets text mismatch for ${JSON.stringify(s)}`,
+      ).toBe(fullOff.text.slice(0, -1));
+      expect(
+        fastOff.units.slice(0, -1),
+        `normaliseWithOffsets units mismatch for ${JSON.stringify(s)}`,
+      ).toEqual(fullOff.units.slice(0, -1));
+    }
+  });
 });
 
 describe("folding radical look-alikes in text a model reads", () => {

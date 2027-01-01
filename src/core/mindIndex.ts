@@ -13,6 +13,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { cutTitle } from "../shared/naming";
+import { isUserTypingNow } from "./agents/passagesWithPauses";
 import { type MindTextMatch, NOTE_TAB_NODE } from "./api";
 import { keywordText } from "./documents/keywords";
 import { InvalidInputError } from "./errors";
@@ -79,7 +80,7 @@ export function createMindIndex(options: {
   now: () => string;
   content: Pick<MindContent, "peek">;
   /** A Mind stored to was read again: its Blocks' text is the Mind's as typed a moment ago. */
-  readAgain?(mindId: string): void;
+  readAgain?(mindId: string, closing?: boolean): void;
   reportError(error: unknown): void;
 }) {
   const { db, now, content } = options;
@@ -206,7 +207,7 @@ export function createMindIndex(options: {
   };
 
   /** Reads the Minds stored to since they were last read, so what was just typed is found. */
-  const readChanged = () => {
+  const readChanged = (closing = false) => {
     clearTimeout(quiet);
     clearTimeout(longest);
     quiet = undefined;
@@ -214,7 +215,7 @@ export function createMindIndex(options: {
     for (const mindId of [...dirty]) {
       if (!index(mindId)) return;
       dirty.delete(mindId);
-      safely(() => options.readAgain?.(mindId));
+      safely(() => options.readAgain?.(mindId, closing));
     }
   };
 
@@ -237,6 +238,16 @@ export function createMindIndex(options: {
 
   const MAX_SYNC_READ_SCOPED = 20;
 
+  const readChangedWhenIdle = () => {
+    if (isUserTypingNow()) {
+      clearTimeout(quiet);
+      quiet = setTimeout(readChangedWhenIdle, 300);
+      quiet.unref?.();
+      return;
+    }
+    readChanged();
+  };
+
   return {
     readChanged,
 
@@ -250,10 +261,10 @@ export function createMindIndex(options: {
       if (closed) return;
       dirty.add(mindId);
       clearTimeout(quiet);
-      quiet = setTimeout(readChanged, QUIET_MS);
+      quiet = setTimeout(readChangedWhenIdle, QUIET_MS);
       quiet.unref?.();
       if (longest === undefined) {
-        longest = setTimeout(readChanged, MAX_WAIT_MS);
+        longest = setTimeout(readChangedWhenIdle, MAX_WAIT_MS);
         longest.unref?.();
       }
     },
@@ -340,7 +351,7 @@ export function createMindIndex(options: {
       if (closed) return;
       clearTimeout(walking);
       unread = [];
-      readChanged();
+      readChanged(true);
       rest.end();
       closed = true;
     },

@@ -3,10 +3,11 @@ import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
-import { appDataFolder, conversationsFolder, RUNNING } from "../../src/main/conversationsFolder";
+import { RUNNING } from "../../src/main/conversationsFolder";
 import { openFromAllByKey } from "../all";
 import {
   acceptPlainTextKeys,
+  conversationsOf,
   createDataFolder,
   dismissChatSetup,
   dragTabTo,
@@ -1742,6 +1743,7 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
   // Relaunch after mid-run quit: no stuck "working" state, zero leaked draft, next run succeeds
   {
     const { app, window } = await launchStress(claude);
+    let closed = false;
     await acceptPlainTextKeys(window);
     try {
       await dismissChatSetup(window);
@@ -1775,25 +1777,20 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
       });
       const appPid = app.process().pid;
       expect(appPid).toBeTruthy();
+      closed = true;
+      const closing = app.close().catch(() => {});
       if (appPid) process.kill(appPid, "SIGKILL");
-      await app.close().catch(() => {});
+      // Release the gated stand-in child after SIGKILL so its inherited pipes close on Linux.
+      await setGate("n13-hard", 1);
+      await closing;
     } finally {
-      await app.close().catch(() => {});
+      if (!closed) await app.close().catch(() => {});
     }
   }
 
   // Reproduce a cut-short 0-byte process record left behind by a hard crash: endLeftRuns on startup
   // must skip it cleanly (warn, never throw) and remove it.
-  const runningDir = join(
-    conversationsFolder({
-      dataDir,
-      real: await realpath(dataDir),
-      linked: false,
-      isDefault: false,
-      appData: appDataFolder(process.platform, home, process.env),
-    }),
-    RUNNING,
-  );
+  const runningDir = join(conversationsOf(dataDir, home), RUNNING);
   await mkdir(runningDir, { recursive: true });
   const corruptRecordPath = join(runningDir, "999999.json");
   await writeFile(corruptRecordPath, "");

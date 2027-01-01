@@ -116,6 +116,30 @@ export function togglesHiddenSubtreeClass(record: MutationRecord): boolean {
 }
 
 /**
+ * Width and height of the editor's checkable content, excluding a streamed draft appended at the
+ * bottom so growth of the trailing draft does not look like a layout shift above it.
+ */
+export function editorContentSize(
+  dom: HTMLElement,
+  rect: DOMRect,
+): { width: number; height: number } {
+  const lastChild = dom.lastElementChild;
+  if (!lastChild?.classList.contains("mind-streamed-draft")) {
+    return { width: rect.width, height: rect.height };
+  }
+  const prev = lastChild.previousElementSibling;
+  const height = prev ? prev.getBoundingClientRect().bottom - rect.top : 0;
+  return { width: rect.width, height };
+}
+
+/** Whether `node` sits inside a streamed draft appended as the editor's last child. */
+export function isInTrailingDraft(node: Node): boolean {
+  const el = node instanceof HTMLElement ? node : node.parentElement;
+  const draft = el?.closest<HTMLElement>(".mind-streamed-draft");
+  return draft !== null && draft !== undefined && draft.nextElementSibling === null;
+}
+
+/**
  * Chooses at most one vertical-shift shortcut (`deltaShift` or `heightShift`) for the current
  * frame, returning neither whenever a side-by-side claim layout or multiple height changes in one
  * frame require a full measure (#1741, #3943).

@@ -51,7 +51,7 @@ export function createPassageIndex(
     contentHash: string,
     from: number | null,
     to: number | null,
-  ) => PageText[],
+  ) => readonly PageText[],
 ) {
   /** Adds a Passage to the full and non-overlapping keyword indexes, under its `seq`. */
   const index = (seq: number, text: string, ownText: string) => {

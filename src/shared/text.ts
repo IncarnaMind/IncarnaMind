@@ -34,6 +34,8 @@
  * hyphen as optional: quote matching accepts the text with or without it.
  */
 
+import { asciiUnits, isAscii, isPlainAsciiForNorm, isSpaceChar } from "./textFastPath";
+
 /**
  * Scripts written without spaces between words (Chinese, Japanese, Korean),
  * as the body of a regular-expression character class. Needs the `u` flag.
@@ -198,7 +200,6 @@ export const INVISIBLE: ReadonlySet<string> = new Set([
 
 // A base character with its combining marks, so NFKC sees them together (e.g. "e" + U+0301).
 const SEGMENT = /\P{M}\p{M}*|\p{M}+/gsu;
-const WHITESPACE = /\s/u;
 const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/u;
 const LETTER = /\p{L}/u;
 const DIGIT = /\p{N}/u;
@@ -229,6 +230,7 @@ interface Unit extends NormalisedUnit {
 
 /** Rules 1 to 4: one unit per code unit of normalised text, whitespace kept as it is. */
 function characterUnits(text: string): Unit[] {
+  if (isAscii(text)) return asciiUnits(text);
   const units: Unit[] = [];
   for (const match of text.matchAll(SEGMENT)) {
     const start = match.index;
@@ -246,7 +248,7 @@ function characterUnits(text: string): Unit[] {
   return units;
 }
 
-const isSpace = (unit: Unit | undefined) => unit !== undefined && WHITESPACE.test(unit.char);
+const isSpace = (unit: Unit | undefined) => unit !== undefined && isSpaceChar(unit.char);
 /** A letter of a script written with spaces: rule 5 applies between these. */
 const isSpacedLetter = (unit: Unit | undefined) =>
   unit !== undefined && !unit.spaceless && LETTER.test(unit.char);
@@ -367,6 +369,7 @@ export const withoutLineSoftHyphen = (text: string): string =>
 
 /** Normalises text for comparing and indexing (see the module comment for the rules). */
 export function normaliseText(text: string): string {
+  if (isPlainAsciiForNorm(text)) return text.trim().replace(/\s+/g, " ");
   let out = "";
   for (const unit of joinWhitespace(characterUnits(text))) {
     if (!unit.removed) out += unit.char;

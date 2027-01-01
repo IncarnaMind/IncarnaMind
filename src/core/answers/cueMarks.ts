@@ -194,7 +194,12 @@ export function transcriptSpeakerFocus(
   },
   terms: readonly string[],
   speakersOf: (documentId: string) => TranscriptSpeakers | null | undefined,
-  pageTexts: (documentId: string, contentHash: string, from: number, to: number) => PageText[],
+  pageTexts: (
+    documentId: string,
+    contentHash: string,
+    from: number,
+    to: number,
+  ) => readonly PageText[],
   speakerAt = speakerMark,
 ): { quote: string; at: number } | null {
   if (

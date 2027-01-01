@@ -15,6 +15,7 @@ import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } fro
 import { indexedTextSql } from "./indexedText";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
+import { cachedLivePassage } from "./readCache";
 import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
 import {
   CATALOG_RANK_MIN_DOCS,
@@ -612,13 +613,16 @@ export function windowedPassagesBySeq(db: Database, seqs: readonly number[]): Wi
 
 /** A live Passage of a live Document, with its window; null for any other. */
 export function livePassage(db: Database, passageId: string): WindowedPassage | null {
-  const row = db.get<WindowedRow>(
-    `SELECT ${WINDOWED_COLUMNS}
-     FROM passages p JOIN documents d ON d.id = p.document_id
-     WHERE p.id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
-    [passageId],
-  );
-  return row ? toWindowed(row) : null;
+  const cached = cachedLivePassage(db, passageId, () => {
+    const row = db.get<WindowedRow>(
+      `SELECT ${WINDOWED_COLUMNS}
+       FROM passages p JOIN documents d ON d.id = p.document_id
+       WHERE p.id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
+      [passageId],
+    );
+    return row ? toWindowed(row) : null;
+  });
+  return cached ? { ...cached } : null;
 }
 
 /** The live Passages of a live Document at positions `from` to `to`, in reading order. */

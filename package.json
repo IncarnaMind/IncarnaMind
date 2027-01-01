@@ -100,7 +100,7 @@
     "stress:meetings:ui": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsUi.stress.ts",
     "stress:meetings:motion": "playwright test -c e2e/stress/meetings/playwright.config.ts meetingsMotion.stress.ts",
     "stress:meetings:goose": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs e2e/stress/meetings/meetingsGoose.ts",
-    "stress:note": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/noteOwnAi.stress.ts",
+    "stress:note": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/noteOwnAi.stress.ts e2e/stress/typingDuringCheck.stress.ts",
     "stress:note:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs eval/stressNoteOwnAi/run.ts"
   },
   "dependencies": {

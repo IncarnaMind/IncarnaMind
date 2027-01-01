@@ -10,7 +10,7 @@ import {
 import { linkedPassages } from "./linkedPassages";
 import { periodPassages } from "./monthFiles";
 import { type NamedRow, namedRow, ofMonth, otherFormsIn } from "./namedRowPassages";
-import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
+import { assembled, inCheckTurn, yieldTurnIfLong } from "./passagesWithPauses";
 import { memoizedWindowOf } from "./passageWindows";
 import { periodRowFinder, type SearchIn } from "./periodRowPassages";
 import { searchTextForSentence } from "./preloadCheckPassages";
@@ -49,7 +49,9 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       const cached = byQuery.get(query);
       if (cached !== undefined) return cached;
       turnStarted = await yieldTurnIfLong(turnStarted);
-      const hits = await deps.search(query, scope, params);
+      // Run the synchronous keyword search inside `inCheckTurn`, then await any async embeddings outside the queue.
+      const { promise } = await inCheckTurn(() => ({ promise: deps.search(query, scope, params) }));
+      const hits = await promise;
       byQuery.set(query, hits);
       return hits;
     };

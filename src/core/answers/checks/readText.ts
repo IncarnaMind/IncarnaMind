@@ -9,6 +9,7 @@ import {
   CHART_NODE,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
+  GENERATED_MARK,
   WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
 } from "../../api";
@@ -32,6 +33,17 @@ export const textOf = perElement((element): string => {
           : INLINE_NODE,
     )
     .join("");
+});
+
+/** Whether any direct `Y.XmlText` child of `element` carries `GENERATED_MARK`. */
+export const hasGeneratedMark = perElement((element): boolean => {
+  for (const child of element.toArray()) {
+    if (!(child instanceof Y.XmlText)) continue;
+    for (const run of child.toDelta() as Run[]) {
+      if (typeof run.insert === "string" && run.attributes?.[GENERATED_MARK] != null) return true;
+    }
+  }
+  return false;
 });
 
 /** `textOf` with what a Word file's own tracked changes delete left out, and its places in `textOf` (#4978). */

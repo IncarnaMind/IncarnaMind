@@ -59,9 +59,14 @@ const newExtrasCache = (): ExtrasCache => ({
   markerNotes: new Map(),
 });
 
-const figuresByTable = new WeakMap<TableCache, Map<string, boolean>>();
 const unitsByTable = new WeakMap<TableCache, UnitLinesCache>();
 const extrasByTable = new WeakMap<TableCache, ExtrasCache>();
+
+export interface ContextReader {
+  (line: Pick<SelectedSentence, "element" | "from" | "to" | "text">): LineContext;
+  /** Whether `element`'s frame carries `opening` lines, without reading unit lines or clauses. */
+  hasOpening(element: Y.XmlElement): boolean;
+}
 
 export function contextReader(
   verification: Verification | null,
@@ -70,7 +75,7 @@ export function contextReader(
   savedFrom?: SavedFrom,
   omit?: OutsideWallOmit,
   gate?: OutsideWallGate | null,
-): (line: Pick<SelectedSentence, "element" | "from" | "to" | "text">) => LineContext {
+): ContextReader {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification);
   const grids = givenLayouts(omit?.elements);
@@ -81,15 +86,7 @@ export function contextReader(
   const units = omit ? unitLinesCache() : (unitsByTable.get(tableCache) ?? unitLinesCache());
   if (!omit) unitsByTable.set(tableCache, units);
   const lineCache = new Map<object, LineContext>();
-  const figures = figuresByTable.get(tableCache) ?? new Map<string, boolean>();
-  figuresByTable.set(tableCache, figures);
-  const hasFigures = (text: string): boolean => {
-    const known = figures.get(text);
-    if (known !== undefined) return known;
-    const found = hasFigure(text);
-    figures.set(text, found);
-    return found;
-  };
+  const openingCache = new Map<Y.XmlElement, boolean>();
   const sumsOf = lineSumsReader(verification);
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
@@ -101,7 +98,9 @@ export function contextReader(
           : !verification.sheets
             ? fileLineContext(element, grids, title, read, tableCache)
             : {};
-  return (line) => {
+  const readContext = ((
+    line: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
+  ): LineContext => {
     const cached = lineCache.get(line);
     if (cached !== undefined) return cached;
     const { element } = line;
@@ -111,9 +110,11 @@ export function contextReader(
     const context = framed(element);
     const { above = "" } = context.frame ?? {};
     const aboveLines = above === "" ? [] : above.split("\n");
+    const sectionUnits =
+      !perCellWorkbook && !verification?.slides ? ownSectionUnitLines(line, true, units, omit) : [];
     const extraUnits =
-      !perCellWorkbook && !verification?.slides && hasFigures(row || line.text)
-        ? ownSectionUnitLines(line, true, units, omit).filter((unit) => !aboveLines.includes(unit))
+      sectionUnits.length > 0 && hasFigure(row || line.text)
+        ? sectionUnits.filter((unit) => !aboveLines.includes(unit))
         : [];
     const withUnits = [above, ...extraUnits].filter(Boolean).join("\n");
     const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row), omit?.elements);
@@ -171,5 +172,13 @@ export function contextReader(
     };
     lineCache.set(line, result);
     return result;
+  }) as ContextReader;
+  readContext.hasOpening = (element) => {
+    const cached = openingCache.get(element);
+    if (cached !== undefined) return cached;
+    const has = framed(element).frame?.opening !== undefined;
+    openingCache.set(element, has);
+    return has;
   };
+  return readContext;
 }

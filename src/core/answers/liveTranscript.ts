@@ -252,7 +252,7 @@ export function assembleLiveTranscript(input: {
   staleHash: string | null;
   document: Pick<Document, "contentHash" | "status" | "fileStatus"> | null;
   passages(): WindowedPassage[];
-  pageTexts(contentHash: string): PageText[];
+  pageTexts(contentHash: string): readonly PageText[];
   confirmedCues(): readonly Cue[];
   behind: boolean;
   screen: LiveTranscript["screen"];
