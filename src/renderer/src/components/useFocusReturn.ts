@@ -30,11 +30,20 @@ export interface FocusReturn {
 }
 
 const CLOSING_MENU_MS = 500;
-const FOCUSABLE =
-  'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+const SAFE_FOCUSABLE =
+  'button:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+const HARMFUL_TEST_ID =
+  /(?:^|-)(?:close|delete|remove|dismiss|discard|clear|empty|stop|disconnect|unpin)(?:$|-)|\.(?:delete|remove)$/;
+const HARMFUL_LABEL = /^(?:Close|Delete|Remove|关闭|删除|移除)\b/i;
 
 const menuOpeners = new WeakMap<HTMLElement, () => HTMLElement | null>();
 let recentMenuOpener: { element: HTMLElement; at: number } | null = null;
+let stopRecentMenuWatch: (() => void) | null = null;
+
+function unwatchRecentMenu(): void {
+  stopRecentMenuWatch?.();
+  stopRecentMenuWatch = null;
+}
 
 /** Records the control that opened a popover menu or submenu, so overlays opened from it return there. */
 export function registerMenuOpener(menu: HTMLElement, opener: () => HTMLElement | null): void {
@@ -62,10 +71,23 @@ export function resolveMenuOpener(start: FocusableElement): HTMLElement | null {
 export function noteClosingMenu(menu: HTMLElement | null): void {
   if (!menu) return;
   const opener = resolveMenuOpener(menu);
-  if (opener) recentMenuOpener = { element: opener, at: Date.now() };
+  if (!opener) return;
+  unwatchRecentMenu();
+  recentMenuOpener = { element: opener, at: Date.now() };
+  if (typeof document.addEventListener === "function") {
+    const onFocusIn = (event: Event) => {
+      const target = event.target;
+      if (target === document.body) return;
+      if (isFocusableElement(target) && target.closest?.('[role="menu"]') != null) return;
+      clearClosingMenu();
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    stopRecentMenuWatch = () => document.removeEventListener("focusin", onFocusIn, true);
+  }
 }
 
 export function clearClosingMenu(): void {
+  unwatchRecentMenu();
   recentMenuOpener = null;
 }
 
@@ -104,12 +126,12 @@ export function rememberFocus(): Remembered | null {
   const focused = isFocusableElement(document.activeElement) ? document.activeElement : null;
   if (focused && focused !== document.body) {
     const opener = resolveMenuOpener(focused);
-    recentMenuOpener = null;
+    clearClosingMenu();
     if (opener) return usable(opener) ? { element: opener, caret: caretOf(opener) } : null;
     return { element: focused, caret: caretOf(focused) };
   }
   const held = recentMenuOpener;
-  recentMenuOpener = null;
+  clearClosingMenu();
   if (held && Date.now() - held.at <= CLOSING_MENU_MS && usable(held.element)) {
     return { element: held.element, caret: caretOf(held.element) };
   }
@@ -124,25 +146,100 @@ const inClosedLayer = (element: Element): boolean => {
   }
 };
 
-/** Moves focus to a sensible visible control on the page when an overlay's opener is gone. */
+const isHarmfulFallback = (element: HTMLElement): boolean => {
+  if (typeof element.matches === "function") {
+    if (element.matches('input, textarea, [contenteditable="true"], [data-testid="mind-editor"]')) {
+      return true;
+    }
+  }
+  if (element.closest?.('[data-testid="mind-editor"]') != null) return true;
+  if (typeof element.getAttribute === "function") {
+    if (
+      element.getAttribute("role") === "tab" &&
+      element.getAttribute("aria-selected") !== "true"
+    ) {
+      return true;
+    }
+    const label = element.getAttribute("aria-label") ?? "";
+    if (label && HARMFUL_LABEL.test(label)) return true;
+  }
+  if (element.classList?.contains("tab-close")) return true;
+  const testId = element.dataset?.testid ?? "";
+  if (testId && HARMFUL_TEST_ID.test(testId)) return true;
+  return element.dataset?.destructive === "true";
+};
+
+const tryFocus = (candidate: HTMLElement | null, overlay: Element | null): boolean => {
+  if (
+    !candidate ||
+    overlay?.contains(candidate) ||
+    inClosedLayer(candidate) ||
+    !usable(candidate)
+  ) {
+    return false;
+  }
+  if (isHarmfulFallback(candidate)) return false;
+  candidate.focus();
+  return document.activeElement === candidate;
+};
+
+const firstSafeIn = (region: Element | null, overlay: Element | null): boolean => {
+  if (!region || typeof region.querySelectorAll !== "function") return false;
+  for (const candidate of region.querySelectorAll<HTMLElement>(SAFE_FOCUSABLE)) {
+    if (tryFocus(candidate, overlay)) return true;
+  }
+  return false;
+};
+
+/**
+ * Moves focus to a safe visible control when an overlay's opener is gone: inside an open dialog
+ * underneath if one exists, otherwise the shown tab of the focused tab group, otherwise the first
+ * non-destructive, non-text control in view (never a close/delete button, another tab, or Note text).
+ */
 export function focusPageFallback(overlay: Element | null): boolean {
   if (typeof document.querySelector !== "function") return false;
+  if (typeof document.querySelectorAll === "function") {
+    const openDialogs = [...document.querySelectorAll<HTMLElement>("dialog[open]")].reverse();
+    for (const dialog of openDialogs) {
+      if (dialog === overlay || overlay?.contains(dialog)) continue;
+      if (firstSafeIn(dialog, overlay)) return true;
+    }
+  }
+  const shownTab =
+    document.querySelector<HTMLElement>(
+      '[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]',
+    ) ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  if (tryFocus(shownTab, overlay)) return true;
   const regions = [
     document.querySelector('[data-testid="tab-group"][data-focused]'),
     document.querySelector("main"),
     document.body,
   ];
   for (const region of regions) {
-    if (!region || typeof region.querySelectorAll !== "function") continue;
-    for (const candidate of region.querySelectorAll<HTMLElement>(FOCUSABLE)) {
-      if (overlay?.contains(candidate)) continue;
-      if (inClosedLayer(candidate)) continue;
-      if (!usable(candidate)) continue;
-      candidate.focus();
-      if (document.activeElement === candidate) return true;
-    }
+    if (firstSafeIn(region, overlay)) return true;
   }
   return false;
+}
+
+/** Returns focus to a check card's strip button on Escape when focus was in the card, on body, or on the tab strip. */
+export function returnCheckCardFocus(
+  how: "escape" | "outside",
+  anchor: HTMLElement | null,
+  after?: () => void,
+): void {
+  if (how === "escape") {
+    const active = document.activeElement;
+    if (
+      active === document.body ||
+      active?.closest(".check-card") ||
+      active?.closest('[data-testid="tab-strip"]')
+    ) {
+      const button = anchor?.querySelector<HTMLElement>("button:not([disabled])");
+      if (button) button.focus();
+      else focusPageFallback(null);
+    }
+  }
+  after?.();
 }
 
 /**
