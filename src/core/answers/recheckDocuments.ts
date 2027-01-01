@@ -10,19 +10,171 @@ import type {
   TranscriptSpeakers,
 } from "../api";
 import { quotesHidden } from "../documents/hiddenWords";
-import type { AnswerDocuments } from "./citations";
+import type { PageText } from "../documents/passages";
+import type { AnswerDocuments, PageRange } from "./citations";
+
+export interface SheetCandidate {
+  sheet: string;
+  ranges: PageRange[];
+}
+
+export type SheetSearch = { kind: "as-cited" } | { kind: "sheets"; sheets: SheetCandidate[] };
+
+function rangesOnSheet(
+  sheetUnits: readonly PageText[],
+  location: Extract<CitationLocation, { kind: "rows" }>,
+  cited: PageRange,
+): PageRange[] {
+  const ranges: PageRange[] = [];
+  const seen = new Set<string>();
+  const add = (pageFrom: number, pageTo: number) => {
+    const key = `${pageFrom}:${pageTo}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      ranges.push({ pageFrom, pageTo });
+    }
+  };
+  const pages = sheetUnits.flatMap((u) => (u.page === null ? [] : [u.page]));
+  const { pageFrom: citedFrom, pageTo: citedTo } = cited;
+  if (citedFrom !== null && citedTo !== null) {
+    const inCited = pages.filter((p) => p >= citedFrom && p <= citedTo);
+    const first = inCited[0];
+    const last = inCited.at(-1);
+    if (first !== undefined && last !== undefined) add(first, last);
+  }
+  const overlapping = sheetUnits.flatMap((unit, index) => {
+    if (unit.page === null) return [];
+    const rows = unit.label?.rows ?? [];
+    const body = index === 0 ? rows : rows.slice(repeatedLines(unit.label));
+    const first = body[0];
+    const last = body.at(-1);
+    return first !== undefined &&
+      last !== undefined &&
+      first <= location.to &&
+      last >= location.from
+      ? [unit.page]
+      : [];
+  });
+  const firstOverlap = overlapping[0];
+  const lastOverlap = overlapping.at(-1);
+  if (firstOverlap !== undefined && lastOverlap !== undefined) {
+    add(firstOverlap, lastOverlap);
+    for (const page of overlapping) add(page, page);
+  }
+  const solePage = pages[0];
+  if (pages.length === 1 && solePage !== undefined) add(solePage, solePage);
+  return ranges;
+}
 
 /**
- * When a Citation names a workbook sheet (`location.kind === "rows"` with a non-null `sheet`),
- * restricts `units` to that sheet so reordering, adding, hiding or resizing earlier sheets never
- * matches the quote on a different sheet.
+ * Decides which workbook sheets (and Unit ranges on each) may hold a row Citation:
+ * - if the cited sheet name exists now, only that sheet;
+ * - if the cited sheet is hidden, no visible sheet (so `notOnPages` reports `hidden-sheet`);
+ * - if the cited sheet name is gone and the cited version's text is kept, only sheets whose names
+ *   did not exist in the cited version (a renamed sheet, never an already-named sheet that slid);
+ * - if the cited version's text is no longer kept, fall back to the cited Unit as before.
  */
-export function unitsOnCitedSheet<
-  U extends { kind?: string; label?: { sheet?: string | null } | null },
->(units: readonly U[], location: CitationLocation | null | undefined): readonly U[] {
-  const sheet = location?.kind === "rows" ? location.sheet : null;
-  if (sheet === null || !units.some((unit) => unit.kind === "rows")) return units;
-  return units.filter((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === sheet);
+export function sheetSearchFor(
+  documents: RecheckDocuments,
+  input: Pick<CitationToRecheck, "documentId" | "location" | "pageFrom" | "pageTo"> & {
+    contentHash?: string | null;
+  },
+  currentUnits: readonly PageText[],
+): SheetSearch {
+  const { location } = input;
+  if (
+    location?.kind !== "rows" ||
+    location.sheet === null ||
+    !currentUnits.some((unit) => unit.kind === "rows")
+  ) {
+    return { kind: "as-cited" };
+  }
+  const bySheet = new Map<string, PageText[]>();
+  for (const unit of currentUnits) {
+    const name = unit.kind === "rows" ? (unit.label?.sheet ?? null) : null;
+    if (name === null) continue;
+    const list = bySheet.get(name);
+    if (list) list.push(unit);
+    else bySheet.set(name, [unit]);
+  }
+  const cited: PageRange = { pageFrom: input.pageFrom, pageTo: input.pageTo };
+  const sameSheet = bySheet.get(location.sheet);
+  if (sameSheet) {
+    return {
+      kind: "sheets",
+      sheets: [{ sheet: location.sheet, ranges: rangesOnSheet(sameSheet, location, cited) }],
+    };
+  }
+  const [doc] = documents.getMany?.([input.documentId]) ?? [];
+  if (doc?.unreadParts?.hiddenSheets.includes(location.sheet)) {
+    return { kind: "sheets", sheets: [] };
+  }
+  const citedUnits = input.contentHash
+    ? documents.pageTexts(input.documentId, input.contentHash, null, null)
+    : [];
+  if (citedUnits.length === 0) return { kind: "as-cited" };
+  const oldNames = new Set(
+    citedUnits.flatMap((unit) =>
+      unit.kind === "rows" && unit.label?.sheet ? [unit.label.sheet] : [],
+    ),
+  );
+  const sheets: SheetCandidate[] = [];
+  for (const [name, sheetUnits] of bySheet) {
+    if (!oldNames.has(name)) {
+      sheets.push({ sheet: name, ranges: rangesOnSheet(sheetUnits, location, cited) });
+    }
+  }
+  return { kind: "sheets", sheets };
+}
+
+/**
+ * Matches a Citation against the current version's Units, applying `sheetSearchFor` when it is a
+ * workbook row Citation. If multiple new sheets hold the quote, takes the one at the cited Unit,
+ * else returns null so the caller reports `not-found`.
+ */
+export function matchOnWorkbookSheets(
+  documents: RecheckDocuments,
+  input: Pick<CitationToRecheck, "documentId" | "location" | "pageFrom" | "pageTo"> & {
+    contentHash?: string | null;
+  },
+  units: readonly PageText[],
+  inRange: (range: PageRange) => readonly PageText[],
+  matchIn: (
+    range: readonly PageText[],
+    target: PageRange,
+    targetLocation: CitationLocation | null | undefined,
+  ) => CitationRecheck | null,
+): { matched: CitationRecheck | null; restricted: boolean } {
+  const cited: PageRange = { pageFrom: input.pageFrom, pageTo: input.pageTo };
+  const search = sheetSearchFor(documents, input, units);
+  if (search.kind === "as-cited") {
+    return { matched: matchIn(inRange(cited), cited, input.location), restricted: false };
+  }
+  const matches: CitationRecheck[] = [];
+  for (const { sheet, ranges } of search.sheets) {
+    const sheetLocation =
+      input.location?.kind === "rows" ? { ...input.location, sheet } : input.location;
+    for (const candidate of ranges) {
+      const sheetRange = inRange(candidate).filter(
+        (unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === sheet,
+      );
+      const hit = matchIn(sheetRange, candidate, sheetLocation);
+      if (hit) {
+        matches.push(hit);
+        break;
+      }
+    }
+  }
+  if (matches.length === 1 && matches[0]) return { matched: matches[0], restricted: true };
+  const { pageFrom: citedFrom, pageTo: citedTo } = cited;
+  if (matches.length > 1 && citedFrom !== null && citedTo !== null) {
+    const atCited = matches.filter(
+      (m) =>
+        m.pageFrom !== null && m.pageTo !== null && m.pageFrom <= citedTo && m.pageTo >= citedFrom,
+    );
+    if (atCited.length === 1 && atCited[0]) return { matched: atCited[0], restricted: true };
+  }
+  return { matched: null, restricted: true };
 }
 
 /** What re-checking a Citation against the current version needs from Documents. */
@@ -86,108 +238,13 @@ export function notOnPages(
   return { ...unread, location: input.location ?? null };
 }
 
-const MIN_SHEET_SHIFT_QUOTE = 16;
-
-function recheckOnItsSheet<
-  Cited extends Pick<
-    CitationToRecheck,
-    "documentId" | "location" | "pageFrom" | "pageTo" | "quote"
-  >,
->(
-  documents: RecheckDocuments,
-  input: Cited,
-  now: CitationRecheck,
-  recheck: (documents: RecheckDocuments, input: Cited) => CitationRecheck,
-): CitationRecheck {
-  const { location } = input;
-  if (now.contentHash === null || location?.kind !== "rows" || location.sheet === null) return now;
-  const sheetUnits = documents
-    .pageTexts(input.documentId, now.contentHash, null, null)
-    .flatMap((unit) =>
-      unit.kind === "rows" && (unit.label?.sheet ?? null) === location.sheet && unit.page !== null
-        ? [{ unit, page: unit.page }]
-        : [],
-    )
-    .map(({ unit, page }, index) => {
-      const rows = unit.label?.rows ?? [];
-      const body = index === 0 ? rows : rows.slice(repeatedLines(unit.label));
-      return { page, body };
-    });
-  if (sheetUnits.length === 0) return now;
-  const allPages = sheetUnits.map((u) => u.page);
-  const overlapping = sheetUnits
-    .filter(({ body }) => {
-      const first = body[0];
-      const last = body.at(-1);
-      return (
-        first !== undefined && last !== undefined && first <= location.to && last >= location.from
-      );
-    })
-    .map((u) => u.page);
-  const span =
-    input.pageFrom !== null && input.pageTo !== null && input.pageTo >= input.pageFrom
-      ? input.pageTo - input.pageFrom + 1
-      : 1;
-  const candidates: [number, number][] = [];
-  const seen = new Set<string>();
-  const add = (from: number, to: number) => {
-    const key = `${from}:${to}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      candidates.push([from, to]);
-    }
-  };
-  const firstOverlap = overlapping[0];
-  const lastOverlap = overlapping.at(-1);
-  if (firstOverlap !== undefined && lastOverlap !== undefined) {
-    add(firstOverlap, lastOverlap);
-    for (const page of overlapping) add(page, page);
-  }
-  const solePage = allPages[0];
-  if (allPages.length === 1 && solePage !== undefined) {
-    add(solePage, solePage);
-  } else if (span > 1 && firstOverlap !== undefined) {
-    const firstIdx = allPages.indexOf(firstOverlap);
-    const endPage = allPages[firstIdx + span - 1];
-    if (firstIdx >= 0 && endPage !== undefined) add(firstOverlap, endPage);
-  }
-  // If rows were inserted or removed earlier on a multi-unit sheet, check its other units (nearest
-  // first) only for a row/multi-cell or long quote, so a short edited figure cannot jump copies.
-  const cleaned = cleanQuote(input.quote);
-  if (allPages.length > 1 && (cleaned.includes("\t") || cleaned.length >= MIN_SHEET_SHIFT_QUOTE)) {
-    const dist = ({ body }: (typeof sheetUnits)[number]) => {
-      const first = body[0];
-      const last = body.at(-1);
-      return first === undefined || last === undefined
-        ? Number.POSITIVE_INFINITY
-        : Math.abs((first + last) / 2 - location.from);
-    };
-    for (const u of [...sheetUnits].sort((a, b) => dist(a) - dist(b))) add(u.page, u.page);
-    for (let i = 1; i < allPages.length; i++) {
-      const prev = allPages[i - 1];
-      const curr = allPages[i];
-      if (prev !== undefined && curr !== undefined) add(prev, curr);
-    }
-  }
-  for (const [pageFrom, pageTo] of candidates) {
-    const there = recheck(documents, { ...input, pageFrom, pageTo });
-    if (there.check === "found" || there.checkReason === "unsure-word") return there;
-  }
-  return now;
-}
-
 /**
- * Checks a quote at its cited Units, and when not found there:
- * - for a Transcript (`time`), checks whichever block holds that time now (#5203);
- * - for a workbook (`rows` with a named sheet), checks that same sheet's current Units so
- *   reordering sheets or resizing earlier sheets keeps Citations on their sheet without ever
- *   matching on another sheet.
+ * Checks a quote at its cited Units, and a Transcript's line that isn't there at its time in
+ * whichever block that is now: lines filled in before it, as after a crash in a call, move it to a
+ * later block (#5203).
  */
 export function recheckAtItsTime<
-  Cited extends Pick<
-    CitationToRecheck,
-    "documentId" | "location" | "pageFrom" | "pageTo" | "quote"
-  >,
+  Cited extends Pick<CitationToRecheck, "documentId" | "location" | "pageFrom" | "pageTo">,
 >(
   documents: RecheckDocuments,
   input: Cited,
@@ -195,11 +252,9 @@ export function recheckAtItsTime<
 ): CitationRecheck {
   const now = recheck(documents, input);
   const { location } = input;
-  if (now.check !== "not-found" || now.contentHash === null) return now;
-  if (location?.kind === "rows" && location.sheet !== null) {
-    return recheckOnItsSheet(documents, input, now, recheck);
+  if (now.check !== "not-found" || now.contentHash === null || location?.kind !== "time") {
+    return now;
   }
-  if (location?.kind !== "time") return now;
   const pages = documents
     .pageTexts(input.documentId, now.contentHash, null, null)
     .filter(

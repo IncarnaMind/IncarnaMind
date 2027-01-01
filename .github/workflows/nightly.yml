@@ -465,7 +465,7 @@ jobs:
               echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
               exit 1
             fi
-            BASE="$INPUT_FIRST_SEED"
+            BASE=$((10#$INPUT_FIRST_SEED))
           else
             BASE=$((GITHUB_RUN_NUMBER * 10000 + 1000))
           fi

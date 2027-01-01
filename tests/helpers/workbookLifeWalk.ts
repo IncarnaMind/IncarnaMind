@@ -349,8 +349,22 @@ export async function walkWorkbookLife(seed: number): Promise<WorkbookLifeResult
 
     // 1. Mutable key figure row on Detail (will change figure).
     const mutableCite = await citeCellRow(book1.model.detailName, book1.places.mutableRow, 1);
-    // 2. Stable row on Detail (value unchanged, may shift row if row-added-middle, or sheet renamed/moved).
-    const stableDetailCite = await citeCellRow(book1.model.detailName, book1.places.stableRow, 1);
+    // 2. Stable row on Detail (label + amount columns: untouched by column-removed, may shift row
+    //    on row-added-middle, and may change sheet name/order on sheet-renamed / sheet-moved).
+    const stableEntry = indexedBefore.get(`${book1.model.detailName}!${book1.places.stableRow}:1`);
+    const stablePair = stableEntry
+      ? (stableEntry.page.text.split("\n")[stableEntry.line] ?? "")
+          .split("\t")
+          .slice(0, 2)
+          .join("\t")
+      : "";
+    const stableDetailCite =
+      stableEntry && stablePair
+        ? await core.citeSelection({
+            documentId: initialDoc.id,
+            parts: [{ unit: stableEntry.page.page, text: stablePair }],
+          })
+        : null;
     // 3. Untouched static row on Summary (always stays on Summary row 6, even when sheets move).
     const summaryStaticCite = await citeCellRow(
       book1.model.summaryName,
@@ -549,13 +563,9 @@ export async function walkWorkbookLife(seed: number): Promise<WorkbookLifeResult
       }
     }
 
-    // 2. Detail stable row: when Detail was NOT renamed and column was NOT removed from its row line,
-    //    it MUST stay found on its updated row (shifted +1 if row-added-middle)!
-    if (
-      stableDetailCite &&
-      !mutations.includes("sheet-renamed") &&
-      !mutations.includes("column-removed")
-    ) {
+    // 2. Detail stable row: MUST stay found on its updated sheet name and row across every
+    //    mutation (including sheet-renamed alone and combined with moved/row-added/column-removed/hidden).
+    if (stableDetailCite) {
       const rStable = checked(
         await core.recheckCitation({
           mindId: null,
