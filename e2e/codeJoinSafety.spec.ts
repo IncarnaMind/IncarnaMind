@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import type { Editor } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
@@ -148,11 +148,66 @@ test("answering a pending Block change keeps neighbouring words", async () => {
     await window.keyboard.press("Backspace");
     expect.soft(await savedAsShown(window, id)).toEqual(before);
     await runCommandNamed(window, "proposal.acceptAll", "command.proposal.acceptAll");
-    await expect(editor).toContainText("User words.");
-    expect(JSON.stringify(await savedAsShown(window, id))).toContain("User words.");
+    await expect.soft(editor).toContainText("User words.");
+    expect.soft(JSON.stringify(await savedAsShown(window, id))).toContain("User words.");
+    await window.keyboard.press("ControlOrMeta+z");
+    expect(await savedAsShown(window, id)).toEqual(before);
   } finally {
     await app.close();
     await removeDataFolder(data);
     await removeDataFolder(home);
   }
 });
+
+for (const language of ["en", "zh-CN"] as const)
+  for (const outcome of ["accept", "reject"] as const)
+    test(`${outcome} after a selection across a waiting Block keeps the other words (${language})`, async () => {
+      const data = await createDataFolder();
+      const home = await realpath(await createDataFolder());
+      const { app, window } = await launchApp(data, { home });
+      try {
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        const id = await makeNote(window, "Change", [
+          mindNode("paragraph", {
+            id: "removed",
+            proposal: { id: "change", request: "request", kind: "delete" },
+          }, ["Old words."]),
+          mindNode("paragraph", { id: "ordinary" }, ["User words."]),
+        ]);
+        await openFromAllByKey(window, `mind:${id}`);
+        const editor = frontMind(window).getByTestId("mind-editor");
+        const old = editor.locator('p[data-id="removed"]');
+        await expect(old).toBeVisible();
+        await old.click();
+        await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+        for (let i = 0; i < 3; i++) await window.keyboard.press("ArrowRight");
+        for (let i = 0; i < 11; i++) await window.keyboard.press("Shift+ArrowRight");
+        await expect.poll(() => editor.evaluate((dom) => {
+          const selection = (dom as unknown as { editor: Editor }).editor.state.selection;
+          return {
+            anchor: selection.$anchor.parent.attrs.id,
+            anchorOffset: selection.$anchor.parentOffset,
+            head: selection.$head.parent.attrs.id,
+            headOffset: selection.$head.parentOffset,
+          };
+        })).toEqual({ anchor: "removed", anchorOffset: 3, head: "ordinary", headOffset: 3 });
+        const before = await savedAsShown(window, id);
+        await window.keyboard.press("Backspace");
+        const after = await savedAsShown(window, id) as JSONContent;
+        expect(after.content?.map((block) => block.content?.map((child) => child.text).join("")))
+          .toEqual(["Old", "r words."]);
+        await runCommandNamed(window, outcome === "accept" ? "proposal.acceptAll" : "proposal.rejectAll",
+          outcome === "accept" ? "command.proposal.acceptAll" : "command.proposal.rejectAll");
+        await expect(editor).toContainText("r words.");
+        expect(JSON.stringify(await savedAsShown(window, id))).toContain("r words.");
+        await window.keyboard.press("ControlOrMeta+z");
+        expect(await savedAsShown(window, id)).toEqual(after);
+        await window.keyboard.press("ControlOrMeta+z");
+        expect(await savedAsShown(window, id)).toEqual(before);
+      } finally {
+        await app.close();
+        await removeDataFolder(data);
+        await removeDataFolder(home);
+      }
+    });

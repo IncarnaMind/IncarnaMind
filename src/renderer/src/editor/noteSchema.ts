@@ -48,6 +48,7 @@ import {
   TextSize,
 } from "./formatSchema";
 import { LazyCodeBlock } from "./lazyCodeBlock";
+import { LosslessJoin } from "./losslessJoin";
 import { MailQuoteAttribute } from "./mailQuoteSchema";
 import { BlockMath, InlineMath } from "./mathNodes";
 import { MissingNumber } from "./missingNumberSchema";
@@ -290,6 +291,7 @@ export function noteExtensions({
     AnalysisTableMarker.configure({ view: analysisTableView ?? null }),
     AnalysisTableGuard,
     SelectContentBlock,
+    LosslessJoin,
     Footnote.configure({ view: footnoteView ?? null }),
     DocumentChip.configure({ view: documentChipView ?? null }),
     Chart.configure({ view: chartView ?? null }),
