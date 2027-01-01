@@ -31,6 +31,7 @@ import {
   type ProposalRef,
   type ProposalRequest,
   type RecordAiUseInput,
+  WORD_CHANGE_ID,
 } from "../core/api";
 import { originOf, restoreOrigins } from "./blockOrigins";
 import { dropEmptied, LISTS } from "./emptiedLists";
@@ -259,7 +260,8 @@ function foundTargets(blocks: Y.XmlFragment): {
     entry.target ??= ref.target;
     if (part) entry.follows.push(...followsOf(part.getAttribute(PROPOSAL_ATTRIBUTE)));
     const placed = part === null || !TABLE_PARTS.has(part.nodeName);
-    if (placed) entry.table = false;
+    const wordTable = part?.nodeName === "table" && ref.id.startsWith(WORD_CHANGE_ID);
+    if (placed && !wordTable) entry.table = false;
     if (removes !== null) {
       entry.text += removes.text;
       entry.before += removes.before;
@@ -288,7 +290,13 @@ function foundTargets(blocks: Y.XmlFragment): {
             child,
           );
           atom++;
-          if (child.nodeName === "tableCell" || child.nodeName === "tableHeader") {
+          if (
+            attribute.id.startsWith(WORD_CHANGE_ID) &&
+            (child.nodeName === "table" || TABLE_PARTS.has(child.nodeName))
+          ) {
+            visit(child);
+            atom++;
+          } else if (child.nodeName === "tableCell" || child.nodeName === "tableHeader") {
             for (const inner of child.toArray()) {
               if (inner instanceof Y.XmlElement && inner.nodeName === "table") {
                 tables.push(inner);

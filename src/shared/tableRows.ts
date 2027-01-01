@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
+import { PROPOSAL_ATTRIBUTE, type ProposalAttribute, WORD_CHANGE_ID } from "../core/api";
 
 /** The outermost enclosing table an element is in; null when it is in none. */
 export function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
@@ -77,9 +77,16 @@ export function cellsInColumnsOf(grid: TableGrid): {
   const { starts, widths } = layoutGrid(grid);
   const columns = new Map<
     string,
-    { ref: ProposalAttribute; width: number; at: Map<number, "accept" | "reject"> }
+    {
+      ref: ProposalAttribute;
+      width: number;
+      at: Map<number, "accept" | "reject">;
+      rows: Set<number>;
+    }
   >();
+  let plainRows = 0;
   for (const [r, row] of grid.entries()) {
+    if (!row.ref) plainRows++;
     const rowStarts = starts[r] as number[];
     const width = widths[r] ?? 0;
     for (const [c, cell] of row.cells.entries()) {
@@ -89,9 +96,12 @@ export function cellsInColumnsOf(grid: TableGrid): {
         ref: cell.ref,
         width,
         at: new Map<number, "accept" | "reject">(),
+        rows: new Set<number>(),
       };
       if (known.width === width && cell.span === 1) {
         known.at.set(rowStarts[c] ?? 0, cell.ref.kind === "delete" ? "accept" : "reject");
+        const down = Math.min(cell.rowspan ?? 1, grid.length - r);
+        for (let rr = r; rr < r + down; rr++) known.rows.add(rr);
       }
       columns.set(cell.ref.id, known);
     }
@@ -101,8 +111,11 @@ export function cellsInColumnsOf(grid: TableGrid): {
   for (const [r, row] of grid.entries()) {
     const rowStarts = starts[r] as number[];
     const width = widths[r] ?? 0;
-    for (const [id, { ref, width: expected, at }] of columns) {
+    for (const [id, { ref, width: expected, at, rows: seenRows }] of columns) {
       if (expected !== width) continue;
+      // A single-cell Word tracked change (`w:cellDel`/`w:cellIns` on one row of a multi-row table)
+      // stays on its cell rather than expanding to a full column.
+      if (id.startsWith(WORD_CHANGE_ID) && plainRows >= 2 && seenRows.size < 2) continue;
       for (const [place, on] of at) {
         if (
           row.ref?.id === id &&

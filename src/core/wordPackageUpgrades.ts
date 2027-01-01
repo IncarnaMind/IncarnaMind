@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { wordFileOf, wordImportProgressOf } from "../shared/wordFiles";
 import { setWordLook, wordLookOf } from "../shared/wordLook";
+import { setWordTableChangesVersion } from "../shared/wordTableVersion";
 import type { Logger } from "./adapters";
 import type { WordDocument } from "./documents/formats/docxImport";
 import { WORD_LOOK_VERSION } from "./documents/formats/docxLook";
@@ -13,6 +14,11 @@ import { wordErrorFields } from "./wordErrors";
 import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
 import type { createWordPackageOpenings } from "./wordPackageOpenings";
 import { convertWordParts, needsPartsConverted } from "./wordParts";
+import {
+  hasImportedTables,
+  needsTableChangesUpgraded,
+  upgradeWordTableChanges,
+} from "./wordTableChangesUpgrade";
 
 type ImportedPackage = { id: string; mind_id: string; sha256: string };
 
@@ -73,6 +79,7 @@ export function createWordPackageUpgrades({
             if (look && look.version >= WORD_LOOK_VERSION) return null;
             // The look is planned on what an import reads now, its notes and breaks the Note's own.
             convertWordParts(doc, blocks, structure);
+            upgradeWordTableChanges(doc, blocks, structure);
             if (look) clearLook(doc, blocks, structure.look);
             const planned = planLook(doc, blocks, structure, look?.version ?? null);
             applyLook(doc, planned);
@@ -106,18 +113,37 @@ export function createWordPackageUpgrades({
         doc !== null &&
         wordFileOf(doc) !== null &&
         wordImportProgressOf(doc) === null &&
-        needsPartsConverted(doc)
+        (needsPartsConverted(doc) || needsTableChangesUpgraded(doc))
       );
     });
 
   const convertNow = async (mindId: string): Promise<void> => {
     if (isClosed() || !partsPending(mindId)) return;
-    const row = db.get<{ sha256: string }>(
-      "SELECT sha256 FROM word_packages WHERE mind_id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL",
-      [mindId],
-    );
-    if (!row || !/^[0-9a-f]{64}$/.test(row.sha256)) return;
     try {
+      const onlyEmptyTables = content.read(mindId, (blocks) => {
+        const doc = blocks.doc;
+        return (
+          doc !== null &&
+          !needsPartsConverted(doc) &&
+          needsTableChangesUpgraded(doc) &&
+          !hasImportedTables(blocks)
+        );
+      });
+      if (onlyEmptyTables) {
+        db.background(() =>
+          content.upgrade(mindId, (blocks) => {
+            if (blocks.doc && needsTableChangesUpgraded(blocks.doc)) {
+              setWordTableChangesVersion(blocks.doc);
+            }
+          }),
+        );
+        return;
+      }
+      const row = db.get<{ sha256: string }>(
+        "SELECT sha256 FROM word_packages WHERE mind_id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL",
+        [mindId],
+      );
+      if (!row || !/^[0-9a-f]{64}$/.test(row.sha256)) return;
       let bytes: Uint8Array;
       try {
         bytes = await readFile(packagePath(row.sha256));
@@ -131,9 +157,12 @@ export function createWordPackageUpgrades({
       if (isClosed()) return;
       openings.countFromStart(mindId);
       const converted = db.background(() =>
-        content.upgrade(mindId, (blocks) =>
-          blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
-        ),
+        content.upgrade(mindId, (blocks) => {
+          if (!blocks.doc) return null;
+          const parts = convertWordParts(blocks.doc, blocks, structure);
+          upgradeWordTableChanges(blocks.doc, blocks, structure);
+          return parts;
+        }),
       );
       if (converted) log.info("word.parts.converted", { mindId, ...converted });
     } catch (error) {

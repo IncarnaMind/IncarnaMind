@@ -305,6 +305,12 @@ export function importedTableNode(
 }
 
 /** Builds a single `<w:tc>` element for `docx.ts`. */
+export interface DocxCellSpanChange {
+  keptSpan: number;
+  keptWidth: number;
+  attr: string;
+}
+
 export function docxTableCellXml(
   content: string,
   sizes: readonly number[],
@@ -313,10 +319,17 @@ export function docxTableCellXml(
   header: boolean,
   merge: string,
   tracking = "",
+  spanChange?: DocxCellSpanChange,
 ): string {
   const widthTwips = sizes.slice(at, at + colspan).reduce((sum, size) => sum + size, 0);
-  const span = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
   const shd = header ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : "";
+  if (spanChange) {
+    const keptSpan = spanChange.keptSpan > 1 ? `<w:gridSpan w:val="${spanChange.keptSpan}"/>` : "";
+    const fullSpan = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
+    const before = `<w:tcPr><w:tcW w:w="${widthTwips}" w:type="dxa"/>${fullSpan}${merge}${shd}${tracking}</w:tcPr>`;
+    return `<w:tc><w:tcPr><w:tcW w:w="${spanChange.keptWidth}" w:type="dxa"/>${keptSpan}${merge}${shd}${tracking}<w:tcPrChange${spanChange.attr}>${before}</w:tcPrChange></w:tcPr>${content}</w:tc>`;
+  }
+  const span = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
   return `<w:tc><w:tcPr><w:tcW w:w="${widthTwips}" w:type="dxa"/>${span}${merge}${shd}${tracking}</w:tcPr>${content}</w:tc>`;
 }
 

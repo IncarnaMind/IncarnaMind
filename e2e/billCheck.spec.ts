@@ -153,6 +153,8 @@ for (const words of CASES) {
       const inNote = (await checkCard(window)).getByTestId("health-worksOut");
       await expect(inNote).toBeVisible();
       await window.keyboard.press("Escape");
+      await expect(window.getByTestId("check-card")).toHaveCount(0);
+      await expect(window.getByTestId("note-head-badge").getByTestId("note-check")).toBeFocused();
       const subtotalMark = addsUp(frontMind(window)).first();
       await markShownFor(window, subtotalMark);
       await opened(subtotalMark);

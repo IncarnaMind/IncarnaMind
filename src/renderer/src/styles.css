@@ -7787,20 +7787,23 @@
    * so is text the AI is still working on.
    */
   .mind-editor ins.proposal-insert,
-  .mind-editor .proposal-node--insert:not(.citation-marker) {
+  .mind-editor .proposal-node--insert:not(.citation-marker),
+  .mind-editor :is(.tableWrapper, table, tr).proposal-node--insert :is(td, th) {
     color: var(--color-ink-answer);
     text-decoration: underline 1px var(--color-accent);
     text-decoration-skip-ink: none;
     text-underline-offset: 5px;
   }
   .mind-editor del.proposal-delete,
-  .mind-editor .proposal-node--delete:not(.citation-marker) {
+  .mind-editor .proposal-node--delete:not(.citation-marker),
+  .mind-editor :is(.tableWrapper, table, tr).proposal-node--delete :is(td, th) {
     color: var(--color-ink-meta);
     text-decoration: line-through 1px var(--color-ink-meta);
   }
   /* Someone's words from a Word file (#108) aren't AI text: in the User's ink, underlined the same. */
   .mind-editor ins.proposal-insert.proposal-theirs,
-  .mind-editor .proposal-node--insert.proposal-theirs:not(.citation-marker) {
+  .mind-editor .proposal-node--insert.proposal-theirs:not(.citation-marker),
+  .mind-editor :is(.tableWrapper, table, tr).proposal-node--insert.proposal-theirs :is(td, th) {
     color: var(--color-ink);
   }
   /* A Citation a change adds or removes: its marker underlined, or struck and faded. */
