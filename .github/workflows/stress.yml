@@ -422,7 +422,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: stress-long-day-${{ matrix.os }}
+          name: long-day-measurements-${{ matrix.os }}
           path: test-results/long-day/
           if-no-files-found: warn
           retention-days: 7
