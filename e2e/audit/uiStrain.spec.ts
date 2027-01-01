@@ -676,16 +676,25 @@ test("S2: Note (500 sentences, 30-col table), Conversation, Check Results (200) 
         await probeMatrix(app, window, report, "note-500s-30col");
       });
 
-      // 3. Check results panel (200 results!)
+      // 3. Check results panel (200+ results!)
       await safe(report, "check-results-200", async () => {
         await applyViewport(app, window, VP_DESKTOP);
         await applyVariant(window, VAR_EN_LIGHT);
         const btn = window.getByTestId("note-check").first();
         await expect(btn).toBeVisible();
-        await expect(btn)
-          .toContainText(/\d+/, { timeout: 15_000 })
-          .catch(() => undefined);
-        await btn.click();
+        // If the button still reads "Check", click once to finish registering the check summary.
+        if (!/\d+/.test((await btn.textContent()) ?? "")) {
+          await btn.click();
+          await expect(btn).toContainText(/\d+/, { timeout: 30_000 });
+        }
+        if (
+          !(await window
+            .getByTestId("check-card")
+            .isVisible()
+            .catch(() => false))
+        ) {
+          await btn.click();
+        }
         await expect(window.getByTestId("check-card")).toBeVisible({ timeout: 15_000 });
         await probeMatrix(app, window, report, "check-results-200", {
           afterSwitch: async () => {
@@ -776,40 +785,53 @@ test("S2: Note (500 sentences, 30-col table), Conversation, Check Results (200) 
       await safe(report, "versions", async () => {
         await applyViewport(app, window, VP_DESKTOP);
         await applyVariant(window, VAR_EN_LIGHT);
-        // Save checkpoints so Versions has at least two states.
+        // Save two checkpoints on the active Note so Versions has at least two states.
         await window.evaluate(async () => {
           const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
           const minds = await core.listMinds();
-          if (minds[0]) {
-            await core.saveCheckpoint(minds[0].id, "export");
+          const target = minds.at(-1);
+          if (target) {
+            await core.saveCheckpoint(target.id, "idle");
+            await core.saveCheckpoint(target.id, "export");
           }
         });
-        await window.waitForTimeout(300);
+        await window.waitForTimeout(500);
         const chip = window.getByTestId("version-chip").first();
-        if (await chip.isVisible().catch(() => false)) {
-          await chip.click();
-          await expect(window.getByTestId("version-list-popover")).toBeVisible();
-          await probeMatrix(app, window, report, "versions-popover", {
-            viewports: [VP_DESKTOP, VP_SMALLEST, VP_ZOOM150],
-            variants: [VAR_EN_LIGHT, VAR_ZH_DARK],
-          });
-          // Open an older version row
-          const rows = window.getByTestId("version-row");
-          if ((await rows.count()) >= 2) {
-            await rows.nth(1).click();
-            await expect(window.getByTestId("version-top-bar")).toBeVisible();
-            await probeMatrix(app, window, report, "versions-readonly");
-            const cmp = window.getByTestId("version-bar-compare");
-            if (await cmp.isVisible().catch(() => false)) {
-              await cmp.click();
-              await expect(window.getByTestId("version-compare-body")).toBeVisible();
-              await probeMatrix(app, window, report, "versions-compare");
+        await expect(chip).toBeVisible({ timeout: 10_000 });
+        await chip.click();
+        await expect(window.getByTestId("version-list-popover")).toBeVisible();
+        await probeMatrix(app, window, report, "versions-popover", {
+          viewports: [VP_DESKTOP, VP_SMALLEST, VP_ZOOM150],
+          variants: [VAR_EN_LIGHT, VAR_ZH_DARK],
+          afterSwitch: async () => {
+            if (!(await window.getByTestId("version-list-popover").isVisible())) {
+              const c = window.getByTestId("version-chip").first();
+              if (await c.isVisible().catch(() => false)) await c.click();
             }
-            const back = window.getByTestId("version-bar-back");
-            if (await back.isVisible().catch(() => false)) await back.click();
-          } else {
-            await dismissOpenLayers(window);
+          },
+        });
+        await applyViewport(app, window, VP_DESKTOP);
+        await applyVariant(window, VAR_EN_LIGHT);
+        if (!(await window.getByTestId("version-list-popover").isVisible())) {
+          await window.getByTestId("version-chip").first().click();
+          await expect(window.getByTestId("version-list-popover")).toBeVisible();
+        }
+        // Open an older version row
+        const rows = window.getByTestId("version-row");
+        if ((await rows.count()) >= 2) {
+          await rows.nth(1).click();
+          await expect(window.getByTestId("version-top-bar")).toBeVisible();
+          await probeMatrix(app, window, report, "versions-readonly");
+          const cmp = window.getByTestId("version-bar-compare");
+          if (await cmp.isVisible().catch(() => false)) {
+            await cmp.click();
+            await expect(window.getByTestId("version-compare-body")).toBeVisible();
+            await probeMatrix(app, window, report, "versions-compare");
           }
+          const back = window.getByTestId("version-bar-back");
+          if (await back.isVisible().catch(() => false)) await back.click();
+        } else {
+          await dismissOpenLayers(window);
         }
       });
 
@@ -1301,7 +1323,9 @@ test("S6: Keyboard-Only Navigation (Reachability, Visible Focus, Escape Restore)
           await safe(report, `esc-peek-${vp.id}-${variant.id}`, async () => {
             await openAll(window);
             await showAllAs(window, "list");
-            const row = window.locator('[data-testid="all-row"] [data-row-main]').first();
+            const row = window
+              .locator('[data-testid="all-row"][data-item^="document:"] [data-row-main]')
+              .first();
             if (await row.isVisible().catch(() => false)) {
               await row.focus();
               await probeEscapeLayer(window, report, {
@@ -1346,12 +1370,27 @@ test("S6: Keyboard-Only Navigation (Reachability, Visible Focus, Escape Restore)
             await openAll(window);
             await showAllAs(window, "list");
             const openBtn = window
-              .locator('[data-testid="all-row"] [data-testid="all-open"]')
+              .locator('[data-testid="all-row"][data-item^="document:"] [data-testid="all-open"]')
               .first();
             if (await openBtn.isVisible().catch(() => false)) {
               await openBtn.click();
               await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 10_000 });
+              // Also open beside Note so sidebar folds away and test if Tab lands offscreen!
               await probeKeyboard(window, report, "viewer-pdf", vp, variant, 35);
+            }
+          });
+
+          await safe(report, `kbd-folded-sidebar-${vp.id}-${variant.id}`, async () => {
+            const toggle = window.getByTestId("sidebar-toggle").first();
+            if (
+              (await toggle.isVisible().catch(() => false)) &&
+              (await toggle.getAttribute("aria-expanded")) === "true"
+            ) {
+              await toggle.click();
+              await window.waitForTimeout(300);
+              await probeKeyboard(window, report, "folded-sidebar", vp, variant, 35);
+              await toggle.click();
+              await window.waitForTimeout(200);
             }
           });
         }
