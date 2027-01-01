@@ -5,7 +5,10 @@ import { MIND_CONTENT_FIELD, PROPOSAL_DELETE_MARK } from "../../src/core/api";
 import { CompositionStartSelection } from "../../src/renderer/src/editor/compositionStartSelection";
 import { NoteUndoKeys } from "../../src/renderer/src/editor/noteUndoKeys";
 import { ProposalReview, proposalReviewKey } from "../../src/renderer/src/editor/proposalReview";
-import { hiddenProposalRanges, ProposalRewrites } from "../../src/renderer/src/editor/proposalRewrites";
+import {
+  hiddenProposalRanges,
+  ProposalRewrites,
+} from "../../src/renderer/src/editor/proposalRewrites";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { boundEditorTo } from "../helpers/editor";
 import { stubEditorDom } from "../helpers/editorDom";
@@ -35,9 +38,11 @@ test("reads the page caret before handlers see an earlier selection across hidde
   expect(hiddenProposalRanges(view.state)).toHaveLength(1);
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 16)));
   const before = editor.getJSON();
-  const observer = (view as unknown as {
-    domObserver: { forceFlush(): void; flush(): void };
-  }).domObserver;
+  const observer = (
+    view as unknown as {
+      domObserver: { forceFlush(): void; flush(): void };
+    }
+  ).domObserver;
   vi.spyOn(observer, "forceFlush").mockImplementation(() => {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
   });
