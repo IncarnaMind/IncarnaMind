@@ -1,5 +1,22 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { PluginKey } from "@tiptap/pm/state";
+import type { DecorationSet } from "@tiptap/pm/view";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+
+export interface HiddenProposalRange {
+  readonly from: number;
+  readonly to: number;
+  readonly kind: "inline" | "block";
+}
+
+export interface RewritesState {
+  shown: ReadonlySet<string>;
+  applying: ReadonlySet<string>;
+  decorations: DecorationSet;
+  hidden: readonly HiddenProposalRange[];
+}
+
+export const proposalRewritesKey = new PluginKey<RewritesState>("proposalRewrites");
 
 /*
  * How a change reads (#1028; DESIGN.md, AI edits): a paragraph written anew

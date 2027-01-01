@@ -28,7 +28,12 @@ import {
   COMPARISON_TABLE_NODE,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
+  GENERATED_MARK,
+  IMAGE_NODE,
   MIND_FIGURE_RUNS_FIELD,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
   QUESTION_BLOCK,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
@@ -57,6 +62,7 @@ import { footnoteTextExtensions } from "../../src/renderer/src/editor/FootnoteTe
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
 import { NOTE_HTML_TYPE, shownHtml } from "../../src/renderer/src/editor/noteClipboard";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
 import { rendererWallGate } from "../../src/renderer/src/walls";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 
@@ -4898,4 +4904,234 @@ describe("comparison table cell copy under a wall", () => {
       expect(out).not.toContain("888777");
     }
   });
+
+  test("pending added Citations behind a Folder wall stay withheld and walled same-Note copy never leaks hidden originals", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en", user: { authorName: null } };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const ref = { id: "prop-wall-1", request: "req-wall-1" };
+    const editor = mountEditor({
+      extraExtensions: [ProposalReview],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: "HIDDEN_WALLED_ORIGINAL",
+                marks: [{ type: PROPOSAL_DELETE_MARK, attrs: ref }],
+              },
+              {
+                type: "text",
+                text: "Visible added claim ",
+                marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }, { type: GENERATED_MARK }],
+              },
+              {
+                type: CITATION_NODE,
+                attrs: {
+                  id: "cite-added-walled",
+                  ...secretCitation,
+                  [PROPOSAL_ATTRIBUTE]: { ...ref, kind: "insert" },
+                },
+              },
+            ],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "Target." }] },
+        ],
+      },
+    });
+
+    editor.commands.setTextSelection({
+      from: 1,
+      to: (editor.state.doc.firstChild?.nodeSize ?? 1) - 1,
+    });
+    const copied: Record<string, string> = {};
+    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+    const copyEvent = new ViewEvent("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(copyEvent, "clipboardData", {
+      value: {
+        types: [],
+        clearData: () => {},
+        getData: (type: string) => copied[type] ?? "",
+        setData: (type: string, value: string) => {
+          copied[type] = value;
+        },
+      },
+    });
+    editor.view.dom.dispatchEvent(copyEvent);
+
+    const payload = `${copied["text/html"] ?? ""}\n${copied[NOTE_HTML_TYPE] ?? ""}\n${copied["text/plain"] ?? ""}`;
+    expect(payload).toContain("Visible added claim");
+    expect(payload).not.toContain("HIDDEN_WALLED_ORIGINAL");
+    expect(payload).not.toContain(secretDoc.id);
+    expect(payload).not.toContain("Secret Ledger");
+    expect(payload).not.toContain("Secret revenue was");
+
+    // Paste into the same Note (triggers internal walled copy restore): still never leaks hidden original.
+    const end = editor.state.doc.content.size - 1;
+    editor.commands.setTextSelection(end);
+    const pasteEvent = new ViewEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+    }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: {
+        types: Object.keys(copied),
+        getData: (type: string) => copied[type] ?? "",
+      },
+    });
+    editor.view.dom.dispatchEvent(pasteEvent);
+    const secondBlock = editor.state.doc.lastChild;
+    expect(secondBlock?.textContent).toContain("Visible added claim");
+    expect(secondBlock?.textContent).not.toContain("HIDDEN_WALLED_ORIGINAL");
+
+    // Dragstart with the copy modifier held (altKey/ctrlKey) still keeps the original slice on
+    // view.dragging so move vs copy can be decided at drop time, while dataTransfer stays sanitized.
+    editor.commands.setTextSelection({
+      from: 1,
+      to: (editor.state.doc.firstChild?.nodeSize ?? 1) - 1,
+    });
+    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+    editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
+    const dragged: Record<string, string> = {};
+    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEvent, "altKey", { value: true });
+    Object.defineProperty(dragEvent, "ctrlKey", { value: true });
+    Object.defineProperty(dragEvent, "clientX", { value: 1 });
+    Object.defineProperty(dragEvent, "clientY", { value: 1 });
+    Object.defineProperty(dragEvent, "dataTransfer", {
+      value: {
+        files: [],
+        items: [],
+        types: [],
+        clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+        },
+        setDragImage: () => {},
+      },
+    });
+    try {
+      editor.view.dom.dispatchEvent(dragEvent);
+    } finally {
+      editor.view.posAtCoords = origPosAtCoords;
+    }
+    const dragPayload = `${dragged["text/html"] ?? ""}\n${dragged[NOTE_HTML_TYPE] ?? ""}\n${dragged["text/plain"] ?? ""}`;
+    expect(dragPayload).toContain("Visible added claim");
+    expect(dragPayload).not.toContain("HIDDEN_WALLED_ORIGINAL");
+    expect(dragPayload).not.toContain(secretDoc.id);
+    const draggedSlice = editor.view.dragging?.slice;
+    expect(draggedSlice?.content.textBetween(0, draggedSlice.content.size)).toContain(
+      "HIDDEN_WALLED_ORIGINAL",
+    );
+  });
+
+  test.each([
+    { label: "copy", copyDrag: true },
+    { label: "move", copyDrag: false },
+  ])(
+    "dragging a picture ($label) while unrelated words are selected drags the picture, not the words",
+    ({ copyDrag }) => {
+      const IMG_SRC = "data:image/png;base64,iVBORw0KGgo=";
+      const editor = mountEditor({
+        extraExtensions: [ProposalReview],
+        content: {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Selected words " },
+                { type: IMAGE_NODE, attrs: { src: IMG_SRC, alt: "Harbour map" } },
+              ],
+            },
+            { type: "paragraph", content: [{ type: "text", text: "Destination." }] },
+          ],
+        },
+      });
+      editor.view.focus = () => {};
+      // Keep "Selected words" selected while dragging the image node outside the selection.
+      editor.commands.setTextSelection({ from: 1, to: 1 + "Selected words".length });
+      const imgEl = editor.view.dom.querySelector("img.mind-image");
+      if (!imgEl) throw new Error("Missing rendered image element");
+
+      const firstBlockSize = editor.state.doc.firstChild?.nodeSize ?? 0;
+      const imagePos = firstBlockSize - 2;
+      const destPos = editor.state.doc.content.size - 1;
+      const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+      const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+
+      const dragged: Record<string, string> = {};
+      const dataTransfer = {
+        files: [],
+        items: [],
+        types: [] as string[],
+        clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+          if (!dataTransfer.types.includes(type)) dataTransfer.types.push(type);
+        },
+        setDragImage: () => {},
+      };
+
+      // Dragstart on the image element while words elsewhere stay selected.
+      editor.view.posAtCoords = () => ({ pos: imagePos, inside: 0 });
+      const dragEvent = new ViewEvent("dragstart", {
+        bubbles: true,
+        cancelable: true,
+      }) as DragEvent;
+      Object.defineProperty(dragEvent, "altKey", { value: copyDrag });
+      Object.defineProperty(dragEvent, "ctrlKey", { value: copyDrag });
+      Object.defineProperty(dragEvent, "clientX", { value: 10 });
+      Object.defineProperty(dragEvent, "clientY", { value: 10 });
+      Object.defineProperty(dragEvent, "dataTransfer", { value: dataTransfer });
+      try {
+        imgEl.dispatchEvent(dragEvent);
+      } finally {
+        editor.view.posAtCoords = origPosAtCoords;
+      }
+
+      const draggedSlice = editor.view.dragging?.slice;
+      expect(draggedSlice?.content.firstChild?.type.name).toBe(IMAGE_NODE);
+      expect(draggedSlice?.content.textBetween(0, draggedSlice.content.size)).not.toContain(
+        "Selected words",
+      );
+
+      // Drop onto the destination paragraph: the picture lands there, never the unrelated selected words.
+      editor.view.posAtCoords = () => ({ pos: destPos, inside: firstBlockSize });
+      const dropEvent = new ViewEvent("drop", { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(dropEvent, "altKey", { value: copyDrag });
+      Object.defineProperty(dropEvent, "ctrlKey", { value: copyDrag });
+      Object.defineProperty(dropEvent, "clientX", { value: 20 });
+      Object.defineProperty(dropEvent, "clientY", { value: 40 });
+      Object.defineProperty(dropEvent, "dataTransfer", { value: dataTransfer });
+      try {
+        editor.view.dom.dispatchEvent(dropEvent);
+      } finally {
+        editor.view.posAtCoords = origPosAtCoords;
+      }
+
+      const countImages = (node: typeof editor.state.doc.firstChild) => {
+        let count = 0;
+        node?.descendants((child) => {
+          if (child.type.name === IMAGE_NODE) count += 1;
+        });
+        return count;
+      };
+      const firstBlock = editor.state.doc.firstChild;
+      const lastBlock = editor.state.doc.lastChild;
+      expect(firstBlock?.textContent).toContain("Selected words");
+      expect(lastBlock?.textContent).not.toContain("Selected words");
+      expect(countImages(lastBlock)).toBe(1);
+      expect(countImages(firstBlock)).toBe(copyDrag ? 1 : 0);
+    },
+  );
 });

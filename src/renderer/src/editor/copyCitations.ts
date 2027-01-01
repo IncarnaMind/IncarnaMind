@@ -6,7 +6,7 @@ import { Extension, getTextBetween, getTextSerializersFromSchema } from "@tiptap
 import UniqueID from "@tiptap/extension-unique-id";
 import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { DOMSerializer, Fragment, Slice } from "@tiptap/pm/model";
-import { type EditorState, Plugin } from "@tiptap/pm/state";
+import { type EditorState, Plugin, type Selection } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import {
@@ -58,6 +58,7 @@ import {
 } from "./lastInternalCopy";
 import { withListText } from "./listText";
 import { NOTE_HTML_TYPE } from "./noteClipboard";
+import { hiddenRemovedIds, shownCopySlice } from "./proposalReview";
 import { titlePaste } from "./titleLine";
 import { wordFootnoteHtml } from "./wordFootnoteMarks";
 
@@ -334,9 +335,10 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
         return false;
       }
       const raw = view.state.selection.content();
+      const base = cellsAsTheirTable(view.state, raw) ?? raw;
       const ctx = sanitizeContext(view.state, this.options);
       pendingCopy = {
-        slice: cellsAsTheirTable(view.state, raw) ?? raw,
+        slice: shownCopySlice(base, hiddenRemovedIds(view.state)),
         noteKey: noteKeyOf(view, this.options),
         folderId: this.options.folderId?.() ?? null,
         restricted: !ctx.libraryLoaded || !ctx.gate.seesAllDocuments,
@@ -425,18 +427,20 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
           };
           // ProseMirror's own dragstart populates `dataTransfer` with the sanitized slice from
           // `transformCopied` and stores that slice in `view.dragging`. Restore
-          // `view.dragging.slice` for same-editor moves so rearranging text inside one Note keeps
-          // figures intact, while external drags stay sanitized (#4059).
+          // `view.dragging.slice` for same-editor drags so move vs copy is decided at the drop
+          // (where the copy modifier may be pressed or released mid-drag), while external drags
+          // stay sanitized (#4059).
           const restoreInternalMove = (event: Event) => {
-            const original = draggedOriginal;
+            const selectedOriginal = draggedOriginal;
             draggedOriginal = null;
             const restrictedPlain = lastRestrictedPlain;
             lastRestrictedPlain = null;
             if (restrictedPlain !== null) {
               (event as DragEvent).dataTransfer?.setData("text/plain", restrictedPlain);
             }
-            const dragging = view.dragging;
-            if (dragging?.move && original) dragging.slice = original;
+            const dragging = view.dragging as (typeof view.dragging & { node?: Selection }) | null;
+            const original = dragging?.node ? dragging.node.content() : selectedOriginal;
+            if (dragging && original) dragging.slice = original;
           };
           view.dom.addEventListener("copy", rewrite);
           view.dom.addEventListener("cut", rewrite);

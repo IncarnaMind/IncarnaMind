@@ -1,6 +1,6 @@
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import { type EditorState, Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { NODE_CHARACTER } from "../../../shared/proposals";
@@ -8,6 +8,8 @@ import {
   type ChangedBlock,
   LINE_WIDGET,
   originalShown,
+  proposalRewritesKey,
+  type RewritesState,
   rewrittenSections,
   sectionKey,
   sectionLine,
@@ -18,6 +20,8 @@ import { cutVisibleSelectionPlugin, hiddenProposalEditPlugin } from "./hiddenPro
 import { collectHiddenProposalRanges, type HiddenProposalRange } from "./hiddenProposalRanges";
 import { applyingIn, paragraphWrittenAnew, proposalsIn } from "./proposalReview";
 
+export { proposalRewritesKey };
+
 /**
  * Changes waiting in the Mind, read as DESIGN.md › AI edits says (#1028): a
  * paragraph a change writes anew shows its new text whole, the old one a
@@ -27,16 +31,7 @@ import { applyingIn, paragraphWrittenAnew, proposalsIn } from "./proposalReview"
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-interface RewritesState {
-  shown: ReadonlySet<string>;
-  applying: ReadonlySet<string>;
-  decorations: DecorationSet;
-  hidden: readonly HiddenProposalRange[];
-}
-
 type Meta = { toggle: string } | { redraw: true };
-
-export const proposalRewritesKey = new PluginKey<RewritesState>("proposalRewrites");
 
 const lineText = (text: string) => text.replaceAll(NODE_CHARACTER, "").replace(/\s+/g, " ").trim();
 

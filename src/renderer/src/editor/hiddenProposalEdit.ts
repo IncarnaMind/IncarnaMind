@@ -21,14 +21,13 @@ import {
   insertVisibleText,
   pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
+import { moveVisibleSelection } from "./hiddenProposalDrag";
 import {
   type DeleteUnit,
   type HiddenProposalRange,
   inlineIn,
-  stripHiddenFromSelection,
   textblockAt,
 } from "./hiddenProposalRanges";
-import { pendingIn } from "./proposalReview";
 import { isLocalEdit } from "./proposalTyping";
 
 const KEY = new PluginKey("hiddenProposalEdit");
@@ -211,12 +210,10 @@ export function hiddenProposalEditPlugin(
       return hidden.length > 0 ? clampHiddenSelection(before, state, hidden) : null;
     },
     props: {
-      transformCopied(slice, view) {
-        // Pending Proposals already copy as the text they would replace (`acceptedSlice` in
-        // `ProposalReview`); strip hidden ranges here only when no pending Proposal will do so
-        // (e.g., an edit still applying) so hidden deletions never leak into a copy.
-        if (pendingIn(view.state).length > 0) return slice;
-        return stripHiddenFromSelection(view.state, slice, getHidden(view.state));
+      handleDrop(view, event, slice, moved) {
+        if (!moved) return false;
+        const hidden = getHidden(view.state);
+        return hidden.length > 0 && moveVisibleSelection(view, event, slice, hidden);
       },
       handleTextInput(view, from, to, text) {
         const hidden = getHidden(view.state);
