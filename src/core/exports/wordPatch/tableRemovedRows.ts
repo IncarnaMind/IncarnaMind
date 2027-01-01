@@ -1,6 +1,6 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
-import { isWordChange, type ReviewReading, type TableCell } from "../../mindText";
+import { isWordChange, type Pendings, type ReviewReading, type TableCell } from "../../mindText";
 import { closeTag, endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
 import type { WordIds } from "../wordml";
 import type { Review } from "../wordReview";
@@ -222,6 +222,7 @@ export function rebuiltTableTracking(input: {
   columnWidths: readonly number[];
   columns: number;
   baseReading: ReviewReading | undefined;
+  baseTablePending?: Pendings;
   reading: ReviewReading | undefined;
   tableResolved?: TableResolvedFlags;
   review: Review;
@@ -269,7 +270,7 @@ export function rebuiltTableTracking(input: {
     let removed = "";
     for (; removedTo < until; removedTo++) {
       const { tr, node } = input.baseRows[removedTo] as { tr: XmlElement; node: NodeJSON };
-      const basePending = nodePendings(node, input.baseReading);
+      const basePending = { ...input.baseTablePending, ...nodePendings(node, input.baseReading) };
       if (
         input.used.has(tr) ||
         isWordChange(basePending.inserted) ||

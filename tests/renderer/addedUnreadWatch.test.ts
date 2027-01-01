@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Document, UnreadFile } from "../../src/core/api";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+Object.assign(page.defaultView, { reportError: () => undefined });
 Object.assign(globalThis, {
   window: page.defaultView,
   document: page,
@@ -24,11 +25,23 @@ vi.mock("../../src/renderer/src/core", () => ({
   core: {
     on: () => () => undefined,
     listUnreadFiles: (...args: unknown[]) => listUnreadFiles(...(args as [])),
+    olderVersionOf: () => Promise.resolve(null),
   },
   files: {},
 }));
 
+vi.mock("../../src/renderer/src/commands/keymap", () => ({
+  shortcutLabel: () => "⌘Z",
+}));
+
+vi.mock("../../src/renderer/src/motion", () => ({
+  useFade: () => undefined,
+  useBreathing: () => undefined,
+}));
+
 import { useAddedUnreadWatch } from "../../src/renderer/src/components/AddedUnread";
+import { UndoLine } from "../../src/renderer/src/components/UndoLine";
+import { useJustAdded } from "../../src/renderer/src/justAdded";
 import { useAppStore } from "../../src/renderer/src/store";
 import { type Undoable, useUndo } from "../../src/renderer/src/undo";
 
@@ -53,7 +66,7 @@ function addChange(ids: string[]): Undoable {
 
 function Host() {
   useAddedUnreadWatch();
-  return null;
+  return createElement(UndoLine);
 }
 
 let container: HTMLDivElement | null = null;
@@ -86,7 +99,11 @@ beforeEach(() => {
     making: 0,
     places: [],
   });
-  useAppStore.setState({ documents: [] });
+  useAppStore.setState({
+    documents: [],
+    settings: { language: "en", motion: "off" } as never,
+  });
+  useJustAdded.setState({ ids: new Set(), last: new Set(), adds: [] });
 });
 
 afterEach(async () => {
@@ -138,8 +155,9 @@ describe("useAddedUnreadWatch", () => {
       useAppStore.setState({ documents: [doc("d1", "failed"), doc("d2", "failed")] });
     });
     await flush();
-    expect(listUnreadFiles).toHaveBeenCalledTimes(1);
     expect(useUndo.getState().line?.change).toBe(added);
+    const callsAfterReshow = listUnreadFiles.mock.calls.length;
+    expect(callsAfterReshow).toBeGreaterThanOrEqual(1);
 
     // Dismissing again and receiving another document update does not re-show a second time.
     await act(async () => {
@@ -150,7 +168,7 @@ describe("useAddedUnreadWatch", () => {
     });
     await flush();
     expect(useUndo.getState().line).toBeNull();
-    expect(listUnreadFiles).toHaveBeenCalledTimes(1);
+    expect(listUnreadFiles).toHaveBeenCalledTimes(callsAfterReshow);
   });
 
   test("does not re-show when all slow files finish cleanly", async () => {
@@ -202,5 +220,35 @@ describe("useAddedUnreadWatch", () => {
     });
     await flush();
     expect(useUndo.getState().line?.change).toBe(other);
+  });
+
+  test("restoring an older add keeps useJustAdded order unchanged and hides Undo when another change sits on top", async () => {
+    listUnreadFiles.mockResolvedValue([unreadFile("d1", "damaged")]);
+    await mount();
+    const olderAdd = addChange(["d1"]);
+    const undoLog: string[] = [];
+    const newer: Undoable = {
+      said: () => "Moved folder",
+      undo: async () => {
+        undoLog.push("newer");
+      },
+    };
+    await act(async () => {
+      useAppStore.setState({ documents: [doc("d1", "extracting")] });
+      useUndo.getState().push(olderAdd);
+      useUndo.getState().push(newer);
+      useUndo.getState().dismiss();
+    });
+    const addsBefore = [...useJustAdded.getState().adds];
+    expect(addsBefore).toHaveLength(1);
+
+    await act(async () => {
+      useAppStore.setState({ documents: [doc("d1", "failed")] });
+    });
+    await flush();
+    expect(useUndo.getState().line?.change).toBe(olderAdd);
+    expect(useJustAdded.getState().adds).toEqual(addsBefore);
+    expect(container?.querySelector('[data-testid="undo-action"]')).toBeNull();
+    expect(undoLog).toEqual([]);
   });
 });

@@ -85,6 +85,7 @@ export function rebuiltTable(
       columnWidths,
       columns: layout.columns,
       baseReading: host.baseReading,
+      baseTablePending,
       reading: host.reading,
       tableResolved,
       review: host.review,

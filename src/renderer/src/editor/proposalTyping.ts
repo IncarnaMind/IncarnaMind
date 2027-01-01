@@ -26,7 +26,13 @@ import {
   type ProposalAttribute,
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
-import { demoteWordTableProposals } from "./demoteWordTableProposal";
+import {
+  applyComposeState,
+  type ComposeState,
+  compositionInsertedRanges,
+  demoteWordTableProposals,
+  isMarkupOnlyStep,
+} from "./demoteWordTableProposal";
 
 /** Marks a follow-up transaction that carried `PROPOSAL_INSERT_MARK` onto moved AI text. */
 export const PROPOSAL_CARRIED_META = "proposalCarried";
@@ -47,6 +53,7 @@ export const isLocalEdit = (tr: Transaction): boolean =>
 function txInsertedRanges(tr: Transaction): TextRange[] {
   const local: TextRange[] = [];
   tr.mapping.maps.forEach((map, stepIndex) => {
+    if (isMarkupOnlyStep(tr.steps[stepIndex])) return;
     const afterStep = tr.mapping.slice(stepIndex + 1);
     map.forEach((oldStart, oldEnd, newStart, newEnd) => {
       if (newEnd <= newStart) return;
@@ -160,15 +167,27 @@ function removedMarkedCounts(
   return counts;
 }
 
+const ownMarksKey = new PluginKey<ComposeState>("ownProposalMarks");
+
 /** Keeps Proposal marks off what the User types, pastes or composes, while preserving moved Proposals. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
-    key: new PluginKey("ownProposalMarks"),
+    key: ownMarksKey,
+    state: {
+      init: (): ComposeState => ({ composing: false, ranges: [] }),
+      apply: (tr, prev) =>
+        applyComposeState(tr, prev, tr.getMeta(ownMarksKey), PROPOSAL_CARRIED_META),
+    },
     appendTransaction(transactions, before, state) {
       const types = proposalMarkTypes(state);
-      if (types.length === 0 || !transactions.some(isLocalEdit)) return null;
-      const ranges = insertedRanges(transactions);
-      if (ranges.length === 0) return null;
+      if (types.length === 0) return null;
+      const local = transactions.some(isLocalEdit);
+      const ranges = local ? insertedRanges(transactions) : [];
+      const pluginState = ownMarksKey.getState(state);
+      const compRanges = !pluginState?.composing
+        ? compositionInsertedRanges(transactions, PROPOSAL_CARRIED_META)
+        : [];
+      if (ranges.length === 0 && compRanges.length === 0) return null;
       const marked = ranges.filter(({ from, to }) =>
         types.some((type) => state.doc.rangeHasMark(from, to, type)),
       );
@@ -202,13 +221,20 @@ export function ownProposalMarksPlugin(): Plugin {
         }
         if (changed) tr = strip;
       }
-      tr = demoteWordTableProposals(state, ranges, tr);
+      tr = demoteWordTableProposals(state, [...ranges, ...compRanges], tr);
       return tr?.docChanged ? tr : null;
     },
     props: {
       handleDOMEvents: {
         compositionstart(view) {
           if (!view.composing) composeOutsideChanges(view);
+          view.dispatch(view.state.tr.setMeta(ownMarksKey, { composing: true }));
+          return false;
+        },
+        compositionend(view) {
+          const buffered = ownMarksKey.getState(view.state)?.ranges ?? [];
+          const tr = demoteWordTableProposals(view.state, buffered, null) ?? view.state.tr;
+          view.dispatch(tr.setMeta(ownMarksKey, { composing: false }));
           return false;
         },
       },

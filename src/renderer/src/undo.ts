@@ -98,6 +98,7 @@ export type UndoLineState =
   | {
       id: number;
       change: Undoable;
+      restored?: true;
       problem?: undefined;
       note?: undefined;
       shownAt?: undefined;
@@ -234,7 +235,11 @@ export const UNDO_SHOWN_MS = 10_000;
 export const SLOW_CHANGE_MS = 1_000;
 
 let lines = 0;
-const lineOf = (change: Undoable): UndoLineState => ({ id: ++lines, change });
+const lineOf = (change: Undoable, restored?: true): UndoLineState => ({
+  id: ++lines,
+  change,
+  ...(restored && { restored }),
+});
 
 const takenBackLine = (change: Undoable, says: WordsInLine): UndoLineState => ({
   id: ++lines,
@@ -455,9 +460,7 @@ export const useUndo = create<UndoState>()((set, get) => {
     },
     dismiss: () => set({ line: null }),
     show: (change) =>
-      set((state) =>
-        state.line === null && state.done.includes(change) ? { line: lineOf(change) } : state,
-      ),
+      set((s) => (s.line === null && s.done.includes(change) ? { line: lineOf(change, true) } : s)),
     renew(change) {
       set((state) => ({
         done: [...state.done.filter((each) => each !== change), change],
@@ -510,18 +513,9 @@ export function typesText(target: EventTarget | null): boolean {
   return target instanceof HTMLTextAreaElement || target.isContentEditable;
 }
 
-const NOT_TEXT = new Set([
-  "button",
-  "checkbox",
-  "color",
-  "file",
-  "hidden",
-  "image",
-  "radio",
-  "range",
-  "reset",
-  "submit",
-]);
+const NOT_TEXT = new Set(
+  "button checkbox color file hidden image radio range reset submit".split(" "),
+);
 
 /**
  * Says a change is being made now, before it starts, so a long one shows at once; the line goes

@@ -2,7 +2,7 @@ import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
 import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../../api";
-import { isWordChange, type Pending, type Pendings, type ReviewReading } from "../../mindText";
+import { isWordChange, type Pendings, type ReviewReading } from "../../mindText";
 import { type Counterpart, changesWithin, importedChangesWithin, nodePendings } from "./mind";
 import { alignTokens, type Token } from "./paragraph";
 
@@ -45,30 +45,15 @@ const isUserToken = (token: Token | undefined): boolean =>
  * `<w:trPr>`/`<w:tcPr>` mark is stripped) while preserving `Token` object identities already held
  * by `Review.mark()`.
  */
-export interface StrippedMarkPushDown {
-  del?: boolean;
-  ins?: boolean;
-  delPending?: Pending;
-  insPending?: Pending;
-}
-
 export function applyPushDownInPlace(
   tokens: readonly Token[],
   pending: Pendings,
-  pushDown: StrippedMarkPushDown | undefined,
+  pushDown: { del?: boolean; ins?: boolean } | undefined,
   typed?: ReadonlySet<number>,
 ): void {
   if (!pushDown?.del && !pushDown?.ins) return;
-  const inserted = isWordChange(pending.inserted)
-    ? pending.inserted
-    : isWordChange(pushDown.insPending)
-      ? pushDown.insPending
-      : undefined;
-  const deleted = isWordChange(pending.deleted)
-    ? pending.deleted
-    : isWordChange(pushDown.delPending)
-      ? pushDown.delPending
-      : undefined;
+  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
+  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
   for (let at = 0; at < tokens.length; at++) {
     if (typed?.has(at)) continue;
     const token = tokens[at] as Token;
@@ -101,19 +86,15 @@ export function wordChangeTokens(
   tokens: Token[],
   pending: Pendings,
   base?: () => readonly Token[],
-  pushDown?: StrippedMarkPushDown,
+  pushDown?: { del?: boolean; ins?: boolean },
 ): { tokens: Token[]; hasTyped: boolean; typed: ReadonlySet<number> } {
   const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
   const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
   if (!inserted && !deleted) {
-    if (!base) {
-      applyPushDownInPlace(tokens, pending, pushDown);
-      return { tokens, hasTyped: false, typed: new Set() };
-    }
+    if (!base) return { tokens, hasTyped: false, typed: new Set() };
     const typed = new Set(
       alignTokens(base(), tokens).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
     );
-    applyPushDownInPlace(tokens, pending, pushDown, typed);
     return { tokens, hasTyped: typed.size > 0, typed };
   }
   const withPushDown = (list: Token[], typedSet: ReadonlySet<number>): Token[] => {
@@ -210,7 +191,7 @@ export function withWordChanges(
   tokens: Token[],
   pending: Pendings,
   base?: () => readonly Token[],
-  pushDown?: StrippedMarkPushDown,
+  pushDown?: { del?: boolean; ins?: boolean },
 ): Token[] {
   return wordChangeTokens(tokens, pending, base, pushDown).tokens;
 }

@@ -355,4 +355,121 @@ describe("typing over absorbed Word tracked table rows, columns, and whole table
       }
     },
   );
+
+  test("demoted added row with nested opposite-kind deletion keeps nested text on Reject All in both Note and Word", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    try {
+      const original = wordFile({
+        body: tblXml(2, [
+          `<w:tr>${cellXml(paragraph(run("Header")))}${cellXml(paragraph(run("Amount")))}</w:tr>`,
+          `<w:tr><w:trPr><w:ins w:id="105" ${LUIS}/></w:trPr>` +
+            `${cellXml(paragraph(tracked("ins", 104, "Luis Ortega", "Original")))}` +
+            `${cellXml(paragraph(tracked("ins", 101, "Luis Ortega", "Left ") + tracked("del", 102, "Dana Kim", "Middle ") + tracked("ins", 103, "Luis Ortega", "Right")))}</w:tr>`,
+        ]),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, original, {
+        name: "NestedRejectParity.docx",
+        origin: "own",
+      });
+      // Demote Luis's row proposal onto untouched Cell 2 runs while replacing Cell 1 with "Mine".
+      editMind(client, (blocks) => {
+        const r1 = blocks[0]?.content?.[1];
+        const prop = readProposalAttribute(r1?.attrs?.[PROPOSAL_ATTRIBUTE]);
+        if (r1?.attrs && prop) {
+          delete r1.attrs[PROPOSAL_ATTRIBUTE];
+          const mark = {
+            type: PROPOSAL_INSERT_MARK,
+            attrs: { id: prop.id, request: prop.request, target: prop.target ?? null },
+          };
+          const c2p = r1.content?.[1]?.content?.[0];
+          for (const node of c2p?.content ?? []) {
+            if (
+              node.type === "text" &&
+              !(node.marks ?? []).some(
+                (m) => m.type === PROPOSAL_INSERT_MARK || m.type === PROPOSAL_DELETE_MARK,
+              )
+            ) {
+              node.marks = [...(node.marks ?? []), mark];
+            }
+          }
+          const c1p = r1.content?.[0]?.content?.[0];
+          if (c1p) c1p.content = [{ type: "text", text: "Mine" }];
+        }
+        return blocks;
+      });
+      await client.settled();
+
+      // Word Reject All keeps Mine and restores Dana's Middle (neither wrapped in Luis's ins).
+      const sent = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(sent.data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(rejectedParagraphs(xml)).toEqual(["Header", "Amount", "Mine", "Middle "]);
+
+      // Note Reject All matches Word Reject All.
+      await resolveChanges(client, "reject");
+      expect(readMind(client).textContent).toBe("HeaderAmountMineMiddle ");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("accepting whole-table Word deletion after adding a row and a column does not re-emit deleted base rows (seed 17000216)", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    try {
+      const { mindId, client } = await importWordBytes(core, dataDir, wholeTrackedTableDoc("del"), {
+        name: "AcceptWholeThenWiden.docx",
+        origin: "own",
+      });
+      // Push whole-table proposal onto existing rows and append a User row.
+      editMind(client, (blocks) => {
+        const tbl = blocks[1];
+        const prop = readProposalAttribute(tbl?.attrs?.[PROPOSAL_ATTRIBUTE]);
+        if (tbl?.attrs && prop) {
+          delete tbl.attrs[PROPOSAL_ATTRIBUTE];
+          for (const existing of tbl.content ?? []) {
+            existing.attrs = { ...existing.attrs, [PROPOSAL_ATTRIBUTE]: { ...prop } };
+          }
+          tbl.content?.push({
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                attrs: { colspan: 1, rowspan: 1 },
+                content: [{ type: "paragraph", content: [{ type: "text", text: "East" }] }],
+              },
+              {
+                type: "tableCell",
+                attrs: { colspan: 1, rowspan: 1 },
+                content: [{ type: "paragraph", content: [{ type: "text", text: "28,401" }] }],
+              },
+            ],
+          });
+        }
+        return blocks;
+      });
+      await client.settled();
+
+      // Accept the Word deletion (drops the 2 original rows, keeping East | 28,401), then add a 3rd column.
+      await resolveChanges(client, "accept");
+      editMind(client, (blocks) => {
+        const row0 = blocks[1]?.content?.[0];
+        row0?.content?.push({
+          type: "tableCell",
+          attrs: { colspan: 1, rowspan: 1 },
+          content: [{ type: "paragraph", content: [{ type: "text", text: "Notes" }] }],
+        });
+        return blocks;
+      });
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      const trs = descendants(parseXml(xml), "w:tr");
+      expect(trs).toHaveLength(1);
+      expect(acceptedParagraphs(xml)).toContain("Notes");
+    } finally {
+      core.close();
+    }
+  });
 });

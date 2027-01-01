@@ -86,7 +86,6 @@ import { patchTableXml } from "./tablePatch";
 import {
   applyPushDownInPlace,
   cellHasTyped,
-  type StrippedMarkPushDown,
   waitingWordChangesOf,
   withWordChanges,
   wordChangeTokens,
@@ -187,7 +186,7 @@ export class DocumentPatch {
   /** Paragraphs and tables holding something kept as is that is no longer written there. */
   private readonly forced = new Set<XmlElement>();
   /** Cell paragraphs whose enclosing row/cell revision mark was stripped while still pending. */
-  private readonly strippedMarks = new Map<XmlElement, StrippedMarkPushDown>();
+  private readonly strippedMarks = new Map<XmlElement, { del?: boolean; ins?: boolean }>();
   /** New paragraphs' characters that Enter carried out of an imported paragraph (`carry`). */
   private readonly carried = new Map<Counterpart, (Token | null)[]>();
   private readonly waitingWordChanges: ReadonlySet<string>;
@@ -1418,23 +1417,16 @@ export class DocumentPatch {
     const tcPr = child(tc, "w:tcPr");
     const basePending = { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
     const curPending = { ...curRowPending, ...nodePendings(cell, this.input.reading) };
-    const waitingDel =
-      curPending.deleted ??
-      (isWordChange(basePending.deleted) && this.waitingWordChanges.has(basePending.deleted.id)
-        ? basePending.deleted
-        : undefined);
-    const waitingIns =
-      curPending.inserted ??
-      (isWordChange(basePending.inserted) && this.waitingWordChanges.has(basePending.inserted.id)
-        ? basePending.inserted
-        : undefined);
-    const pushDown: StrippedMarkPushDown | null =
-      (stripped?.del && waitingDel) || (stripped?.ins && waitingIns)
+    const pushDown =
+      (stripped?.del && (curPending.deleted || isWordChange(basePending.deleted))) ||
+      (stripped?.ins && (curPending.inserted || isWordChange(basePending.inserted)))
         ? {
-            del: Boolean(stripped?.del && waitingDel),
-            ins: Boolean(stripped?.ins && waitingIns),
-            ...(stripped?.del && waitingDel && { delPending: waitingDel }),
-            ...(stripped?.ins && waitingIns && { insPending: waitingIns }),
+            del: Boolean(
+              stripped?.del && (curPending.deleted || isWordChange(basePending.deleted)),
+            ),
+            ins: Boolean(
+              stripped?.ins && (curPending.inserted || isWordChange(basePending.inserted)),
+            ),
           }
         : null;
     const inCells = (counterpart: Counterpart) => {
@@ -1495,15 +1487,9 @@ export class DocumentPatch {
           const needIns = pushDown.ins && hasUnwrappedRun(based.element, "w:ins");
           if (!needDel && !needIns) continue;
           const prev = this.strippedMarks.get(based.element);
-          const mergedMarks: StrippedMarkPushDown = {
+          const mergedMarks = {
             del: Boolean(prev?.del || needDel),
             ins: Boolean(prev?.ins || needIns),
-            ...((needDel ? pushDown.delPending : prev?.delPending) && {
-              delPending: needDel ? pushDown.delPending : prev?.delPending,
-            }),
-            ...((needIns ? pushDown.insPending : prev?.insPending) && {
-              insPending: needIns ? pushDown.insPending : prev?.insPending,
-            }),
           };
           this.forced.add(based.element);
           this.strippedMarks.set(based.element, mergedMarks);

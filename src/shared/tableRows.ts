@@ -225,6 +225,13 @@ export function dropTableRow(
 ): Y.XmlElement | null {
   if (!(parent instanceof Y.XmlElement) || parent.nodeName !== "table") {
     parent.delete(index, 1);
+    if (
+      parent instanceof Y.XmlElement &&
+      (parent.nodeName === "tableCell" || parent.nodeName === "tableHeader") &&
+      parent.length === 0
+    ) {
+      parent.insert(0, [new Y.XmlElement("paragraph")]);
+    }
     return parent instanceof Y.XmlElement ? parent : null;
   }
   dropRows(parent, new Set([index]));

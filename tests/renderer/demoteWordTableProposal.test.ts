@@ -6,7 +6,7 @@
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -20,6 +20,14 @@ import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/p
 import { markKeyOf } from "../../src/shared/markKeys";
 import { pendingProposals, recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo, typeText } from "../helpers/editor";
+import { stubEditorDom } from "../helpers/editorDom";
+
+beforeAll(() => {
+  stubEditorDom();
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
 
 const LUIS_INS = { id: "word:w:ins#0", request: "word:w:ins#0" };
 const DANA_DEL = { id: "word:w:del#0", request: "word:w:del#0" };
@@ -50,11 +58,11 @@ function row(cells: Y.XmlElement[]): Y.XmlElement {
   return el;
 }
 
-function makeEditor(table: Y.XmlElement) {
+function makeEditor(table: Y.XmlElement, mounted = false) {
   const doc = new Y.Doc();
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
   doc.transact(() => blocks.insert(0, [table]));
-  const editor = boundEditorTo(doc, [ProposalReview]);
+  const editor = boundEditorTo(doc, [ProposalReview], mounted);
   return { doc, blocks, editor };
 }
 
@@ -250,5 +258,100 @@ describe("demoteWordTableProposals", () => {
       blockProposal(LUIS_INS, "insert", ""),
     );
     expect(PROPOSAL_INSERT_MARK).toBe("proposalInsert");
+  });
+
+  it("transfers tracking onto an untouched nested table inside a demoted Word row", () => {
+    const nested = new Y.XmlElement("table");
+    nested.insert(0, [row([cell([p("450")])])]);
+    const r2 = row([cell([nested]), cell([p("EUR")])]);
+    setProposal(r2, blockProposal(LUIS_INS, "insert", ""));
+    const table = new Y.XmlElement("table");
+    table.setAttribute(BLOCK_ID_ATTRIBUTE, "tbl-nested");
+    table.insert(0, [row([cell([p("H1")]), cell([p("H2")])]), r2]);
+    const { blocks, editor } = makeEditor(table);
+
+    let end = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isTextblock && node.textContent === "EUR") end = pos + 1 + 3;
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, end)));
+    typeText(editor, " 99");
+    stopCapture(editor);
+    expect(nested.getAttribute(PROPOSAL_ATTRIBUTE)).toEqual(blockProposal(LUIS_INS, "insert", ""));
+
+    // Rejecting Luis removes the nested table's 450 and EUR while keeping " 99".
+    resolveInEditor(editor, new Set([LUIS_INS.id]), "reject");
+    expect(editor.state.doc.textContent).not.toContain("450");
+    expect(editor.state.doc.textContent).not.toContain("EUR");
+    expect(editor.state.doc.textContent).toContain("99");
+    expect(pendingProposals(blocks)).toEqual([]);
+  });
+
+  it("keeps whole-table Proposal intact on a row-attribute change such as row-height resize", () => {
+    const table = new Y.XmlElement("table");
+    table.setAttribute(BLOCK_ID_ATTRIBUTE, "tbl-resize");
+    table.insert(0, [
+      row([cell([p("RowA")]), cell([p("100")])]),
+      row([cell([p("RowB")]), cell([p("200")])]),
+    ]);
+    setProposal(table, blockProposal(LUIS_INS, "insert", ""));
+    const { blocks, editor } = makeEditor(table);
+
+    let rowPos = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (rowPos < 0 && node.type.name === "tableRow") rowPos = pos;
+      return rowPos < 0;
+    });
+    const rowNode = editor.state.doc.nodeAt(rowPos);
+    expect(rowNode).not.toBeNull();
+    if (rowNode) {
+      editor.view.dispatch(
+        editor.state.tr.setNodeMarkup(rowPos, undefined, { ...rowNode.attrs, height: 48 }),
+      );
+    }
+    expect(table.getAttribute(PROPOSAL_ATTRIBUTE)).toEqual(blockProposal(LUIS_INS, "insert", ""));
+    resolveInEditor(editor, new Set([LUIS_INS.id]), "reject");
+    expect(editor.state.doc.textContent).toBe("");
+    expect(pendingProposals(blocks)).toEqual([]);
+  });
+
+  it("demotes an added Word row on IME composition edits (both compositionstart/end and synthetic composition meta)", () => {
+    for (const withDomEvents of [true, false]) {
+      const r2 = row([cell([p("Original")]), cell([p("Keep")])]);
+      setProposal(r2, blockProposal(LUIS_INS, "insert", ""));
+      const table = new Y.XmlElement("table");
+      table.setAttribute(BLOCK_ID_ATTRIBUTE, `tbl-ime-${withDomEvents}`);
+      table.insert(0, [row([cell([p("H1")]), cell([p("H2")])]), r2]);
+      const { blocks, editor } = makeEditor(table, withDomEvents);
+
+      let from = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (from < 0 && node.isTextblock && node.textContent === "Original") from = pos + 1;
+      });
+      if (withDomEvents) {
+        editor.view.someProp("handleDOMEvents", (h) => {
+          h.compositionstart?.(editor.view, { type: "compositionstart" } as CompositionEvent);
+        });
+      }
+      editor.view.dispatch(
+        editor.state.tr
+          .insertText("我的", from, from + "Original".length)
+          .setMeta("composition", 1),
+      );
+      if (withDomEvents) {
+        editor.view.someProp("handleDOMEvents", (h) => {
+          h.compositionend?.(editor.view, { data: "我的" } as CompositionEvent);
+        });
+      }
+      stopCapture(editor);
+
+      expect((table.get(1) as Y.XmlElement).getAttribute(PROPOSAL_ATTRIBUTE)).toBeUndefined();
+      resolveInEditor(editor, new Set([LUIS_INS.id]), "reject");
+      expect(cellTexts(editor)).toEqual([
+        ["H1", "H2"],
+        ["我的", ""],
+      ]);
+      expect(pendingProposals(blocks)).toEqual([]);
+    }
   });
 });
