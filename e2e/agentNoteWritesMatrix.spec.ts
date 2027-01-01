@@ -497,7 +497,7 @@ async function runLanguageMatrix(
         const field = new Y.XmlElement(WORD_ATOM_NODE);
         field.setAttribute("kind", "field");
         field.setAttribute("label", "Field");
-        field.setAttribute("text", "REF_SECTION_4");
+        field.setAttribute("text", "REF-SECTION-4");
         field.setAttribute("source", "word-field-1");
         const bm = new Y.XmlElement(WORD_ATOM_NODE);
         bm.setAttribute("kind", "bookmark");
@@ -510,8 +510,8 @@ async function runLanguageMatrix(
         b.push(wrapAnchors(lang, true, [p]));
       });
       const named = await readNamed(agentA, mindId);
-      expect(named.markdown).toContain("REF_SECTION_4");
-      const target = findLine(named.markdown, /REF_SECTION_4/);
+      expect(named.markdown).toContain("REF-SECTION-4");
+      const target = findLine(named.markdown, /REF-SECTION-4/);
       const ans = await propose(agentA, mindId, named.version, [
         { paragraph: target.para, text: target.line.replace(monday, tuesday) },
       ]);
@@ -584,7 +584,7 @@ async function runLanguageMatrix(
         const atom = new Y.XmlElement(WORD_ATOM_NODE);
         atom.setAttribute("kind", "field");
         atom.setAttribute("label", "Field");
-        atom.setAttribute("text", "REF_HEADING");
+        atom.setAttribute("text", "REF-HEADING");
         atom.setAttribute("source", "word-field-h");
         const t2 = new Y.XmlText();
         t2.insert(0, suffix);
@@ -593,7 +593,7 @@ async function runLanguageMatrix(
       });
       const before = await readSnap(editor);
       const named = await readNamed(agentA, mindId);
-      const target = findLine(named.markdown, /REF_HEADING/);
+      const target = findLine(named.markdown, /REF-HEADING/);
       const ans = await propose(agentA, mindId, named.version, [
         { paragraph: target.para, text: `## ${target.line.replace(monday, tuesday)}` },
       ]);

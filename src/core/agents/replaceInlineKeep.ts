@@ -170,25 +170,43 @@ function restoreInlineNodes(
     }
   }
 
-  const keptUnplaced: { token: ReplacedToken; atStart: boolean }[] = [];
-  for (let i = 0; i < oldTokens.length; i++) {
-    const token = oldTokens[i];
-    if (!token?.node || !token.keep || heldKeys.has(token.key) || placed.has(token.key)) continue;
-    keptUnplaced.push({ token, atStart: i === 0 });
-  }
-  if (keptUnplaced.length === 0) return;
-
-  let target = textblocks[0];
-  if (!target) {
-    target = { type: "paragraph", content: [] };
-    nodes.push(target);
-  }
-  target.content ??= [];
-  for (const { token, atStart } of keptUnplaced) {
+  // Partition unplaced `keep` tokens into the leading prefix before the first non-keep token
+  // (prepended to the first textblock in exact order) and the rest (appended to the last
+  // textblock in exact order), so paired range/bookmark starts and ends are never reversed
+  // across one or more replacement blocks.
+  const leading: NodeJSON[] = [];
+  const trailing: NodeJSON[] = [];
+  let inLeading = true;
+  for (const token of oldTokens) {
+    const unplacedKeep =
+      Boolean(token.node) &&
+      token.keep === true &&
+      !heldKeys.has(token.key) &&
+      !placed.has(token.key);
+    if (!unplacedKeep) {
+      inLeading = false;
+      continue;
+    }
     if (!token.node) continue;
     const json = inlineNodeJson(token.node);
-    if (atStart) target.content.unshift(json);
-    else target.content.push(json);
+    if (inLeading) leading.push(json);
+    else trailing.push(json);
+  }
+  if (leading.length === 0 && trailing.length === 0) return;
+
+  let first = textblocks[0];
+  let last = textblocks[textblocks.length - 1];
+  if (!first || !last) {
+    const created: NodeJSON = { type: "paragraph", content: [] };
+    nodes.push(created);
+    first = created;
+    last = created;
+  }
+  if (leading.length > 0) {
+    first.content = [...leading, ...(first.content ?? [])];
+  }
+  if (trailing.length > 0) {
+    last.content = [...(last.content ?? []), ...trailing];
   }
 }
 

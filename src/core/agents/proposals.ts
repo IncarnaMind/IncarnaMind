@@ -2584,7 +2584,7 @@ function writeChanges(
     citedAnew.push(...made.cited);
     if (keeps) tallyKept(placed, element, options.request, made.kept);
     else tallyCiting(placed, element, options.request, -1);
-    replaceWhole(element, made.nodes);
+    replaceWhole(element, made.nodes, [], made.kept.footnotes.length > 0);
   }
   for (const { target, nodes } of rebuiltFrom(boxed, (name) => {
     throw new ChangeRefused("agents.propose.checklist", name);
