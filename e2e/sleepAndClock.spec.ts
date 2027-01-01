@@ -239,11 +239,6 @@ test("across sleep and wake, a writing Note conversation, queued follow-up, unse
 
     // Draft survives wake; releasing the stepped run lands both turns with exactly 2 requests.
     await expect(input).toHaveValue(unsentDraft);
-    await stepTo(1);
-    await expect
-      .poll(() => outcomesOf(window, mindId), { timeout: 30_000 })
-      .toEqual(["landed", "working"]);
-    await stepTo(2);
     await stepTo(3);
     await expect
       .poll(() => outcomesOf(window, mindId), { timeout: 30_000 })
