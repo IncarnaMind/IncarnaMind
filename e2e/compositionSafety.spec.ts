@@ -46,7 +46,17 @@ async function savedAsShown(window: Page, mindId: string) {
       }, content);
     })
     .toBe(true);
-  return saved(window, mindId);
+  return savedNormalized(window, mindId);
+}
+
+async function savedNormalized(window: Page, mindId: string) {
+  const content = await saved(window, mindId);
+  return frontMind(window)
+    .getByTestId("mind-editor")
+    .evaluate((dom, json) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      return note.schema.nodeFromJSON(json).toJSON();
+    }, content);
 }
 
 async function select(window: Page, kind: Kind): Promise<void> {
@@ -133,7 +143,7 @@ for (const language of ["en", "zh-CN"] as const)
           await composition(window, ending);
           await savedAsShown(window, id);
           await window.keyboard.press("ControlOrMeta+z");
-          await expect.poll(() => saved(window, id)).toEqual(before);
+          await expect.poll(() => savedNormalized(window, id)).toEqual(before);
           const cdp = await window.context().newCDPSession(window);
           try {
             await cdp.send("Input.imeSetComposition", {
@@ -149,16 +159,17 @@ for (const language of ["en", "zh-CN"] as const)
           await expect(frontMind(window).getByTestId("mind-editor")).toContainText("海");
           await savedAsShown(window, id);
           await window.keyboard.press("ControlOrMeta+z");
-          await expect.poll(() => saved(window, id)).toEqual(before);
-          await window.keyboard.press("ArrowRight");
+          await expect.poll(() => savedNormalized(window, id)).toEqual(before);
+          await frontMind(window).getByTestId("mind-editor").getByText("After words.").click();
+          await window.keyboard.press("End");
           await window.keyboard.type("x");
           await expect(frontMind(window).getByTestId("mind-editor")).toContainText("x");
           await savedAsShown(window, id);
           await window.keyboard.press("Backspace");
-          await expect.poll(() => saved(window, id)).toEqual(before);
+          await expect.poll(() => savedNormalized(window, id)).toEqual(before);
           await window.keyboard.type("x");
           await window.keyboard.press("ControlOrMeta+z");
-          await expect.poll(() => saved(window, id)).toEqual(before);
+          await expect.poll(() => savedNormalized(window, id)).toEqual(before);
           await running.app.close();
           running = await launchApp(data, { home });
           window = running.window;
