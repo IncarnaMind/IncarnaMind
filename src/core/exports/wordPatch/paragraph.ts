@@ -666,7 +666,10 @@ export function writeParagraph(
         each.step === "insert" &&
         users &&
         !token.pending.inserted &&
-        !(input.carried?.[index] && isWordChange(token.pending.deleted))
+        !(
+          isWordChange(token.pending.deleted) &&
+          (input.carried?.[index] || token.pending.deleted.id === input.enclosing?.deleted?.id)
+        )
           ? [users]
           : [];
       const origin =

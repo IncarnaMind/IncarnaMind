@@ -1,0 +1,138 @@
+import { isWordChange, type Pendings } from "../../mindText";
+import type { Token } from "./paragraph";
+import { diffTokens, resolvedAway } from "./tokenDiff";
+import { applyPushDownInPlace, wordChangeTokens } from "./wholeChanges";
+
+const isWordChar = (token: Token | undefined): boolean =>
+  token?.kind === "char" && /[\p{L}\p{N}_]/u.test(token.char);
+
+const splitsWordOrFigure = (tokens: readonly Token[], at: number): boolean => {
+  if (at <= 0 || at >= tokens.length) return false;
+  const [prev, next, after] = [tokens[at - 1], tokens[at], tokens[at + 1]];
+  if (isWordChar(prev) && isWordChar(next)) return true;
+  return (
+    prev?.kind === "char" &&
+    /\d/.test(prev.char) &&
+    next?.kind === "char" &&
+    (next.char === "." || next.char === ",") &&
+    after?.kind === "char" &&
+    /\d/.test(after.char)
+  );
+};
+
+/**
+ * Matches the contiguous tail removed from `base` after `own` against consecutive split
+ * paragraphs `after`, returning for each paragraph the `[from, to)` range of tokens carried
+ * out of `base` (or `null` when the paragraph wasn't split from `base`).
+ */
+export function carriedRanges(
+  base: readonly Token[],
+  own: readonly Token[],
+  after: readonly (readonly Token[])[],
+  stillWaiting?: ReadonlySet<string>,
+): readonly ({ from: number; to: number } | null)[] {
+  const gone = resolvedAway(base, [...own, ...after.flat()], stillWaiting);
+  const active = base.filter((_, i) => !gone.has(i));
+  let prefix = 0;
+  while (prefix < active.length && prefix < own.length && active[prefix]?.key === own[prefix]?.key)
+    prefix++;
+  let lastEqual = 0;
+  let x = 0;
+  for (const step of diffTokens(active, own)) {
+    if (step === "equal") lastEqual = x + 1;
+    if (step !== "insert") x++;
+  }
+  let tailStart = Math.max(prefix, lastEqual);
+  for (let k = Math.min(own.length, active.length - tailStart - 1); k >= 1; k--) {
+    if (
+      (own.length === k || !isWordChar(own[own.length - k - 1])) &&
+      isWordChar(active[tailStart + k - 1]) &&
+      isWordChar(active[tailStart + k]) &&
+      active.slice(tailStart, tailStart + k).every((t, i) => own[own.length - k + i]?.key === t.key)
+    ) {
+      tailStart += k;
+      break;
+    }
+  }
+  const tail = active.slice(tailStart);
+  if (tail.length === 0) return after.map(() => null);
+  let pos = 0;
+  return after.map((tokens) => {
+    if (pos < tail.length && tail[pos]?.char === " " && tokens[0]?.char !== " ") pos++;
+    const rem = tail.slice(pos);
+    if (rem.length === 0 || tokens.length === 0) return null;
+    let len = 0;
+    while (len < rem.length && len < tokens.length && rem[len]?.key === tokens[len]?.key) len++;
+    if (
+      len > 0 &&
+      !splitsWordOrFigure(tokens, len) &&
+      tokens.slice(0, len).some((t) => t.kind !== "char" || t.char.trim() !== "")
+    ) {
+      pos += len;
+      return { from: 0, to: len };
+    }
+    return null;
+  });
+}
+
+/**
+ * Applies an enclosing Word change (and any pushed-down opposite-kind change) in place to
+ * tokens in `range` carried out of an imported paragraph into a split paragraph, leaving
+ * newly typed tokens outside `range` untouched.
+ */
+export function applyCarriedPending(
+  tokens: readonly Token[],
+  range: { from: number; to: number },
+  pending: Pendings,
+  pushDown: { del?: boolean; ins?: boolean } | undefined,
+): void {
+  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
+  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
+  if (!inserted && !deleted) return;
+  const typed = new Set<number>();
+  for (let at = 0; at < tokens.length; at++) {
+    if (at < range.from || at >= range.to) {
+      typed.add(at);
+      continue;
+    }
+    const token = tokens[at] as Token;
+    if (
+      token.kind === "special" ||
+      isWordChange(token.pending.inserted) ||
+      isWordChange(token.pending.deleted)
+    )
+      continue;
+    token.pending = {
+      ...(inserted && { inserted }),
+      ...(deleted && { deleted }),
+      ...token.pending,
+    };
+  }
+  applyPushDownInPlace(tokens, pending, pushDown, typed);
+}
+
+/**
+ * Re-evaluates a split head paragraph together with the tokens carried into its following
+ * paragraphs so a mid-word split marks the head fragment under the enclosing Word change
+ * in place while keeping genuinely typed tokens live.
+ */
+export function reconcileSplitHead(
+  headTokens: readonly Token[],
+  carriedTail: readonly Token[],
+  pending: Pendings,
+  base: readonly Token[],
+  pushDown: { del?: boolean; ins?: boolean } | undefined,
+): ReadonlySet<number> {
+  const { tokens: combined, typed } = wordChangeTokens(
+    [...headTokens, ...carriedTail],
+    pending,
+    () => base,
+    pushDown,
+  );
+  const headTyped = new Set<number>();
+  for (let at = 0; at < headTokens.length; at++) {
+    if (typed.has(at)) headTyped.add(at);
+    else (headTokens[at] as Token).pending = (combined[at] as Token).pending;
+  }
+  return headTyped;
+}

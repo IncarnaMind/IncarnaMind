@@ -78,42 +78,6 @@ export function applyPushDownInPlace(
 }
 
 /**
- * Applies an enclosing Word change (and any pushed-down opposite-kind change) in place to
- * tokens in `range` carried out of an imported paragraph into a split paragraph, leaving
- * newly typed tokens outside `range` untouched.
- */
-export function applyCarriedPending(
-  tokens: readonly Token[],
-  range: { from: number; to: number },
-  pending: Pendings,
-  pushDown: { del?: boolean; ins?: boolean } | undefined,
-): void {
-  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
-  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
-  if (!inserted && !deleted) return;
-  const typed = new Set<number>();
-  for (let at = 0; at < tokens.length; at++) {
-    if (at < range.from || at >= range.to) {
-      typed.add(at);
-      continue;
-    }
-    const token = tokens[at] as Token;
-    if (
-      token.kind === "special" ||
-      isWordChange(token.pending.inserted) ||
-      isWordChange(token.pending.deleted)
-    )
-      continue;
-    token.pending = {
-      ...(inserted && { inserted }),
-      ...(deleted && { deleted }),
-      ...token.pending,
-    };
-  }
-  applyPushDownInPlace(tokens, pending, pushDown, typed);
-}
-
-/**
  * Aligns a paragraph's current tokens against its imported base under an enclosing Word change
  * (`pending`), returning both the tokens with the enclosing change applied (leaving User-typed
  * tokens unmarked) and whether any User-typed token stands in the paragraph.

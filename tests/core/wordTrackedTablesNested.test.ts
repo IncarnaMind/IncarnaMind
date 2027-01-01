@@ -730,4 +730,99 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
       core.close();
     }
   });
+
+  test("mid-word split inside a waiting deleted row removes both fragments on Accept All while keeping typed text", async () => {
+    for (const trackChanges of [false, true]) {
+      const body = tbl(2, [
+        plainRow("Item", "Cur"),
+        `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(paragraph(run("Cable 450")))}${cell(paragraph(run("EUR")))}</w:tr>`,
+        plainRow("Rope", "GBP"),
+      ]);
+      const { core, mindId, client } = await openWordBody(body);
+      try {
+        client.doc.transact(() => {
+          const table = client.blocks
+            .toArray()
+            .find(
+              (el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "table",
+            );
+          const row = table?.toArray()[1] as Y.XmlElement | undefined;
+          const firstCell = row?.toArray()[0] as Y.XmlElement | undefined;
+          const para = firstCell?.toArray()[0] as Y.XmlElement | undefined;
+          const text = para?.toArray()[0] as Y.XmlText | undefined;
+          const eur = findText(client.blocks, "EUR");
+          if (!firstCell || !text || !eur) throw new Error("missing cell");
+          text.delete(2, text.length - 2);
+          const second = new Y.XmlElement("paragraph");
+          second.setAttribute("id", crypto.randomUUID());
+          second.insert(0, [new Y.XmlText("ble 450")]);
+          firstCell.insert(1, [second]);
+          eur.insert(eur.length, " 99", {});
+        }, "editor");
+        await client.settled();
+
+        const { data } = await core.exportMind(mindId, { format: "docx", trackChanges });
+        const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+        expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(false);
+        expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
+          "Item",
+          "Cur",
+          " 99",
+          "Rope",
+          "GBP",
+        ]);
+        expect(rejectedParagraphs(xml).filter(Boolean)).toEqual([
+          "Item",
+          "Cur",
+          "Ca",
+          "ble 450",
+          trackChanges ? "EUR" : "EUR 99",
+          "Rope",
+          "GBP",
+        ]);
+      } finally {
+        core.close();
+      }
+    }
+  });
+
+  test("editing a carried figure in a split paragraph keeps the whole edited figure live on Accept All", async () => {
+    const body = tbl(2, [
+      plainRow("Item", "Cur"),
+      `<w:tr><w:trPr><w:del w:id="29" ${DANA}/></w:trPr>${cell(paragraph(run("Cable 450")))}${cell(paragraph(run("EUR")))}</w:tr>`,
+      plainRow("Rope", "GBP"),
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      client.doc.transact(() => {
+        const table = client.blocks
+          .toArray()
+          .find((el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "table");
+        const row = table?.toArray()[1] as Y.XmlElement | undefined;
+        const firstCell = row?.toArray()[0] as Y.XmlElement | undefined;
+        const para = firstCell?.toArray()[0] as Y.XmlElement | undefined;
+        const text = para?.toArray()[0] as Y.XmlText | undefined;
+        if (!firstCell || !text) throw new Error("missing cell");
+        text.delete(6, 3);
+        const second = new Y.XmlElement("paragraph");
+        second.setAttribute("id", crypto.randomUUID());
+        second.insert(0, [new Y.XmlText("4500")]);
+        firstCell.insert(1, [second]);
+      }, "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(/<w:trPr>.*?<w:del\b/.test(xml)).toBe(false);
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([
+        "Item",
+        "Cur",
+        "4500",
+        "Rope",
+        "GBP",
+      ]);
+    } finally {
+      core.close();
+    }
+  });
 });

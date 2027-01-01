@@ -81,10 +81,9 @@ import {
 } from "./paragraph";
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
+import { applyCarriedPending, carriedRanges, reconcileSplitHead } from "./splitCarry";
 import { patchTableXml } from "./tablePatch";
-import { carriedRanges } from "./tokenDiff";
 import {
-  applyCarriedPending,
   applyPushDownInPlace,
   cellHasTyped,
   waitingWordChangesOf,
@@ -771,15 +770,25 @@ export class DocumentPatch {
         isWordChange(head.pending.inserted) || isWordChange(head.pending.deleted)
           ? carriedRanges(base, own, splitTargets, this.context.waitingWordChanges)
           : [];
+      const carriedTail: Token[] = [];
       after.forEach((each, which) => {
         at += 1;
         const tokens = theirs[which] ?? [];
         const carried = from.slice(at, at + tokens.length);
         if (carried.some((token) => token !== null)) this.carried.set(each, carried);
         const range = ranges[which];
-        if (range) applyCarriedPending(tokens, range, head.pending, pushDown);
+        if (range) {
+          applyCarriedPending(tokens, range, head.pending, pushDown);
+          carriedTail.push(...tokens.slice(range.from, range.to));
+        }
         at += tokens.length;
       });
+      if (carriedTail.length > 0) {
+        this.writtenTyped.set(
+          head.node,
+          reconcileSplitHead(own, carriedTail, head.pending, base, pushDown),
+        );
+      }
     });
   }
 
