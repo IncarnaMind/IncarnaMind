@@ -116,6 +116,7 @@ export type AppliedLine = (
       kind: "failed";
       blockId: string | null;
       text: string;
+      serviceSaid?: string;
       action: { label: string; run(): void } | null;
       close(): void;
       /** Not a failure: what became of words handed to the User's own AI (#3612). */
@@ -598,6 +599,10 @@ function mainLine(line: AppliedLine, options: Options): HTMLElement {
       parts,
     );
     element.setAttribute("role", line.asked ? "status" : "alert");
+    if (line.serviceSaid) {
+      element.title = line.serviceSaid;
+      element.dataset.serviceSaid = "true";
+    }
     return element;
   }
   if (line.kind === "applied") {

@@ -3,7 +3,7 @@ import { ProblemLine } from "../components/ProblemLine";
 import { readinessAction, readinessAlso } from "../components/providers/ChatReadinessNotice";
 import { readinessKey, serviceName } from "../components/providers/shared";
 import { dismissEditProblem, type EditProblem } from "../editWithAi";
-import { providerErrorText } from "../errors";
+import { providerErrorText, serviceSaidText } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { turnOffLocalMode } from "../localMode";
 import { localModelSavedNow } from "../savedProviders";
@@ -16,6 +16,8 @@ export interface EditProblemParts {
   action?: { label: string; run(): void };
   /** A second way out, beside the action (a sign-in route's other way back). */
   also?: { label: string; run(): void };
+  /** The service's own words on hover when the refusal has no named reason. */
+  serviceSaid?: string;
   role: "alert" | "status";
 }
 
@@ -98,9 +100,14 @@ export function editProblemParts(
         }),
         role: "alert",
       };
-    case "failed":
+    case "failed": {
+      const serviceSaid =
+        problem.error.kind === "unknown" && !problem.error.wording
+          ? serviceSaidText(problem.error.message, t)
+          : undefined;
       return {
         text: t("edit.problem.failed", { message: providerErrorText(problem.error, t) }),
+        ...(serviceSaid && { serviceSaid }),
         action: {
           label: t("edit.problem.retry"),
           run: () => {
@@ -111,6 +118,7 @@ export function editProblemParts(
         },
         role: "alert",
       };
+    }
     case "consent-revoked":
       return { text: providerErrorText(problem.error, t), role: "alert" };
     case "unchanged":
@@ -168,6 +176,7 @@ export function EditProblemLine({
       role={parts.role}
       testId="edit-problem"
       className={className}
+      serviceSaid={parts.serviceSaid}
       action={action}
       {...(also ? { also } : {})}
     >

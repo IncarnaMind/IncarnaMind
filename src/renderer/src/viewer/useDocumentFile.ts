@@ -50,7 +50,10 @@ export function useDocumentFile<T>(
         if (controller.signal.aborted) return;
         if (error instanceof MissingDocumentError) setLoaded({ kind: "missing" });
         else if (error instanceof TooLargeDocumentError) setLoaded({ kind: "too-large" });
-        else setLoaded({ kind: "failed", message: messageOf(error) });
+        else {
+          console.error("viewer.loadDocument", error);
+          setLoaded({ kind: "failed", message: messageOf(error) });
+        }
       });
     return () => controller.abort();
   }, [documentId, version, attempt, override?.key]);

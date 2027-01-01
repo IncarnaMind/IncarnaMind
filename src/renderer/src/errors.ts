@@ -5,6 +5,7 @@ import {
   SecretsFileDamagedError,
   TranslatableError,
 } from "../../core/errors";
+import { MAX_MESSAGE_LENGTH, redactSecrets } from "../../core/redact";
 import { errorPathOf, takePath, takeWording } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { saveFailureReason, systemErrorPath, systemReason } from "../../shared/systemReasons";
@@ -210,4 +211,21 @@ export function providerErrorText(
   return error.wording
     ? t(error.wording.key, error.wording.values)
     : t(providerErrorKindKey(error.kind));
+}
+
+/**
+ * A service's own refusal words for an unknown error, marked as theirs: first line only, secrets
+ * taken out, cut to `MAX_MESSAGE_LENGTH`. Returns undefined when there is nothing to quote.
+ */
+export function serviceSaidText(
+  message: string | null | undefined,
+  t: (key: MessageKey, params?: MessageParams) => string,
+): string | undefined {
+  if (!message) return undefined;
+  const firstLine = message.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
+  if (!firstLine) return undefined;
+  const safe = redactSecrets(firstLine);
+  const words =
+    safe.length > MAX_MESSAGE_LENGTH ? `${safe.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : safe;
+  return t("error.serviceSaid", { words });
 }

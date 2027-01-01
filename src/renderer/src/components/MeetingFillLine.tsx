@@ -10,6 +10,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { isPartialMeetingFill } from "../../../shared/meetingFill";
 import { useNoModel } from "../askYourAi";
 import { core } from "../core";
+import { serviceSaidText } from "../errors";
 import { fixAction } from "../fixAction";
 import { useT } from "../i18n";
 import { billingUrlOfProvider } from "../keyRefusals";
@@ -322,6 +323,10 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
       </ProblemLine>
     );
   }
+  const serviceSaid =
+    fill.problem?.kind === "model" && (!fill.problem.error || fill.problem.error === "unknown")
+      ? serviceSaidText(fill.problem.message, t)
+      : undefined;
   const omitted = fill.omitted ?? 0;
   const unfinishedParts = fill.unfinishedParts ?? 0;
   const stretches = fill.stretches ?? [];
@@ -338,6 +343,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
       <ProblemLine
         testId="meeting-fill-line"
         role={filled ? "status" : "alert"}
+        serviceSaid={filled ? undefined : serviceSaid}
         details={[
           ...(filled ? telling : []),
           ...(omitted > 0 && counted
@@ -421,6 +427,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
     <ProblemLine
       testId="meeting-fill-line"
       role={stoppedByUser ? "status" : "alert"}
+      serviceSaid={serviceSaid}
       action={allow ?? connectAi ?? provider?.fix ?? again(t("meetings.fill.tryAgain"))}
       also={allow || connectAi ? undefined : provider?.fix && again(t("meetings.fill.tryAgain"))}
     >

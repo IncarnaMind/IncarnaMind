@@ -28,6 +28,7 @@ import type {
 } from "../api";
 import type { Consent } from "../consent";
 import { isInside } from "../documents/files";
+import { redactMessage } from "../redact";
 import {
   ConsentDeclinedError,
   ConsentRevokedError,
@@ -341,10 +342,9 @@ export function createSources(options: SourcesOptions) {
         };
       }
       if (!(error instanceof SourceError)) throw error;
-      return {
-        works: [],
-        outcome: outcome(0, { reason: FAILURES[error.reason], message: error.message }),
-      };
+      console.warn("findSources.provider", provider.id, error.reason, redactMessage(error.message));
+      const failure = { reason: FAILURES[error.reason], message: error.message };
+      return { works: [], outcome: outcome(0, failure) };
     }
   }
 

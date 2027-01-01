@@ -382,6 +382,11 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
             if (userTestId.test(where)) return;
             if (el.closest(detailsAllowedSelector)) return;
             if (
+              el.getAttribute("data-service-said") === "true" &&
+              (attr === "title" || (attr === "text" && el.tagName === "P"))
+            )
+              return;
+            if (
               el.closest(
                 'option[value="zh-CN"], option[value="en"], [data-testid="language-option"]',
               )

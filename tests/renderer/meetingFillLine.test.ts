@@ -395,7 +395,12 @@ describe("meeting notes with omitted items", () => {
       const line = await show(meeting);
       expect(line?.textContent).toBe(text);
       expect(line?.getAttribute("role")).toBe("alert");
-      expect(line?.getAttribute("title")).toBeNull();
+      expect(line?.getAttribute("title")).toBe(
+        language === "en"
+          ? "The service said: provider diagnostic"
+          : "服务返回的原文：provider diagnostic",
+      );
+      expect(line?.getAttribute("data-service-said")).toBe("true");
       expect(container.querySelector('[data-testid="meeting-fill-undo"]')).toBeNull();
       await click("meeting-fill-transcript");
       expect(actions.showMeetingNoteView.mock.calls).toEqual([
@@ -1133,7 +1138,14 @@ describe.each(["en", "zh-CN"] as const)("existing fill behavior in %s", (languag
       const line = await show(meeting);
       expect(line?.textContent).toBe(language === "en" ? en : zh);
       expect(line?.getAttribute("role")).toBe("alert");
-      expect(line?.getAttribute("title")).toBeNull();
+      expect(line?.getAttribute("title")).toBe(
+        kind === "model"
+          ? language === "en"
+            ? "The service said: provider diagnostic"
+            : "服务返回的原文：provider diagnostic"
+          : null,
+      );
+      expect(line?.getAttribute("data-service-said")).toBe(kind === "model" ? "true" : null);
       expect(line?.querySelectorAll("button")).toHaveLength(1);
       await click("meeting-fill-again");
       expect(actions.fillNotes.mock.calls).toEqual([[meeting.id]]);

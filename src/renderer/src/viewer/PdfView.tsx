@@ -220,7 +220,10 @@ export function PdfView({
         if (cancelled) return;
         if (isMissingDocumentError(error)) setLoaded({ kind: "missing" });
         else if (isPasswordError(error)) setLoaded({ kind: "locked" });
-        else setLoaded({ kind: "failed", message: error instanceof Error ? error.message : "" });
+        else {
+          console.error("viewer.pdf.open", error);
+          setLoaded({ kind: "failed", message: error instanceof Error ? error.message : "" });
+        }
       });
     return () => {
       cancelled = true;

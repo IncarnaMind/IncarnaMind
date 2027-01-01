@@ -7,6 +7,7 @@ import type {
   SourceProviderOutcome,
 } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
+import { serviceSaidText } from "../errors";
 import { type AddState, keyLines, useFindSources } from "../findSources";
 import { useLanguage, useT } from "../i18n";
 import { formatCount } from "../linkedFolders";
@@ -275,8 +276,15 @@ function ProviderProblem({ provider }: { provider: SourceProviderOutcome }) {
         : failure.reason === "key-rejected"
           ? { label: t("sources.key.change"), onClick: openKey }
           : { label: t("sources.retry"), onClick: () => void useFindSources.getState().search() };
+  const serviceSaid =
+    failure.reason === "service-error" ? serviceSaidText(failure.message, t) : undefined;
   return (
-    <ProblemLine testId="find-sources-problem" action={action} className="mt-1">
+    <ProblemLine
+      testId="find-sources-problem"
+      action={action}
+      serviceSaid={serviceSaid}
+      className="mt-1"
+    >
       {t(`sources.problem.${failure.reason}`, { provider: provider.name })}
     </ProblemLine>
   );

@@ -359,6 +359,7 @@ export async function requestEdit(
       model: modelInUseOf(doc),
     });
   } catch (error) {
+    console.error("editWithAi.request", error);
     result = failure(error);
   }
   watch.stop();

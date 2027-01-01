@@ -109,6 +109,7 @@ export async function signInWithCopilot(options: { keepDefault?: boolean } = {})
     useCopilot.setState({ status: result.status, open: false });
     return await choosePlan(result.status, options.keepDefault === true);
   } catch (error) {
+    console.error("copilot.signIn", error);
     useCopilot.setState({
       failure: { kind: "failed", message: errorMessage(error, translateNow) },
     });
@@ -148,6 +149,7 @@ export async function chooseCopilotPlan(options: { keepDefault?: boolean } = {})
   try {
     return await choosePlan(await core.getCopilot(), options.keepDefault === true);
   } catch (error) {
+    console.error("copilot.choosePlan", error);
     useCopilot.setState({
       failure: { kind: "failed", message: errorMessage(error, translateNow) },
     });

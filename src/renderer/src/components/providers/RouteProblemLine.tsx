@@ -5,6 +5,7 @@ import {
   wayBackLabel,
 } from "../../../../core/providers/signInRoutes";
 import { formatResetTime } from "../../cost";
+import { serviceSaidText } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
 import { wayBackRun } from "../../routeSignIn";
 import type { SettingsPage, SettingsTarget } from "../../settingsPages";
@@ -19,6 +20,7 @@ export function RouteProblemLine({
   words,
   kind,
   resetsAt,
+  details,
   onRetry,
   onOpenSettings,
 }: {
@@ -42,9 +44,15 @@ export function RouteProblemLine({
     resetsAt && words.lineUntil
       ? t(words.lineUntil, { time: formatResetTime(resetsAt, language) })
       : t(words.line);
+  const serviceSaid = kind === "unknown" ? serviceSaidText(details, t) : undefined;
   return (
     <div contentEditable={false} data-testid="answer-error" data-error-kind={kind}>
-      <ProblemLine action={first} also={second} className="mt-1 select-none">
+      <ProblemLine
+        action={first}
+        also={second}
+        serviceSaid={serviceSaid}
+        className="mt-1 select-none"
+      >
         {line}
       </ProblemLine>
     </div>

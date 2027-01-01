@@ -41,6 +41,7 @@ import { RouteProblemLine } from "../components/providers/RouteProblemLine";
 import { core } from "../core";
 import { formatResetTime } from "../cost";
 import { useDeclineEnded } from "../declineEnded";
+import { serviceSaidText } from "../errors";
 import { useFindSources } from "../findSources";
 import { fixAction } from "../fixAction";
 import { useLanguage, useT } from "../i18n";
@@ -417,13 +418,10 @@ export function AnswerError({
       : kind === "out-of-credit" && (billingOpened || keySaved) && onRetry
         ? retry
         : shown.problem.fix;
-  if (fix.kind === "ollama") return <OllamaNotRunningLine details={details} onRetry={onRetry} />;
+  if (fix.kind === "ollama") return <OllamaNotRunningLine onRetry={onRetry} />;
   if (fix.kind === "local-mode") {
     return (
-      <LocalModelRefusedLine
-        model={modelId ? shownModel.name : t("answer.error.thisModel")}
-        details={details}
-      />
+      <LocalModelRefusedLine model={modelId ? shownModel.name : t("answer.error.thisModel")} />
     );
   }
   const chooseModel = fix.kind === "settings" && fix.page === "ai" && fix.at === undefined;
@@ -435,10 +433,12 @@ export function AnswerError({
         : kind === "auth" && keySaved && onRetry
           ? { label: t("answer.error.askAgain"), onClick: onRetry }
           : fixAction(fix, { kind, providerId, modelId, failedAt, onOpenSettings, onRetry }, t);
+  const serviceSaid = kind === "unknown" ? serviceSaidText(details, t) : undefined;
   return (
     <div contentEditable={false} data-testid="answer-error" data-error-kind={kind}>
       <ProblemLine
         action={action && { ...action, testId: "answer-error-action" }}
+        serviceSaid={serviceSaid}
         also={
           kind === "out-of-credit" &&
           line === "answer.error.out-of-credit" &&
