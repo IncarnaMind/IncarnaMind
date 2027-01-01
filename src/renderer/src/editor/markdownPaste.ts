@@ -1,10 +1,14 @@
 import { Extension } from "@tiptap/core";
 import { Fragment, type Mark, Slice } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { FENCE_LINE, markdownToBlocks } from "../../../core/answers/markdown";
 import { withItemsOnOneLine } from "../../../core/answers/wrappedItems";
 import { tableStart } from "../../../shared/markdownTables";
 import { stopUndoCapturing } from "./blockCommands";
+import { inlineMarkdownSlice } from "./markdownPasteInline";
+
+export { inlineMarkdownSlice };
+
 import { paragraphsOf } from "./signatureLines";
 import { titlePaste } from "./titleLine";
 import { withoutWraps } from "./wrappedPaste";
@@ -124,13 +128,25 @@ export const MarkdownPaste = Extension.create({
           clipboardTextParser(text, context, plain, view) {
             raw = null;
             // Null leaves the text to the editor's own reading; its type doesn't say so.
-            if (plain) return null as unknown as Slice;
+            if (
+              plain ||
+              context.parent.type.spec.code ||
+              context.marks().some((mark) => mark.type.name === "code")
+            ) {
+              return null as unknown as Slice;
+            }
             const slice = markdownSlice(view.state, text);
             if (slice) {
               raw = text;
               return slice;
             }
-            return linesSlice(view.state, paragraphsOf(withoutWraps(text)), context.marks());
+            const paragraphs = paragraphsOf(withoutWraps(text));
+            const inline = inlineMarkdownSlice(view.state, paragraphs, context.marks());
+            if (inline) {
+              raw = text;
+              return inline;
+            }
+            return linesSlice(view.state, paragraphs, context.marks());
           },
           handlePaste(view, event, slice) {
             const text = raw;
@@ -138,16 +154,19 @@ export const MarkdownPaste = Extension.create({
             // A drop is read as text too, and leaves its own behind.
             if (text === null || event.clipboardData?.getData("text/plain") !== text) return false;
             const prepared = titlePaste(view.state, slice);
-            if (prepared?.inserted) return false;
             stopUndoCapturing(view.state);
-            if (prepared) view.dispatch(prepared.transaction);
+            if (prepared && !prepared.inserted) view.dispatch(prepared.transaction);
             const { from } = view.state.selection;
             const pasted = view.state.tr.replaceSelection(linesSlice(view.state, linesOf(text)));
             view.dispatch(pasted.setMeta("paste", true).setMeta("uiEvent", "paste"));
             stopUndoCapturing(view.state);
             const { state } = view;
+            const start = Selection.near(
+              state.doc.resolve(Math.min(from, state.selection.to)),
+              1,
+            ).from;
             const written = state.tr
-              .setSelection(TextSelection.create(state.doc, from, state.selection.to))
+              .setSelection(TextSelection.create(state.doc, start, state.selection.to))
               .replaceSelection(slice)
               .scrollIntoView();
             view.dispatch(written.setMeta("paste", true).setMeta("uiEvent", "paste"));

@@ -52,8 +52,15 @@ function pruneVisibilityHidden(element: Element): void {
   const visibleBranches: Element[] = [];
   const collectVisible = (node: Element) => {
     for (const child of [...node.children]) {
-      const vis = parseInlineStyle(child.getAttribute("style") ?? "").get("visibility");
-      if (vis === "visible") visibleBranches.push(child);
+      const decls = parseInlineStyle(child.getAttribute("style") ?? "");
+      if (
+        child.hasAttribute("hidden") ||
+        decls.get("display") === "none" ||
+        decls.get("mso-hide") === "all"
+      ) {
+        continue;
+      }
+      if (decls.get("visibility") === "visible") visibleBranches.push(child);
       else collectVisible(child);
     }
   };

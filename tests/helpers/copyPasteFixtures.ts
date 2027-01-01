@@ -15,6 +15,8 @@ export type ClipboardSourceKind =
   | "claude"
   | "pdf-viewer"
   | "plain-text"
+  | "plain-inline-marks"
+  | "plain-literal-signs"
   | "markdown-plain"
   | "picture";
 
@@ -29,6 +31,8 @@ export const CLIPBOARD_SOURCES: readonly ClipboardSourceKind[] = [
   "claude",
   "pdf-viewer",
   "plain-text",
+  "plain-inline-marks",
+  "plain-literal-signs",
   "markdown-plain",
   "picture",
 ];
@@ -55,6 +59,10 @@ export interface ClipboardFixture {
   expectPicture?: boolean;
   /** Markdown plain text uses a two-step Undo (1st undo -> raw clipboard text, 2nd -> original). */
   twoStepUndo?: boolean;
+  /** Expected inline marks on specific pasted substrings in non-code-block targets. */
+  expectInlineMarks?: readonly { text: string; mark: string }[];
+  /** Plain-text pastes whose literal signs must never receive inline formatting marks. */
+  expectNoInlineMarks?: boolean;
 }
 
 /** 1x1 transparent GIF data URL (as tracking pixels in web pages use). */
@@ -414,6 +422,116 @@ function plainTextFixture(
   };
 }
 
+function plainInlineMarksFixture(
+  rng: ReturnType<typeof random>,
+  language: PasteLanguage,
+): ClipboardFixture {
+  const topic = language === "en" ? rng.pick(EN_TOPICS) : rng.pick(ZH_TOPICS);
+  const tag = uniqueTag(rng, "PM");
+  const nums = makeNumbers(rng, language);
+  if (language === "en") {
+    const bold = `up ${nums.pct}`;
+    const code = `run_${uniqueTag(rng, "CMD")}`;
+    const strike = `400`;
+    const highlight = `key ${topic} date`;
+    const italic1 = `verified`;
+    const italic2 = `signed`;
+    const p1 = `${tag} revenue was **${bold}** on ${nums.date}; it was ~~${strike}~~ ${nums.leadingZero} calls.`;
+    const p2 = `Run \`${code}\` first. The ==${highlight}== is *${italic1}* and _${italic2}_.`;
+    return {
+      kind: "plain-inline-marks",
+      language,
+      text: `${p1}\n\n${p2}`,
+      expectedTokens: [
+        tag,
+        bold,
+        nums.date,
+        strike,
+        nums.leadingZero,
+        code,
+        highlight,
+        italic1,
+        italic2,
+      ],
+      expectedNumbers: [nums.pct, nums.date, nums.leadingZero],
+      forbidden: [],
+      twoStepUndo: true,
+      expectInlineMarks: [
+        { text: bold, mark: "bold" },
+        { text: strike, mark: "strike" },
+        { text: code, mark: "code" },
+        { text: highlight, mark: "highlight" },
+        { text: italic1, mark: "italic" },
+        { text: italic2, mark: "italic" },
+      ],
+    };
+  }
+  const bold = `同比增长 ${nums.pct}`;
+  const code = `run_${uniqueTag(rng, "CMD")}`;
+  const strike = `400`;
+  const highlight = `重点${topic}日期`;
+  const italic1 = `已复核`;
+  const italic2 = `已签发`;
+  const p1 = `${tag}营收**${bold}**，${nums.date}原为~~${strike}~~，现为${nums.leadingZero}次。`;
+  const p2 = `先运行 \`${code}\`，这是==${highlight}==，状态*${italic1}*且_${italic2}_。`;
+  return {
+    kind: "plain-inline-marks",
+    language,
+    text: `${p1}\n\n${p2}`,
+    expectedTokens: [
+      tag,
+      bold,
+      nums.date,
+      strike,
+      nums.leadingZero,
+      code,
+      highlight,
+      italic1,
+      italic2,
+    ],
+    expectedNumbers: [nums.pct, nums.date, nums.leadingZero],
+    forbidden: [],
+    twoStepUndo: true,
+    expectInlineMarks: [
+      { text: bold, mark: "bold" },
+      { text: strike, mark: "strike" },
+      { text: code, mark: "code" },
+      { text: highlight, mark: "highlight" },
+      { text: italic1, mark: "italic" },
+      { text: italic2, mark: "italic" },
+    ],
+  };
+}
+
+function plainLiteralSignsFixture(
+  rng: ReturnType<typeof random>,
+  language: PasteLanguage,
+): ClipboardFixture {
+  const tag = uniqueTag(rng, "PL");
+  const nums = makeNumbers(rng, language);
+  const ident = `snake_case_${uniqueTag(rng, "ID")}`;
+  const dunder = `__init__`;
+  const power = `2**3**4`;
+  const mult = `5*3*2`;
+  const call = `f(**kwargs, **opts)`;
+  const glob = `*.ts and *.js`;
+  const path = `src/_internal_/${uniqueTag(rng, "FP")}.ts`;
+  const formula = `$x_1 + x_2 = y$`;
+  const text =
+    language === "en"
+      ? `${tag} keeps ${ident}, ${dunder}, ${power}, ${mult}, ${call}, ${glob}, ${path} and ${formula} (${nums.leadingZero}).`
+      : `${tag}保留 ${ident}、${dunder}、${power}、${mult}、${call}、${glob}、${path} 与 ${formula}（编号${nums.leadingZero}）。`;
+  return {
+    kind: "plain-literal-signs",
+    language,
+    text,
+    expectedTokens: [tag, ident, dunder, power, mult, call, glob, path, formula, nums.leadingZero],
+    expectedNumbers: [nums.leadingZero],
+    forbidden: [],
+    expectNoInlineMarks: true,
+  };
+}
+
 function markdownPlainFixture(
   rng: ReturnType<typeof random>,
   language: PasteLanguage,
@@ -505,6 +623,10 @@ export function makeClipboardFixture(
       return pdfViewerFixture(rng, language);
     case "plain-text":
       return plainTextFixture(rng, language);
+    case "plain-inline-marks":
+      return plainInlineMarksFixture(rng, language);
+    case "plain-literal-signs":
+      return plainLiteralSignsFixture(rng, language);
     case "markdown-plain":
       return markdownPlainFixture(rng, language);
     case "picture":

@@ -584,6 +584,48 @@ describe("paste-in seeded walk (Steps 2 & 3)", () => {
               }
             }
 
+            // 4b. Plain-text inline Markdown marks & literal-sign preservation.
+            if (fixture.expectInlineMarks) {
+              if (target === "code-block") {
+                if (!afterText.includes(fixture.text.split("\n")[0] ?? "")) {
+                  findings.push(`${label}: code block did not keep raw inline Markdown text`);
+                }
+              } else if (target !== "selected-cells") {
+                for (const expected of fixture.expectInlineMarks) {
+                  let found = false;
+                  note.editor.state.doc.descendants((node) => {
+                    if (
+                      node.isText &&
+                      node.text?.includes(expected.text) &&
+                      node.marks.some((m) => m.type.name === expected.mark)
+                    ) {
+                      found = true;
+                    }
+                  });
+                  if (!found) {
+                    findings.push(`${label}: missing ${expected.mark} mark on "${expected.text}"`);
+                  }
+                }
+              }
+            }
+            if (fixture.expectNoInlineMarks && target !== "selected-cells") {
+              const forbiddenMarks = new Set(["bold", "italic", "strike", "code", "highlight"]);
+              const marker = fixture.expectedTokens[0] ?? "";
+              note.editor.state.doc.descendants((node) => {
+                if (
+                  node.isText &&
+                  fixture.expectedTokens.some((tok) => tok !== marker && node.text?.includes(tok))
+                ) {
+                  const hit = node.marks.find((m) => forbiddenMarks.has(m.type.name));
+                  if (hit) {
+                    findings.push(
+                      `${label}: literal sign text "${node.text}" unexpectedly got ${hit.type.name} mark`,
+                    );
+                  }
+                }
+              });
+            }
+
             // 5. Pending AI change: pasted words must not inherit proposalInsert/proposalDelete marks.
             if (target === "pending-ai-change" && fixture.expectedNumbers[0]) {
               const sample = fixture.expectedNumbers[0];
@@ -616,6 +658,14 @@ describe("paste-in seeded walk (Steps 2 & 3)", () => {
             // 7. Undo takes the whole paste back, Redo brings it again.
             if (fixture.twoStepUndo && target !== "code-block") {
               note.editor.commands.undo();
+              if (source === "plain-inline-marks" && target !== "selected-cells") {
+                const rawFirstLine = fixture.text.split("\n")[0] ?? "";
+                if (!docVisibleText(note.editor.state.doc).includes(rawFirstLine)) {
+                  findings.push(
+                    `${label}: first Undo did not restore raw clipboard text "${rawFirstLine}"`,
+                  );
+                }
+              }
               note.editor.commands.undo();
               const undoneJson = stripIds(note.editor.state.doc.toJSON());
               if (JSON.stringify(undoneJson) !== JSON.stringify(beforeJson)) {

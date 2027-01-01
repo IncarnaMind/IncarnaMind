@@ -168,7 +168,9 @@ test("effective CSS precedence and visible descendants are preserved on paste", 
   const html =
     '<div><p style="display:none;display:block">Overridden</p>' +
     '<p style="--display:none">CustomProp</p>' +
-    '<div style="visibility:hidden">HiddenParent<span style="visibility:visible">VisibleChild</span></div>' +
+    '<div style="visibility:hidden">HiddenParent<span style="visibility:visible">VisibleChild</span>' +
+    '<div style="display:none"><span style="visibility:visible">StillHiddenDisplay</span></div>' +
+    '<div hidden><span style="visibility:visible">StillHiddenAttr</span></div></div>' +
     '<img src="data:image/png;base64,AA" width="1" height="100" style="width:400px;height:300px">' +
     '<img src="data:image/png;base64,BB" width="1%" height="100">' +
     "</div>";
@@ -177,5 +179,7 @@ test("effective CSS precedence and visible descendants are preserved on paste", 
   expect(doc.textContent).toContain("CustomProp");
   expect(doc.textContent).toContain("VisibleChild");
   expect(doc.textContent).not.toContain("HiddenParent");
+  expect(doc.textContent).not.toContain("StillHiddenDisplay");
+  expect(doc.textContent).not.toContain("StillHiddenAttr");
   expect(typed(doc, "image")).toHaveLength(2);
 });
