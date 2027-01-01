@@ -36,6 +36,13 @@ describe("parsePlaywrightCounts", () => {
 });
 
 describe("rowsFromNeeds and renderStressSummary", () => {
+  test("shows the long-day matrix result without inventing its test counts", () => {
+    const rows = rowsFromNeeds({ "stress-long-day": { result: "failure" } });
+    const md = renderStressSummary(rows);
+    expect(md).toContain("| `stress:long-day` | failure | — | — | — | — |");
+    expect(md).toContain("| **Total** | — | **—** | **—** | **—** | — |");
+  });
+
   test("omits skipped suites, keeps active suites in order, and renders totals", () => {
     const rows = rowsFromNeeds({
       "stress-window": {
