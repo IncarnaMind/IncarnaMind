@@ -128,6 +128,7 @@ test("figure composition through user selection routes", async ({}, info) => {
           state?.undoManager?.stopCapturing();
         });
         await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
+        await window.waitForTimeout(120);
         await cdp.send("Input.insertText", { text: "潮汐" });
         const after = await normalized(window, id);
         const afterSelection = await selection(window);
