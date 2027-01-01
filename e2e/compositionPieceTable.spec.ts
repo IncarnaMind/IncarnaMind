@@ -201,9 +201,15 @@ test("composition table on selected pieces", async ({}, info) => {
         const rightPlace = JSON.stringify(after.content?.[chosen.index] ?? null).includes("潮汐");
         const words = encoded.split("潮汐").length === 2 && !/(?:chaoxi|chaox|chao|cha|ch|c)潮汐|潮汐(?:chaoxi|chaox|chao|cha|ch|c)/.test(encoded) && rightPlace && !composing;
         await window.keyboard.press("ControlOrMeta+z");
+        await window.waitForTimeout(250);
         const undone = await saved(window, id);
         const undo = JSON.stringify(undone) === JSON.stringify(before);
-        const record = { piece, attempt, route, chosen, changed, words, rightPlace, retained, composing, undo, ...(changed.length || !words || !undo ? { before, after, undone } : {}) };
+        await window.keyboard.press("ControlOrMeta+z");
+        await window.waitForTimeout(250);
+        const undoneTwice = await saved(window, id);
+        const undo2 = JSON.stringify(undoneTwice) === JSON.stringify(before);
+        const afterSecond = changedOutside(before, undoneTwice, -1);
+        const record = { piece, attempt, route, chosen, changed, words, rightPlace, retained, composing, undo, undo2, afterSecond, ...(changed.length || !words || !undo || !undo2 ? { before, after, undone, undoneTwice } : {}) };
         await appendFile(file, `${JSON.stringify(record)}\n`);
       } catch (error) {
         problems.push(`${piece} ${attempt}: ${String(error)}`);
@@ -214,7 +220,7 @@ test("composition table on selected pieces", async ({}, info) => {
     original.destroy();
     await info.attach("composition-cells", { path: file, contentType: "application/x-ndjson" });
     const summary = (await readFile(file, "utf8")).trim().split("\n").filter(Boolean).map((line) => {
-      const { before: _before, after: _after, undone: _undone, ...row } = JSON.parse(line) as Record<string, unknown>;
+      const { before: _before, after: _after, undone: _undone, undoneTwice: _undoneTwice, ...row } = JSON.parse(line) as Record<string, unknown>;
       if (row.chosen && typeof row.chosen === "object") {
         const { node: _node, ...chosen } = row.chosen as Record<string, unknown>;
         row.chosen = chosen;
