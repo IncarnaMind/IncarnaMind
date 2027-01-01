@@ -143,6 +143,8 @@ export function readingOf(window: Page): Promise<KeyReading> {
     .evaluate((dom) => {
       const editor = (dom as unknown as { editor: Editor }).editor;
       const { doc, selection } = editor.state;
+      const selectedFrom = Math.min(...selection.ranges.map((range) => range.$from.pos));
+      const selectedTo = Math.max(...selection.ranges.map((range) => range.$to.pos));
       const hidden: Record<string, string> = {};
       const objects: KeyObject[] = [];
       const marks: KeyObject[] = [];
@@ -179,8 +181,8 @@ export function readingOf(window: Page): Promise<KeyReading> {
           const type = node.type.name;
           if (type === "hardBreak") {
             if (isVisible(editor.view.nodeDOM(at))) visibleBreaks += 1;
-            if (at >= selection.$from.start() && at < selection.from) visibleLineBeforeCaret = "";
-            if (at >= selection.to && at < selection.$to.end()) lineAfterEnded = true;
+            if (at >= selection.$from.start() && at < selectedFrom) visibleLineBeforeCaret = "";
+            if (at >= selectedTo && at < selection.$to.end()) lineAfterEnded = true;
           }
           const element = editor.view.nodeDOM(at);
           if (type === "wordBlock" && isVisible(element) && element instanceof HTMLElement) {
@@ -234,31 +236,23 @@ export function readingOf(window: Page): Promise<KeyReading> {
         const shown = isVisible(target);
         const change = node.marks.find((mark) => mark.type.name === "proposalDelete");
         const resolved = doc.resolve(at);
-        let owner = "";
-        for (let depth = resolved.depth; depth > 0; depth -= 1) {
-          const id = resolved.node(depth).attrs.id;
-          if (typeof id === "string" && id !== "") {
-            owner = id;
-            break;
-          }
-        }
         if (shown) {
           visible += text;
           visibleBeforeCaret += text.slice(
             0,
-            Math.max(0, Math.min(text.length, selection.from - at)),
+            Math.max(0, Math.min(text.length, selectedFrom - at)),
           );
           if (at >= selection.$from.start())
             visibleLineBeforeCaret += text.slice(
               0,
-              Math.max(0, Math.min(text.length, selection.from - at)),
+              Math.max(0, Math.min(text.length, selectedFrom - at)),
             );
           if (!lineAfterEnded && at >= selection.$to.start() && at < selection.$to.end())
             visibleLineAfterCaret += text.slice(
-              Math.max(0, Math.min(text.length, selection.to - at)),
+              Math.max(0, Math.min(text.length, selectedTo - at)),
             );
-          const start = Math.max(0, Math.min(text.length, selection.from - at));
-          const end = Math.max(0, Math.min(text.length, selection.to - at));
+          const start = Math.max(0, Math.min(text.length, selectedFrom - at));
+          const end = Math.max(0, Math.min(text.length, selectedTo - at));
           visibleSelected += text.slice(start, end);
           if (!target?.textContent?.includes(text)) {
             const start = editor.view.domAtPos(at);
@@ -289,8 +283,18 @@ export function readingOf(window: Page): Promise<KeyReading> {
             ].includes(mark.type.name)
           )
             continue;
+          const relatedChange = node.marks.find(
+            (item) =>
+              (item.type.name === "proposalInsert" || item.type.name === "proposalDelete") &&
+              typeof item.attrs.id === "string" &&
+              item.attrs.id !== "",
+          );
           const id =
-            typeof mark.attrs.id === "string" && mark.attrs.id !== "" ? mark.attrs.id : owner;
+            typeof mark.attrs.id === "string" && mark.attrs.id !== ""
+              ? mark.attrs.id
+              : mark.type.name === "generated" && relatedChange
+                ? relatedChange.attrs.id
+                : JSON.stringify(mark.attrs);
           marks.push({
             key: `${mark.type.name}:${id}`,
             from: at,
@@ -315,8 +319,8 @@ export function readingOf(window: Page): Promise<KeyReading> {
         marks,
         screenProblems,
         selection: {
-          from: selection.from,
-          to: selection.to,
+          from: selectedFrom,
+          to: selectedTo,
           empty: selection.empty,
           visible: dom.contains(anchor) && isVisible(anchor),
           type: selection.constructor.name,

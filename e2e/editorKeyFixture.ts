@@ -5,8 +5,10 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../src/core/api";
+import { blockProposal } from "../src/core/proposals/write";
 import { FORMULA_VERSION } from "../src/shared/formula";
 import { markKeyOf } from "../src/shared/markKeys";
+import { recordedTarget } from "../src/shared/proposals";
 import { type MindChild, mindNode } from "./app";
 import { PICTURE } from "./stress/walkEngine";
 
@@ -17,7 +19,7 @@ const marked = (text: string, marks: Record<string, unknown>) => {
   return run;
 };
 const change = (id: string, oldText: string, newText: string) => {
-  const ref = { id, request: `request-${id}` };
+  const ref = { id, request: `request-${id}`, target: recordedTarget(oldText) };
   const text = new Y.XmlText();
   text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, id)]: ref });
   text.insert(oldText.length, newText, {
@@ -26,11 +28,8 @@ const change = (id: string, oldText: string, newText: string) => {
   });
   return text;
 };
-const proposal = (id: string, kind: "insert" | "delete") => ({
-  id,
-  request: `request-${id}`,
-  kind,
-});
+const proposal = (id: string, kind: "insert" | "delete", text = "") =>
+  blockProposal({ id, request: `request-${id}` }, kind, text);
 
 const checked = (text: string) =>
   marked(text, {
@@ -133,10 +132,11 @@ export function keyFixture(citation: Record<string, unknown>, documentId: string
     ]),
     mindNode("table", { id: "table" }, [
       mindNode("tableRow", {}, [cell("merged", "Merged cell.", 2)]),
-      mindNode("tableRow", { [PROPOSAL_ATTRIBUTE]: proposal("row-change", "delete") }, [
-        cell("removed-cell-a", "Old row left."),
-        cell("removed-cell-b", "Old row right."),
-      ]),
+      mindNode(
+        "tableRow",
+        { [PROPOSAL_ATTRIBUTE]: proposal("row-change", "delete", "Old row left.Old row right.") },
+        [cell("removed-cell-a", "Old row left."), cell("removed-cell-b", "Old row right.")],
+      ),
       mindNode("tableRow", {}, [cell("cell-a", "Table left."), cell("cell-b", "Table right.")]),
     ]),
     mindNode("blockquote", { id: "quote" }, [paragraph("quote-text", "Quoted words.")]),
@@ -215,11 +215,14 @@ export function keyFixture(citation: Record<string, unknown>, documentId: string
     mindNode(
       "paragraph",
       { id: "added", [PROPOSAL_ATTRIBUTE]: proposal("added-change", "insert") },
-      ["Added paragraph."],
+      [marked("Added paragraph.", { [GENERATED_MARK]: {} })],
     ),
     mindNode(
       "paragraph",
-      { id: "removed", [PROPOSAL_ATTRIBUTE]: proposal("removed-change", "delete") },
+      {
+        id: "removed",
+        [PROPOSAL_ATTRIBUTE]: proposal("removed-change", "delete", "Removed paragraph."),
+      },
       ["Removed paragraph."],
     ),
     mindNode("picture", {
@@ -243,13 +246,16 @@ export function keyFixture(citation: Record<string, unknown>, documentId: string
     ]),
     mindNode(
       "paragraph",
-      { id: "folded-old", [PROPOSAL_ATTRIBUTE]: proposal("section-old", "delete") },
+      {
+        id: "folded-old",
+        [PROPOSAL_ATTRIBUTE]: proposal("section-old", "delete", "Folded section words."),
+      },
       ["Folded section words."],
     ),
     mindNode(
       "paragraph",
       { id: "folded-new", [PROPOSAL_ATTRIBUTE]: proposal("section-new", "insert") },
-      ["Current section words."],
+      [marked("Current section words.", { [GENERATED_MARK]: {} })],
     ),
     paragraph("finish", "End 最后。"),
   ];

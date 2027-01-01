@@ -44,7 +44,28 @@ async function select(window: Page, place: KeyPlace): Promise<void> {
       | undefined;
     manager?.undoManager?.clear();
     manager?.undoManager?.stopCapturing();
-    if (["object", "before-object", "after-object"].includes(target.mode))
+    const targetNode = note.state.doc.nodeAt(target.at);
+    if (
+      target.mode === "object" &&
+      targetNode &&
+      ["table", "tableRow", "tableCell", "tableHeader"].includes(targetNode.type.name)
+    ) {
+      const cells: number[] = [];
+      if (["tableCell", "tableHeader"].includes(targetNode.type.name)) cells.push(target.at);
+      else
+        targetNode.descendants((node, offset) => {
+          if (["tableCell", "tableHeader"].includes(node.type.name)) {
+            cells.push(target.at + 1 + offset);
+            return false;
+          }
+          return true;
+        });
+      const first = cells[0];
+      const last = cells.at(-1);
+      if (first === undefined || last === undefined)
+        throw new Error("The table selection has no cells.");
+      note.commands.setCellSelection({ anchorCell: first, headCell: last });
+    } else if (["object", "before-object", "after-object"].includes(target.mode))
       note.commands.setNodeSelection(target.at);
     else if (target.mode === "text") note.commands.setTextSelection(target.at);
     note.commands.focus();
@@ -164,7 +185,6 @@ async function runKeyTable(part: number): Promise<void> {
   await writeFile(output, "");
   let cases = 0;
   let expectedCases = 0;
-  let chipCases = 0;
   try {
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
@@ -250,12 +270,56 @@ async function runKeyTable(part: number): Promise<void> {
             await focusSettled(window, editor);
             const before = await readingOf(window);
             record.before = before;
-            if (
-              (place.mode === "text" || place.mode === "object") &&
-              before.selection.from !== place.at
-            )
+            const tableSelection =
+              place.mode === "object" &&
+              place.names.some((name) => /^(table|tableRow|tableCell|tableHeader):/.test(name));
+            const selectionAgrees = tableSelection
+              ? await editor.evaluate((dom, target) => {
+                  const note = (dom as unknown as { editor: Editor }).editor;
+                  const node = note.state.doc.nodeAt(target);
+                  if (!node) return false;
+                  const expected: number[] = [];
+                  if (["tableCell", "tableHeader"].includes(node.type.name)) expected.push(target);
+                  else
+                    node.descendants((child, offset) => {
+                      if (["tableCell", "tableHeader"].includes(child.type.name)) {
+                        expected.push(target + 1 + offset);
+                        return false;
+                      }
+                      return true;
+                    });
+                  const selected: number[] = [];
+                  const selection = note.state.selection as typeof note.state.selection & {
+                    forEachCell?: (fn: (cell: unknown, pos: number) => void) => void;
+                  };
+                  selection.forEachCell?.((_cell, pos) => selected.push(pos));
+                  return (
+                    JSON.stringify(selected.sort((a, b) => a - b)) ===
+                    JSON.stringify(expected.sort((a, b) => a - b))
+                  );
+                }, place.at)
+              : before.selection.from === place.at;
+            if ((place.mode === "text" || place.mode === "object") && !selectionAgrees)
               throw new Error("The caret or selected object did not reach the requested place.");
+            const opensChip =
+              key === "Enter" &&
+              place.mode === "object" &&
+              place.names.some((name) => name.startsWith("documentChip:"));
+            const savedBefore = opensChip ? await readContent(window, id) : null;
             await press(window, cdp, key);
+            if (opensChip) {
+              await expect(window.getByTestId("viewer-title")).toContainText("Tides");
+              await expect.poll(() => readContent(window, id)).toEqual(savedBefore);
+              await window.getByTestId("mind-tab").click();
+              await expect(editor).toBeVisible();
+              const returned = await readingOf(window);
+              expect(returned.document).toEqual(before.document);
+              await waitForCore(window, id, returned.document);
+              delete record.before;
+              cases += 1;
+              await appendFile(output, `${JSON.stringify(record, compact)}\n`);
+              continue;
+            }
             if (key === "composition")
               await expect
                 .poll(
@@ -320,13 +384,7 @@ async function runKeyTable(part: number): Promise<void> {
             }
           }
           cases += 1;
-          if (
-            key === "composition" &&
-            place.names.some((name) => name.startsWith("documentChip:"))
-          ) {
-            chipCases++;
-            if (record.problems.length) failures.push(record);
-          }
+          if (record.problems.length) failures.push(record);
           await appendFile(output, `${JSON.stringify(record, compact)}\n`);
         }
       }
@@ -334,7 +392,6 @@ async function runKeyTable(part: number): Promise<void> {
     await cdp.detach();
     expect(cases).toBe(expectedCases);
     expect(cases).toBeGreaterThan(0);
-    expect(chipCases).toBe(2);
     await info.attach("key-results", { path: output, contentType: "application/x-ndjson" });
     console.log(`KEY_CASES ${cases} PROBLEMS ${failures.length}`);
     expect(failures.length, "See the per-case result artifact.").toBe(0);
@@ -344,4 +401,6 @@ async function runKeyTable(part: number): Promise<void> {
   }
 }
 
-test("composition in the Note walk", async () => runKeyTable(12));
+for (let part = 0; part < PARTS; part++) {
+  test(`keys at Note places round trip part ${part + 1}`, async () => runKeyTable(part));
+}
