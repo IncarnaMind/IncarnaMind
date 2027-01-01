@@ -335,7 +335,7 @@ async function runKeyTable(part: number): Promise<void> {
     await cdp.detach();
     expect(cases).toBe(expectedCases);
     expect(cases).toBeGreaterThan(0);
-    expect(chipCases).toBe(2);
+    if (part === 12) expect(chipCases).toBe(2);
     await info.attach("key-results", { path: output, contentType: "application/x-ndjson" });
     await info.attach("key-observations", {
       body: JSON.stringify(failures),
@@ -351,4 +351,5 @@ async function runKeyTable(part: number): Promise<void> {
   }
 }
 
-test("Document-chip composition in the Note key walk", async () => runKeyTable(12));
+for (let part = 0; part < PARTS; part++)
+  test(`keys at Note places round trip part ${part + 1}`, async () => runKeyTable(part));
