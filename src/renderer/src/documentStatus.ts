@@ -37,7 +37,7 @@ const failureMessages: Record<DocumentFailureReason, MessageKey> = {
  * failed. `scanning` is what says so while its scanned pages are read.
  */
 export function documentStatusText(
-  item: Pick<Document, "kind" | "status" | "failure" | "progress">,
+  item: Pick<Document, "kind" | "status" | "failure" | "progress"> & { size?: number },
   t: Translate,
   language: Language,
   scanning: string | null,
@@ -46,17 +46,27 @@ export function documentStatusText(
     const unread = item.failure?.reason === "pages-unread";
     return t("documents.status.failed", {
       reason:
-        unread && item.failure
-          ? unreadPages(item.failure, t, language, "reason", item.kind)
-          : item.failure?.limit !== undefined
-            ? t("documents.failure.tooLargeLimit", { limit: formatLimit(item.failure.limit, t) })
-            : item.failure && diskWasFull(item.failure)
-              ? t("documents.failure.diskFull")
-              : item.failure && nestedTooDeep(item.failure)
-                ? t("documents.failure.unreadable")
-                : t(failureMessages[item.failure?.reason ?? "processing-error"]),
+        item.size === 0
+          ? t("documents.failure.empty")
+          : unread && item.failure
+            ? unreadPages(item.failure, t, language, "reason", item.kind)
+            : item.failure?.limit !== undefined
+              ? t("documents.failure.tooLargeLimit", { limit: formatLimit(item.failure.limit, t) })
+              : item.failure && diskWasFull(item.failure)
+                ? t("documents.failure.diskFull")
+                : item.failure && nestedTooDeep(item.failure)
+                  ? t("documents.failure.unreadable")
+                  : t(failureMessages[item.failure?.reason ?? "processing-error"]),
     });
   }
   const percent = Math.floor((item.progress ?? 0) * 100);
   return scanning ?? t(statusMessages[item.status], { percent });
+}
+
+/** Whether a failed Document's reader message adds detail beyond its localized reason. */
+export function showsFailureMessage(
+  item: Pick<Document, "status" | "failure"> & { size?: number },
+): boolean {
+  if (item.status !== "failed" || !item.failure?.message) return false;
+  return item.size !== 0 && item.failure.reason !== "password-protected";
 }

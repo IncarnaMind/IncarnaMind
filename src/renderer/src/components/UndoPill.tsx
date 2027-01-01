@@ -14,6 +14,7 @@ import {
 import { useHeld } from "../useHeld";
 import { useGroupsMerged } from "../useWindowWidth";
 import { SidebarControlContext } from "./SidebarToggle";
+import { StatusRow, useAddFileNotices } from "./StatusRow";
 import { UndoLineBody } from "./UndoLine";
 
 /**
@@ -23,6 +24,7 @@ import { UndoLineBody } from "./UndoLine";
 export function UndoPill() {
   const sidebar = useContext(SidebarControlContext);
   const line = useUndo((state) => (lineShownAt(state) === null ? state.line : null));
+  const addNotices = useAddFileNotices();
   const place = useRef<HTMLDivElement>(null);
   const merged = useGroupsMerged();
   // Every page on screen, by the tab in front of it: a page brought forward is when to measure again.
@@ -33,8 +35,9 @@ export function UndoPill() {
           .join("|")
       : "",
   );
-  const shown = showsUndoPill(sidebar) && line !== null;
-  usePillBands(place, shown, shown && line ? line.id : null, onScreen);
+  const noticeKey = addNotices.map((each) => `${each.testId}:${each.short}`).join("|");
+  const shown = showsUndoPill(sidebar) && (line !== null || addNotices.length > 0);
+  usePillBands(place, shown, shown ? `${line?.id ?? ""}|${noticeKey}` : null, onScreen);
   if (!showsUndoPill(sidebar)) return null;
   return (
     <div
@@ -44,6 +47,11 @@ export function UndoPill() {
       data-testid="undo-pill-place"
       className="undo-pill-place"
     >
+      {addNotices.map((notice) => (
+        <div key={notice.testId} className="undo-pill undo-pill-notice">
+          <StatusRow status={notice} />
+        </div>
+      ))}
       {line && <Pill key={line.id} line={line} />}
     </div>
   );
@@ -52,7 +60,7 @@ export function UndoPill() {
 function usePillBands(
   place: RefObject<HTMLDivElement | null>,
   shown: boolean,
-  lineId: number | null,
+  lineId: string | null,
   onScreen: string,
 ) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the pages on screen are when to measure again.

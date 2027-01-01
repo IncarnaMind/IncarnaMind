@@ -73,6 +73,33 @@ describe("Empty text file viewer (#4853)", () => {
     expect(mounted.container.querySelector('[data-testid="viewer-text"]')).toBeNull();
   });
 
+  test("an available empty text file offers Retry in the viewer, in English and Chinese", async () => {
+    setUp("");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { TextView } = await import("../../src/renderer/src/viewer/TextView");
+    const availableDoc = { ...EMPTY_DOC, fileStatus: "available" } as unknown as Document;
+    const missingDoc = { ...EMPTY_DOC, fileStatus: "missing" } as unknown as Document;
+    const target: ViewerTarget = { documentId: EMPTY_DOC.id, request: 1 };
+
+    for (const language of ["en", "zh-CN"] as const) {
+      useAppStore.setState({ settings: { language } as unknown as Settings });
+      act(() => {
+        mounted.root.render(createElement(TextView, { document: availableDoc, target }));
+      });
+      await settled();
+      const retry = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-testid="viewer-retry"]',
+      );
+      expect(retry?.textContent).toBe(translate(language, "library.fix.retry"));
+    }
+
+    act(() => {
+      mounted.root.render(createElement(TextView, { document: missingDoc, target }));
+    });
+    await settled();
+    expect(mounted.container.querySelector('[data-testid="viewer-retry"]')).toBeNull();
+  });
+
   // protects=#4863: an empty text file reports failure to CitedAreaContext immediately instead of waiting 30s for timeout; fails_when=capture.failed is not called
   test("tells cited-page capture immediately when a text file is empty", async () => {
     setUp("   \n");

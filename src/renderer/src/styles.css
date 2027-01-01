@@ -2275,6 +2275,10 @@
     left: 8px;
     /* Over the conversation opened upward (30), as an export's message is. */
     z-index: 32;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
     max-width: min(360px, calc(100% - 16px));
     pointer-events: none;
   }
@@ -2286,6 +2290,11 @@
     background: var(--color-sheet);
     box-shadow: var(--shadow-popover);
     pointer-events: none;
+  }
+  .undo-pill-notice {
+    padding: 2px 4px;
+    border-radius: 12px;
+    pointer-events: auto;
   }
   .undo-pill button {
     pointer-events: auto;

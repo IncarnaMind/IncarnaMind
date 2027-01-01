@@ -44,7 +44,23 @@ export function ViewerMessage({
       role="status"
       className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-ui"
     >
-      <p className="max-w-sm break-words text-ink-meta">{children}</p>
+      <p className="max-w-sm break-words text-ink-meta">
+        {children}
+        {action && (
+          <>
+            <span aria-hidden="true"> · </span>
+            <button
+              type="button"
+              data-testid={action.testId}
+              onClick={action.onClick}
+              disabled={action.disabled}
+              className="rounded-sm px-0.5 text-accent hover:text-accent-strong"
+            >
+              {action.label}
+            </button>
+          </>
+        )}
+      </p>
     </div>
   );
 }

@@ -18,7 +18,7 @@ import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/Ou
 import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 import { openDocumentPicture, pictureClickHandlers } from "../pictureViewer";
-import type { ViewerTarget } from "../store";
+import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
 import { type AnnotationRange, annotationRangesIn } from "./annotationMarks";
 import { type CitedArea, useCitedArea, useCitedAreaFailure } from "./citedArea";
@@ -208,7 +208,22 @@ export function TextView({ document, target }: { document: Document; target: Vie
           }
         />
       ) : text.trim() === "" ? (
-        <ViewerMessage>{t("viewer.textEmpty")}</ViewerMessage>
+        <ViewerMessage
+          action={
+            document.fileStatus === "available"
+              ? {
+                  label: t("library.fix.retry"),
+                  testId: "viewer-retry",
+                  onClick: () => {
+                    reload();
+                    void useAppStore.getState().retryDocument(document.id);
+                  },
+                }
+              : undefined
+          }
+        >
+          {t("viewer.textEmpty")}
+        </ViewerMessage>
       ) : (
         <MarkdownDocumentContext.Provider value={document.id}>
           <TextContent

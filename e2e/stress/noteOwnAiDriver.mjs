@@ -345,6 +345,25 @@ async function runTurn(message, queued = false) {
     });
     return;
   }
+  if (scenario.mode === "limit") {
+    say({
+      type: "system",
+      subtype: "init",
+      model: DRIVER_MODEL,
+      session_id: `stress-${key}`,
+      permissionMode: permission,
+      tools: [],
+      mcp_servers: [],
+    });
+    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
+    say({
+      type: "result",
+      subtype: "error",
+      is_error: true,
+      result: "You've hit your limit · resets 2am",
+    });
+    return;
+  }
   if (scenario.mode === "service-error") {
     say({
       type: "system",
