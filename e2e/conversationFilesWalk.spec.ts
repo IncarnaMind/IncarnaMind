@@ -1,7 +1,7 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
 import { gradientPng } from "../tests/helpers/png";
@@ -21,6 +21,7 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
+  useOutputLocation as setOutputLocation,
   setWindowSize,
 } from "./app";
 import { installProgram, programAt } from "./program";
@@ -85,20 +86,38 @@ async function dropFilesOnWindow(window: Page, paths: string[]): Promise<void> {
     document.body.append(input);
   });
   await window.getByTestId("conv-walk-drop-input").setInputFiles(paths);
+  await expect(async () => {
+    await window.evaluate(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-testid="conv-walk-drop-input"]',
+      );
+      const target = document.querySelector('[data-testid="tab-groups"]');
+      if (!input?.files || !target) throw new Error("Missing drop input or tab-groups target.");
+      const transfer = new DataTransfer();
+      for (const file of Array.from(input.files)) transfer.items.add(file);
+      const box = target.getBoundingClientRect();
+      const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+      for (const type of ["dragenter", "dragover"]) {
+        target.dispatchEvent(
+          new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, ...at }),
+        );
+      }
+      (globalThis as { __convWalkDrop?: DataTransfer }).__convWalkDrop = transfer;
+    });
+    await expect(window.getByTestId("drop-overlay")).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
   await window.evaluate(() => {
     const input = document.querySelector<HTMLInputElement>('[data-testid="conv-walk-drop-input"]');
     const target = document.querySelector('[data-testid="tab-groups"]');
-    if (!input?.files || !target) throw new Error("Missing drop input or tab-groups target.");
-    const transfer = new DataTransfer();
-    for (const file of Array.from(input.files)) transfer.items.add(file);
-    target.dispatchEvent(
-      new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: transfer }),
-    );
+    const transfer = (globalThis as { __convWalkDrop?: DataTransfer }).__convWalkDrop;
+    if (!target || !transfer) throw new Error("Missing held drop transfer.");
     target.dispatchEvent(
       new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
     );
-    input.remove();
+    delete (globalThis as { __convWalkDrop?: DataTransfer }).__convWalkDrop;
+    input?.remove();
   });
+  await expect(window.getByTestId("drop-overlay")).toHaveCount(0);
 }
 
 /** Pastes a picture file from disk into the active Note editor via synthetic ClipboardEvent. */
@@ -217,12 +236,21 @@ for (const language of ["en", "zh-CN"] as const) {
         if (language === "zh-CN") await setLanguage(window, "zh-CN");
         await setWindowSize(app, window, 1440, 900);
 
-        await window.evaluate(async () => {
+        await window.evaluate(async (allShared) => {
           const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          await bridge.setOwnAiProgram("claude-code", true);
-        });
+          await bridge.setAgentsEnabled(true);
+          await bridge.connectAgent({
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [allShared],
+            propose: true,
+          });
+        }, ALL_SHARED_ID);
+        await setOutputLocation(window, sources);
 
-        // 1. Add two files by Home's "Add files…" button.
+        // 1. Go to Home and add two files by Home's "Add files…" button.
+        await pointAndClick(window, window.getByTestId("sidebar-home"));
+        await expectHomeInFront(window);
         await interceptOpenDialog(app, [mdFile, pdfFile]);
         await pointAndClick(window, window.getByTestId("home-add-files"));
         await expectReadyDocuments(window, 2);
@@ -386,11 +414,12 @@ for (const language of ["en", "zh-CN"] as const) {
           )
           .toBe("stopped");
 
-        const group = window.locator('[data-testid="tab-group"][data-focused]');
-        await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-        await fromConversationMenu(window, group, "conversation-move-left");
-
         const column = window.getByTestId("note-column");
+        if (!(await column.isVisible())) {
+          const group = window.locator('[data-testid="tab-group"][data-focused]');
+          await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+          await fromConversationMenu(window, group, "conversation-move-left");
+        }
         const savedCards = column.getByTestId("note-column-saved");
         const canvasCard = column
           .locator('[data-testid="note-column-made"][data-canvas-id]')
