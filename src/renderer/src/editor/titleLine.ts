@@ -43,7 +43,13 @@ export function titlePaste(
 ): { transaction: Transaction; inserted: boolean } | null {
   const { doc, schema } = state;
   const paragraph = schema.nodes.paragraph;
-  if (!paragraph || doc.childCount !== 1 || !isTitleLine(doc.firstChild)) return null;
+  if (
+    !paragraph ||
+    doc.childCount !== 1 ||
+    !isTitleLine(doc.firstChild) ||
+    slice.content.size === 0
+  )
+    return null;
   const line = oneLineOf(slice.content);
   const isBroken = line?.content.some((node) => node.type.name === "hardBreak");
   return line && !isBroken && !readsAsText(line.textBetween(0, line.size))

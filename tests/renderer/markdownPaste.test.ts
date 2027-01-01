@@ -1,18 +1,24 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getSchema } from "@tiptap/core";
+import { Editor, getSchema } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
 import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
-import { EditorState, type Transaction } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
+import { yUndoPluginKey } from "@tiptap/y-tiptap";
+import { DOMParser as LinkedomParser } from "linkedom";
 import { expect, test } from "vitest";
+import * as Y from "yjs";
 import { withItemsOnOneLine } from "../../src/core/answers/wrappedItems";
 import {
+  inlineMarkdownSlice,
   isMarkdown,
   MarkdownPaste,
   markdownSlice,
 } from "../../src/renderer/src/editor/markdownPaste";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { titlePaste } from "../../src/renderer/src/editor/titleLine";
+import { TitleLine, titlePaste } from "../../src/renderer/src/editor/titleLine";
 
 const schema = getSchema(noteExtensions());
 const empty = () =>
@@ -192,4 +198,375 @@ test.each([
   ["a line that isn't set in", "- The night boat\nleaves at 23:40"],
 ])("in a pasted list, a line stays its own: %s", (_, text) => {
   expect(withItemsOnOneLine(text)).toBe(text);
+});
+
+const markedRuns = (doc: ProseMirrorNode): string[] => {
+  const runs: string[] = [];
+  doc.descendants((node) => {
+    if (node.isText) {
+      const names =
+        node.marks
+          .map((mark) => mark.type.name)
+          .sort()
+          .join("+") || "-";
+      runs.push(`${names}:${node.text}`);
+    }
+    return true;
+  });
+  return runs;
+};
+
+let domReady = false;
+function makeDomDocument(): Document {
+  const page = new LinkedomParser().parseFromString(
+    "<!doctype html><html><head></head><body></body></html>",
+    "text/html",
+  );
+  Object.defineProperty(page, "styleSheets", { value: [] });
+  Object.defineProperty(page, "implementation", {
+    value: { createHTMLDocument: makeDomDocument },
+  });
+  return page as unknown as Document;
+}
+
+class BrowserDOMParser {
+  parseFromString(html: string, type: DOMParserSupportedType) {
+    return new LinkedomParser().parseFromString(
+      /<body\b/i.test(html) ? html : `<!doctype html><html><body>${html}</body></html>`,
+      type as "text/html",
+    );
+  }
+}
+
+function ensureDom(): void {
+  if (domReady) return;
+  const dom = makeDomDocument();
+  Object.assign(globalThis, {
+    window: dom.defaultView,
+    document: dom,
+    DOMParser: BrowserDOMParser,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    },
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    getComputedStyle: () => ({
+      fontStyle: "",
+      fontWeight: "",
+      fontSize: "",
+      fontFamily: "",
+      letterSpacing: "",
+      textTransform: "",
+      getPropertyValue: () => "",
+    }),
+  });
+  domReady = true;
+}
+
+function pasteClipboard(editor: Editor, data: Record<string, string>): void {
+  const types = Object.keys(data);
+  const clipboardData = {
+    types,
+    files: [] as unknown as FileList,
+    items: [] as unknown as DataTransferItemList,
+    getData: (type: string) => data[type] ?? "",
+  } as unknown as DataTransfer;
+  const event = new window.Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+  Object.defineProperty(event, "clipboardData", { value: clipboardData });
+  editor.view.dom.dispatchEvent(event);
+}
+
+function openInlineEditor(content: Record<string, unknown>) {
+  ensureDom();
+  const ydoc = new Y.Doc();
+  const host = document.createElement("div");
+  const editor = new Editor({
+    element: host,
+    editorProps: { handleScrollToSelection: () => true },
+    extensions: [
+      ...noteExtensions(),
+      Collaboration.configure({ document: ydoc, field: "blocks" }),
+      TitleLine,
+      MarkdownPaste,
+    ],
+  });
+  editor.commands.setContent(content);
+  yUndoPluginKey.getState(editor.state)?.undoManager?.clear();
+  return {
+    editor,
+    destroy: () => {
+      editor.destroy();
+      ydoc.destroy();
+    },
+  };
+}
+
+// protects=plain-text pastes format inline Markdown (**bold**, *italic*, _italic_, ~~strike~~, `code`, ==highlight==) in English and Chinese without altering surrounding words or HTML pastes; fails_when=plain text keeps raw signs, Chinese-adjacent bold is missed, or surrounding underscores/asterisks are rewritten
+test.each([
+  [
+    "Revenue was **up 8%** on the year.",
+    ["-:Before a_b_c and *x*Revenue was ", "bold:up 8%", "-: on the year. after."],
+  ],
+  [
+    "营收**同比增长 8%**，高于预期。",
+    ["-:Before a_b_c and *x*营收", "bold:同比增长 8%", "-:，高于预期。 after."],
+  ],
+  [
+    "Run `npm test` before you push.",
+    ["-:Before a_b_c and *x*Run ", "code:npm test", "-: before you push. after."],
+  ],
+  [
+    "请先运行 `npm test` 再提交。",
+    ["-:Before a_b_c and *x*请先运行 ", "code:npm test", "-: 再提交。 after."],
+  ],
+  [
+    "The ==key point== is the date.",
+    ["-:Before a_b_c and *x*The ", "highlight:key point", "-: is the date. after."],
+  ],
+  [
+    "这是==重点内容==，请核对。",
+    ["-:Before a_b_c and *x*这是", "highlight:重点内容", "-:，请核对。 after."],
+  ],
+  [
+    "It was ~~400~~ 412 calls.",
+    ["-:Before a_b_c and *x*It was ", "strike:400", "-: 412 calls. after."],
+  ],
+  [
+    "原为~~400~~ 412 次调用。",
+    ["-:Before a_b_c and *x*原为", "strike:400", "-: 412 次调用。 after."],
+  ],
+  [
+    "One *word* here and _another_ there.",
+    [
+      "-:Before a_b_c and *x*One ",
+      "italic:word",
+      "-: here and ",
+      "italic:another",
+      "-: there. after.",
+    ],
+  ],
+  [
+    "包含 *斜体词* 和 _另一斜体_。",
+    ["-:Before a_b_c and *x*包含 ", "italic:斜体词", "-: 和 ", "italic:另一斜体", "-:。 after."],
+  ],
+  [
+    "First line with **bold**.\n\nSecond paragraph, `code`.",
+    [
+      "-:Before a_b_c and *x*First line with ",
+      "bold:bold",
+      "-:.",
+      "-:Second paragraph, ",
+      "code:code",
+      "-:. after.",
+    ],
+  ],
+])(
+  "pasted plain text formats inline marks without touching surrounding text: %s",
+  (text, expected) => {
+    const { editor, destroy } = openInlineEditor({
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "T" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Before a_b_c and *x* after." }] },
+      ],
+    });
+    try {
+      const pos = editor.state.doc.content.size - 8;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, pos)),
+      );
+      pasteClipboard(editor, { "text/plain": text });
+      expect(markedRuns(editor.state.doc).slice(1)).toEqual(expected);
+
+      // One Undo returns the exact clipboard text; a second Undo restores the original Note.
+      editor.commands.undo();
+      const afterFirstUndo = editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n");
+      expect(afterFirstUndo).toContain(text.split("\n")[0] ?? "");
+      editor.commands.undo();
+      expect(markedRuns(editor.state.doc).slice(1)).toEqual(["-:Before a_b_c and *x* after."]);
+    } finally {
+      destroy();
+    }
+  },
+);
+
+// protects=identifiers, powers, multiplications, Python kwargs, globs, paths, formulas and spaced signs pasted as plain text stay letter for letter; fails_when=any of them receives bold, italic, code, strike or highlight marks
+test.each([
+  "__init__",
+  "snake_case_name",
+  "file_a_b.txt",
+  "2**3**4",
+  "5*3*2",
+  "f(**kwargs, **opts)",
+  "*.ts and *.js",
+  "*.ts,*.js",
+  "/usr/local/_tmp_/file.txt",
+  "src/_internal_/index.ts",
+  "C:\\Users\\_tmp_\\report.docx",
+  "https://example.com/_a_/_b_?x==1&y==2",
+  "$x_1 + x_2 = y$",
+  "$(a)*(b) + (c)*(d)$",
+  "(a+b)*(c+d) + (e+f)*(g+h)",
+  "if (x==1 && y==2)",
+  "a === b && c === d",
+  "** bold ** and * italic * and ` code ` and ~~ strike ~~ and == hi ==",
+  "带*为必填项，带*为选填项。",
+  "标*者为关联交易，标*且加粗者为重大。",
+  "注：*为估计值，*为审计值。",
+  "注：*为估计值，**为审计值，详见附注。",
+  "包含*斜体词*和_另一斜体_。",
+  "姓名_张三_年龄_20_岁",
+  "(*) estimated, (**) audited, (*) again",
+  "约10~~20人，30~~40天",
+  "A*、B*、C* 为关联方",
+  "Rev*, Cost*, Margin*",
+  "¥*** and ****1234",
+  "Items marked * are estimates; items marked ** are audited.",
+  "路径 src/_internal_/a.ts 和变量 snake_case_name、__init__ 与公式 $x_1 + x_2 = y$ 保持不变。",
+])("literal signs in plain text stay letter for letter: %s", (text) => {
+  expect(inlineMarkdownSlice(empty(), [[text]])).toBeNull();
+});
+
+test("HTML paste, Paste as plain text, and code blocks keep inline Markdown signs literal", () => {
+  const sample = "Revenue was **up 8%** and `npm test` and ~~400~~ and ==key==.";
+
+  // 1. HTML paste is never read as Markdown.
+  const htmlCase = openInlineEditor({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Start " }] }],
+  });
+  try {
+    const end = htmlCase.editor.state.doc.content.size - 1;
+    htmlCase.editor.view.dispatch(
+      htmlCase.editor.state.tr.setSelection(TextSelection.create(htmlCase.editor.state.doc, end)),
+    );
+    pasteClipboard(htmlCase.editor, { "text/html": `<p>${sample}</p>`, "text/plain": sample });
+    expect(markedRuns(htmlCase.editor.state.doc)).toEqual([`-:${`Start ${sample}`}`]);
+  } finally {
+    htmlCase.destroy();
+  }
+
+  // 2. Paste as plain text (plain = true) changes nothing.
+  const [plugin] = MarkdownPaste.config.addProseMirrorPlugins?.call({} as never) ?? [];
+  const state = empty();
+  expect(
+    plugin?.props.clipboardTextParser?.call(plugin, sample, state.selection.$from, true, {
+      state,
+    } as EditorView),
+  ).toBeNull();
+
+  // 3. A code block takes the text as it is.
+  const codeCase = openInlineEditor({
+    type: "doc",
+    content: [{ type: "codeBlock", content: [{ type: "text", text: "let a = 1;\n" }] }],
+  });
+  try {
+    const end = codeCase.editor.state.doc.content.size - 1;
+    codeCase.editor.view.dispatch(
+      codeCase.editor.state.tr.setSelection(TextSelection.create(codeCase.editor.state.doc, end)),
+    );
+    pasteClipboard(codeCase.editor, { "text/plain": sample });
+    expect(markedRuns(codeCase.editor.state.doc)).toEqual([`-:${`let a = 1;\n${sample}`}`]);
+  } finally {
+    codeCase.destroy();
+  }
+});
+
+// protects=pasting inline or block Markdown over a multi-cell CellSelection delegates to table paste without wiping sibling cells, and one Undo restores all old cells; fails_when=MarkdownPaste replaces only one cell or empties the other selected cells
+test("pasting inline or block Markdown over selected table cells fills them and undoes in one step", () => {
+  const tableDoc = {
+    type: "doc",
+    content: [
+      {
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Old A" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Old B" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Old C" }] }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const cellPositions = (doc: ProseMirrorNode): number[] => {
+    const positions: number[] = [];
+    doc.descendants((node, pos) => {
+      if (node.type.name === "tableCell") positions.push(pos);
+    });
+    return positions;
+  };
+
+  const cellTexts = (doc: ProseMirrorNode): string[] => {
+    const cells: string[] = [];
+    doc.descendants((node) => {
+      if (node.type.name === "tableCell") cells.push(node.textContent);
+    });
+    return cells;
+  };
+
+  // 1. Inline Markdown (**up 8%**) fills all three selected cells with bold text; one Undo restores old cells.
+  const inlineCase = openInlineEditor(tableDoc);
+  try {
+    const cells = cellPositions(inlineCase.editor.state.doc);
+    expect(cells).toHaveLength(3);
+    inlineCase.editor.view.dispatch(
+      inlineCase.editor.state.tr.setSelection(
+        CellSelection.create(inlineCase.editor.state.doc, cells[0] as number, cells[2] as number),
+      ),
+    );
+    pasteClipboard(inlineCase.editor, { "text/plain": "**up 8%**" });
+    expect(cellTexts(inlineCase.editor.state.doc)).toEqual(["up 8%", "up 8%", "up 8%"]);
+    expect(markedRuns(inlineCase.editor.state.doc)).toEqual([
+      "bold:up 8%",
+      "bold:up 8%",
+      "bold:up 8%",
+    ]);
+    inlineCase.editor.commands.undo();
+    expect(cellTexts(inlineCase.editor.state.doc)).toEqual(["Old A", "Old B", "Old C"]);
+  } finally {
+    inlineCase.destroy();
+  }
+
+  // 2. Block Markdown over the same three selected cells loses no cell without one Undo restoring all old cells.
+  const blockCase = openInlineEditor(tableDoc);
+  try {
+    const cells = cellPositions(blockCase.editor.state.doc);
+    blockCase.editor.view.dispatch(
+      blockCase.editor.state.tr.setSelection(
+        CellSelection.create(blockCase.editor.state.doc, cells[0] as number, cells[2] as number),
+      ),
+    );
+    pasteClipboard(blockCase.editor, { "text/plain": "## Summary\n\n- **First**\n- Second" });
+    const afterCells = cellTexts(blockCase.editor.state.doc);
+    expect(afterCells.every((text) => text.includes("Summary") && text.includes("First"))).toBe(
+      true,
+    );
+    blockCase.editor.commands.undo();
+    expect(cellTexts(blockCase.editor.state.doc)).toEqual(["Old A", "Old B", "Old C"]);
+  } finally {
+    blockCase.destroy();
+  }
 });
