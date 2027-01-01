@@ -377,16 +377,19 @@ const textParts = (text: string): StreamPart[] => [
  * number, the first in its own words, as Claude Haiku 5.5 sometimes writes them (#2847); asked once
  * more for the reply's Citations, it gives the first option the line of the Passage it says.
  */
-/** The one request's Citation for `sentence`: the line of a Passage it was given that shares most words with it. */
+/** The one request's Citation for `sentence`: the line of a Passage it was given, other than a question, that shares most words with it. */
 function citationFor(asked: string, sentence: string) {
   const said = wordsIn(sentence);
   const lines = [...asked.matchAll(/<passage id="([^"]+)">\n([\s\S]*?)\n<\/passage>/g)].flatMap(
     ([, passage = "", text = ""]) =>
-      text.split("\n").map((line) => {
-        const quote = line.replace(UNIT_MARK, "").trim();
-        const shared = [...wordsIn(quote)].filter((word) => said.has(word)).length;
-        return { passage, quote, shared };
-      }),
+      text
+        .split("\n")
+        .map((line) => line.replace(UNIT_MARK, "").trim())
+        .filter((quote) => !/[?？]$/u.test(quote))
+        .map((quote) => {
+          const shared = [...wordsIn(quote)].filter((word) => said.has(word)).length;
+          return { passage, quote, shared };
+        }),
   );
   const best = lines.reduce<(typeof lines)[number] | null>(
     (top, each) => (each.shared > (top?.shared ?? 0) ? each : top),
