@@ -756,6 +756,28 @@ describe("a composition over a Block", () => {
         } else await ime.cancel();
         expect(editor.getJSON()).toEqual(before);
       });
+
+  it("keeps another window's words when a selected Block's composition is cancelled", async () => {
+    const { editor, other } = note(["Before.", "After."]);
+    const picture = blocks[0];
+    if (!picture) throw new Error("The picture is missing.");
+    editor.commands.insertContentAt(at(editor, "Before.") + 1, picture);
+    const history = undoStackOf(editor);
+    if (history instanceof Y.UndoManager) history.clear();
+    let pos = -1;
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.name === "picture") pos = at;
+    });
+    expect(pos).toBeGreaterThanOrEqual(0);
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));
+    const ime = compose(editor);
+    ime.show("chao");
+    other.commands.insertContentAt(at(other, "chao", 0), "Theirs. ");
+    await ime.cancel();
+    expect(JSON.stringify(editor.getJSON())).toContain('"type":"picture"');
+    expect(read(editor)).toEqual(["Before.", "Theirs. ", "After."]);
+    expect(read(other)).toEqual(read(editor));
+  });
 });
 
 describe("a composition over a whole Note or table", () => {

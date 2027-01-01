@@ -80,19 +80,19 @@ const emptyText = (item: Y.Item) =>
   item.content.type instanceof Y.XmlText &&
   item.content.type.length === 0;
 
-function emptyPlaceholder(item: Y.Item, ids: ReadonlySet<string>): boolean {
+function compositionPlaceholder(item: Y.Item, ids: ReadonlySet<string>): boolean {
   if (!ids.size) return false;
   const node =
-    item.content instanceof Y.ContentType
+    item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlElement
       ? item.content.type
-      : item.parentSub !== null
+      : item.parentSub !== null ||
+          (item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlText)
         ? item.parent
         : null;
   return (
     node instanceof Y.XmlElement &&
     node.nodeName === "paragraph" &&
-    ids.has(node.getAttribute("id") ?? "") &&
-    node.toArray().every((child) => child instanceof Y.XmlText && child.length === 0)
+    ids.has(node.getAttribute("id") ?? "")
   );
 }
 
@@ -114,7 +114,7 @@ function leftBy(
         return;
       }
       if (struct.content instanceof Y.ContentString) written.push(struct.content.str);
-      else if (!emptyPlaceholder(struct, placeholderIds)) other = true;
+      else if (!compositionPlaceholder(struct, placeholderIds)) other = true;
     });
     Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
       if (

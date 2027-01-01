@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
-import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import type { EditorState } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { BLOCK_ID_ATTRIBUTE } from "../../../core/api";
 
 const placeholders = new WeakMap<Editor, ReadonlySet<string>>();

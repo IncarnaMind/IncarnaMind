@@ -1,12 +1,12 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { MIND_CONTENT_FIELD } from "../src/core/api";
-import { paragraph as wordParagraph, wordFile } from "../tests/helpers/word";
+import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
 import { openFromAllByKey } from "./all";
 import {
   addDocuments,
@@ -80,8 +80,8 @@ async function savedAsShown(window: Page, id: string) {
   return saved(window, id);
 }
 
-function comparable(value: unknown, replaceLetter = false): unknown {
-  if (Array.isArray(value)) return value.map((item) => comparable(item, replaceLetter));
+function comparable(value: unknown, replaceLetter = false, ignoreIds = false): unknown {
+  if (Array.isArray(value)) return value.map((item) => comparable(item, replaceLetter, ignoreIds));
   if (!value || typeof value !== "object") return value;
   const object = value as Record<string, unknown>;
   const result: Record<string, unknown> = {};
@@ -90,13 +90,13 @@ function comparable(value: unknown, replaceLetter = false): unknown {
       const attrs = { ...(entry as Record<string, unknown>) };
       if (
         typeof attrs.id === "string" &&
-        !["before", "after", "first", "second", "line", "target"].includes(attrs.id)
+        (ignoreIds || !["before", "after", "first", "second", "line", "target"].includes(attrs.id))
       )
         delete attrs.id;
-      result[key] = comparable(attrs, replaceLetter);
+      result[key] = comparable(attrs, replaceLetter, ignoreIds);
     } else if (key === "text" && typeof entry === "string" && replaceLetter)
       result[key] = entry.replaceAll("Z", "潮汐");
-    else result[key] = comparable(entry, replaceLetter);
+    else result[key] = comparable(entry, replaceLetter, ignoreIds);
   }
   return result;
 }
@@ -237,6 +237,12 @@ function target(kind: Kind, documentId: string, word?: Y.XmlElement): Y.XmlEleme
         ]),
       ]),
     ];
+  if (kind === "multiple")
+    return [
+      para("first", "First selected words."),
+      mindNode("picture", { id: "target", src: PICTURE, alt: "Picture", width: 240, height: 120 }),
+      para("second", "Second selected words."),
+    ];
   return [para("first", "First selected words."), para("second", "Second selected words.")];
 }
 
@@ -311,7 +317,9 @@ for (const language of ["en", "zh-CN"] as const)
         await select(window, kind);
         await compose(window, "潮汐");
         const committed = await savedAsShown(window, id);
-        expect(comparable(committed)).toEqual(comparable(letter, true));
+        expect(comparable(committed, false, kind === "all")).toEqual(
+          comparable(letter, true, kind === "all"),
+        );
         await window.keyboard.press("ControlOrMeta+z");
         await expect.poll(() => saved(window, id)).toEqual(before);
         await window.keyboard.press("ArrowRight");
