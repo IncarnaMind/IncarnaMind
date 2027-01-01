@@ -83,4 +83,15 @@ describe("Chromium AX-tree accessibility audit", () => {
     expect(kinds).toContain("missing control state");
     expect(kinds).toContain("accessible name in the other language");
   });
+
+  test("does not flag repeated action buttons inside separate cards", () => {
+    const cards: AxNode[] = [
+      { nodeId: "root", role: { value: "RootWebArea" }, childIds: ["turn1", "turn2"] },
+      { nodeId: "turn1", ignored: true, role: { value: "generic" }, childIds: ["copy1"] },
+      { nodeId: "turn2", ignored: true, role: { value: "generic" }, childIds: ["copy2"] },
+      { nodeId: "copy1", role: { value: "button" }, name: { value: "Copy" } },
+      { nodeId: "copy2", role: { value: "button" }, name: { value: "Copy" } },
+    ];
+    expect(analyzeAxTree(cards, "en")).toEqual([]);
+  });
 });

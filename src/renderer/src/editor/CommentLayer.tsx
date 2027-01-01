@@ -418,6 +418,7 @@ export function CommentCard({
                 <TypingTextarea
                   ref={draft && editing?.kind === "new" ? field : undefined}
                   className="comment-field"
+                  aria-label={draft ? t("comments.comment") : t("comments.edit")}
                   value={draftText}
                   autoFocus
                   rows={3}
@@ -465,6 +466,7 @@ export function CommentCard({
           <div className="comment-compose">
             <TypingTextarea
               className="comment-field"
+              aria-label={t("comments.reply")}
               value={reply}
               autoFocus
               rows={2}

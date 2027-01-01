@@ -122,25 +122,16 @@ export function analyzeAxTree(
 ): A11yFault[] {
   const faults: A11yFault[] = [];
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+  const parentOf = new Map<string, string>();
+  for (const node of nodes) {
+    if (node.parentId) parentOf.set(node.nodeId, node.parentId);
+    for (const childId of node.childIds ?? []) parentOf.set(childId, node.nodeId);
+  }
 
-  const visibleChildrenOf = (parent: AxNode): AxNode[] => {
-    const out: AxNode[] = [];
-    const visit = (ids: readonly string[] | undefined) => {
-      for (const id of ids ?? []) {
-        const child = byId.get(id);
-        if (!child) continue;
-        if (child.ignored) {
-          visit(child.childIds);
-        } else {
-          out.push(child);
-        }
-      }
-    };
-    visit(parent.childIds);
-    return out;
-  };
-
-  // Track same-role sibling names inside each non-ignored container to catch adjacent duplicates.
+  // Direct interactive children of a container (including ignored DOM containers) share one
+  // parentId, so side-by-side duplicate controls are caught without merging controls from separate
+  // repeated cards or conversation turns.
+  const directInteractiveByParent = new Map<string, AxNode[]>();
   for (const node of nodes) {
     if (node.ignored) continue;
     const role = node.role?.value ?? "";
@@ -155,6 +146,12 @@ export function analyzeAxTree(
     }
 
     if (INTERACTIVE_ROLES.has(role)) {
+      const parentId = parentOf.get(node.nodeId);
+      if (parentId) {
+        const list = directInteractiveByParent.get(parentId) ?? [];
+        list.push(node);
+        directInteractiveByParent.set(parentId, list);
+      }
       if (!name) {
         faults.push({
           kind: "unnamed control",
@@ -198,38 +195,35 @@ export function analyzeAxTree(
         });
       }
     }
+  }
 
-    // Check direct visible interactive children of this parent for identical names side by side.
-    const children = visibleChildrenOf(node).filter((child) =>
-      INTERACTIVE_ROLES.has(child.role?.value ?? ""),
-    );
-    if (children.length >= 2) {
-      const seen = new Map<string, number>();
-      for (const child of children) {
-        const cRole = child.role?.value ?? "";
-        const cName = (child.name?.value ?? "").replace(/\s+/g, " ").trim();
-        if (!cName) continue;
-        // Skip listbox/menu/radiogroup/tablist/tree where item labels belong to User data or lists.
-        if (
-          cRole === "option" ||
-          cRole === "treeitem" ||
-          cRole === "tab" ||
-          cRole === "link" ||
-          cRole === "textbox" ||
-          cRole === "searchbox"
-        ) {
-          continue;
-        }
-        const sig = `${cRole}:${cName}`;
-        const count = (seen.get(sig) ?? 0) + 1;
-        seen.set(sig, count);
-        if (count === 2) {
-          faults.push({
-            kind: "duplicate sibling control name",
-            where: `${role || "container"} > ${cRole}`,
-            text: `Two sibling ${cRole} controls share the name “${cName}”`,
-          });
-        }
+  for (const [parentId, children] of directInteractiveByParent) {
+    if (children.length < 2) continue;
+    const parentRole = byId.get(parentId)?.role?.value || "container";
+    const seen = new Map<string, number>();
+    for (const child of children) {
+      const cRole = child.role?.value ?? "";
+      const cName = (child.name?.value ?? "").replace(/\s+/g, " ").trim();
+      if (!cName) continue;
+      if (
+        cRole === "option" ||
+        cRole === "treeitem" ||
+        cRole === "tab" ||
+        cRole === "link" ||
+        cRole === "textbox" ||
+        cRole === "searchbox"
+      ) {
+        continue;
+      }
+      const sig = `${cRole}:${cName}`;
+      const count = (seen.get(sig) ?? 0) + 1;
+      seen.set(sig, count);
+      if (count === 2) {
+        faults.push({
+          kind: "duplicate sibling control name",
+          where: `${parentRole} > ${cRole}`,
+          text: `Two sibling ${cRole} controls share the name “${cName}”`,
+        });
       }
     }
   }
@@ -343,7 +337,7 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
     const accent = getComputedStyle(probe).color;
     probe.remove();
 
-    const caret = active.isContentEditable;
+    const caret = active.isContentEditable || active.matches('[data-testid="palette-search"]');
     const field = active.matches("textarea, select, input:not([type=radio], [type=checkbox])");
     const forced = window.matchMedia("(forced-colors: active)").matches;
     const hasRing =

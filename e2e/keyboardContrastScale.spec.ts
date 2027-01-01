@@ -221,6 +221,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // 3. Ask the AI by keyboard alone (⌘J -> Note ask input -> Enter).
       await writeOwnAiScenario(scenario, {
         mode: "cite-script",
+        target: "reply",
         entries: [],
         reply: copy.reply,
       });
@@ -369,8 +370,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.type(NOTE_TEXT[language].title);
       await window.keyboard.press("Enter");
       await window.keyboard.type(NOTE_TEXT[language].contradicted);
-      await pointAndClick(window, noteCheck(window));
-      await expect(window.getByTestId("claim-mark").first()).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(
+        window,
+        window
+          .locator('[data-testid="note-check-place"]:visible [data-testid="note-check"]')
+          .first(),
+      );
+      await expect(window.locator('[data-testid="claim-mark"]:visible').first()).toBeVisible({
+        timeout: 30_000,
+      });
 
       for (const scheme of ["dark", "light"] as const) {
         await window.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
@@ -650,6 +658,7 @@ for (const language of ["en", "zh-CN"] as const) {
         // 3. Ask the AI by mouse.
         await writeOwnAiScenario(scenario, {
           mode: "cite-script",
+          target: "reply",
           entries: [],
           reply: copy.reply,
         });

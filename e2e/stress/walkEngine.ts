@@ -1344,7 +1344,7 @@ export class Walk {
         issues.push({
           kind: "keyboard focus dropped to page body",
           where: focus.topLayer ?? "window",
-          text: `after ${step.kind}${step.words ? ` (${step.words})` : ""}`,
+          text: `after ${step.kind}${step.words ? ` (${step.words})` : ""}${step.key ? ` on ${step.key}` : ""}`,
         });
       } else {
         if (focus.behindLayer) {
@@ -2285,8 +2285,12 @@ export class Walk {
       case "quit":
         return this.restart();
       case "kb-move": {
+        const focused = await inspectFocus(page);
         const key = step.words ?? "Tab";
-        await page.keyboard.press(key);
+        // Arrow keys do not move focus off document.body when nothing is focused yet; press Tab to enter.
+        const actualKey = focused.onBody && key.startsWith("Arrow") ? "Tab" : key;
+        step.key = focused.key;
+        await page.keyboard.press(actualKey);
         return;
       }
       case "kb-activate": {
@@ -2299,6 +2303,7 @@ export class Walk {
           await page.keyboard.press("Tab");
           return;
         }
+        step.key = focused.key;
         if (/^(?:note-check|claim-check-again)$/.test(focused.testId)) this.judged.clear();
         const key = step.words ?? "Enter";
         // On text inputs/editors, Space only inserts a character; use Enter to submit or Tab onward.
