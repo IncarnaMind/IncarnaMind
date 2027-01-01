@@ -30,6 +30,14 @@ const wordSegmenter = new Intl.Segmenter("zh", { granularity: "word" });
 const HAN = /[\u3400-\u9fff]/g;
 const simplified = (text: string) => text.replace(HAN, (char) => SIMPLIFIED.get(char) ?? char);
 
+export interface RelativeRange {
+  readonly from: number;
+  readonly to: number;
+}
+
+const isHiddenOffset = (offset: number, end: number, hidden?: readonly RelativeRange[]): boolean =>
+  !!hidden && hidden.some((range) => offset < range.to && end > range.from);
+
 /**
  * Word-start positions in `index.text`, segmented on the unfolded block text so scripts whose
  * combining marks are folded away (such as Thai) keep the same boundaries as search.
@@ -38,6 +46,7 @@ export function wordStartsOf(
   block: ProseMirrorNode,
   index: BlockIndex,
   skipProposed: boolean,
+  hidden?: readonly RelativeRange[],
 ): Set<number> {
   const starts = new Set<number>();
   if (index.simple || !index.from) {
@@ -49,6 +58,11 @@ export function wordStartsOf(
   let hasText = false;
   let broken = false;
   block.forEach((child, offset) => {
+    const end = offset + child.nodeSize;
+    if (isHiddenOffset(offset, end, hidden)) {
+      broken = true;
+      return;
+    }
     if (!child.isText || !child.text) {
       if (!(skipProposed && isProposedInsertNode(child))) broken = true;
       return;
@@ -96,9 +110,11 @@ function buildBlockIndex(
   block: ProseMirrorNode,
   mode: SearchMode,
   skipProposed = false,
+  hidden?: readonly RelativeRange[],
 ): BlockIndex {
   if (block.childCount === 0) return EMPTY_INDEX;
-  if (block.childCount === 1 && block.firstChild?.isText) {
+  const hasHidden = !!hidden && hidden.length > 0;
+  if (!hasHidden && block.childCount === 1 && block.firstChild?.isText) {
     if (skipProposed && isProposedInsertText(block.firstChild)) return EMPTY_INDEX;
     const raw = plainSpaces(block.firstChild.text ?? "");
     if (mode === "exactRaw") return { text: raw, simple: true, from: null, to: null, cuts: null };
@@ -125,13 +141,17 @@ function buildBlockIndex(
   let prevEnd = -1;
   let broken = false;
   block.forEach((child, offset) => {
+    const end = offset + child.nodeSize;
+    if (hasHidden && isHiddenOffset(offset, end, hidden)) {
+      broken = true;
+      return;
+    }
     if (!child.isText || !child.text) {
       if (!(skipProposed && isProposedInsertNode(child))) broken = true;
       return;
     }
     if (skipProposed && isProposedInsertText(child)) return;
     const raw = plainSpaces(child.text);
-    const end = offset + child.nodeSize;
     cuts.push({ offset, end });
     const current = stretches.at(-1);
     if (current && prevEnd === offset) current.raw += raw;
@@ -198,8 +218,11 @@ export function blockIndexOf(
   block: ProseMirrorNode,
   mode: SearchMode,
   skipProposed: boolean,
+  hidden?: readonly RelativeRange[],
 ): BlockIndex {
-  if (skipProposed) return buildBlockIndex(block, mode, true);
+  if (skipProposed || (hidden && hidden.length > 0)) {
+    return buildBlockIndex(block, mode, skipProposed, hidden);
+  }
   const cache =
     mode === "exactRaw"
       ? blockExactRawCache
