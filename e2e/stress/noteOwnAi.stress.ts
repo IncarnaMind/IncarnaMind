@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
-import { appDataFolder, conversationsFolder, RUNNING } from "../../src/main/conversationsFolder";
+import { RUNNING } from "../../src/main/conversationsFolder";
 import { openFromAllByKey } from "../all";
 import {
   acceptPlainTextKeys,
+  conversationsOf,
   createDataFolder,
   dismissChatSetup,
   dragTabTo,
@@ -1789,16 +1790,7 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
 
   // Reproduce a cut-short 0-byte process record left behind by a hard crash: endLeftRuns on startup
   // must skip it cleanly (warn, never throw) and remove it.
-  const runningDir = join(
-    conversationsFolder({
-      dataDir,
-      real: await realpath(dataDir),
-      linked: false,
-      isDefault: false,
-      appData: appDataFolder(process.platform, home, process.env),
-    }),
-    RUNNING,
-  );
+  const runningDir = join(conversationsOf(dataDir, home), RUNNING);
   await mkdir(runningDir, { recursive: true });
   const corruptRecordPath = join(runningDir, "999999.json");
   await writeFile(corruptRecordPath, "");
