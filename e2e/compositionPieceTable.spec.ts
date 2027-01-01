@@ -1,0 +1,174 @@
+import { appendFile, mkdir, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import type { Editor, JSONContent } from "@tiptap/core";
+import { openFromAllByKey } from "./all";
+import { createDataFolder, dismissChatSetup, frontMind, launchApp, removeDataFolder } from "./app";
+import { readContent, reset, seedKeyNote, stateOf } from "./editorKeyHelpers";
+
+const pieces = [
+  "figure", "citation", "footnote", "inline-formula", "block-formula", "chip", "picture", "chart", "word", "contents", "divider", "cell", "list", "pending-figure", "pending-picture",
+] as const;
+type Piece = (typeof pieces)[number];
+
+async function selected(window: Page, piece: Piece) {
+  return frontMind(window).getByTestId("mind-editor").evaluate((dom, wanted) => {
+    const editor = (dom as unknown as { editor: Editor }).editor;
+    let found: { from: number; to: number; index: number; type: string } | null = null;
+    editor.state.doc.descendants((node, pos) => {
+      if (found) return false;
+      const matched = wanted === "figure" ? node.attrs.id === "figure-one"
+        : wanted === "pending-figure" ? node.attrs.id === "figure-pending"
+        : wanted === "citation" ? node.attrs.id === "citation-first"
+        : wanted === "footnote" ? node.attrs.id === "footnote-one"
+        : wanted === "inline-formula" ? node.type.name === "inlineMath"
+        : wanted === "block-formula" ? node.attrs.id === "math-block"
+        : wanted === "chip" ? node.type.name === "documentChip"
+        : wanted === "picture" ? node.attrs.id === "picture"
+        : wanted === "pending-picture" ? node.attrs.id === "picture-new"
+        : wanted === "chart" ? node.attrs.id === "chart"
+        : wanted === "word" ? node.type.name === "wordBlock"
+        : wanted === "contents" ? node.attrs.id === "contents"
+        : wanted === "divider" ? node.attrs.id === "divider"
+        : wanted === "cell" ? node.type.name === "tableCell"
+        : wanted === "list" ? node.attrs.id === "bullets" : false;
+      if (matched) found = { from: pos, to: pos + node.nodeSize, index: editor.state.doc.resolve(pos).index(0), type: node.type.name };
+      return !matched;
+    });
+    if (!found) throw new Error(`Missing ${wanted}`);
+    const target = found as { from: number; to: number; index: number; type: string };
+    const selection = editor.state.selection;
+    const json = selection.toJSON() as { type?: string };
+    return {
+      ...target,
+      selection: { from: selection.from, to: selection.to, type: json.type, empty: selection.empty },
+      whole: wanted === "cell" ? json.type === "cell" : !selection.empty && selection.from <= target.from && selection.to >= target.to,
+      focused: editor.view.hasFocus(),
+    };
+  }, piece);
+}
+
+async function clickPiece(window: Page, piece: Piece) {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  const target = piece === "figure" ? editor.getByTestId("calculated-figure").first()
+    : piece === "pending-figure" ? editor.locator('p[data-id="figure-pending-line"]').getByTestId("calculated-figure")
+    : piece === "citation" ? editor.getByTestId("citation").first()
+    : piece === "footnote" ? editor.getByTestId("footnote").first()
+    : piece === "inline-formula" ? editor.locator('[data-type="inline-math"]').first()
+    : piece === "block-formula" ? editor.locator('[data-type="block-math"]').first()
+    : piece === "chip" ? editor.getByTestId("document-chip").first()
+    : piece === "picture" ? editor.getByTestId("mind-picture").first()
+    : piece === "pending-picture" ? editor.getByTestId("mind-picture").last()
+    : piece === "chart" ? editor.getByTestId("chart").first()
+    : piece === "word" ? editor.getByTestId("word-block").first()
+    : piece === "contents" ? editor.getByTestId("table-of-contents").first()
+    : piece === "divider" ? editor.locator("hr").first()
+    : piece === "cell" ? editor.locator("table td").first()
+    : editor.locator('ul[data-id="bullets"]').first();
+  await target.scrollIntoViewIfNeeded();
+  if (piece === "cell") {
+    const next = editor.locator("table td").last();
+    const start = await target.boundingBox();
+    const end = await next.boundingBox();
+    if (!start || !end) throw new Error("The table cells are not visible.");
+    await window.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 8 });
+    await window.mouse.up();
+  } else await target.click({ timeout: 5000 });
+}
+
+async function saved(window: Page, id: string) {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  await expect.poll(async () => {
+    const content = await readContent(window, id);
+    return editor.evaluate((dom, json) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      return note.schema.nodeFromJSON(json).eq(note.state.doc);
+    }, content);
+  }, { timeout: 5000 }).toBe(true);
+  const content = await readContent(window, id);
+  return editor.evaluate((dom, json) => (dom as unknown as { editor: Editor }).editor.schema.nodeFromJSON(json).toJSON(), content);
+}
+
+function changedOutside(before: JSONContent, after: JSONContent, index: number): string[] {
+  const others = (before.content ?? []).filter((_, at) => at !== index);
+  const newBlocks = after.content ?? [];
+  return others.flatMap((block) => {
+    const id = block.attrs?.id;
+    const found = newBlocks.find((next) => id && next.attrs?.id === id);
+    return JSON.stringify(found) === JSON.stringify(block) ? [] : [String(id ?? block.type)];
+  });
+}
+
+test("composition table on selected pieces", async ({}, info) => {
+  test.setTimeout(900_000);
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const sources = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  const file = join(info.outputDir, "composition-cells.jsonl");
+  await mkdir(info.outputDir, { recursive: true });
+  await writeFile(file, "");
+  const problems: string[] = [];
+  try {
+    await dismissChatSetup(window);
+    const id = await seedKeyNote(window, sources);
+    await openFromAllByKey(window, `mind:${id}`);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await expect(editor).toContainText("Tail two.");
+    const original = await stateOf(window, id);
+    const editorBefore = await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON());
+    const cdp = await window.context().newCDPSession(window);
+    for (const piece of pieces) for (let attempt = 1; attempt <= 5; attempt++) {
+      try {
+        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+        await window.keyboard.press("Escape");
+        await reset(window, id, original, editorBefore);
+        await clickPiece(window, piece);
+        const chosen = await selected(window, piece);
+        if (!chosen.whole || !chosen.focused) {
+          await appendFile(file, `${JSON.stringify({ piece, attempt, chosen, result: "not-selected" })}\n`);
+          continue;
+        }
+        const before = await saved(window, id);
+        await editor.evaluate((dom) => {
+          const note = (dom as unknown as { editor: Editor }).editor;
+          const plugin = note.state.plugins.find((item) => (item as unknown as { key: string }).key === "y-undo$");
+          const state = plugin?.getState(note.state) as { undoManager?: { clear(): void; stopCapturing(): void } } | undefined;
+          state?.undoManager?.clear();
+          state?.undoManager?.stopCapturing();
+        });
+        for (const text of ["c", "ch", "chao", "chaoxi"]) {
+          await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+          await window.waitForTimeout(300);
+        }
+        await window.waitForTimeout(1000);
+        await cdp.send("Input.insertText", { text: "潮汐" });
+        const after = await saved(window, id);
+        const encoded = JSON.stringify(after);
+        const changed = changedOutside(before, after, chosen.index);
+        const composing = await editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing);
+        const rightPlace = JSON.stringify(after.content?.[chosen.index] ?? null).includes("潮汐");
+        const words = encoded.split("潮汐").length === 2 && !/(?:chaoxi|chaox|chao|cha|ch|c)潮汐|潮汐(?:chaoxi|chaox|chao|cha|ch|c)/.test(encoded) && rightPlace && !composing;
+        await window.keyboard.press("ControlOrMeta+z");
+        const undone = await saved(window, id);
+        const undo = JSON.stringify(undone) === JSON.stringify(before);
+        const record = { piece, attempt, chosen, changed, words, rightPlace, composing, undo, ...(changed.length || !words || !undo ? { before, after, undone } : {}) };
+        await appendFile(file, `${JSON.stringify(record)}\n`);
+      } catch (error) {
+        problems.push(`${piece} ${attempt}: ${String(error)}`);
+        await appendFile(file, `${JSON.stringify({ piece, attempt, error: String(error) })}\n`);
+      }
+    }
+    await cdp.detach();
+    original.destroy();
+    await info.attach("composition-cells", { path: file, contentType: "application/x-ndjson" });
+    expect(problems).toEqual([]);
+  } finally {
+    await app.close();
+    await removeDataFolder(data);
+    await removeDataFolder(home);
+    await removeDataFolder(sources);
+  }
+});
