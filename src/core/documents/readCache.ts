@@ -39,8 +39,11 @@ function pagesDataStamp(db: Database): string | null {
       if (stmts.length > 0) db.exec(stmts.join("\n"));
       pagesWatched.add(db);
     }
-    const row = db.get<{ v: number }>("SELECT v FROM temp._read_pages_ver LIMIT 1");
-    return String(row?.v ?? 0);
+    const row = db.get<{ v: number | bigint }>("SELECT v FROM temp._read_pages_ver LIMIT 1");
+    const dv = Number(
+      db.get<{ data_version: number | bigint }>("PRAGMA data_version")?.data_version ?? 0,
+    );
+    return `${Number(row?.v ?? 0)}:${dv}:${db.rollbacks?.() ?? 0}`;
   } catch {
     return null;
   }

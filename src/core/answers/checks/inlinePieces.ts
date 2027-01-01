@@ -98,9 +98,12 @@ const waitingIn = (changes: TextChange[]): string[] =>
   changes.flatMap((change) => (changeForChecks([change]) === "waiting" ? [change.ref.id] : []));
 
 /** Where changes made in the app still wait for the User. */
+/** Whether any ancestor of `element` carries a Proposal still waiting. */
+export const hasWaitingAround = (element: Y.XmlElement): boolean =>
+  waitingIn(changesAround(element)).length > 0;
+
 export function waitingProposalRanges(element: Y.XmlElement): WaitingProposalRange[] {
-  if (waitingIn(changesAround(element)).length > 0)
-    return [{ from: 0, to: Number.POSITIVE_INFINITY }];
+  if (hasWaitingAround(element)) return [{ from: 0, to: Number.POSITIVE_INFINITY }];
   return stretchesOf(element).filter(({ changes }) => waitingIn(changes).length > 0);
 }
 

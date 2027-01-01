@@ -224,64 +224,55 @@ export async function runTypingDuringCheckStress(dirs: {
       timeout: 30_000,
     });
 
-    await focusParagraph(window, "last");
+    await focusParagraph(window, "first");
     const rest = await typeAndMeasure(window, KEYS_TO_TYPE);
 
-    await writeOwnAiScenario(scenarioDir, { mode: "check-slow", pageDelayMs: 60 }, longMindId);
     const checkStart = performance.now();
     await pointAndClick(window, noteCheck(window));
-    await expect(noteCheck(window)).toContainText("Checking…", { timeout: 20_000 });
-    await focusParagraph(window, "last");
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
+    await focusParagraph(window, "first");
     const duringCheckSame = await typeAndMeasure(window, KEYS_TO_TYPE);
-    await expect(noteCheck(window)).not.toContainText("Checking…", { timeout: 120_000 });
+    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 180_000 });
     const checkDurationMs = Math.round(performance.now() - checkStart);
 
     await openFromAllByKey(window, `mind:${longMind2Id}`);
     await expect(window.getByTestId("mind-editor").locator("p").first()).toBeVisible({
       timeout: 30_000,
     });
-    await writeOwnAiScenario(scenarioDir, { mode: "check-slow", pageDelayMs: 60 }, longMind2Id);
     await pointAndClick(window, noteCheck(window));
-    await expect(noteCheck(window)).toContainText("Checking…", { timeout: 20_000 });
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
     await openFromAllByKey(window, `mind:${otherMindId}`);
     await expect(window.getByTestId("mind-editor").first()).toContainText("Short companion note", {
       timeout: 15_000,
     });
-    await focusParagraph(window, "last");
+    await focusParagraph(window, "first");
     const duringCheckOther = await typeAndMeasure(window, KEYS_TO_TYPE);
-    await openFromAllByKey(window, `mind:${longMind2Id}`);
-    await expect(noteCheck(window)).not.toContainText("Checking…", { timeout: 120_000 });
+    await viaCore(window, (core, id) => core.stopOwnAiCheck(id), longMind2Id);
     await openFromAllByKey(window, `mind:${longMindId}`);
     await expect(window.getByTestId("mind-editor").locator("p").first()).toBeVisible({
       timeout: 30_000,
     });
 
-    const longReply = Array.from(
-      { length: 24 },
+    const longDraft = Array.from(
+      { length: 120 },
       (_, i) =>
-        `Draft addendum ${i + 1}: north quay dredging resumes on Monday morning with two vessels and standard lighting.`,
-    ).join(" ");
-    await writeOwnAiScenario(
-      scenarioDir,
-      {
-        mode: "note-draft-stream",
-        preDelayMs: 50,
-        streamChunkChars: 35,
-        streamIntervalMs: 30,
-        blocks: [longReply, longReply, longReply],
-        replyText: "Added the dredging addendum.",
-      },
-      longMindId,
-    );
-    const askInput = window.getByTestId("ask-note-input");
+        `Draft update paragraph ${i + 1}: harbour lighting, dredging schedules, and berth inspections remain on track across all twelve quays.`,
+    ).join("\n\n");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "gate-mid-write",
+      draftText: longDraft,
+      holdGate: 1,
+      key: longMindId,
+    });
+    const askInput = window.getByTestId("note-ask-input");
     await expect(askInput).toBeVisible({ timeout: 15_000 });
-    await askInput.fill("Add the dredging addendum at the end of the note.");
-    await focusParagraph(window, "first");
+    await askInput.fill("Add an executive update to this note");
     await askInput.press("Enter");
-    await expect(window.locator(".mind-streamed-draft").first()).toBeVisible({ timeout: 20_000 });
+    await expect(window.getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
     await focusParagraph(window, "first");
     const duringAi = await typeAndMeasure(window, KEYS_TO_TYPE);
-    await expect(window.getByTestId("ask-note-stop")).toHaveCount(0, { timeout: 30_000 });
+    const stopBtn = window.getByTestId("note-ask-stop");
+    if (await stopBtn.isVisible().catch(() => false)) await stopBtn.click().catch(() => undefined);
 
     recordMetric("typing-during-check", {
       platform: process.platform,

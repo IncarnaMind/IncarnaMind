@@ -331,7 +331,8 @@ export function createMindContent(
         mind.stored = mind.outbox.length === 0;
         options.persisted?.(mindId, touched);
       });
-      mind.touch.reset();
+      // Retention callbacks return early while Yjs has pending predecessors; keep touch flags until they resolve.
+      if (!hasPendingMindChanges(mind.doc)) mind.touch.reset();
     } catch (failure) {
       mind.stored = false;
       if (waiting?.timer) clearTimeout(waiting.timer);

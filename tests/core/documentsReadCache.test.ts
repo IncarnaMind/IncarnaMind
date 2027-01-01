@@ -43,6 +43,21 @@ describe("document read cache", () => {
         "1:Updated page text.",
       ]);
       expect(mapRow).toHaveBeenCalledTimes(2);
+
+      // A rolled-back transaction that mutated document_pages rewinds the temp counter; rollbacks() still invalidates.
+      expect(() =>
+        db.transaction(() => {
+          db.run("UPDATE document_pages SET text = ? WHERE id = ?", ["Rolled back text.", "dp-1"]);
+          expect(cachedPageTexts(db, "doc-1", "hash-1", 1, 1, mapRow)).toEqual([
+            "1:Rolled back text.",
+          ]);
+          throw new Error("abort");
+        }),
+      ).toThrow("abort");
+      expect(cachedPageTexts(db, "doc-1", "hash-1", 1, 1, mapRow)).toEqual([
+        "1:Updated page text.",
+      ]);
+      expect(mapRow).toHaveBeenCalledTimes(4);
     } finally {
       db.close();
     }

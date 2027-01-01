@@ -82,6 +82,7 @@ import {
 } from "./figureOccurrences";
 import { isFootnote, notedWords } from "./footnotes";
 import {
+  hasWaitingAround,
   inlinePieces,
   isInText,
   type Run,
@@ -399,11 +400,18 @@ function buildClaimFrame(element: Y.XmlElement, inWorkbookCell: boolean) {
 
 const claimFramePlain = perElement((element: Y.XmlElement) => buildClaimFrame(element, false));
 const claimFrameCell = perElement((element: Y.XmlElement) => buildClaimFrame(element, true));
+const claimFramePlainBlocked = perElement((element: Y.XmlElement) =>
+  buildClaimFrame(element, false),
+);
+const claimFrameCellBlocked = perElement((element: Y.XmlElement) => buildClaimFrame(element, true));
 
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
   const inWorkbookCell =
     isTableCellParagraph(element) &&
     (isPerCellWorkbook ? isPerCellWorkbook() : tableReading(element.doc).perCellWorkbook());
+  if (hasWaitingAround(element)) {
+    return inWorkbookCell ? claimFrameCellBlocked(element) : claimFramePlainBlocked(element);
+  }
   return inWorkbookCell ? claimFrameCell(element) : claimFramePlain(element);
 }
 

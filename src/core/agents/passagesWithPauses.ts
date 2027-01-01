@@ -81,8 +81,7 @@ export async function inCheckTurn<T>(work: () => T): Promise<T> {
     }
     const result = work();
     const after = Date.now();
-    const afterLimit = isUserTyping(after) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
-    if (after - sliceBudgetStarted >= afterLimit) {
+    if (isUserTyping(after) && after - sliceBudgetStarted >= TYPING_TURN_YIELD_MS) {
       deferredRelease = true;
       void pauseForTurn(after).finally(() => {
         sliceBudgetStarted = Date.now();
@@ -100,8 +99,8 @@ const sameMembers = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
 
 /**
  * Each sentence's Passages, made with pauses for the rest of the app: a recording and the User's
- * typing go on meanwhile (#5048). What the agent may read is read again after each pause, and all
- * of it is made anew where that changed.
+ * typing go on meanwhile (#5048). What the agent may read is read again inside each turn, and all
+ * of it is made anew where that changed so no Passage is ever built from a stale scope.
  */
 export async function assembled<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
@@ -121,27 +120,29 @@ export async function assembled<P extends WorkbookPassageCandidate>(
     : await inCheckTurn(() => state.resolveCited(sentences));
   let resolved: WorkbookSentencePassages[] = [];
   for (let at = 0; at < sentences.length; at += 1) {
-    const turn = await yieldTurnIfLong(turnStarted);
-    if (turn !== turnStarted) {
-      turnStarted = turn;
-      const now = await inCheckTurn(() => deps.refreshScope());
-      if (!sameMembers(now.inScope, state.inScope)) {
-        ofCitations = now.resolveCitedAt
-          ? null
-          : await inCheckTurn(() => now.resolveCited(sentences));
-        resolved = [];
-        at = 0;
-      }
-      state = now;
-    }
+    turnStarted = await yieldTurnIfLong(turnStarted);
     const sentence = sentences[at];
-    if (sentence) {
-      const built = await inCheckTurn(() => {
-        const cited = state.resolveCitedAt ? state.resolveCitedAt(sentence, at) : ofCitations?.[at];
-        return make(sentence, at, state, cited);
-      });
-      resolved.push(built);
+    if (!sentence) continue;
+    const step = await inCheckTurn(
+      ():
+        | { restart: true; state: ReadScope<P> }
+        | { restart: false; built: WorkbookSentencePassages } => {
+        const now = deps.refreshScope();
+        if (!sameMembers(now.inScope, state.inScope)) return { restart: true, state: now };
+        const cited = now.resolveCitedAt ? now.resolveCitedAt(sentence, at) : ofCitations?.[at];
+        return { restart: false, built: make(sentence, at, now, cited) };
+      },
+    );
+    if (step.restart) {
+      state = step.state;
+      ofCitations = state.resolveCitedAt
+        ? null
+        : await inCheckTurn(() => state.resolveCited(sentences));
+      resolved = [];
+      at = -1;
+      continue;
     }
+    resolved.push(step.built);
   }
   return resolved;
 }
