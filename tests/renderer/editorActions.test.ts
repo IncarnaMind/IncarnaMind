@@ -620,4 +620,291 @@ describe("editor actions with hidden Proposals and annotations", () => {
       expect(proposalsIn(editor.state.doc)).toHaveLength(0);
     }
   });
+
+  // protects=Turn into places block Proposal attributes on the highest wholly owned container so Accept and Refuse match CONTROL across bullet/numbered/nested lists, partial selections, multi-change lists, and AI-added lists; fails_when=Accept skips a turned waiting list or Refuse leaves pieces of an added list behind
+  it("Turn into places block Proposals on the highest wholly owned node so Accept, Refuse, and Undo match CONTROL across lists", () => {
+    const makeAttr = (id: string, kind: "insert" | "delete", text: string) =>
+      ({
+        id,
+        request: `req-${id}`,
+        kind,
+        target: targetHash(kind === "delete" ? text : ""),
+      }) as unknown as string;
+
+    const listEl = (
+      type: "bulletList" | "orderedList",
+      items: string[],
+      prop?: { id: string; kind: "insert" | "delete" },
+    ): Y.XmlElement => {
+      const list = new Y.XmlElement(type);
+      list.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+      if (prop) list.setAttribute(PROPOSAL_ATTRIBUTE, makeAttr(prop.id, prop.kind, items.join("")));
+      list.insert(
+        0,
+        items.map((text) => {
+          const li = new Y.XmlElement("listItem");
+          const p = plainP(text);
+          if (prop?.kind === "insert") {
+            const inner = new Y.XmlText();
+            inner.insert(0, text, { [GENERATED_MARK]: {} });
+            p.delete(0, p.length);
+            p.insert(0, [inner]);
+          }
+          li.insert(0, [p]);
+          return li;
+        }),
+      );
+      return list;
+    };
+
+    const nestedRemovedList = (): Y.XmlElement => {
+      const outer = new Y.XmlElement("bulletList");
+      outer.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+      outer.setAttribute(PROPOSAL_ATTRIBUTE, makeAttr("nested", "delete", "OuterInner1Inner2"));
+      const outerItem = new Y.XmlElement("listItem");
+      const inner = new Y.XmlElement("bulletList");
+      inner.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+      for (const word of ["Inner1", "Inner2"]) {
+        const li = new Y.XmlElement("listItem");
+        li.insert(0, [plainP(word)]);
+        inner.insert(inner.length, [li]);
+      }
+      outerItem.insert(0, [plainP("Outer"), inner]);
+      outer.insert(0, [outerItem]);
+      return outer;
+    };
+
+    const twoChangeList = (): Y.XmlElement => {
+      const list = new Y.XmlElement("bulletList");
+      list.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+      const li0 = new Y.XmlElement("listItem");
+      li0.setAttribute(PROPOSAL_ATTRIBUTE, makeAttr("ch1", "delete", "DropA"));
+      li0.insert(0, [plainP("DropA")]);
+      const li1 = new Y.XmlElement("listItem");
+      li1.insert(0, [plainP("KeepB")]);
+      const li2 = new Y.XmlElement("listItem");
+      li2.setAttribute(PROPOSAL_ATTRIBUTE, makeAttr("ch2", "insert", ""));
+      const p2 = plainP("");
+      const t2 = new Y.XmlText();
+      t2.insert(0, "AddC", { [GENERATED_MARK]: {} });
+      p2.insert(0, [t2]);
+      li2.insert(0, [p2]);
+      list.insert(0, [li0, li1, li2]);
+      return list;
+    };
+
+    const findPos = (editor: Editor, word: string): number => {
+      let found = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (found < 0 && node.isTextblock && node.textContent.includes(word)) found = pos + 1;
+        return found < 0;
+      });
+      if (found < 0) throw new Error(`missing "${word}"`);
+      return found;
+    };
+
+    const textTokens = (editor: Editor): string[] => {
+      const out: string[] = [];
+      editor.state.doc.descendants((node) => {
+        if (node.isTextblock) out.push(node.textContent);
+        return !node.isTextblock;
+      });
+      return out;
+    };
+
+    const worlds: {
+      name: string;
+      build: (b: Y.XmlFragment) => void;
+      fromWord: string;
+      toWord: string;
+    }[] = [
+      {
+        name: "removed bullet list (all)",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("bulletList", ["Ga", "Gb", "Gc"], { id: "ch", kind: "delete" }),
+            plainP("End"),
+          ]),
+        fromWord: "Ga",
+        toWord: "Gc",
+      },
+      {
+        name: "removed bullet list (one item)",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("bulletList", ["Ga", "Gb", "Gc"], { id: "ch", kind: "delete" }),
+            plainP("End"),
+          ]),
+        fromWord: "Gb",
+        toWord: "Gb",
+      },
+      {
+        name: "Top + removed bullet list",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("bulletList", ["Ga", "Gb"], { id: "ch", kind: "delete" }),
+            plainP("End"),
+          ]),
+        fromWord: "Top",
+        toWord: "Gb",
+      },
+      {
+        name: "removed ordered list (all)",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("orderedList", ["Oa", "Ob", "Oc"], { id: "och", kind: "delete" }),
+            plainP("End"),
+          ]),
+        fromWord: "Oa",
+        toWord: "Oc",
+      },
+      {
+        name: "removed ordered list (one item)",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("orderedList", ["Oa", "Ob", "Oc"], { id: "och", kind: "delete" }),
+            plainP("End"),
+          ]),
+        fromWord: "Ob",
+        toWord: "Ob",
+      },
+      {
+        name: "Top + removed ordered list",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("orderedList", ["Oa", "Ob"], { id: "och", kind: "delete" }),
+            plainP("End"),
+          ]),
+        fromWord: "Top",
+        toWord: "Ob",
+      },
+      {
+        name: "removed nested list (all)",
+        build: (b) => b.insert(0, [plainP("Top"), nestedRemovedList(), plainP("End")]),
+        fromWord: "Outer",
+        toWord: "Inner2",
+      },
+      {
+        name: "removed nested list (one inner item)",
+        build: (b) => b.insert(0, [plainP("Top"), nestedRemovedList(), plainP("End")]),
+        fromWord: "Inner1",
+        toWord: "Inner1",
+      },
+      {
+        name: "list with two different waiting changes",
+        build: (b) => b.insert(0, [plainP("Top"), twoChangeList(), plainP("End")]),
+        fromWord: "DropA",
+        toWord: "AddC",
+      },
+      {
+        name: "AI-added bullet list (all)",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("bulletList", ["Na", "Nb"], { id: "add", kind: "insert" }),
+            plainP("End"),
+          ]),
+        fromWord: "Na",
+        toWord: "Nb",
+      },
+      {
+        name: "AI-added ordered list (all)",
+        build: (b) =>
+          b.insert(0, [
+            plainP("Top"),
+            listEl("orderedList", ["Ma", "Mb"], { id: "addo", kind: "insert" }),
+            plainP("End"),
+          ]),
+        fromWord: "Ma",
+        toWord: "Mb",
+      },
+    ];
+
+    const kinds = TURN_INTO.filter((k) =>
+      ["text", "heading-1", "bullet-list", "ordered-list", "quote"].includes(k.id),
+    );
+
+    for (const world of worlds) {
+      // Compute CONTROL outcomes (Accept and Refuse without Turn into).
+      const controlOutcome = (decision: "accept" | "reject"): string[] => {
+        const { editor } = openEd(world.build);
+        resolveInEditor(editor, "all", decision);
+        expect(proposalsIn(editor.state.doc)).toHaveLength(0);
+        return textTokens(editor);
+      };
+      const expectedAccept = controlOutcome("accept");
+      const expectedReject = controlOutcome("reject");
+
+      for (const kind of kinds) {
+        // Accept + 1-step Undo check
+        {
+          const { editor } = openEd(world.build);
+          const beforeJson = JSON.stringify(editor.state.doc.toJSON());
+          const beforeCount = proposalsIn(editor.state.doc).length;
+          editor.view.dispatch(
+            editor.state.tr.setSelection(
+              TextSelection.create(
+                editor.state.doc,
+                findPos(editor, world.fromWord),
+                findPos(editor, world.toWord) + 2,
+              ),
+            ),
+          );
+          kind.run(editor);
+          expect(
+            proposalsIn(editor.state.doc).length,
+            `${world.name} > ${kind.id} keeps proposal count`,
+          ).toBe(beforeCount);
+          const afterTurnJson = JSON.stringify(editor.state.doc.toJSON());
+          undo1(editor);
+          expect(
+            JSON.stringify(editor.state.doc.toJSON()),
+            `${world.name} > ${kind.id} 1 Undo`,
+          ).toBe(beforeJson);
+          redo1(editor);
+          expect(
+            JSON.stringify(editor.state.doc.toJSON()),
+            `${world.name} > ${kind.id} 1 Redo`,
+          ).toBe(afterTurnJson);
+          resolveInEditor(editor, "all", "accept");
+          expect(
+            proposalsIn(editor.state.doc),
+            `${world.name} > ${kind.id} accept leaves 0 waiting`,
+          ).toHaveLength(0);
+          expect(textTokens(editor), `${world.name} > ${kind.id} accept matches CONTROL`).toEqual(
+            expectedAccept,
+          );
+        }
+
+        // Refuse check
+        {
+          const { editor } = openEd(world.build);
+          editor.view.dispatch(
+            editor.state.tr.setSelection(
+              TextSelection.create(
+                editor.state.doc,
+                findPos(editor, world.fromWord),
+                findPos(editor, world.toWord) + 2,
+              ),
+            ),
+          );
+          kind.run(editor);
+          resolveInEditor(editor, "all", "reject");
+          expect(
+            proposalsIn(editor.state.doc),
+            `${world.name} > ${kind.id} reject leaves 0 waiting`,
+          ).toHaveLength(0);
+          expect(textTokens(editor), `${world.name} > ${kind.id} reject matches CONTROL`).toEqual(
+            expectedReject,
+          );
+        }
+      }
+    }
+  });
 });
