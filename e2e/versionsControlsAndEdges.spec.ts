@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { allItem, openAll } from "./all";
@@ -64,6 +64,16 @@ const versionCountOf = async (window: Page, mindId: string) =>
     async (core, id) => (await core.listVersions({ kind: "mind", id })).versions.length,
     mindId,
   );
+
+async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("Target has no bounding box.");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await window.mouse.click(x, y);
+  await window.mouse.click(x, y);
+}
 
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
@@ -174,7 +184,7 @@ test("Versions unhappy presses: Put back twice quickly, while checking, and afte
 
     const putBack = window.getByTestId("version-bar-put-back");
     await expect(putBack).toBeEnabled();
-    await Promise.all([putBack.click(), putBack.click({ force: true })]);
+    await clickTwiceQuickly(window, putBack);
     await expect(window.getByTestId("version-readonly-view")).toHaveCount(0);
     await expect(window.getByTestId("mind-editor")).toContainText(
       "Initial estimate was 10 million.",

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { allItem, openAll } from "./all";
@@ -9,7 +9,7 @@ import {
   dismissChatSetup,
   firstTranscriptLine,
   launchApp,
-  openTranscriptBeside,
+  openMeetingSheet,
   panelOf,
   pointAndClick,
   pressHelp,
@@ -44,6 +44,25 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
+
+async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("Target has no bounding box.");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await window.mouse.click(x, y);
+  await window.mouse.click(x, y);
+}
+
+async function openSavedTranscriptBeside(window: Page): Promise<void> {
+  const sheet = await openMeetingSheet(window);
+  const beside = sheet.getByTestId("meeting-sheet-beside");
+  await expect(beside).toBeEnabled();
+  await pointAndClick(window, beside);
+  await expect(sheet).toBeHidden();
+  await expect(window.getByTestId("viewer-transcript")).toBeVisible();
+}
 
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
@@ -87,7 +106,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // Stop meeting, open its saved Transcript beside the Note, select text, and add as action item.
       await stopMeeting(window);
       await transcriptSaved(window);
-      await openTranscriptBeside(window);
+      await openSavedTranscriptBeside(window);
       const transcript = window.getByTestId("viewer-transcript");
       const phrase = "updated pricing schedule";
       const line = transcript
@@ -170,7 +189,7 @@ test("Meetings unhappy presses: no active call, twice quickly, while transcribin
     // 4. Twice quickly on Stop in the meeting foot: stops once cleanly and saves transcript.
     const stopBtn = control.getByTestId("meeting-foot-stop");
     await expect(stopBtn).toBeVisible();
-    await Promise.all([stopBtn.click(), stopBtn.click({ force: true })]);
+    await clickTwiceQuickly(window, stopBtn);
     await expect(control).toHaveAttribute("data-status", "stopped");
     await transcriptSaved(window);
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
@@ -179,7 +198,7 @@ test("Meetings unhappy presses: no active call, twice quickly, while transcribin
     ).toBe(1);
 
     // 5. Add an action item from Transcript, open its editor in window 1, delete the Meeting's Note in window 2, then press Save.
-    await openTranscriptBeside(window);
+    await openSavedTranscriptBeside(window);
     const transcript = window.getByTestId("viewer-transcript");
     const phrase = "updated pricing schedule";
     const line = transcript

@@ -1,6 +1,6 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
@@ -64,6 +64,16 @@ test.afterEach(async () => {
   for (const dir of [dataDir, sources, home, apps]) await removeDataFolder(dir);
 });
 
+async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("Target has no bounding box.");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await window.mouse.click(x, y);
+  await window.mouse.click(x, y);
+}
+
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
 
@@ -95,7 +105,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(expandBtn).toHaveAttribute("aria-expanded", "true");
       await expect(childItem).toBeVisible();
       await pointAndClick(window, childItem);
-      await expect(viewer.getByTestId("pdf-page-count")).toContainText(/2/);
+      await expect(viewer.getByTestId("pdf-page-number")).toHaveValue("2");
 
       await pointAndClick(window, expandBtn);
       await expect(expandBtn).toHaveAttribute("aria-expanded", "false");
@@ -212,7 +222,7 @@ test("Connect all help link and Viewer/Settings unhappy presses (twice quickly a
     const field = words.getByTestId("meeting-words-field");
     await field.fill("Kestrel");
     const addBtn = words.getByTestId("meeting-words-add");
-    await Promise.all([addBtn.click(), addBtn.click({ force: true })]);
+    await clickTwiceQuickly(window, addBtn);
     await expect(words.getByTestId("meeting-word-name")).toHaveText(["Kestrel"]);
     await closeSettings(window);
 

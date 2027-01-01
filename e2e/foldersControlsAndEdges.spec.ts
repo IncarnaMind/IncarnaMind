@@ -1,6 +1,6 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { contractFile, resumeFile } from "../tests/helpers/wordLookFiles";
@@ -48,6 +48,16 @@ const folderRecord = async (window: Page, name: string) =>
     const found = (await core.getLibrary()).groups.find((each) => each.name === wanted);
     return found ? { id: found.id, name: found.name, description: found.description } : null;
   }, name);
+
+async function clickTwiceQuickly(window: Page, target: Locator): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("Target has no bounding box.");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await window.mouse.click(x, y);
+  await window.mouse.click(x, y);
+}
 
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
@@ -167,7 +177,7 @@ test("Folders and Linked folders unhappy presses: nothing selected, twice quickl
     await form.getByLabel("Description", { exact: true }).fill("Updated while reading");
     // Twice quickly on Save: saves once with no error alert.
     const save = form.getByRole("button", { name: "Save" });
-    await Promise.all([save.click(), save.click({ force: true })]);
+    await clickTwiceQuickly(window, save);
     await expect(form).toHaveCount(0);
     await expect
       .poll(() => folderRecord(window, "Finance"))
@@ -196,7 +206,7 @@ test("Folders and Linked folders unhappy presses: nothing selected, twice quickl
     const unlinkDialog = window.getByTestId("unlink-folder-dialog");
     await expect(unlinkDialog).toBeVisible();
     const confirmUnlink = unlinkDialog.getByTestId("confirm-unlink-folder");
-    await Promise.all([confirmUnlink.click(), confirmUnlink.click({ force: true })]);
+    await clickTwiceQuickly(window, confirmUnlink);
     await expect(unlinkDialog).toBeHidden();
     await expect(sidebarFolder(window, "FieldNotes")).toHaveCount(0);
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
