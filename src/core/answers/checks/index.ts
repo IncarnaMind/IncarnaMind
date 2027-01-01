@@ -130,6 +130,7 @@ import { createDocumentsSince, type DocumentsSinceOptions } from "./documentsSin
 import { enrichOutsideResult, firstSharedText } from "./excludedOutside";
 import { routeCheckContent, withFileChecks } from "./fileChecks";
 import type { FileShapes } from "./fileShapes";
+import { warmMindForCheck } from "./judgedNowAsync";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { byTheUser, checkWrites } from "./keptApplied";
 import { withViewsKept } from "./landingKeep";
@@ -1902,6 +1903,8 @@ export function createChecks(given: ChecksOptions) {
     givenContextOutside: judgedOutside.givenContext,
     checkTaskOutside: (...args: Parameters<typeof judgedOutside.task>) =>
       withScopeMind(args[0], () => judgedOutside.task(...args)),
+    warmNoteOutside: (mindId: string, yieldTurn: () => Promise<void>) =>
+      warmMindForCheck(content, mindId, yieldTurn),
     checkSheetsOutside: (
       mindId: string,
       reach: ReadonlySet<string>,

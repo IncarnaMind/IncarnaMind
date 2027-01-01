@@ -1468,3 +1468,10 @@ export function figuresInMind(blocks: Y.XmlFragment): FigureOccurrence[] {
   const noteKey = JSON.stringify(note);
   return elements.flatMap((block) => figuresOfBlock(block, note, noteKey));
 }
+
+/** Exposes incremental block-by-block figure warming using the same caches as `figuresInMind`. */
+export const figureBlockWarmers = {
+  paragraphsOf,
+  partsFigureContext,
+  figuresOfBlock,
+};

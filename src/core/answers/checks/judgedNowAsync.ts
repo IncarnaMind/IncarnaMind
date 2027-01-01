@@ -1,7 +1,9 @@
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { sameJudgedWith } from "../../../shared/claimChecks";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import type { JudgedWith } from "../../api";
+import type { MindContent } from "../../mindContent";
+import { figureBlockWarmers } from "./figureOccurrences";
 import { judgedEach } from "./standing";
 
 const SLICE_MS = 8;
@@ -49,4 +51,43 @@ export async function reframedNowSliced(
     }
   }
   return reframed;
+}
+
+const WARM_SLICE_MS = 6;
+
+/**
+ * Warms per-block figure caches for a loaded Mind in short slices so the first `checkTask` on a
+ * cold long Note does not stall typing on the main event loop.
+ */
+export async function warmMindForCheck(
+  content: Pick<MindContent, "read"> & Partial<Pick<MindContent, "isLoaded">>,
+  mindId: string,
+  yieldTurn: () => Promise<void> = yieldMacrotask,
+): Promise<void> {
+  if (!content.isLoaded?.(mindId)) return;
+  const elements = content.read(mindId, (blocks) =>
+    blocks.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement),
+  );
+  if (elements.length < 12) return;
+  const { paragraphsOf, partsFigureContext, figuresOfBlock } = figureBlockWarmers;
+  let sliceStart = Date.now();
+  const maybeYield = async (): Promise<boolean> => {
+    if (Date.now() - sliceStart < WARM_SLICE_MS) return true;
+    await yieldTurn();
+    sliceStart = Date.now();
+    return Boolean(content.isLoaded?.(mindId));
+  };
+  const paragraphs = [];
+  for (const el of elements) {
+    if (!el.doc) continue;
+    paragraphs.push(paragraphsOf(el));
+    if (!(await maybeYield())) return;
+  }
+  const note = partsFigureContext(paragraphs);
+  const noteKey = JSON.stringify(note);
+  for (const el of elements) {
+    if (!el.doc) continue;
+    figuresOfBlock(el, note, noteKey);
+    if (!(await maybeYield())) return;
+  }
 }

@@ -30,6 +30,19 @@ export const isUserTypingNow = (): boolean => isUserTyping(Date.now());
 const pauseForTurn = (now: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, isUserTyping(now) ? TYPING_PAUSE_MS : 0));
 
+/** Yields one cooperative turn, pausing longer while the User is actively typing. */
+export const yieldCheckTurn = (): Promise<void> => pauseForTurn(Date.now());
+
+/** Warms per-block caches cooperatively before running a `checkTask` call in a cooperative turn. */
+export async function runCheckTaskTurn<T>(
+  warmNote: ((mindId: string, yieldTurn: () => Promise<void>) => Promise<void>) | undefined,
+  mindId: string,
+  work: () => T,
+): Promise<T> {
+  await warmNote?.(mindId, yieldCheckTurn);
+  return inCheckTurn(work);
+}
+
 /**
  * Yields to the macrotask queue once synchronous work in the current turn passes the slice budget.
  * Uses `Date.now()` so fake-timer unit tests (where `Date.now()` stays frozen) never stall.

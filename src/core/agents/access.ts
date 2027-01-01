@@ -306,7 +306,7 @@ import { areMonthsOfOne } from "./ownPeriodPassages";
 import { workedFrom } from "./ownWorking";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
-import { inCheckTurn } from "./passagesWithPauses";
+import { inCheckTurn, runCheckTaskTurn } from "./passagesWithPauses";
 import {
   createPassageWindowFormatter,
   excerpt,
@@ -2316,7 +2316,7 @@ export function createAgentAccess(
   const { standingShareState, redoLeadOf, redoOf, rowsAsked, packDrawn, inItsTask } = checkShareMod;
 
   const checkTaskTurn = (...args: Parameters<typeof deps.checkTask>) =>
-    inCheckTurn(() => deps.checkTask(...args));
+    runCheckTaskTurn(deps.warmNote, args[0], () => deps.checkTask(...args));
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
