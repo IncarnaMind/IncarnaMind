@@ -22,7 +22,7 @@ Paste the paragraphs under "For your engagement letter" and fill in the brackets
   - If you turn on an optional search service (Cohere or Voyage AI), it receives search matches. If you turn on cloud search, the full text of your documents goes to that service. If you choose cloud transcription, that service receives the audio of your meetings.
   - A searchable text copy of each document is kept in the app's data folder.
   - After 30 days a deleted item leaves only a small record that it existed.
-  - The app keeps copies of its database in the data folder for up to 7 days, to restore your notes from. After a restore, what it replaced and files it used stay in “Old data” until you delete that folder. What you delete for good yourself leaves them with the next copy, usually within minutes; what goes after its 30 days, within 7 days.
+  - The app keeps copies of its database in the data folder for up to 7 days, to restore your notes from. After a restore, what it replaced and files it used stay in “Old data” until you delete that folder. What you delete for good yourself leaves them with the next copy, usually within minutes; what goes after its 30 days, within 7 days. Single words from deleted text can remain in unused parts of the search index in the database and its copies on this computer. They stay until the index rewrites those parts.
   - Usage data and crash reports are off unless you agree; test builds you were invited to may send usage data by default.
 
 ## For your engagement letter

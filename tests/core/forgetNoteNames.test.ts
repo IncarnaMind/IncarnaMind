@@ -60,8 +60,7 @@ describe("A Note deleted permanently, made in another Note's conversation", () =
     expect((await core.listAiOutputs()).map((each) => each.name)).toContain("Zebra count");
     await deleteForGood(core);
 
-    // The record of each call a program made stays whole.
-    expect(placesOf(dataDir, /zebra/i)).toEqual(["agent_activity.summary"]);
+    expect(placesOf(dataDir, /zebra/i)).toEqual([]);
     const [turn] = await core.noteConversation(conversationId);
     expect(turn?.reply).toBe("I made the other note.");
     expect(turn?.noteChanges?.find((each) => each.mindId === made)).toMatchObject({
