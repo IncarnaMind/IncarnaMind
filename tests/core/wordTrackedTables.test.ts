@@ -671,8 +671,9 @@ describe("Word tracked table changes (#5192)", () => {
     ]);
     const extracted = await extractDocx(wordFile({ body: narrowedBody }));
     const tableText = extracted.units.map((u) => u.text).join("\n");
-    expect(tableText).toContain("Net");
-    expect(tableText).toContain("99");
+    expect(tableText).toContain("Group\tNet");
+    expect(tableText).toContain("A1\t99");
+    expect(tableText).not.toContain("A1\t\t99");
     expect(tableText).not.toContain("Old");
 
     // 2. Explicit w:gridAfter is not consumed as slack to expand an unrelated tcPrChange.

@@ -47,7 +47,7 @@ function stripInnerMarks(
   kind: "delete" | "insert",
   author: string | null,
   changes: Map<string, WordChangeRequest>,
-): void {
+): string[] {
   const targetMark = kind === "delete" ? PROPOSAL_DELETE_MARK : PROPOSAL_INSERT_MARK;
   const oppositeMark = kind === "delete" ? PROPOSAL_INSERT_MARK : PROPOSAL_DELETE_MARK;
   const oppositeKind = kind === "delete" ? "insert" : "delete";
@@ -91,7 +91,7 @@ function stripInnerMarks(
       }
     }
   });
-  if (removed.size === 0) return;
+  if (removed.size === 0) return [];
   const stillUsed = new Set<string>();
   const scanAll = (nodes: readonly NodeJSON[]) => {
     for (const node of nodes) {
@@ -106,23 +106,14 @@ function stripInnerMarks(
     }
   };
   scanAll(roots);
-  for (const req of removed) if (!stillUsed.has(req)) changes.delete(req);
-}
-
-function absorbCellMarks(
-  cellNode: NodeJSON,
-  kind: "delete" | "insert",
-  author: string | null,
-  origins: ReadonlyMap<NodeJSON, XmlElement>,
-  merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
-  requestOf: (element: XmlElement) => WordChangeRequest,
-  absorbed: Set<XmlElement>,
-): void {
-  const tc = origins.get(cellNode);
-  for (const each of tc ? [tc, ...(merged.get(cellNode) ?? [])] : []) {
-    const cm = cellMarkOf(each);
-    if (cm && cm.kind === kind && requestOf(cm.mark).author === author) absorbed.add(cm.mark);
+  const dropped: string[] = [];
+  for (const req of removed) {
+    if (!stillUsed.has(req)) {
+      changes.delete(req);
+      dropped.push(req);
+    }
   }
+  return dropped;
 }
 
 interface CellEntry {
@@ -149,12 +140,33 @@ export function absorbTableChanges(input: {
   changes: Map<string, WordChangeRequest>;
   requestOf: (element: XmlElement) => WordChangeRequest;
   absorbed: Set<XmlElement>;
+  absorbedChanges?: Map<string, string[]>;
 }): void {
   const { tableNode, rows, tableRows, origins, merged, place, changes, requestOf, absorbed } =
     input;
   if (tableRows.length === 0) return;
-  const setProposal = (node: NodeJSON, id: string, kind: "delete" | "insert", target: string) => {
-    node.attrs = { ...node.attrs, [PROPOSAL_ATTRIBUTE]: { id, request: id, target, kind } };
+  const absorbCell = (cellNode: NodeJSON, kind: "delete" | "insert", author: string | null) => {
+    const tc = origins.get(cellNode);
+    for (const each of tc ? [tc, ...(merged.get(cellNode) ?? [])] : []) {
+      const cm = cellMarkOf(each);
+      if (cm && cm.kind === kind && requestOf(cm.mark).author === author) absorbed.add(cm.mark);
+    }
+  };
+  const attach = (
+    nodes: readonly NodeJSON[],
+    roots: readonly NodeJSON[],
+    mark: XmlElement,
+    kind: "delete" | "insert",
+    req: WordChangeRequest,
+  ) => {
+    const id = `${WORD_CHANGE_ID}${place(mark)}`;
+    const dropped = stripInnerMarks(roots, kind, req.author, changes);
+    if (input.absorbedChanges && dropped.length > 0) input.absorbedChanges.set(id, dropped);
+    changes.set(id, req);
+    const target = recordedTarget(kind === "delete" ? nodes.map(nodeTargetText).join("") : "");
+    for (const node of nodes) {
+      node.attrs = { ...node.attrs, [PROPOSAL_ATTRIBUTE]: { id, request: id, target, kind } };
+    }
   };
 
   const rowMarks = rows.map((row) => rowMarkOf(row.element));
@@ -169,19 +181,10 @@ export function absorbTableChanges(input: {
     )
   ) {
     const req = requestOf(firstRow.mark);
-    const id = `${WORD_CHANGE_ID}${place(firstRow.mark)}`;
-    stripInnerMarks(tableRows, firstRow.kind, req.author, changes);
-    changes.set(id, req);
-    setProposal(
-      tableNode,
-      id,
-      firstRow.kind,
-      recordedTarget(firstRow.kind === "delete" ? nodeTargetText(tableNode) : ""),
-    );
+    attach([tableNode], tableRows, firstRow.mark, firstRow.kind, req);
     for (const mark of rowMarks) if (mark) absorbed.add(mark.mark);
     for (const row of tableRows) {
-      for (const cell of row.content ?? [])
-        absorbCellMarks(cell, firstRow.kind, req.author, origins, merged, requestOf, absorbed);
+      for (const cell of row.content ?? []) absorbCell(cell, firstRow.kind, req.author);
     }
     return;
   }
@@ -191,19 +194,10 @@ export function absorbTableChanges(input: {
     const rowNode = tableRows[r];
     if (!mark || !rowNode) return;
     const req = requestOf(mark.mark);
-    const id = `${WORD_CHANGE_ID}${place(mark.mark)}`;
-    stripInnerMarks(rowNode.content ?? [], mark.kind, req.author, changes);
-    changes.set(id, req);
-    setProposal(
-      rowNode,
-      id,
-      mark.kind,
-      recordedTarget(mark.kind === "delete" ? nodeTargetText(rowNode) : ""),
-    );
+    attach([rowNode], rowNode.content ?? [], mark.mark, mark.kind, req);
     absorbed.add(mark.mark);
     absorbedRows.add(r);
-    for (const cell of rowNode.content ?? [])
-      absorbCellMarks(cell, mark.kind, req.author, origins, merged, requestOf, absorbed);
+    for (const cell of rowNode.content ?? []) absorbCell(cell, mark.kind, req.author);
   });
 
   const taken = tableRows.map(() => new Set<number>());
@@ -262,47 +256,23 @@ export function absorbTableChanges(input: {
       }
     }
     if (covered.size !== liveRows) continue;
-    const id = `${WORD_CHANGE_ID}${place(first.mark)}`;
-    for (const entry of slot.entries)
-      stripInnerMarks(entry.cellNode.content ?? [], first.kind, first.req.author, changes);
-    changes.set(id, first.req);
-    const target = recordedTarget(
-      first.kind === "delete" ? slot.entries.map((e) => nodeTargetText(e.cellNode)).join("") : "",
+    const cells = slot.entries.map((entry) => entry.cellNode);
+    attach(
+      cells,
+      cells.flatMap((cell) => cell.content ?? []),
+      first.mark,
+      first.kind,
+      first.req,
     );
-    for (const entry of slot.entries) {
-      setProposal(entry.cellNode, id, first.kind, target);
-      absorbCellMarks(
-        entry.cellNode,
-        first.kind,
-        first.req.author,
-        origins,
-        merged,
-        requestOf,
-        absorbed,
-      );
-      handled.add(entry.cellNode);
+    for (const cell of cells) {
+      absorbCell(cell, first.kind, first.req.author);
+      handled.add(cell);
     }
   }
 
   for (const entry of allCells) {
     if (handled.has(entry.cellNode)) continue;
-    const id = `${WORD_CHANGE_ID}${place(entry.mark)}`;
-    stripInnerMarks(entry.cellNode.content ?? [], entry.kind, entry.req.author, changes);
-    changes.set(id, entry.req);
-    setProposal(
-      entry.cellNode,
-      id,
-      entry.kind,
-      recordedTarget(entry.kind === "delete" ? nodeTargetText(entry.cellNode) : ""),
-    );
-    absorbCellMarks(
-      entry.cellNode,
-      entry.kind,
-      entry.req.author,
-      origins,
-      merged,
-      requestOf,
-      absorbed,
-    );
+    attach([entry.cellNode], entry.cellNode.content ?? [], entry.mark, entry.kind, entry.req);
+    absorbCell(entry.cellNode, entry.kind, entry.req.author);
   }
 }

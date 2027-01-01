@@ -120,8 +120,6 @@ export interface DocumentPatchInput {
    * the file's direct formatting, which is then kept as the file has it rather than removed.
    */
   lookCurrent: boolean;
-  /** True for Notes imported before Word table tracked changes became Note proposals (#5192). */
-  legacyTableChanges?: boolean;
 }
 
 /** A counterpart as imported, and the element its XML is. */
@@ -210,7 +208,7 @@ export class DocumentPatch {
         if (counterpart.key && element) this.based.set(counterpart.key, { counterpart, element });
       },
       this.baseReading,
-      !input.legacyTableChanges,
+      true,
     );
     this.collect(
       counterpartsOf(input.current, input.currentKey, input.reading),
@@ -756,9 +754,7 @@ export class DocumentPatch {
       );
     }
     if (counterpart.kind === "table") {
-      const tableDiff =
-        !this.input.legacyTableChanges &&
-        !samePendings(counterpart.pending, based.counterpart.pending);
+      const tableDiff = !samePendings(counterpart.pending, based.counterpart.pending);
       const waitingTable: Pendings = {
         ...(counterpart.pending.inserted?.id !== based.counterpart.pending.inserted?.id && {
           inserted: counterpart.pending.inserted,
@@ -845,9 +841,7 @@ export class DocumentPatch {
       return this.paragraphXml(counterpart, based ?? null, scope, references);
     }
     if (counterpart.kind === "table" && based) {
-      const tableDiff =
-        !this.input.legacyTableChanges &&
-        !samePendings(counterpart.pending, based.counterpart.pending);
+      const tableDiff = !samePendings(counterpart.pending, based.counterpart.pending);
       if (!this.input.edited(counterpart.node) && !this.forced.has(based.element) && !tableDiff)
         return moved(based.element);
       const [splice] = this.table(counterpart, based, false);
@@ -1318,7 +1312,6 @@ export class DocumentPatch {
         reading: this.input.reading,
         review: this.input.review,
         ids: this.input.ids,
-        legacyTableChanges: this.input.legacyTableChanges === true,
         currentOf: (blocks) => this.currentOf(blocks),
         cell: (tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped) =>
           this.cell(tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped),
@@ -1344,9 +1337,7 @@ export class DocumentPatch {
     stripped?: { del?: boolean; ins?: boolean },
   ): Splice[] {
     const tcPr = child(tc, "w:tcPr");
-    const basePending = this.input.legacyTableChanges
-      ? {}
-      : { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
+    const basePending = { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
     const curPending = { ...curRowPending, ...nodePendings(cell, this.input.reading) };
     const pushDown =
       (stripped?.del && curPending.deleted) || (stripped?.ins && curPending.inserted)
@@ -1371,7 +1362,8 @@ export class DocumentPatch {
     if (pushDown) {
       const hasUnwrappedRun = (p: XmlElement, wrapper: "w:del" | "w:ins"): boolean => {
         const visit = (el: XmlElement, wrapped: boolean): boolean => {
-          const nowWrapped = wrapped || el.name === wrapper;
+          const nowWrapped =
+            wrapped || el.name === wrapper || el.name === "w:del" || el.name === "w:ins";
           if (el.name === "w:r") return !nowWrapped;
           for (const ch of elements(el)) {
             if (ch.name === "w:pPr") continue;

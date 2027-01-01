@@ -177,14 +177,20 @@ export interface WordPatchResult {
 const DEFAULT_WIDTH = 9360;
 
 export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchResult> {
+  const doc = input.blocks.doc;
+  if (!doc || !wordFileOf(doc)) throw new Error("This Note wasn't imported from a Word file.");
+  const absorbTableChanges = wordTableChangesVersionOf(doc) >= WORD_TABLE_CHANGES_VERSION;
   const pkg = await openWordPackage(input.bytes);
-  const base = await readWordDocument(pkg, await reviewOf(pkg), keptWholeIn(input.blocks));
+  const base = await readWordDocument(
+    pkg,
+    await reviewOf(pkg),
+    keptWholeIn(input.blocks),
+    absorbTableChanges,
+  );
   const writer = new PackageWriter(pkg.zip);
   // Checks the part can be spliced: it encodes back to the same bytes.
   await writer.text(pkg.part);
 
-  const doc = input.blocks.doc;
-  if (!doc || !wordFileOf(doc)) throw new Error("This Note wasn't imported from a Word file.");
   const reading = input.readOptions.review;
   const yOf = new Map<NodeJSON, Y.XmlElement>();
   const current = input.blocks
@@ -218,7 +224,6 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     firstReferenceOf(yOf, input.readOptions, input.style.id, input.formatCitations),
     (element) => (input.readOptions.withheldFootnote?.(element) ?? null) !== null,
   );
-  const legacyTableChanges = wordTableChangesVersionOf(doc) < WORD_TABLE_CHANGES_VERSION;
   const editedNodes = new Map<NodeJSON, boolean>();
   const edited = (node: NodeJSON) => {
     const known = editedNodes.get(node);
@@ -230,7 +235,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       !source ||
       !element ||
       wordFingerprint(element) !== source.f ||
-      changesResolvedOrMade(doc, element, importedByPlace.get(source.n), legacyTableChanges);
+      changesResolvedOrMade(doc, element, importedByPlace.get(source.n));
     editedNodes.set(node, result);
     return result;
   };
@@ -456,7 +461,6 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     review,
     ids: target.ids,
     lookCurrent: (wordLookOf(doc)?.version ?? 0) >= WORD_LOOK_VERSION,
-    legacyTableChanges,
   });
   let text: string;
   let placedWatermark = false;

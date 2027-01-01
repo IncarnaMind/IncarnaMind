@@ -224,7 +224,6 @@ export function rebuiltTableTracking(input: {
   baseReading: ReviewReading | undefined;
   reading: ReviewReading | undefined;
   tableResolved?: TableResolvedFlags;
-  legacyTableChanges?: boolean;
   review: Review;
   ids: WordIds;
   removeRow: (tr: XmlElement, node: NodeJSON, extra: readonly Splice[]) => string;
@@ -251,7 +250,6 @@ export function rebuiltTableTracking(input: {
     input.originOf,
     input.merged,
     input.tableResolved,
-    input.legacyTableChanges,
   );
   const alignment = userDelete
     ? removedRowAlignment(

@@ -131,6 +131,8 @@ export interface WordStructure {
   report: WordImportReport;
   /** Someone's tracked changes read as Proposals (#108), by their request: who made each, and when. */
   changes: Map<string, WordChangeRequest>;
+  /** Inner change request ids absorbed into each table-, row-, column-, or cell-level Proposal (#5192). */
+  absorbedChanges: ReadonlyMap<string, readonly string[]>;
   look: WordLook;
   /** Parts the look couldn't read (a broken `settings.xml`): it went on without them. */
   lookUnreadable: string[];
@@ -292,10 +294,12 @@ export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
   closed: KeptWhole = new Set(),
+  absorbTables = true,
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
     reader.keepWhole(closed);
+    reader.absorbTables = absorbTables;
     return reader.readDocument();
   } catch (error) {
     throw refusalOf(error);
@@ -673,6 +677,7 @@ class Reader {
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
   keptWhole: KeptWhole = new Set();
+  absorbTables = true;
   /** How many tables what is being read is in. */
   private tablesAround = 0;
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
@@ -705,6 +710,7 @@ class Reader {
   private readonly whole = new Map<NodeJSON, { mark: XmlElement; kind: "insert" | "delete" }>();
   /** Paragraph marks whose change became their Block's. */
   private readonly absorbed = new Set<XmlElement>();
+  private readonly absorbedChanges = new Map<string, string[]>();
   /** Someone's changes kept as is, by kind. */
   private readonly kept: Partial<Record<KeptChangeKind, number>> = {};
   private paragraphLook: ParagraphLookContext = { look: {}, format: {}, runs: [] };
@@ -999,6 +1005,7 @@ class Reader {
       sources: this.sources,
       report: this.report,
       changes: this.changes,
+      absorbedChanges: this.absorbedChanges,
       look: this.look.look(),
       lookUnreadable: this.look.unreadable,
       noteNumbering: this.noteNumbering,
@@ -1569,17 +1576,20 @@ class Reader {
     this.sources.set(id, { n: this.place(tbl) });
     this.report.tables++;
     const tableNode = importedTableNode(id, tableLook.key, tbl, tableRows);
-    absorbTableChanges({
-      tableNode,
-      rows,
-      tableRows,
-      origins: this.origins,
-      merged: this.merged,
-      place: (element) => this.place(element),
-      changes: this.changes,
-      requestOf: changeRequestOf,
-      absorbed: this.absorbed,
-    });
+    if (this.absorbTables) {
+      absorbTableChanges({
+        tableNode,
+        rows,
+        tableRows,
+        origins: this.origins,
+        merged: this.merged,
+        place: (element) => this.place(element),
+        changes: this.changes,
+        requestOf: changeRequestOf,
+        absorbed: this.absorbed,
+        absorbedChanges: this.absorbedChanges,
+      });
+    }
     return tableNode;
   }
 

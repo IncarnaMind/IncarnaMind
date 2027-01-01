@@ -8,6 +8,7 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../shared/blockJson";
 import { countingMarksOf, markValueOf } from "../shared/markKeys";
 import {
+  pendingProposals,
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
@@ -218,22 +219,26 @@ export function upgradeWordTableChanges(
 
     const wasUnchanged =
       wordFingerprint(child) === source.f || wordFingerprintBeforeLook(child) === source.f;
+    const openRequests = new Set(pendingProposals(child).map((ref) => ref.request));
+    // If any absorbed inner Word change was already recorded and decided before this upgrade,
+    // keep that decision (and any still-open inner cards) rather than reviving an outer card.
+    const wasDecided = (proposalId: string): boolean =>
+      structure.absorbedChanges
+        .get(proposalId)
+        ?.some((req) => proposalRequestOf(doc, req) !== null && !openRequests.has(req)) ?? false;
+    const applyAttr = (target: Y.XmlElement, attr: ProposalAttribute) => {
+      if (target.getAttribute(PROPOSAL_ATTRIBUTE)) return;
+      const made = record(attr.request);
+      if (wasDecided(attr.id)) return;
+      stripAbsorbedInlineMarks(doc, target, attr.kind, made?.author ?? null, structure.changes);
+      setProposalAttr(target, attr);
+      touched = true;
+    };
     let touched = false;
 
     const wholeAttr = isWordProposal(baseTable.attrs?.[PROPOSAL_ATTRIBUTE]);
     if (wholeAttr) {
-      if (!child.getAttribute(PROPOSAL_ATTRIBUTE)) {
-        const made = record(wholeAttr.request);
-        stripAbsorbedInlineMarks(
-          doc,
-          child,
-          wholeAttr.kind,
-          made?.author ?? null,
-          structure.changes,
-        );
-        setProposalAttr(child, wholeAttr);
-        touched = true;
-      }
+      applyAttr(child, wholeAttr);
     } else {
       const rowByPlace = new Map<string, NodeJSON>();
       const cellByPlace = new Map<string, NodeJSON>();
@@ -261,18 +266,7 @@ export function upgradeWordTableChanges(
         if (baseRow) matchedRows.add(baseRow);
         const rowAttr = baseRow ? isWordProposal(baseRow.attrs?.[PROPOSAL_ATTRIBUTE]) : null;
         if (rowAttr) {
-          if (!yRow.getAttribute(PROPOSAL_ATTRIBUTE)) {
-            const made = record(rowAttr.request);
-            stripAbsorbedInlineMarks(
-              doc,
-              yRow,
-              rowAttr.kind,
-              made?.author ?? null,
-              structure.changes,
-            );
-            setProposalAttr(yRow, rowAttr);
-            touched = true;
-          }
+          applyAttr(yRow, rowAttr);
           return;
         }
         const yCells = yRow.toArray().filter((c): c is Y.XmlElement => c instanceof Y.XmlElement);
@@ -288,18 +282,7 @@ export function upgradeWordTableChanges(
               : undefined);
           if (baseCell) matchedCells.add(baseCell);
           const cellAttr = baseCell ? isWordProposal(baseCell.attrs?.[PROPOSAL_ATTRIBUTE]) : null;
-          if (cellAttr && !yCell.getAttribute(PROPOSAL_ATTRIBUTE)) {
-            const made = record(cellAttr.request);
-            stripAbsorbedInlineMarks(
-              doc,
-              yCell,
-              cellAttr.kind,
-              made?.author ?? null,
-              structure.changes,
-            );
-            setProposalAttr(yCell, cellAttr);
-            touched = true;
-          }
+          if (cellAttr) applyAttr(yCell, cellAttr);
         });
       });
       if (

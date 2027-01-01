@@ -33,7 +33,6 @@ export interface TablePatchHost {
   reading: ReviewReading | undefined;
   review: Review;
   ids: WordIds;
-  legacyTableChanges: boolean;
   currentOf: (blocks: readonly NodeJSON[]) => Counterpart[];
   cell: (
     tc: XmlElement,
@@ -149,14 +148,13 @@ function sameShapeTableSplices(
     (node) => host.origins.get(node),
     isHeaderRow,
   );
-  const baseRead = host.legacyTableChanges ? undefined : host.baseReading;
-  const basePendings = baseRows.map((row) => nodePendings(row, baseRead));
+  const basePendings = baseRows.map((row) => nodePendings(row, host.baseReading));
   const pendings = rows.map((row) => nodePendings(row, host.reading));
   if (
     pendings.some(
       (each, r) => each.inserted && each.inserted.id !== basePendings[r]?.inserted?.id,
     ) ||
-    hasNewCellLevelTableChanges(baseRows, rows, baseRead, host.reading)
+    hasNewCellLevelTableChanges(baseRows, rows, host.baseReading, host.reading)
   )
     return null;
   const resolvedMarks = sameShapeResolvedMarks(
@@ -165,7 +163,6 @@ function sameShapeTableSplices(
     host.origins,
     host.merged,
     tableResolved,
-    host.legacyTableChanges,
   );
   if (
     baseRows.some((row, r) => {
@@ -203,21 +200,15 @@ function sameShapeTableSplices(
     : { splices: [...sizes, ...taken, ...resolved], resolvedMarks };
 }
 
-function tableResolvedFlags(
-  counterpart: Counterpart,
-  based: Counterpart,
-  legacy: boolean,
-): TableResolvedFlags {
+function tableResolvedFlags(counterpart: Counterpart, based: Counterpart): TableResolvedFlags {
   const baseTable = based.pending;
   const curTable = counterpart.pending;
   return {
     ...(isWordChange(baseTable.deleted) &&
-      !legacy &&
       curTable.deleted?.id !== baseTable.deleted.id && {
         del: { author: baseTable.deleted.by ?? null },
       }),
     ...(isWordChange(baseTable.inserted) &&
-      !legacy &&
       curTable.inserted?.id !== baseTable.inserted.id && {
         ins: { author: baseTable.inserted.by ?? null },
       }),
@@ -234,7 +225,7 @@ export function patchTableXml(
   const { element } = based;
   const baseRows = based.counterpart.node.content ?? [];
   const rows = counterpart.node.content ?? [];
-  const tableResolved = tableResolvedFlags(counterpart, based.counterpart, host.legacyTableChanges);
+  const tableResolved = tableResolvedFlags(counterpart, based.counterpart);
   if (hasFilledPadding(baseRows, rows, host.origins)) {
     return [
       {
@@ -254,16 +245,14 @@ export function patchTableXml(
       },
     ];
   }
-  const baseTablePending = host.legacyTableChanges ? {} : based.counterpart.pending;
+  const baseTablePending = based.counterpart.pending;
   const curTablePending = counterpart.pending;
   const splices: Splice[] = [...same.splices];
   rows.forEach((row, r) => {
     const baseRow = baseRows[r] as NodeJSON;
     const tr = host.origins.get(baseRow);
     const rowStripped = tr ? same.resolvedMarks.rows.get(tr) : undefined;
-    const baseRowPending = host.legacyTableChanges
-      ? {}
-      : { ...baseTablePending, ...nodePendings(baseRow, host.baseReading) };
+    const baseRowPending = { ...baseTablePending, ...nodePendings(baseRow, host.baseReading) };
     const curRowPending = { ...curTablePending, ...nodePendings(row, host.reading) };
     (row.content ?? []).forEach((cell, c) => {
       const baseCell = (baseRow.content ?? [])[c] as NodeJSON;

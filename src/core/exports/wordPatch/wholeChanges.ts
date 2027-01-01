@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
-import { proposalRequestOf, readProposalAttribute, TABLE_PARTS } from "../../../shared/proposals";
+import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
 import { INVISIBLE_WORD_ATOMS, readWordAtom, wordAtomText } from "../../../shared/wordFiles";
 import {
   PROPOSAL_ATTRIBUTE,
@@ -12,33 +12,16 @@ import { isWordChange, type Pendings } from "../../mindText";
 import { changesWithin, importedChangesWithin } from "./mind";
 import { alignTokens, type Token } from "./paragraph";
 
-function tablePartWordKeys(node: NodeJSON): Set<string> {
-  const keys = new Set<string>();
-  const visit = (parent: NodeJSON) => {
-    for (const child of parent.content ?? []) {
-      const own = readProposalAttribute(child.attrs?.[PROPOSAL_ATTRIBUTE]);
-      if (own && TABLE_PARTS.has(child.type) && own.id.startsWith(WORD_CHANGE_ID))
-        keys.add(`${own.id} ${own.kind}`);
-      visit(child);
-    }
-  };
-  visit(node);
-  return keys;
-}
-
 /** A resolved inner change can leave the Block's fingerprint unchanged (#858). */
 export function changesResolvedOrMade(
   doc: Y.Doc,
   element: Y.XmlElement,
   imported: NodeJSON | undefined,
-  legacyTableChanges = false,
 ): boolean {
   if (!imported) return false;
   const now = changesWithin(element);
-  const skipKeys =
-    legacyTableChanges && element.nodeName === "table" ? tablePartWordKeys(imported) : null;
   const before = [...importedChangesWithin(imported)].filter(
-    ([key, id]) => proposalRequestOf(doc, id) !== null && !skipKeys?.has(key),
+    ([, id]) => proposalRequestOf(doc, id) !== null,
   );
   return before.length !== now.size || before.some(([key]) => !now.has(key));
 }
@@ -75,7 +58,9 @@ export function withWordChanges(
   const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
   if (!inserted && !deleted) return tokens;
   const changed = tokens.map((token) =>
-    token.kind === "special"
+    token.kind === "special" ||
+    isWordChange(token.pending.inserted) ||
+    isWordChange(token.pending.deleted)
       ? token
       : {
           ...token,
@@ -130,14 +115,12 @@ const INLINE_LEAVES = new Set([
   "image",
 ]);
 
-function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete", includeOwn = true): Set<string> {
+function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> {
   const suffix = ` ${kind}`;
   const found = new Set<string>();
-  if (includeOwn) {
-    const own = readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE]);
-    if (own && own.kind === kind && own.id.startsWith(WORD_CHANGE_ID)) {
-      found.add(`${own.id} ${own.kind}`);
-    }
+  const own = readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE]);
+  if (own && own.kind === kind && own.id.startsWith(WORD_CHANGE_ID)) {
+    found.add(`${own.id} ${own.kind}`);
   }
   for (const key of importedChangesWithin(node).keys()) {
     if (key.startsWith(WORD_CHANGE_ID) && key.endsWith(suffix)) found.add(key);
@@ -190,19 +173,17 @@ export function importedChangeResolved(
   baseNode: NodeJSON,
   currentNode: NodeJSON,
   kind: "insert" | "delete",
-  legacyTableMark = false,
 ): boolean {
-  const baseKeys = wordChangeKeys(baseNode, kind, !legacyTableMark);
+  const baseKeys = wordChangeKeys(baseNode, kind);
   if (baseKeys.size > 0) {
-    const currentKeys = wordChangeKeys(currentNode, kind, !legacyTableMark);
+    const currentKeys = wordChangeKeys(currentNode, kind);
     for (const key of baseKeys) {
       if (!currentKeys.has(key)) return true;
     }
   }
   const before = liveContent(baseNode, kind);
   const now = liveContent(currentNode, kind);
-  const absorbedOwn =
-    !legacyTableMark && readProposalAttribute(baseNode.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === kind;
+  const absorbedOwn = readProposalAttribute(baseNode.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === kind;
   return kind === "delete" || absorbedOwn
     ? now !== "" && now !== before
     : before === "" && now !== "";

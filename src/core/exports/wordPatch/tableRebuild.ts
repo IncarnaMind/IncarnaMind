@@ -18,12 +18,12 @@ export function rebuiltTable(
   tableResolved: TableResolvedFlags,
 ): string {
   const { element } = based;
-  const { text, legacyTableChanges: legacy } = host;
+  const { text } = host;
   const tblPr = child(element, "w:tblPr");
   const rows = counterpart.node.content ?? [];
   const { layout, nodeOf, columnWidths, baseWidths, gridXml, explicitWidths } =
     tableChanges.rebuiltTableGrid(text, element, rows);
-  const baseTablePending = legacy ? {} : based.counterpart.pending;
+  const baseTablePending = based.counterpart.pending;
   const curTablePending = counterpart.pending;
   const baseCells = tableChanges.baseCellOrigins(
     based.counterpart.node.content ?? [],
@@ -34,10 +34,10 @@ export function rebuiltTable(
   for (const baseRow of based.counterpart.node.content ?? []) {
     const tr = host.origins.get(baseRow);
     if (tr) {
-      baseRowPendingByTr.set(
-        tr,
-        legacy ? {} : { ...baseTablePending, ...nodePendings(baseRow, host.baseReading) },
-      );
+      baseRowPendingByTr.set(tr, {
+        ...baseTablePending,
+        ...nodePendings(baseRow, host.baseReading),
+      });
     }
   }
   const originOf = (cell: NodeJSON) => {
@@ -87,7 +87,6 @@ export function rebuiltTable(
       baseReading: host.baseReading,
       reading: host.reading,
       tableResolved,
-      legacyTableChanges: legacy,
       review: host.review,
       ids: host.ids,
       removeRow: (tr, node, extra) =>
@@ -174,8 +173,9 @@ export function rebuiltTable(
         const contNode = slot.cell ? nodeOf.get(slot.cell) : undefined;
         const contOrigin = contNode ? originOf(contNode) : null;
         const originContTc = contBySlot.get(slot) ?? null;
-        const baseContPending =
-          !legacy && contOrigin ? nodePendings(contOrigin.node, host.baseReading) : undefined;
+        const baseContPending = contOrigin
+          ? nodePendings(contOrigin.node, host.baseReading)
+          : undefined;
         rowXml +=
           cellWrappers.to(cellChain) +
           tableChanges.buildContinuedSlotXml({
@@ -197,8 +197,7 @@ export function rebuiltTable(
       const fresh = origin && !used.has(origin.tc) ? origin : null;
       if (fresh) used.add(fresh.tc);
       if (origin) cellChain = chainOf(origin.tc, origin.tr);
-      const baseCellPending =
-        !legacy && fresh ? nodePendings(fresh.node, host.baseReading) : undefined;
+      const baseCellPending = fresh ? nodePendings(fresh.node, host.baseReading) : undefined;
       const rowStripped = tr ? resolved.rows.get(tr) : undefined;
       const cellStripped = fresh ? resolved.cells.get(fresh.tc) : undefined;
       const stripped =

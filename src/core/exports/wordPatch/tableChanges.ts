@@ -195,7 +195,6 @@ export function rebuiltColumnTracking(
   originOf: (node: NodeJSON) => CellOrigin | null,
   merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
   tableResolved?: TableResolvedFlags,
-  legacyTableChanges = false,
 ) {
   const resolved = rebuiltResolvedMarks(
     layoutRows,
@@ -206,7 +205,6 @@ export function rebuiltColumnTracking(
     originOf,
     merged,
     tableResolved,
-    legacyTableChanges,
   );
   return {
     resolved,

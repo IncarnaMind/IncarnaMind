@@ -217,12 +217,18 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
       : {
           tableRemovedRow: () => {
             const who = pick(words.people);
+            const other = words.people.find((each) => each !== who) ?? who;
             const cell = (inside: string, tcPr = "") =>
               `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(inside)}</w:tc>`;
             const row = (cells: string, trPr = "") => `<w:tr>${trPr}${cells}</w:tr>`;
             const vmerge = next() < 0.5;
             const delBody = next() < 0.5;
-            const delCell = (val: string) => (delBody ? tracked("del", id(), who, val) : run(val));
+            const nestedOther = other !== who && next() < 0.5;
+            const delCell = (val: string, bold = false) =>
+              delBody ? tracked("del", id(), who, val) : run(val, bold ? { b: true } : {});
+            const thirdCell = nestedOther
+              ? `${delCell(`${pick(words.subjects)} `)}${tracked("del", id(), other, `${pick(words.subjects)} ${figure()}`)}`
+              : delCell(figure(), true);
             return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
               row(
                 cell(run(pick(words.headings))) +
@@ -237,7 +243,7 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
               row(
                 cell(vmerge ? "" : delCell(pick(words.subjects)), vmerge ? "<w:vMerge/>" : "") +
                   cell(delCell(pick(words.subjects))) +
-                  cell(delCell(figure())),
+                  cell(thirdCell),
                 `<w:trPr><w:del w:id="${id()}" w:author="${who}" ${DATE}/></w:trPr>`,
               ),
               row(
@@ -249,14 +255,18 @@ export function sentWordFile(rng: Random, options?: { legacyParts?: boolean }): 
           },
           tableInsertedRow: () => {
             const who = pick(words.people);
+            const other = words.people.find((each) => each !== who) ?? who;
             const cell = (inside: string, tcPr = "") =>
               `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(inside)}</w:tc>`;
             const row = (cells: string, trPr = "") => `<w:tr>${trPr}${cells}</w:tr>`;
+            const secondCell =
+              other !== who
+                ? `${tracked("ins", id(), who, `${figure()} `)}${tracked("del", id(), other, `${pick(words.subjects)} ${figure()}`)}`
+                : tracked("ins", id(), who, figure());
             return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
               row(cell(run(pick(words.headings))) + cell(run(figure()))),
               row(
-                cell(tracked("ins", id(), who, pick(words.subjects))) +
-                  cell(tracked("ins", id(), who, figure())),
+                cell(tracked("ins", id(), who, pick(words.subjects))) + cell(secondCell),
                 `<w:trPr><w:ins w:id="${id()}" w:author="${who}" ${DATE}/></w:trPr>`,
               ),
               row(cell(run(pick(words.subjects))) + cell(run(figure()))),

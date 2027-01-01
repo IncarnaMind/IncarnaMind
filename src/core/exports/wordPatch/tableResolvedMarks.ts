@@ -73,7 +73,6 @@ export function resolvedTableMarks(
     }[];
   }[],
   tableResolved?: TableResolvedFlags,
-  legacyTableChanges = false,
 ): ResolvedTableMarks {
   const rows = new Map<XmlElement, Set<RowTrackTag>>();
   const cells = new Map<XmlElement, Set<CellTrackTag>>();
@@ -90,7 +89,7 @@ export function resolvedTableMarks(
         if (trDel) {
           if (
             matchesResolvedAuthor(trDel, tableResolved?.del) ||
-            importedChangeResolved(entry.baseRow, entry.row, "delete", legacyTableChanges)
+            importedChangeResolved(entry.baseRow, entry.row, "delete")
           ) {
             addTag(rows, entry.tr, "w:del");
           } else {
@@ -101,7 +100,7 @@ export function resolvedTableMarks(
         if (
           trIns &&
           (matchesResolvedAuthor(trIns, tableResolved?.ins) ||
-            importedChangeResolved(entry.baseRow, entry.row, "insert", legacyTableChanges))
+            importedChangeResolved(entry.baseRow, entry.row, "insert"))
         ) {
           addTag(rows, entry.tr, "w:ins");
         }
@@ -117,7 +116,7 @@ export function resolvedTableMarks(
       if (
         hasDel &&
         (matchesResolvedAuthor(cellDel, tableResolved?.del) ||
-          importedChangeResolved(each.baseCell, each.cell, "delete", legacyTableChanges))
+          importedChangeResolved(each.baseCell, each.cell, "delete"))
       ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellDel");
         cellResolved = true;
@@ -125,7 +124,7 @@ export function resolvedTableMarks(
       if (
         hasIns &&
         (matchesResolvedAuthor(cellIns, tableResolved?.ins) ||
-          importedChangeResolved(each.baseCell, each.cell, "insert", legacyTableChanges))
+          importedChangeResolved(each.baseCell, each.cell, "insert"))
       ) {
         addCellWithContinued(cells, each.tc, each.continued, "w:cellIns");
         cellResolved = true;
@@ -183,7 +182,6 @@ export function sameShapeResolvedMarks(
   origins: ReadonlyMap<NodeJSON, XmlElement>,
   merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
   tableResolved?: TableResolvedFlags,
-  legacyTableChanges = false,
 ): ResolvedTableMarks {
   const cellIndex = new Map<TableCell, number>();
   const shapes: TableCell[][] = rows.map((row) =>
@@ -222,7 +220,6 @@ export function sameShapeResolvedMarks(
       return { tr: origins.get(baseRow) ?? null, baseRow, row, cells };
     }),
     tableResolved,
-    legacyTableChanges,
   );
 }
 
@@ -236,7 +233,6 @@ export function rebuiltResolvedMarks(
   originOf: (node: NodeJSON) => CellOrigin | null,
   merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
   tableResolved?: TableResolvedFlags,
-  legacyTableChanges = false,
 ): ResolvedTableMarks {
   return resolvedTableMarks(
     layoutRows.map((slots, r) => {
@@ -266,7 +262,6 @@ export function rebuiltResolvedMarks(
       return { tr, baseRow, row: rows[r] as NodeJSON, cells };
     }),
     tableResolved,
-    legacyTableChanges,
   );
 }
 
