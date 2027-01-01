@@ -84,6 +84,18 @@ describe("a streamed draft while the User types in its Note (#4392)", () => {
     expect(drafts.snapshots()).toHaveLength(1);
   });
 
+  // protects=an opening marker line a program writes into a Tool's text is never drawn, whole or in pieces, and text that only begins like one is; fails_when=the User sees "<<note" while the words arrive
+  it.each([
+    { name: "the marker", pieces: ["<<no", "te ¶0+>>", "\nNew", " words."], drawn: "New words." },
+    { name: "other words", pieces: ["<<", "no", " marker"], drawn: "<<no marker" },
+  ])("draws only the words when the text opens with $name", ({ pieces, drawn }) => {
+    const { drafts, events, stream } = setup();
+    for (const piece of pieces) stream("¶3+", piece);
+    expect(drafts.snapshots()[0]?.parts[0]?.text).toBe(drawn);
+    const streamed = events.flatMap((event) => (event.kind === "delta" ? event.parts : []));
+    expect(streamed.map((part) => part.textDelta ?? "").join("")).toBe(drawn);
+  });
+
   // protects=#4864: with no name to replace (no showText), streaming a 100,000-character block appends each piece in O(delta) without rescanning the accumulated draft
   it("streams a 100,000-character block in linear time when no showText is set", () => {
     const events: NoteDraftEvent[] = [];
