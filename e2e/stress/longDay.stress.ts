@@ -120,33 +120,52 @@ type Round = {
   keyMs: number;
 };
 
+const fields: Record<string, (row: Round) => number | null> = {
+  mainResident: (row) => row.memory.main.rss,
+  mainHeap: (row) => row.memory.main.heapUsed,
+  windowHeap: (row) => row.memory.heapBytes,
+  windowResidentMb: (row) => {
+    const windows = row.memory.electron.filter((item) => item.type === "Tab");
+    return windows.length ? windows.reduce((sum, item) => sum + item.workingSetKb / 1024, 0) : null;
+  },
+  helperResidentMb: (row) => {
+    const helpers = row.memory.electron.filter(
+      (item) => item.type !== "Browser" && item.type !== "Tab",
+    );
+    return helpers.length ? Math.max(...helpers.map((item) => item.workingSetKb / 1024)) : null;
+  },
+  windowNodes: (row) => row.memory.dom.nodes,
+  windowElements: (row) => row.memory.dom.elements,
+  windowListeners: (row) => row.memory.dom.jsEventListeners,
+  totalResidentMb: (row) => row.memory.memory.totalMB,
+  processes: (row) => row.memory.processes.length,
+  openFiles: (row) =>
+    row.memory.processes.some((item) => item.count === null)
+      ? null
+      : row.memory.processes.reduce((sum, item) => sum + (item.count ?? 0), 0),
+  dataBytes: (row) => row.memory.dataBytes,
+  logBytes: (row) => row.memory.logBytes,
+  databaseFileBytes: (row) => row.memory.databaseBytes,
+  walBytes: (row) => row.memory.walBytes,
+  databaseBytes: (row) => row.memory.databaseBytes + row.memory.walBytes,
+  idleCpu: (row) => median(row.idle.samples.map((sample) => sample.totalCpuPercent)),
+  keyMs: (row) => row.keyMs,
+  searchMs: (row) => row.searchMs,
+  noteOpenMs: (row) => row.noteOpenMs,
+  pdfOpenMs: (row) => row.pdfOpenMs,
+};
+
+function readings(row: Round): Record<string, number | null> {
+  return Object.fromEntries(Object.entries(fields).map(([name, read]) => [name, read(row)]));
+}
+
 function trends(rows: readonly Round[]) {
   const afterWarmup = rows.slice(2);
-  const fields: Record<string, (row: Round) => number | null> = {
-    mainResident: (row) => row.memory.main.rss,
-    mainHeap: (row) => row.memory.main.heapUsed,
-    windowHeap: (row) => row.memory.heapBytes,
-    windowNodes: (row) => row.memory.dom.nodes,
-    windowElements: (row) => row.memory.dom.elements,
-    windowListeners: (row) => row.memory.dom.jsEventListeners,
-    totalResidentMb: (row) => row.memory.memory.totalMB,
-    processes: (row) => row.memory.processes.length,
-    openFiles: (row) =>
-      row.memory.processes.some((item) => item.count === null)
-        ? null
-        : row.memory.processes.reduce((sum, item) => sum + (item.count ?? 0), 0),
-    dataBytes: (row) => row.memory.dataBytes,
-    logBytes: (row) => row.memory.logBytes,
-    databaseBytes: (row) => row.memory.databaseBytes + row.memory.walBytes,
-    idleCpu: (row) => median(row.idle.samples.map((sample) => sample.totalCpuPercent)),
-    keyMs: (row) => row.keyMs,
-    searchMs: (row) => row.searchMs,
-    noteOpenMs: (row) => row.noteOpenMs,
-    pdfOpenMs: (row) => row.pdfOpenMs,
-  };
+  const measuredRows = afterWarmup.map(readings);
+  const names = Object.keys(fields);
   return Object.fromEntries(
-    Object.entries(fields).map(([name, read]) => {
-      const measured = afterWarmup.map(read);
+    names.map((name) => {
+      const measured = measuredRows.map((row) => row[name] ?? null);
       return [
         name,
         measured.some((value) => value === null)
@@ -299,6 +318,21 @@ test("a long day of work and hidden idle", async () => {
     await openAll(window);
     await openFromAllByKey(window, `mind:${first}`);
     const before = await reading(window);
+    const timedTargetsAlreadyOpen = await window.evaluate(
+      async ({ note, document }) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const layout = await core.getLayout("main");
+        return layout.groups
+          .flatMap(({ tabs }) => tabs)
+          .some(({ item }) =>
+            item.kind === "mind"
+              ? item.mindId === note
+              : item.kind === "document" && item.documentId === document,
+          );
+      },
+      { note: second, document: pdf.id },
+    );
+    expect(timedTargetsAlreadyOpen).toBe(false);
     const cdp = await window.context().newCDPSession(window);
     await cdp.send("Performance.enable");
     await cdp.send("HeapProfiler.enable");
@@ -312,8 +346,15 @@ test("a long day of work and hidden idle", async () => {
       const outputBefore = (await readdir(output)).sort();
       await startFrameProbe(window);
       const noteOpenTimes = [];
-      for (let i = 0; i < 3; i += 1)
-        noteOpenTimes.push(await timed(() => openFromAllByKey(window, `mind:${second}`)));
+      for (let i = 0; i < 3; i += 1) {
+        await restoreTabs(window, before.tabIds);
+        noteOpenTimes.push(
+          await timed(async () => {
+            await openFromAllByKey(window, `mind:${second}`);
+            await expect(frontMind(window)).toHaveAttribute("data-mind-id", second);
+          }),
+        );
+      }
       const noteOpenMs = median(noteOpenTimes);
       await openFromAllByKey(window, `mind:${first}`);
       await pointAndClick(
@@ -326,6 +367,7 @@ test("a long day of work and hidden idle", async () => {
         const document = documents.find((each) => each.path.endsWith(name));
         if (!document) throw new Error(`Missing ${name}`);
         for (let i = 0; i < (document.id === pdf.id ? 3 : 1); i += 1) {
+          if (document.id === pdf.id) await restoreTabs(window, before.tabIds);
           const elapsed = await timed(async () => {
             await openFromAllByKey(window, `document:${document.id}`);
             await expect(window.getByTestId("viewer").last()).toBeVisible();
