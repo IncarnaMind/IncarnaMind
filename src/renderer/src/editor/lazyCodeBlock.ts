@@ -1,8 +1,12 @@
-import { findChildren } from "@tiptap/core";
+import { type Editor, findChildren, InputRule, isNodeActive } from "@tiptap/core";
 import { CodeBlock } from "@tiptap/extension-code-block";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Transform } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { InvalidInputError } from "../../../core/errors";
+import { useNotices } from "../notices";
+import { rangeLossesAs, selectionLossesAs } from "./blockKindLoss";
 import { type CodeHighlighter, getCodeHighlighter, loadCodeHighlighter } from "./codeLanguages";
 
 interface HighlightLeaf {
@@ -137,6 +141,23 @@ function createLazyHighlightPlugin(name: string, defaultLanguage: string | null)
   });
 }
 
+export function notifyCodeBlockTextOnly(): void {
+  useNotices.getState().showError(new InvalidInputError({ key: "editor.codeBlock.textOnly" }));
+}
+
+export function toggleCodeBlockOrNotify(editor: Editor): boolean {
+  const codeBlock = editor.schema.nodes.codeBlock;
+  if (
+    codeBlock &&
+    !isNodeActive(editor.state, codeBlock) &&
+    selectionLossesAs(editor.state, codeBlock).length > 0
+  ) {
+    notifyCodeBlockTextOnly();
+    return true;
+  }
+  return editor.commands.toggleCodeBlock();
+}
+
 export const LazyCodeBlock = CodeBlock.extend({
   addOptions() {
     return {
@@ -150,6 +171,56 @@ export const LazyCodeBlock = CodeBlock.extend({
       tabSize: 4,
       HTMLAttributes: {},
     };
+  },
+
+  addCommands() {
+    return {
+      setCodeBlock:
+        (attributes) =>
+        ({ state, commands }) => {
+          if (selectionLossesAs(state, this.type).length > 0) return false;
+          return commands.setNode(this.name, attributes);
+        },
+      toggleCodeBlock:
+        (attributes) =>
+        ({ state, commands }) => {
+          if (
+            !isNodeActive(state, this.type, attributes) &&
+            selectionLossesAs(state, this.type).length > 0
+          ) {
+            return false;
+          }
+          return commands.toggleNode(this.name, "paragraph", attributes);
+        },
+    };
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      ...this.parent?.(),
+      "Mod-Alt-c": () => toggleCodeBlockOrNotify(this.editor),
+    };
+  },
+
+  addInputRules() {
+    const rules = this.parent?.() ?? [];
+    return rules.map(
+      (rule) =>
+        new InputRule({
+          find: rule.find,
+          undoable: rule.undoable,
+          handler: (props) => {
+            const delTo = Math.min(props.range.to, props.state.doc.content.size);
+            const afterDelete = new Transform(props.state.doc).delete(props.range.from, delTo).doc;
+            if (
+              rangeLossesAs(afterDelete, props.range.from, props.range.from, this.type).length > 0
+            ) {
+              return null;
+            }
+            return rule.handler(props);
+          },
+        }),
+    );
   },
 
   addProseMirrorPlugins() {

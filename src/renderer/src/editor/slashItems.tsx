@@ -5,9 +5,11 @@ import type { MessageKey } from "../../../shared/i18n";
 import { ImageLineIcon, TableLineIcon } from "../components/icons";
 import { matchName, queryWords } from "../matcher";
 import { showBibliography } from "./bibliographyCommands";
+import { rangeLossesAs } from "./blockKindLoss";
 import { openDocumentPicker } from "./documentPicker";
 import { focusNow, insertFootnote } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
+import { notifyCodeBlockTextOnly } from "./lazyCodeBlock";
 import { openNewMath } from "./mathVisit";
 import { insertEmptyTable } from "./tableCommands";
 
@@ -174,7 +176,25 @@ export const noteSlashItems: readonly SlashItem[] = [
     label: "editor.slash.codeBlock",
     keywords: ["code", "codeblock", "pre"],
     icon: "{ }",
-    run: turnInto("codeBlock"),
+    run(editor, range) {
+      const codeBlock = editor.schema.nodes.codeBlock;
+      if (
+        codeBlock &&
+        rangeLossesAs(
+          editor.state.tr.delete(range.from, range.to).doc,
+          range.from,
+          range.from,
+          codeBlock,
+        ).length > 0
+      ) {
+        editor.chain().deleteRange(range).run();
+        focusNow(editor);
+        notifyCodeBlockTextOnly();
+        return;
+      }
+      editor.chain().deleteRange(range).setNode("codeBlock").run();
+      focusNow(editor);
+    },
   },
   {
     id: "math",
