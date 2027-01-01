@@ -98,21 +98,19 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     }
     await firstStart.close();
     const reopened = startCore(made.dataDir);
-    for (const action of [...actions].reverse()) {
-      await reopened.restore([
-        {
-          kind: action === "note" ? "mind" : action,
-          id:
-            action === "note"
-              ? made.target
-              : action === "document"
-                ? made.pdf
-                : action === "conversation"
-                  ? made.conversation
-                  : folder.id,
-        },
-      ]);
-    }
+    const refs: Parameters<typeof reopened.restore>[0] = [...actions].reverse().map((action) => ({
+      kind: action === "note" ? "mind" : action,
+      id:
+        action === "note"
+          ? made.target
+          : action === "document"
+            ? made.pdf
+            : action === "conversation"
+              ? made.conversation
+              : folder.id,
+    }));
+    if (seed % 2 === 0) await reopened.restore(refs);
+    else for (const ref of refs) await reopened.restore([ref]);
     const after = await getBackReading(reopened);
     const laterNote = after.notes.find((item) => item.id === later.id);
     expect(JSON.stringify(laterNote)).toContain(`Work after deletion ${seed}.`);
