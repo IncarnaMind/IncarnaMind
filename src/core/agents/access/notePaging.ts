@@ -7,6 +7,7 @@ import { InvalidNoteWrite, invalidNoteWrite, refusedChangeProblem } from "../not
 import { inlinePictureChars } from "../pictures";
 import { ChangeRefused, type NamedOptions, newBlocks } from "../proposals";
 import { AgentRefusedError, NotReachedError, text } from "../refusals";
+import { withoutMarkerLines } from "../replyWritingMarker";
 import * as revise from "../reviseProposal";
 import type { NoteVisuals } from "../visuals";
 import type { AccessStage3 } from "./base";
@@ -70,7 +71,9 @@ export function createNotePaging(
     if (draft.length > MAX_DRAFT_CHARS + inlinePictureChars(draft)) {
       throw invalidNoteWrite(t, "too-long", "agents.create.tooLong", { max: MAX_DRAFT_CHARS });
     }
-    const written = text(value, "markdown", MAX_DRAFT_CHARS + inlinePictureChars(draft));
+    const written = withoutMarkerLines(
+      text(value, "markdown", MAX_DRAFT_CHARS + inlinePictureChars(draft)),
+    );
     refuseCallMarkup(written, "markdown", t);
     return written;
   };

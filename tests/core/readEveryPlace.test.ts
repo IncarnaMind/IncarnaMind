@@ -866,8 +866,10 @@ describe("every place in a file is read or said", () => {
       // Substantive header is reported in unreadParts and notReadLine (en & zh-CN).
       if (!subDoc.unreadParts) throw new Error("Expected unreadParts for substantive Word header.");
       expect(subDoc.unreadParts.headers).toBe(true);
-      expect(notReadLineOfDocument(subDoc)).toBe("Its headers weren't read.");
-      expect(unreadPartsText(subDoc.unreadParts, t("en"))).toBe("headers weren’t read");
+      expect(notReadLineOfDocument(subDoc)).toBe(
+        "The page header, the line repeated at the top of its pages, wasn't read.",
+      );
+      expect(unreadPartsText(subDoc.unreadParts, t("en"))).toBe("page headers weren’t read");
       expect(unreadPartsText(subDoc.unreadParts, t("zh-CN"))).toBe("页眉未读取");
 
       // Trivial headers (page number, Chinese page number, date, repeated title + date + page) stay silent.
@@ -1140,6 +1142,6 @@ describe("every place in a file is read or said", () => {
     expect(xlsx.workbook.chartSheetsNotRead).toEqual(["ChartTab"]);
     expect(
       notReadLineOfParts({ hiddenSheets: [], rowsCut: [], sheetsNotRead: [], headers: true }),
-    ).toBe("Its headers weren't read.");
+    ).toBe("The page header, the line repeated at the top of its pages, wasn't read.");
   });
 });
