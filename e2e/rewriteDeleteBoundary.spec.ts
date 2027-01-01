@@ -122,9 +122,17 @@ async function focusAtDocPos(window: Page, pos: number): Promise<void> {
   await frontMind(window)
     .getByTestId("mind-editor")
     .evaluate((dom, at) => {
-      const ed = (dom as unknown as { editor?: { commands: { focus(p: number): void } } }).editor;
+      const ed = (
+        dom as unknown as {
+          editor?: {
+            view: { focus(): void };
+            commands: { setTextSelection(p: number): void };
+          };
+        }
+      ).editor;
       if (!ed) throw new Error("missing editor");
-      ed.commands.focus(at);
+      ed.view.focus();
+      ed.commands.setTextSelection(at);
     }, pos);
 }
 
@@ -401,6 +409,7 @@ test("Arrow keys across hidden stretches, Block menu Delete, and drag by handle 
     // 1. ArrowRight from end of p1 crosses hidden stretch into p2 and on to p3 without getting stuck.
     await pointAndClick(window, editor.locator("p").first());
     await focusAtDocPos(window, 1 + "First.".length);
+    await expect.poll(async () => (await readDoc(window)).offset).toBe("First.".length);
     for (let i = 0; i < 12; i++) await window.keyboard.press("ArrowRight");
     const afterRight = await editor.evaluate((dom) => {
       const ed = (
@@ -563,12 +572,14 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
     await expect(cutEditor.locator("p.change-rewritten del.proposal-delete")).toBeHidden();
 
     // Select all of paragraph 1 and Cut -> visible NEW words go, hidden OLD + Citation stay, clipboard gets accepted text + Citation.
+    await pointAndClick(window, cutEditor.locator("p.change-rewritten"));
+    await expect(cutEditor).toBeFocused();
     await cutEditor.evaluate((dom) => {
       const ed = (
         dom as unknown as {
           editor?: {
+            view: { focus(): void };
             commands: {
-              focus(): void;
               setTextSelection(range: { from: number; to: number }): void;
             };
             state: { doc: { child(i: number): { nodeSize: number } } };
@@ -576,7 +587,7 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
         }
       ).editor;
       if (!ed) throw new Error("missing editor");
-      ed.commands.focus();
+      ed.view.focus();
       ed.commands.setTextSelection({ from: 1, to: ed.state.doc.child(0).nodeSize - 1 });
     });
     await window.keyboard.press("ControlOrMeta+x");

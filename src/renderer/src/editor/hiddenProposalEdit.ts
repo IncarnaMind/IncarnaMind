@@ -111,9 +111,13 @@ function clampHiddenSelection(
   const { selection, doc } = state;
   if (!(selection instanceof TextSelection) || !selection.empty) return null;
   const movingLeft = before.selection.empty && before.selection.from > selection.from;
-  const inlineHit = hidden.find(
-    (h) => h.kind === "inline" && selection.from > h.from && selection.from < h.to,
-  );
+  const inlineHit = hidden.find((h) => {
+    if (h.kind !== "inline") return false;
+    if (selection.from > h.from && selection.from < h.to) return true;
+    if (selection.from !== h.from) return false;
+    const cur = textblockAt(doc, h.from);
+    return cur !== null && h.from === cur.start;
+  });
   if (inlineHit) {
     if (movingLeft) {
       const cur = textblockAt(doc, inlineHit.from);
