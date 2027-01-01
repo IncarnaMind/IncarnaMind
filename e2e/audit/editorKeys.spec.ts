@@ -244,7 +244,7 @@ async function runKeyTable(part: number): Promise<void> {
       for (const place of places) {
         const keys: KeyAction[] = [...KEYS];
         if (process.platform === "darwin") keys.push("Meta+Backspace", "Meta+Delete", "Control+h");
-        if (place.inListOrTable) keys.push("Tab", "Shift+Tab");
+        if (place.inListOrTable || place.mode === "cells") keys.push("Tab", "Shift+Tab");
         expectedCases += keys.length;
         for (const key of keys) {
           let resetDone = false;
