@@ -1,4 +1,4 @@
-import { appendFile, copyFile, mkdir, open, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type Page, test } from "@playwright/test";
@@ -282,6 +282,7 @@ test("a long day of work and hidden idle", async () => {
     let done = false;
     do {
       round += 1;
+      const outputBefore = (await readdir(output)).sort();
       await startFrameProbe(window);
       const noteOpenTimes = [];
       for (let i = 0; i < 3; i += 1)
@@ -478,6 +479,14 @@ test("a long day of work and hidden idle", async () => {
       ).toHaveCount(0);
       await exportFromMenu(window, "docx");
       await expect(window.getByTestId("export-done")).toBeVisible({ timeout: 60_000 });
+      await expect
+        .poll(async () => (await readdir(output)).filter((name) => !outputBefore.includes(name)))
+        .toHaveLength(1);
+      const exports = (await readdir(output)).filter((name) => !outputBefore.includes(name));
+      const exported = exports[0];
+      if (!exported || !exported.endsWith(".docx")) throw new Error("The Word export is missing.");
+      await rm(join(output, exported));
+      expect((await readdir(output)).sort()).toEqual(outputBefore);
       await setGroupBeside(window, true);
       await setGroupBeside(window, false);
       await setLanguage(window, "zh-CN");

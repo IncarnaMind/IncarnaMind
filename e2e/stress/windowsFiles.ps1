@@ -93,7 +93,7 @@ public static class LongDayOpenFiles
                 if (code == 259) break;
                 Check(code, "PssWalkSnapshot");
                 visited++;
-                string type = entry.TypeName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2);
+                string type = entry.TypeName == IntPtr.Zero ? "" : Marshal.PtrToStringUni(entry.TypeName, entry.TypeNameLength / 2).TrimEnd('\0');
                 if (samples.Count < 20) samples.Add("handle=" + entry.Handle.ToInt64().ToString("x") + " flags=" + entry.Flags + " object=" + entry.ObjectType + " type=" + type);
                 if (type.Length != 0 && !String.Equals(type, "File", StringComparison.OrdinalIgnoreCase)) continue;
                 IntPtr copy;
