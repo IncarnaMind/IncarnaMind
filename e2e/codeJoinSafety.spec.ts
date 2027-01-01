@@ -65,7 +65,7 @@ for (const language of ["en", "zh-CN"] as const)
         ]);
         await openFromAllByKey(window, `mind:${id}`);
         const editor = frontMind(window).getByTestId("mind-editor");
-        const target = key === "Backspace" ? 'p[data-id="line"]' : '[data-id="code"]';
+        const target = key === "Backspace" ? 'p[data-id="line"]' : ".code-block pre code";
         const point = await editor
           .locator(target)
           .first()
