@@ -39,3 +39,8 @@ The moved-Citation fault came from the action that opens the current version: it
 core to find the quote elsewhere. The original Citation remains not found at its old place; the
 current-version action uses the core's unique location when one exists. The renderer test above and
 the window case guard that fault without reading stored PDFs again.
+
+The walk first treated every four-digit fee as a figure; seeds 101 and 202 generated bare numbers
+that the figure reader deliberately treats as possible years. The fixture now prints the currency
+and thousands separator a monetary amount has, so the test checks the raised digit rather than
+requiring a bare year to be a figure.

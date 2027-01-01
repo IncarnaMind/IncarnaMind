@@ -508,7 +508,7 @@ test("a raised footnote digit stays apart from its figure", { timeout }, async (
   try {
     for (const seed of seeds) {
       const amount = 1000 + Math.floor(random(seed).next() * 8000);
-      const text = `Fees paid ${amount}`;
+      const text = `Fees paid £${amount.toLocaleString("en-US")}`;
       const path = await writeSourceFile(
         folder,
         `raised-${seed}.pdf`,
