@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type { EditorState } from "@tiptap/pm/state";
 import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import { BLOCK_ID_ATTRIBUTE } from "../../../core/api";
 
 const placeholders = new WeakMap<Editor, ReadonlySet<string>>();
@@ -31,6 +32,13 @@ export function compositionSelectionPlugin(editor: Editor): Plugin {
       handleDOMEvents: {
         compositionstart(view) {
           if (!view.editable || view.composing) return false;
+          const selected = view.state.selection;
+          // These selections keep their existing handling until their native redraw is stable.
+          if (
+            selected instanceof CellSelection ||
+            (selected instanceof NodeSelection && selected.node.type.name === "blockMath")
+          )
+            return false;
           if (view.hasFocus()) view.focus();
           const { state } = view;
           if (!needsPreparation(state)) return false;

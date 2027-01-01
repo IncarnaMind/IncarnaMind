@@ -861,39 +861,73 @@ describe("a composition over a Block", () => {
       });
 });
 
-describe("a composition over a whole Note or table", () => {
-  for (const kind of ["all", "table"] as const)
-    for (const ending of ["keep", "cancel"] as const)
-      it(`${kind} ${ending} restores the Note`, async () => {
-        const { editor } =
-          kind === "all" ? note(["Before.", "After."]) : note([[["One", "Two"]], "After."]);
-        const history = undoStackOf(editor);
-        if (history instanceof Y.UndoManager) history.clear();
-        const before = editor.getJSON();
-        if (kind === "all")
-          editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
-        else {
-          const cells: number[] = [];
-          editor.state.doc.descendants((node, at) => {
-            if (node.type.name === "tableCell") cells.push(at);
-          });
-          const first = cells[0];
-          const last = cells.at(-1);
-          if (first === undefined || last === undefined)
-            throw new Error("The table cells are missing.");
-          editor.view.dispatch(
-            editor.state.tr.setSelection(CellSelection.create(editor.state.doc, first, last)),
-          );
-        }
-        const ime = compose(editor);
-        expect(editor.state.selection.empty).toBe(true);
-        ime.show("chao");
-        if (ending === "keep") {
-          await ime.keep("潮汐");
-          await roundTripComposition(editor, before);
-        } else await ime.cancel();
-        expect(editor.getJSON()).toEqual(before);
-      });
+describe("a composition over a whole Note", () => {
+  for (const ending of ["keep", "cancel"] as const)
+    it(`${ending} restores the Note`, async () => {
+      const { editor } = note(["Before.", "After."]);
+      const history = undoStackOf(editor);
+      if (history instanceof Y.UndoManager) history.clear();
+      const before = editor.getJSON();
+      editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+      const ime = compose(editor);
+      expect(editor.state.selection.empty).toBe(true);
+      ime.show("chao");
+      if (ending === "keep") {
+        await ime.keep("潮汐");
+        await roundTripComposition(editor, before);
+      } else await ime.cancel();
+      expect(editor.getJSON()).toEqual(before);
+    });
+});
+
+describe("selections left to the editor's existing composition handling", () => {
+  for (const kind of ["equation", "table", "table-block"] as const)
+    it(`does not prepare ${kind}`, () => {
+      const { editor, other } =
+        kind !== "equation" ? note([[["One", "Two"]], "After."]) : note(["Before.", "After."]);
+      if (kind === "equation") {
+        other.commands.insertContentAt(at(other, "Before.") + 1, {
+          type: "blockMath",
+          attrs: { latex: "a+b" },
+        });
+        let pos = -1;
+        editor.state.doc.descendants((node, at) => {
+          if (node.type.name === "blockMath") pos = at;
+        });
+        expect(pos).toBeGreaterThanOrEqual(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+        );
+      } else if (kind === "table-block") {
+        let pos = -1;
+        editor.state.doc.descendants((node, at) => {
+          if (node.type.name === "table") pos = at;
+        });
+        expect(pos).toBeGreaterThanOrEqual(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+        );
+        expect(editor.state.selection).toBeInstanceOf(CellSelection);
+      } else {
+        const cells: number[] = [];
+        editor.state.doc.descendants((node, at) => {
+          if (node.type.name === "tableCell") cells.push(at);
+        });
+        const first = cells[0];
+        const last = cells.at(-1);
+        if (first === undefined || last === undefined)
+          throw new Error("The table cells are missing.");
+        editor.view.dispatch(
+          editor.state.tr.setSelection(CellSelection.create(editor.state.doc, first, last)),
+        );
+      }
+      const before = editor.getJSON();
+      const selection = editor.state.selection;
+      dom(editor, "compositionstart", "");
+      expect(editor.state.selection.eq(selection)).toBe(true);
+      expect(editor.getJSON()).toEqual(before);
+      dom(editor, "compositionend", "");
+    });
 });
 
 describe("a composition cancelled before any candidate", () => {
