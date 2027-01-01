@@ -1,4 +1,12 @@
-import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { SavedNotesExport } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { mindName } from "../../../shared/naming";
@@ -83,6 +91,22 @@ function NotesExport({
   const [done, setDone] = useState<number | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const stage = saved ? "saved" : done !== null ? "running" : "form";
+  const prevStage = useRef(stage);
+  useLayoutEffect(() => {
+    if (prevStage.current === stage) return;
+    prevStage.current = stage;
+    const target =
+      stage === "running"
+        ? stopButton.current
+        : stage === "saved"
+          ? closeButton.current
+          : startButton.current;
+    target?.focus();
+  }, [stage]);
   // As they were named when asked for: one deleted meanwhile is still named if it fails.
   const [names] = useState(
     () => new Map(useAppStore.getState().minds.map((mind) => [mind.id, mindName(mind)])),
@@ -122,7 +146,16 @@ function NotesExport({
     }
   };
 
-  if (saved) return <Exported saved={saved} total={mindIds.length} names={names} onDone={onDone} />;
+  if (saved)
+    return (
+      <Exported
+        saved={saved}
+        total={mindIds.length}
+        names={names}
+        onDone={onDone}
+        closeButton={closeButton}
+      />
+    );
   const title = t(mindIds.length === 1 ? "export.notes.title.one" : "export.notes.title.other", {
     count,
   });
@@ -140,6 +173,7 @@ function NotesExport({
         </p>
         <div className={actionsClass}>
           <button
+            ref={stopButton}
             type="button"
             data-testid="notes-export-stop"
             onClick={() =>
@@ -187,7 +221,12 @@ function NotesExport({
         <button type="button" onClick={onDone} className={buttonClass}>
           {t("export.cancel")}
         </button>
-        <button type="submit" data-testid="notes-export-start" className={primaryButtonClass}>
+        <button
+          ref={startButton}
+          type="submit"
+          data-testid="notes-export-start"
+          className={primaryButtonClass}
+        >
           {t("export.notes.start")}
         </button>
       </div>
@@ -200,11 +239,13 @@ function Exported({
   total,
   names,
   onDone,
+  closeButton,
 }: {
   saved: Saved;
   total: number;
   names: ReadonlyMap<string, string>;
   onDone(): void;
+  closeButton: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -286,6 +327,7 @@ function Exported({
           </button>
         )}
         <button
+          ref={closeButton}
           type="button"
           data-testid="notes-export-close"
           onClick={onDone}

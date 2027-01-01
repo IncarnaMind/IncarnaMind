@@ -17,12 +17,17 @@ export function useSidebarControl(
   const setSidebar = useAppStore((state) => state.setSidebar);
   const [foldedForViewer, setFoldedForViewer] = useState(() => sourceBeside && !userHidden);
   const wasTwoPane = useRef(sourceBeside);
+  const refocus = useRef(false);
 
   useLayoutEffect(() => {
     if (wasTwoPane.current === sourceBeside) return;
     wasTwoPane.current = sourceBeside;
     if (sourceBeside) {
       if (!userHidden) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.closest("#sidebar") !== null) {
+          refocus.current = true;
+        }
         beforeSlide(false);
         setFoldedForViewer(true);
       }
@@ -35,7 +40,6 @@ export function useSidebarControl(
   const hidden = userHidden || foldedForViewer;
   const state = useRef({ hidden, userHidden, foldedForViewer });
   state.current = { hidden, userHidden, foldedForViewer };
-  const refocus = useRef(false);
 
   const setHidden = useCallback(
     (next: boolean) => {

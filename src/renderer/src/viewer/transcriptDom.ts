@@ -43,6 +43,25 @@ function read(bytes: Uint8Array): Transcript {
 export const NO_LINES: Transcript = { cues: [], gaps: [] };
 
 /**
+ * Reload key for a Transcript Document: advances as its file or live Meeting grows, and holds
+ * steady if its Meeting disappears (e.g. deleted with its Note before `documents.changed` arrives)
+ * so the view does not fire a 404 fetch for a Document that is going away.
+ */
+export function useTranscriptVersion(
+  documentId: string,
+  contentHash: string,
+  meeting: Meeting | undefined,
+): string {
+  const held = useRef({ key: "", tag: "" });
+  const key = `${documentId}:${contentHash}`;
+  if (held.current.key !== key) held.current = { key, tag: "" };
+  if (meeting) {
+    held.current.tag = `${meeting.transcript?.lines ?? 0}:${meeting.transcript?.state ?? ""}:${meeting.microphonePausedAtMs ?? ""}`;
+  }
+  return `${contentHash}:${held.current.tag}`;
+}
+
+/**
  * The Transcript's file, read again whenever `version` changes, the last read
  * kept on screen meanwhile: a Meeting's lines arrive every few seconds. Before
  * its first line there is no file, and it has no lines.

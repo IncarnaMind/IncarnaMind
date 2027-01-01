@@ -19,8 +19,10 @@ export const useOwnAiClaimProblems = create<{
 }>()(() => ({ byMind: {} }));
 
 export function setOwnAiClaimProblem(mindId: string, problem: OwnAiNarrowProblem | null): void {
-  useOwnAiClaimProblems.setState(({ byMind }) => {
-    const next = { ...byMind };
+  useOwnAiClaimProblems.setState((state) => {
+    if (problem === null && !(mindId in state.byMind)) return state;
+    if (problem !== null && state.byMind[mindId] === problem) return state;
+    const next = { ...state.byMind };
     if (problem === null) delete next[mindId];
     else next[mindId] = problem;
     return { byMind: next };

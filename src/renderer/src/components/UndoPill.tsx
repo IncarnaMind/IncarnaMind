@@ -15,7 +15,7 @@ import { useHeld } from "../useHeld";
 import { useGroupsMerged } from "../useWindowWidth";
 import { SidebarControlContext } from "./SidebarToggle";
 import { StatusRow, useAddFileNotices } from "./StatusRow";
-import { UndoLineBody } from "./UndoLine";
+import { UndoLineBody, useUndoLineFocus } from "./UndoLine";
 
 /**
  * The line with the sidebar out of sight (#1776): in the card's bottom left corner, where a User
@@ -38,6 +38,7 @@ export function UndoPill() {
   const noticeKey = addNotices.map((each) => `${each.testId}:${each.short}`).join("|");
   const shown = showsUndoPill(sidebar) && (line !== null || addNotices.length > 0);
   usePillBands(place, shown, shown ? `${line?.id ?? ""}|${noticeKey}` : null, onScreen);
+  const focusProps = useUndoLineFocus(place, showsUndoPill(sidebar) ? (line?.id ?? null) : null);
   if (!showsUndoPill(sidebar)) return null;
   return (
     <div
@@ -46,6 +47,7 @@ export function UndoPill() {
       aria-live="polite"
       data-testid="undo-pill-place"
       className="undo-pill-place"
+      {...focusProps}
     >
       {addNotices.map((notice) => (
         <div key={notice.testId} className="undo-pill undo-pill-notice">

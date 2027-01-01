@@ -2,7 +2,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
-import { useAskedState } from "../../askedChanges";
+import { applyTurn, useAskedState } from "../../askedChanges";
 import { files } from "../../core";
 import { useDropTarget } from "../../dragDrop";
 import { PageSlotsContext, type ReviewShown, WordPageContext } from "../../editor/mindContext";
@@ -18,6 +18,7 @@ import {
   useNoteAskShown,
   useNoteColumns,
 } from "../../ownAiInNote";
+import { registerTurnApplier } from "../../ownAiTurnApply";
 import { useReviewPanes, useRoomBeside } from "../../reviewPane";
 import { useAppStore } from "../../store";
 import { undoBandFor, useUndoPillBands } from "../../undoPill";
@@ -44,6 +45,8 @@ import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
 import { publishScrollbarRoom, WindowColumnContext } from "./windowColumn";
+
+registerTurnApplier(applyTurn);
 
 /**
  * A Mind's tab: its page, which holds only its text (#908), with the ⋯
@@ -91,6 +94,20 @@ export function MindTab({ mindId }: { mindId: string }) {
   const askTurn = useActiveConversation(mindId).ask;
   const askTurnId = askTurn?.mindId === mindId ? (askTurn.turnId ?? "") : "";
   const askUndo = useAskedState(askTurnId, mindId) === "can-undo";
+  useLayoutEffect(() => {
+    if (!askUndo || !askTurnId || !scroller) return;
+    const active = document.activeElement;
+    if (!(active instanceof Element)) return;
+    const hiddenLine = active.closest<HTMLElement>(
+      `.applied-line[data-turn="${CSS.escape(askTurnId)}"]`,
+    );
+    if (!hiddenLine || !scroller.contains(hiddenLine)) return;
+    const page = scroller.closest<HTMLElement>(".mind-tab-page");
+    const next =
+      page?.querySelector<HTMLElement>('[data-testid="note-ask-undo"]') ??
+      scroller.querySelector<HTMLElement>('[data-testid="mind-editor"]');
+    next?.focus();
+  }, [askUndo, askTurnId, scroller]);
   const reviewShown = review.shown;
   const viewing = useVersionView((state) => (tabId ? (state.byTab[tabId] ?? null) : null));
   const viewingThis =

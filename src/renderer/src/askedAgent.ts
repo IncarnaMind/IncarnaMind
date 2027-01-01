@@ -25,7 +25,13 @@ import {
   type OwnAiCheckStart,
   type OwnAiCheckStarted,
 } from "../../core/api";
-import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
+import {
+  backgroundStartedEntry,
+  backgroundStartResultEntry,
+  createOwnCheckWatermark,
+  isSameAgentRun,
+  settledBackgroundEntry,
+} from "./askedAgentBackground";
 import type { AgentAsked, AskedFor } from "./askedAgentTypes";
 import { askedCheckEndProblem, ownCheckEndProblem } from "./askedEndProblem";
 import * as inConversation from "./askedInConversation";
@@ -57,8 +63,7 @@ export const useAgentAsked = create<{ byKey: Readonly<Record<string, AgentAsked>
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const limitTimers = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> }>();
-const lastEndedSeqByMind = new Map<string, number>();
-let ownCheckEventSeq = 0;
+const watermark = createOwnCheckWatermark();
 let listening = false;
 
 function put(key: string, asked: AgentAsked | null): void {
@@ -166,20 +171,12 @@ function forgetChecks({ chatReadiness }: { chatReadiness: ChatReadiness | null }
 }
 
 /** The run `now` was when it started, as it is by now; null once another took its place. */
-const sameRun = (key: string, now: AgentAsked) => (): AgentAsked | null => {
-  const current = useAgentAsked.getState().byKey[key];
-  return current &&
-    current.background === now.background &&
-    current.agent.id === now.agent.id &&
-    current.at === now.at
-    ? current
-    : null;
-};
+const sameRun = (key: string, now: AgentAsked) => () =>
+  isSameAgentRun(useAgentAsked.getState().byKey[key], now);
 
 /** A check run in the background ended: landed or stopped, the line goes; unkept or failed, it says why. */
 function ended(end: OwnAiCheckEnd): void {
-  ownCheckEventSeq += 1;
-  lastEndedSeqByMind.set(end.mindId, ownCheckEventSeq);
+  watermark.noteEnded(end.mindId);
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now?.background || now.agent.id !== end.pairingId) {
@@ -192,18 +189,13 @@ function ended(end: OwnAiCheckEnd): void {
     () => {
       const run = currentRun();
       if (!run) return;
-      const { silent: _, ...current } = run;
-      const problem = ownCheckEndProblem(end);
       put(
         key,
-        problem
-          ? {
-              ...current,
-              ...(end.outcome === "failed" && inConversation.toldThereOf(current)),
-              state: "failed",
-              problem,
-            }
-          : null,
+        settledBackgroundEntry(
+          run,
+          ownCheckEndProblem(end),
+          end.outcome === "failed" ? inConversation.toldThereOf(run) : {},
+        ),
       );
       notifyOwnCheckSettled(end);
     },
@@ -250,6 +242,7 @@ function silenced({ mindId, pairingId, quiet }: OwnAiCheckQuiet): void {
 /** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
 export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   listen();
+  watermark.noteStarted(started.mindId);
   const key = keyOf({ kind: "check", mindId: started.mindId });
   put(key, backgroundStartedEntry(started, useAgentAsked.getState().byKey[key]));
 }
@@ -257,14 +250,14 @@ export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
 /** Captures the event sequence before `listRunningChecks()` so hydration skips runs that end in flight (#4036). */
 export function ownAiHydrationWatermark(): number {
   listen();
-  return ownCheckEventSeq;
+  return watermark.current();
 }
 
 /** Seeds background own-AI checks already running when a window opens (#3937, #4036). */
 export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[], since?: number): void {
   listen();
   for (const each of list) {
-    if (since !== undefined && (lastEndedSeqByMind.get(each.mindId) ?? 0) > since) continue;
+    if (watermark.endedAfter(each.mindId, since)) continue;
     heardOwnCheckStarted(each);
     if (each.early && each.early.sentences.length > 0) hydrateEarlyCheck(each.early);
   }
@@ -279,7 +272,7 @@ function listen(): void {
   core.on("agents.ownCheckProgress", progressed);
   core.on("agents.ownCheckQuiet", silenced);
   core.on("agents.askedCheckEnded", heardAskedCheckEnded);
-  useAppStore.subscribe(forgetChecks);
+  if (typeof useAppStore.subscribe === "function") useAppStore.subscribe(forgetChecks);
 }
 
 /** Subscribes at window startup so checks started in another window show here too (#3937). */
@@ -293,12 +286,20 @@ export function installAskedAgent(): void {
  * started, or when that AI can't run it now and the line says why; false when none can, for the
  * check to ask by the link.
  */
-export function heardOwnAiStart(targetId: string, started: OwnAiCheckStart): boolean {
+export function heardOwnAiStart(
+  targetId: string,
+  started: OwnAiCheckStart,
+  since?: number,
+): boolean {
   if (started.kind === "link") return false;
   if (started.kind === "stopped") return true;
   listen();
-  // One asked in the Note's conversation shows only as the core tells every window of it (#4343).
-  if (started.kind === "started" && started.conversationId !== undefined) return true;
+  if (
+    started.kind === "started" &&
+    (started.conversationId !== undefined || watermark.endedSinceStart(targetId, since))
+  ) {
+    return true;
+  }
   const key = keyOf({ kind: "check", mindId: targetId });
   put(key, backgroundStartResultEntry(targetId, started, useAgentAsked.getState().byKey[key]));
   return true;

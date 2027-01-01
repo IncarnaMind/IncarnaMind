@@ -34,6 +34,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
 import { SpellingMenu } from "./components/SpellingMenu";
 import { useUndoEscape } from "./components/UndoLine";
+import { focusPageFallback } from "./components/useFocusReturn";
 import { WordImportDialog } from "./components/WordImportDialog";
 import { Workbench } from "./components/Workbench";
 import { files } from "./core";
@@ -128,6 +129,9 @@ function useSidebarPeek(hidden: boolean, beforeSlide: (shows: boolean) => void) 
       onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
         // A menu or dialog the sidebar opened keeps it out until it is closed.
         if (event.currentTarget.querySelector(":popover-open, dialog[open]")) return;
+        if (!focus && event.currentTarget.contains(document.activeElement)) {
+          focusPageFallback(event.currentTarget);
+        }
         hold({ pointer: false });
       },
       // Focus the keyboard moved in (not a click's) shows it, and leaving hides it again.
@@ -266,6 +270,7 @@ export function Workspace() {
           data-testid="sidebar-panel"
           data-hidden={sidebar.hidden || undefined}
           data-open={peek.peeking || undefined}
+          inert={sidebar.hidden && !peek.peeking}
           className="sidebar-panel"
           {...peek.panel}
         >

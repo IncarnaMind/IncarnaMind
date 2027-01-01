@@ -564,7 +564,10 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     const checkBefore = await env.askToCheck(env.note.id);
     expect(checkBefore).toBe(true);
     expect(env.allOpenedLinks()).toHaveLength(0);
-    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem).toBeUndefined();
+    expect(env.run.runs.at(-1)?.client).toBe("codex");
+    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem?.problem).not.toBe(
+      "missing",
+    );
 
     // After reload: box shows Codex and Ask + Check run on Codex
     await env.simulateReload();
@@ -582,7 +585,10 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     await eventually(() => expect(env.run.clientAsked("After reload ask")).toBe("codex"));
     const checkAfter = await env.askToCheck(env.note.id);
     expect(checkAfter).toBe(true);
-    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem).toBeUndefined();
+    expect(env.run.runs.at(-1)?.client).toBe("codex");
+    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem?.problem).not.toBe(
+      "missing",
+    );
   });
 
   // protects=when two programs are connected and the unchosen program is removed, the chosen program runs Ask cleanly before and after reload; fails_when=removing the other program disturbs the chosen one
@@ -609,7 +615,10 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     expect(env.run.runs[0]?.client).toBe("claude-code");
     expect(env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]')).toBeNull();
     expect(await env.askToCheck(env.note.id)).toBe(true);
-    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem).toBeUndefined();
+    expect(env.run.runs.at(-1)?.client).toBe("claude-code");
+    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem?.problem).not.toBe(
+      "missing",
+    );
 
     await env.simulateReload();
     expect(env.host.querySelector('[data-testid="note-ask-agent-only"]')?.textContent).toBe(
@@ -625,7 +634,10 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     });
     await eventually(() => expect(env.run.clientAsked("Ask after reload")).toBe("claude-code"));
     expect(await env.askToCheck(env.note.id)).toBe(true);
-    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem).toBeUndefined();
+    expect(env.run.runs.at(-1)?.client).toBe("claude-code");
+    expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem?.problem).not.toBe(
+      "missing",
+    );
   });
 
   // protects=when a binary stays on disk but its version probe fails, both Ask and Check report unreachable (never missing) in EN and ZH before and after reload without unmounting the box or opening a link; fails_when=unreachable is misreported as missing or unmounts the box

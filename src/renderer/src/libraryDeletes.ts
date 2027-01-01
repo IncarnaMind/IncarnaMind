@@ -160,10 +160,23 @@ export async function optimisticDeleteMind(host: LibraryMutationHost, id: string
   const before = host.get().minds;
   const index = before.findIndex((each) => each.id === id);
   const mind = index >= 0 ? before[index] : undefined;
+  const docsBefore = host.get().documents;
+  const transcripts = docsBefore.filter((each) => each.meetingMindId === id);
+  const transcriptIds = new Set(transcripts.map((each) => each.id));
   const takeOut = () =>
-    host.set((state) => ({ minds: state.minds.filter((each) => each.id !== id) }));
+    host.set((state) => ({
+      minds: state.minds.filter((each) => each.id !== id),
+      ...(transcriptIds.size > 0 && {
+        documents: state.documents.filter((each) => !transcriptIds.has(each.id)),
+      }),
+    }));
   const putBack = () => {
-    if (mind) host.set((state) => ({ minds: putBackAt(state.minds, mind, index) }));
+    host.set((state) => ({
+      ...(mind && { minds: putBackAt(state.minds, mind, index) }),
+      ...(transcripts.length > 0 && {
+        documents: putBackInOrder(state.documents, transcripts, docsBefore),
+      }),
+    }));
   };
   await runOptimisticDelete({
     place: activeActionPlace("library"),

@@ -1,5 +1,5 @@
 import type { CheckMindMode, OwnAiCheckStart } from "../../core/api";
-import { heardOwnAiStart, useAgentAsked } from "./askedAgent";
+import { heardOwnAiStart, ownAiHydrationWatermark, useAgentAsked } from "./askedAgent";
 import { askFirstAgent, noModel } from "./askYourAi";
 import { checkSentences, useChecks } from "./checks";
 import { core } from "./core";
@@ -79,13 +79,14 @@ export async function askToCheck(
 ): Promise<boolean> {
   try {
     if (mode === "added" && !allDocuments && (await recheckAddedOnOwnAi(mindId))) return true;
+    const since = ownAiHydrationWatermark();
     const start = await core.checkItem({
       item: { kind: "note", mindId },
       ...(mode === "all" && { again: true }),
       ...(allDocuments && { allDocuments: true }),
       ...(figureIds && { figureIds }),
     });
-    if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start)) {
+    if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start, since)) {
       showInConversation(mindId, start.start);
       return true;
     }

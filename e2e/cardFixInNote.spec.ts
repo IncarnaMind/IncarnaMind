@@ -71,7 +71,7 @@ const CASES = {
     fixedBooking: "The board discussed a new booking system.",
     quote: "Fuel cost £310,000 over the year, up from £284,000 in 2024.",
     ask: "Ask Claude Code to fix it",
-    fixing: "Claude Code is fixing this sentence…",
+    fixing: "Claude Code is fixing “Fuel cost doubled over the year.”…",
     askAll: "Ask Claude Code to fix 2",
     request: (fuel: string, quote: string) =>
       `This sentence in my note is contradicted by my Documents. Correct it from my Documents, taking out whatever they don’t say, and change nothing else:\n\n“${fuel}”\n\nMy Documents say: “${quote}”`,
@@ -92,7 +92,7 @@ const CASES = {
     fixedBooking: "董事会讨论了新的订票系统。",
     quote: "全年燃料成本为 31 万英镑，2024 年为 28.4 万英镑。",
     ask: "交给 Claude Code 修改",
-    fixing: "Claude Code 正在修改这句话…",
+    fixing: "Claude Code 正在修改“全年燃料成本翻了一番。”…",
     askAll: "交给 Claude Code 修改这 2 句",
     request: (fuel: string, quote: string) =>
       `我笔记里的这句话与我的文档矛盾。请根据我的文档改正它，删去文档里没有的内容，其他内容不要改动：\n\n“${fuel}”\n\n我的文档写的是：“${quote}”`,

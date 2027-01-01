@@ -9666,15 +9666,18 @@
   }
   .claim-part-citation {
     display: block;
+    box-sizing: border-box;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     text-align: start;
     border-radius: 4px;
     color: var(--color-ink);
   }
   .claim-part-quote {
     text-align: start;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
   .claim-quote-menu {
     position: absolute;
@@ -9694,12 +9697,16 @@
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink);
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
   .claim-quote-open {
     display: block;
+    box-sizing: border-box;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 1px 2px;
     border-radius: 4px;
     text-align: start;
   }

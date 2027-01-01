@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ItemVersion, VersionTarget } from "../../../../core/api";
 import { useLanguage, useT } from "../../i18n";
 import { useMinuteClock } from "../../minuteClock";
@@ -6,6 +6,7 @@ import { useAppStore } from "../../store";
 import { InlineName } from "../InlineName";
 import { PencilLineIcon } from "../icons";
 import { buttonStyle, iconButtonClass } from "../ui";
+import { focusPageFallback } from "../useFocusReturn";
 import { putBackItemVersion, renameItemVersion } from "./useVersions";
 import { versionActorLabel, versionMoment, versionTitle } from "./versionLabels";
 
@@ -36,6 +37,15 @@ export function VersionTopBar({
   const now = useMinuteClock();
   const [renaming, setRenaming] = useState(false);
   const [puttingBack, setPuttingBack] = useState(false);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const restoreRenameFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (renaming || !restoreRenameFocus.current) return;
+    restoreRenameFocus.current = false;
+    if (renameButton.current) renameButton.current.focus();
+    else focusPageFallback(null);
+  }, [renaming]);
 
   const label = versionTitle({ ...version, current: false }, numbered, language, t, now);
   const actor = versionActorLabel(version, totalVersions, language, t);
@@ -65,10 +75,14 @@ export function VersionTopBar({
             clearable
             testId="version-bar-rename-input"
             onCommit={(name) => {
+              restoreRenameFocus.current = true;
               setRenaming(false);
               return renameItemVersion(target, version.id, name || null);
             }}
-            onCancel={() => setRenaming(false)}
+            onCancel={() => {
+              restoreRenameFocus.current = true;
+              setRenaming(false);
+            }}
           />
         ) : (
           <>
@@ -80,6 +94,7 @@ export function VersionTopBar({
             </span>
             {version.canRename && (
               <button
+                ref={renameButton}
                 type="button"
                 data-testid="version-bar-rename"
                 aria-label={version.name ? t("versions.name.edit") : t("versions.name.add")}

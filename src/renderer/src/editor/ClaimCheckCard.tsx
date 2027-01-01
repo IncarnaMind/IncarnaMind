@@ -146,7 +146,12 @@ import { CardButtons, CardMenu } from "./ClaimCardActions";
 import { ClaimKeptCitations } from "./ClaimKeptCitations";
 import { ClaimLeftUnread, ClaimNotSearched } from "./ClaimLeftUnread";
 import { ClaimOutline } from "./ClaimOutline";
-import { ClaimOwnAiStatus, useClaimCardBox, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
+import {
+  ClaimOwnAiStatus,
+  useClaimCardBox,
+  useKeyedState,
+  useOwnCheckRunningLine,
+} from "./ClaimOwnAiStatus";
 import {
   type CardPart,
   cardParts,
@@ -238,6 +243,7 @@ import { readDocumentsText } from "./readDocumentsText";
 import { changeOnCard, checkedRowWords, rowAt } from "./rowResults";
 import { signOffWords } from "./SignOff";
 import { saidOf } from "./saidWords";
+import { fixingClaimLabel } from "./siblingLabels";
 import {
   citationSignOff,
   currentSigner,
@@ -574,6 +580,11 @@ function OpenClaimPopoverBody({
   }, [requestedFocus, interaction]);
   /** The focus fell out of the card when its action went, and waits on the mark for the next one (#2002). */
   const parked = useRef(false);
+  const parkedForRef = useRef(markKey);
+  if (parkedForRef.current !== markKey) {
+    parkedForRef.current = markKey;
+    parked.current = false;
+  }
   // A new verdict can take the focused action away: the focus would fall to the page, not the Mind.
   // A mark the User focused keeps the focus when the verdict comes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a verdict or finished run can replace the available actions.
@@ -944,7 +955,7 @@ export const MarginClaimButton = memo(function MarginClaimButton({
   const leaning = firstReadingShown(claim);
   const { plus, headingKey } = markDisplayInfo(editor, claim, readOnly, quotedOnPage);
   const label = fixingBy
-    ? t("claim.fixing", { agent: fixingBy })
+    ? fixingClaimLabel(t, fixingBy, claim.sentence.said ?? claim.sentence.text)
     : ownNoteOnly
       ? t("claim.ownNote")
       : t("claim.mark.label", { state: t(headingKey) });
@@ -1069,7 +1080,7 @@ export const MarginClaimMark = memo(function MarginClaimMark({
   };
   const heading = t(headingKey);
   const label = fixingBy
-    ? t("claim.fixing", { agent: fixingBy })
+    ? fixingClaimLabel(t, fixingBy, effective.sentence.said ?? effective.sentence.text)
     : ownNoteOnly
       ? t("claim.ownNote")
       : t("claim.mark.label", { state: heading });
@@ -1567,7 +1578,7 @@ export function ClaimCard({
   const mindId = useContext(MindIdContext);
   const language = useLanguage();
   // Opened on an opinion the User asked to see (the opinions line's Show), its row shows.
-  const [foldedShown, setFoldedShown] = useState(() => {
+  const [foldedShown, setFoldedShown] = useKeyedState(claim.check.id, () => {
     const { from, to } = editor.state.selection;
     return (
       from < to &&
@@ -1576,7 +1587,7 @@ export function ClaimCard({
       )
     );
   });
-  const [quotesOpen, setQuotesOpen] = useState(NONE_OPEN);
+  const [quotesOpen, setQuotesOpen] = useKeyedState(claim.check.id, () => NONE_OPEN);
   const records = useContext(SignOffsContext);
   const personId = usePersonId();
   const versions = useDocumentVersions();
@@ -1863,7 +1874,13 @@ export function ClaimCard({
       ? onlyRow
       : null;
   const partsShown = partRows !== undefined && soleRow === null;
-  const { heldHeight, scrollRef, scrolls } = useClaimCardBox(rootRef, state, partsShown, mindId);
+  const { heldHeight, scrollRef, scrolls } = useClaimCardBox(
+    rootRef,
+    state,
+    partsShown,
+    mindId,
+    check.id,
+  );
   // The Note outlines the sentence while its card is open: the card repeats it only to mark its
   // parts (#3715).
   const sentenceShown =
@@ -2253,6 +2270,7 @@ export function ClaimCard({
   // The card's Find sources and its ⋯'s Find sources… were one action: it is once, the ⋯'s.
   const cardMenu = (
     <CardMenu
+      key={check.id}
       id={check.id}
       actions={menuActions}
       about={about}

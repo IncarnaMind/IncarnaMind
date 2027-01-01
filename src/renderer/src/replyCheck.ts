@@ -38,28 +38,37 @@ export const useReplyChecks = create<{
 }));
 
 let listening = false;
+let replyCheckEventSeq = 0;
+const endedByTurn = new Map<string, { seq: number; end: ReplyCheckEnd }>();
+
+function settledReplyState(
+  pairing: AgentPairing | undefined,
+  end: ReplyCheckEnd,
+): ReplyCheckRunState | null {
+  if (end.outcome === "failed") {
+    return {
+      state: "failed",
+      ...(pairing && { pairing }),
+      problem: end.problem ?? "failed",
+      ...(end.marked && { marked: true }),
+    };
+  }
+  if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
+    return { state: "failed", ...(pairing && { pairing }), problem: "evidence-unkept" };
+  }
+  return null;
+}
 
 function onReplyCheckEnd(end: ReplyCheckEnd): void {
+  replyCheckEventSeq += 1;
+  endedByTurn.set(end.turnId, { seq: replyCheckEventSeq, end });
   useReplyChecks.setState((state) => {
     const current = state.byTurn[end.turnId];
     if (!current || current.pairing?.id !== end.pairingId) return state;
     const next = { ...state.byTurn };
-    if (end.outcome === "failed") {
-      next[end.turnId] = {
-        ...current,
-        state: "failed",
-        problem: end.problem ?? "failed",
-        ...(end.marked && { marked: true }),
-      };
-    } else if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
-      next[end.turnId] = {
-        ...current,
-        state: "failed",
-        problem: "evidence-unkept",
-      };
-    } else {
-      delete next[end.turnId];
-    }
+    const settled = settledReplyState(current.pairing, end);
+    if (settled) next[end.turnId] = settled;
+    else delete next[end.turnId];
     return { byTurn: next };
   });
   if (end.outcome === "landed" || end.marked) {
@@ -73,8 +82,18 @@ function listen(): void {
   core.on("agents.replyCheck", onReplyCheckEnd);
 }
 
+/** Captures the reply-check event sequence before `core.checkItem` so fast ends aren't overwritten. */
+export function replyCheckWatermark(): number {
+  listen();
+  return replyCheckEventSeq;
+}
+
 /** What starting a reply's check on the User's own AI did (#3889): whether it is running now. */
-export function heardReplyStart(turnId: string, started: OwnAiCheckStart | null): boolean {
+export function heardReplyStart(
+  turnId: string,
+  started: OwnAiCheckStart | null,
+  since?: number,
+): boolean {
   listen();
   if (started?.kind === "stopped") return false;
   if (started === null || started.kind === "link") {
@@ -85,6 +104,19 @@ export function heardReplyStart(turnId: string, started: OwnAiCheckStart | null)
       },
     }));
     return false;
+  }
+  if (started.kind === "started" && since !== undefined) {
+    const ended = endedByTurn.get(turnId);
+    if (ended && ended.seq > since && ended.end.pairingId === started.pairing.id) {
+      const settled = settledReplyState(started.pairing, ended.end);
+      useReplyChecks.setState((state) => {
+        const next = { ...state.byTurn };
+        if (settled) next[turnId] = settled;
+        else delete next[turnId];
+        return { byTurn: next };
+      });
+      return true;
+    }
   }
   useReplyChecks.setState((state) => ({
     byTurn: {

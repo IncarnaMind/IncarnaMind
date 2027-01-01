@@ -39,9 +39,10 @@ export function scrollToPlace(
   at: number,
   card: Element | null = null,
   share = 0.5,
+  focusEditor = true,
 ): void {
   editor.view.dispatch(editor.state.tr.setSelection(selection));
-  editor.view.focus();
+  if (focusEditor) editor.view.focus();
   const scroller = editor.view.dom.closest(".mind-scroller");
   if (!scroller) return;
   const caret = editor.view.coordsAtPos(at);
@@ -53,8 +54,44 @@ export function scrollToPlace(
   scroller.scrollTop += (caret.top + caret.bottom) / 2 - (top + (bottom - top) * share);
 }
 
-const claimOver = (state: EditorState, at: number): ShownClaim | undefined =>
-  shownClaims(state).findLast((each) => each.sentence.from <= at && at < each.sentence.to);
+const sentenceDisjointCache = new WeakMap<readonly ShownClaim[], boolean>();
+
+function sentencesDisjoint(claims: readonly ShownClaim[]): boolean {
+  const cached = sentenceDisjointCache.get(claims);
+  if (cached !== undefined) return cached;
+  let ok = true;
+  for (let i = 1; i < claims.length; i++) {
+    const prev = claims[i - 1];
+    const curr = claims[i];
+    if (prev && curr && prev.sentence.to > curr.sentence.from) {
+      ok = false;
+      break;
+    }
+  }
+  sentenceDisjointCache.set(claims, ok);
+  return ok;
+}
+
+/** The claim covering `at`, matching `shownClaims(state).findLast(...)` in O(log N) when disjoint. */
+export function claimOverAt(state: EditorState, at: number): ShownClaim | undefined {
+  const claims = shownClaims(state);
+  if (claims.length === 0) return undefined;
+  if (!sentencesDisjoint(claims)) {
+    return claims.findLast((each) => each.sentence.from <= at && at < each.sentence.to);
+  }
+  let low = 0;
+  let high = claims.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const each = claims[mid];
+    if (each && each.sentence.to <= at) low = mid + 1;
+    else high = mid;
+  }
+  const hit = claims[low];
+  return hit && hit.sentence.from <= at && at < hit.sentence.to ? hit : undefined;
+}
+
+const claimOver = claimOverAt;
 
 /**
  * Goes to the sentence at `pos` and opens its card. `walk`: it is one of the places being gone
@@ -72,9 +109,11 @@ export function goToSentence(
   const selection = marker
     ? NodeSelection.create(doc, marker.at)
     : TextSelection.near(doc.resolve(at));
+  const focusCard =
+    claim !== undefined && claim.kind !== "chart" && (walk === "card" || walk === "next");
   // The sentence's own card takes the check card's place.
   if (claim && claim.kind !== "chart")
-    scrollToPlace(editor, selection, marker?.at ?? at, null, ABOVE_ITS_CARD);
+    scrollToPlace(editor, selection, marker?.at ?? at, null, ABOVE_ITS_CARD, !focusCard);
   else scrollToPlace(editor, selection, marker?.at ?? at, card);
   if (!claim) {
     // A table's figures have no card of their own: the walk goes on from the caret there.
@@ -99,13 +138,64 @@ export function goToSentence(
   if (walk === "card" || walk === "next") setClaimFocus(place, markKey);
 }
 
-const indexOfClaim = (state: EditorState, places: readonly number[], claim: ShownClaim): number => {
-  const key = markKeyOf(state, claim);
-  return places.findIndex((at) => {
-    const over = claimOver(state, at);
-    return over !== undefined && markKeyOf(state, over) === key;
-  });
-};
+const placeIndexes = new WeakMap<
+  readonly number[],
+  WeakMap<readonly ShownClaim[], ReadonlyMap<string, number>>
+>();
+
+function firstIndexByMarkKey(
+  state: EditorState,
+  places: readonly number[],
+): ReadonlyMap<string, number> {
+  const claims = shownClaims(state);
+  let byClaims = placeIndexes.get(places);
+  const cached = byClaims?.get(claims);
+  if (cached) return cached;
+  const map = new Map<string, number>();
+  if (sentencesDisjoint(claims)) {
+    let c = 0;
+    for (let i = 0; i < places.length; i++) {
+      const at = places[i];
+      if (at === undefined) continue;
+      while (c < claims.length) {
+        const cur = claims[c];
+        if (!cur || cur.sentence.to > at) break;
+        c += 1;
+      }
+      const hit = claims[c];
+      if (hit && hit.sentence.from <= at && at < hit.sentence.to) {
+        const key = markKeyOf(state, hit);
+        if (!map.has(key)) map.set(key, i);
+      }
+    }
+  } else {
+    for (let i = 0; i < places.length; i++) {
+      const at = places[i];
+      if (at === undefined) continue;
+      const over = claimOver(state, at);
+      if (!over) continue;
+      const key = markKeyOf(state, over);
+      if (!map.has(key)) map.set(key, i);
+    }
+  }
+  if (!byClaims) {
+    byClaims = new WeakMap();
+    placeIndexes.set(places, byClaims);
+  }
+  byClaims.set(claims, map);
+  return map;
+}
+
+/** First index in `places` whose covering claim has the same mark key as `claim` (-1 if none). */
+export function indexOfClaimInPlaces(
+  state: EditorState,
+  places: readonly number[],
+  claim: ShownClaim,
+): number {
+  return firstIndexByMarkKey(state, places).get(markKeyOf(state, claim)) ?? -1;
+}
+
+const indexOfClaim = indexOfClaimInPlaces;
 
 const around = (places: readonly number[], index: number): number | undefined =>
   places[(index + places.length) % places.length];
