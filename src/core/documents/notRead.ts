@@ -114,8 +114,10 @@ function otherPartsLine(parts: UnreadParts): string | null {
     } else if (names.length > 1) sentences.push(`${names.length} files ${where} weren't read.`);
   }
   if (parts.hiddenText) sentences.push("Its hidden text wasn't read.");
-  if (parts.headers) sentences.push("Its headers weren't read.");
-  if (parts.footers) sentences.push("Its footers weren't read.");
+  if (parts.headers)
+    sentences.push("The page header, the line repeated at the top of its pages, wasn't read.");
+  if (parts.footers)
+    sentences.push("The page footer, the line repeated at the foot of its pages, wasn't read.");
   if (parts.slideFooters) sentences.push("Its slide footers weren't read.");
   if ((parts.notWorkedFormulas ?? 0) > 0) {
     const n = parts.notWorkedFormulas ?? 0;

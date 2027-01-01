@@ -1435,6 +1435,42 @@ describe("Note text marker rules (#4392)", () => {
     expect(JSON.stringify(env.drafts)).not.toContain("<<note");
   });
 
+  // protects=a program that puts the marker lines inside a writing Tool's own text writes only the words into the Note; fails_when=the Note opens with "<<note ¶0+>>" or ends with "<</note>>"
+  it("leaves the marker lines out of text a Tool writes", async () => {
+    const body = "## Overview\n\nFerries carried 212,000 passengers in May.";
+    const marked = `<<note ¶0+>>\n${body}\n<</note>>`;
+    let made = "";
+    const env = await setupEnv(async (agent, request) => {
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId: mind.id, changes: [{ paragraph: "¶0+", text: marked }] },
+      });
+      made = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Ferries", markdown: marked },
+        }),
+      ).mindId;
+      request.progress?.({ kind: "said", text: "Done." });
+      return { kind: "finished", reply: "Done." };
+    });
+    const mind = await env.core.createMind({ title: "Empty Note", folderId: env.folder.id });
+
+    await env.waitEnd(
+      await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Write an overview here and in a new Note.",
+      }),
+    );
+
+    const words = async (id: string) =>
+      (await readNoteText(env.core, id)).blocks.map((block) => block.text);
+    const written = ["Overview", "Ferries carried 212,000 passengers in May."];
+    expect(await words(mind.id)).toEqual(written);
+    expect(await words(made)).toEqual(["Ferries", ...written]);
+  });
+
   // protects=<<note ¶end+>> appends after existing paragraphs while the User types above mid-stream, with no version collision; fails_when=User edit causes fallback or overwrites User text
   it("appends with <<note ¶end+>> while the User types above mid-stream", async () => {
     const midStream = gate();

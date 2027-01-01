@@ -48,6 +48,19 @@ function couldBeMarkerTarget(line: string, targets: readonly string[]): boolean 
   return false;
 }
 
+/** Whether `text`, still being written, may yet turn out to be only an opening marker line. */
+export function mayBeOpenMarker(text: string): boolean {
+  const start = text.trimStart();
+  return start !== "" && !start.includes("\n") && couldBeMarkerTarget(start, OPEN_MARKERS);
+}
+
+/** A writing Tool's text without the marker lines a program put around it, as it does in a reply. */
+export function withoutMarkerLines(text: string): string {
+  return text
+    .replace(/^\s*<<note ¶(?:0|end)\+>>[ \t]*(?:\r?\n|$)/, "")
+    .replace(/(?:^|\n)[ \t]*<<\/note>>\s*$/, "");
+}
+
 export interface ReplyMarkerParser {
   readonly mode: "prose" | "writing";
   readonly hasBufferedLine: boolean;

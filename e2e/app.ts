@@ -3215,7 +3215,8 @@ export async function pointAndClick(
   // A line that arrives at a Note's foot while the pointer travels moves what is above it: the
   // person looks again, and aims where the element now is.
   const now = await target.boundingBox();
-  if (now && (Math.abs(now.x + aim.x - x) > 1 || Math.abs(now.y + aim.y - y) > 1)) {
+  if (!now) throw new Error(`The element disappeared while aiming: ${target}`);
+  if (Math.abs(now.x + aim.x - x) > 1 || Math.abs(now.y + aim.y - y) > 1) {
     const shownNow = await shownMiddle(target);
     if (!shownNow) throw new Error(`The element scrolled out of view while aiming: ${target}`);
     x = now.x + shownNow.x;

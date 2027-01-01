@@ -10,6 +10,7 @@ import { InvalidNoteWrite } from "./noteWriteRefusal";
 import { resolveVersionedChanges, type ValidNoteVersion } from "./noteWriteVersion";
 import type { NamedChange } from "./proposals";
 import { AgentRefusedError } from "./refusals";
+import { mayBeOpenMarker, withoutMarkerLines } from "./replyWritingMarker";
 import type { ActiveDraft, DraftTargetResolver, StoredPart } from "./streamedDraftTypes";
 
 /** Whether `anchor` is drawn over or beside a Block the User changed after the draft read it. */
@@ -33,8 +34,13 @@ export function advanceShownDraftPart(
   addedDelta?: string,
   showText?: (raw: string) => string,
 ): ShownDraftUpdate | undefined {
+  const first = part.shownText === "";
+  if (first) {
+    if (mayBeOpenMarker(part.text)) return undefined;
+    part.text = withoutMarkerLines(part.text);
+  }
   if (!showText) {
-    if (addedDelta !== undefined) {
+    if (addedDelta !== undefined && !first) {
       if (addedDelta === "") return undefined;
       part.shownText += addedDelta;
       return { kind: "delta", delta: addedDelta };

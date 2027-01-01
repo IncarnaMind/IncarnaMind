@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type EverydayReport,
   type EverydayRunResult,
+  everydayArmOrder,
   renderEverydayMarkdown,
   summarizeEverydayMedians,
 } from "../../eval/ownAiLive/everyday";
@@ -25,6 +26,13 @@ import {
 import { buildRequestProfile } from "../../eval/ownAiLive/stretches";
 import type { NoteStep } from "../../src/core/api";
 import { extractText } from "../../src/core/documents/extract";
+
+it("alternates everyday arms by repeat", () => {
+  expect(everydayArmOrder(1, true)).toEqual(["note", "standalone"]);
+  expect(everydayArmOrder(2, true)).toEqual(["standalone", "note"]);
+  expect(everydayArmOrder(3, true)).toEqual(["note", "standalone"]);
+  expect(everydayArmOrder(2, false)).toEqual(["note"]);
+});
 
 async function extractBytes(kind: "pdf" | "docx" | "xlsx" | "markdown", content: Buffer | string) {
   const bytes =
@@ -207,6 +215,25 @@ describe("everyday request scoring functions (#4392)", () => {
     expect(noOpen.pageMatches).toBe(true);
     expect(noOpen.openedDocuments).toEqual([]);
     expect(noOpen.passed).toBe(false);
+  });
+
+  it.each([
+    ["38.45 MW，见 **187 页**", true],
+    ["38.45 MW on pages 187 and 188", true],
+    ["38.45 MW on pages 186 and 187", true],
+    ["38.45 MW on pages 186 and 188", false],
+    ["38.45 MW on pages 187, 188 and 189", false],
+    ["38.45 MW on pages 187, 188, and 189", false],
+    ["38.45 MW，见第 188 页", false],
+  ])("scores named pages in %s", (reply, expected) => {
+    expect(
+      scoreEverydayQuestion({
+        reply,
+        expectedFigure: "38.45",
+        expectedPage: 187,
+        openedDocuments: ["report.pdf"],
+      }).pageMatches,
+    ).toBe(expected);
   });
 
   it("scores Folder summaries across all 12 planted facts with passing and failing cases", () => {
