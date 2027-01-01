@@ -78,7 +78,7 @@ const DIALOG_ROLES = new Set(["dialog", "alertdialog"]);
 
 /** Generic role words or icon names that fail to tell a screen-reader user what a control does. */
 const GENERIC_OR_ICON_NAME =
-  /^(?:button|tab|icon|svg|img|image|menu|checkbox|radio|switch|chevron|arrow|close-icon|menu-icon|more-icon|dots|ellipsis|x|×|✕|\+|-|·|\.{2,3}|…|⋯|⋮|按钮|图标|链接)$/i;
+  /^(?:button|tab|icon|svg|img|image|menu|checkbox|radio|switch|chevron|arrow|close-icon|menu-icon|more-icon|dots|ellipsis|x|×|✕|\+|-|·|\.{2,3}|…|⋯|⋮|按钮|图标)$/i;
 
 /** Roles whose names are purely UI labels (not User Note/Document/Folder titles) for language checking. */
 const CHROME_NAME_ROLES = new Set([
@@ -158,7 +158,10 @@ export function analyzeAxTree(
           where: role,
           text: `${role} has no accessible name`,
         });
-      } else if (GENERIC_OR_ICON_NAME.test(name) || (role === "link" && /^link$/i.test(name))) {
+      } else if (
+        GENERIC_OR_ICON_NAME.test(name) ||
+        (role === "link" && /^(?:link|链接)$/i.test(name))
+      ) {
         faults.push({
           kind: "generic or icon control name",
           where: role,

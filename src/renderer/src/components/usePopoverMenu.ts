@@ -34,6 +34,7 @@ import {
 } from "./submenuSlide";
 import {
   clearClosingMenu,
+  focusPageFallback,
   noteClosingMenu,
   registerMenuOpener,
   useFocusReturn,
@@ -399,12 +400,15 @@ export function usePopoverMenu({
           returnWanted.current = false;
           // A caller that already gave the focus a place after the close (a row's menu back to
           // its row) keeps it; only a focus on the page or still in the popover is returned.
-          focusReturn.giveBack(menu.current, button.current);
+          if (!focusReturn.giveBack(menu.current, button.current)) focusPageFallback(menu.current);
           return;
         }
         if (touched.current) return;
         if (menu.current?.contains(document.activeElement)) return;
         focusFirst(menu.current, first);
+      },
+      onFocusCapture: () => {
+        if (!wasPointerLast()) menu.current?.removeAttribute("data-pointer-open");
       },
       onKeyDown,
       onPointerDown: (event: PointerEvent) => pointer.current?.onPointerDown(event),
@@ -497,6 +501,9 @@ export function useSubmenu() {
         show(false);
         if (host && trigger) recordApex(host, trigger, point);
       },
+      onFocusCapture: () => {
+        if (!wasPointerLast()) menu.current?.removeAttribute("data-pointer-open");
+      },
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key !== "ArrowRight" && event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
@@ -525,6 +532,9 @@ export function useSubmenu() {
           if (byCode) noteClosingMenu(menu.current);
           if (!skip && menu.current) exit(menu.current, {});
         }
+      },
+      onFocusCapture: () => {
+        if (!wasPointerLast()) menu.current?.removeAttribute("data-pointer-open");
       },
       onKeyDown: (event: KeyboardEvent) => {
         menu.current?.removeAttribute("data-pointer-open");

@@ -715,13 +715,16 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(sw).toBeVisible();
         const bgOff = await sw.evaluate((el) => getComputedStyle(el).backgroundColor);
         await sw.click();
-        const bgOn = await sw.evaluate((el) => getComputedStyle(el).backgroundColor);
-        expect(
-          bgOn,
-          `${scheme} contrast: switch on vs off must have different background colors`,
-        ).not.toBe(bgOff);
+        await expect
+          .poll(() => sw.evaluate((el) => getComputedStyle(el).backgroundColor), {
+            message: `${scheme} contrast: switch on vs off must have different background colors`,
+          })
+          .not.toBe(bgOff);
         // Toggle back so state is clean.
         await sw.click();
+        await expect
+          .poll(() => sw.evaluate((el) => getComputedStyle(el).backgroundColor))
+          .toBe(bgOff);
         await showSettingsPage(window, "general");
         await window.keyboard.press("Escape");
         await expect(settings).toBeHidden();

@@ -47,7 +47,7 @@ import { SearchLineIcon } from "./icons";
 import { Key, PaletteGroupList, PaletteHint, PaletteOption } from "./PaletteOption";
 import { ProblemMark } from "./ProblemLine";
 import { errorTextClass } from "./ui";
-import { useFocusReturn } from "./useFocusReturn";
+import { focusPageFallback, useFocusReturn } from "./useFocusReturn";
 import { useFound } from "./useFound";
 import { useBackdropClose } from "./useModal";
 
@@ -224,7 +224,7 @@ function Palette() {
     if (!element?.open) return;
     exit(element, {});
     element.close();
-    focus.giveBack(element);
+    if (!focus.giveBack(element)) focusPageFallback(element);
     // Now, not on the dialog's close event a task later: ⌘K pressed meanwhile opens it again.
     usePalette.getState().hide();
   };

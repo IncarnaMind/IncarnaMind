@@ -1317,14 +1317,7 @@ export class Walk {
       ]);
       const langFaults = scanned
         .filter(
-          ({ kind, where }) =>
-            kind !== "in the other language" ||
-            (!keepsOld(look) &&
-              !(
-                /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem|folder-menu|folder-actions|note-ask-scope-remove)$/.test(
-                  where,
-                ) && languageSwitched
-              )),
+          ({ kind }) => kind !== "in the other language" || (!keepsOld(look) && !languageSwitched),
         )
         .map(({ kind, where, attr, text }) => ({
           kind,

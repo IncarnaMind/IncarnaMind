@@ -27,7 +27,7 @@ import { ImportedAsRow } from "./ImportedAsRow";
 import { Row, Rows } from "./InfoRows";
 import { DocumentLineIcon, FolderLineIcon } from "./icons";
 import { buttonClass } from "./ui";
-import { useFocusReturn } from "./useFocusReturn";
+import { focusPageFallback, useFocusReturn } from "./useFocusReturn";
 
 const WIDTH_PX = 340;
 const EDGE_PX = 8;
@@ -153,7 +153,7 @@ function Panel() {
       onToggle={(event) => {
         if (event.newState !== "closed") return;
         useInfo.getState().close();
-        focus.giveBack(panel.current, from);
+        if (!focus.giveBack(panel.current, from)) focusPageFallback(panel.current);
       }}
       style={{ width: WIDTH_PX }}
       className={panelClass}
