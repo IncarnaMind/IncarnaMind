@@ -5,7 +5,16 @@ import type { Editor } from "@tiptap/core";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
-import { GENERATED_MARK, MIND_CONTENT_FIELD } from "../src/core/api";
+import {
+  GENERATED_MARK,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+} from "../src/core/api";
+import { blockProposal } from "../src/core/proposals/write";
+import { markKeyOf } from "../src/shared/markKeys";
+import { recordedTarget } from "../src/shared/proposals";
 import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
 import { openFromAllByKey } from "./all";
 import {
@@ -123,6 +132,49 @@ async function compose(window: Page, text: string, candidate = "chao") {
       { timeout: 3000 },
     )
     .toBe(false);
+}
+
+async function keptWordBlock(window: Page, sources: string): Promise<Y.XmlElement> {
+  const path = join(sources, "Kept.docx");
+  await writeFile(
+    path,
+    wordFile({
+      body: `<w:sdt><w:sdtPr><w:alias w:val="Kept"/><w:lock w:val="sdtContentLocked"/></w:sdtPr><w:sdtContent>${wordParagraph("Kept words.")}</w:sdtContent></w:sdt>`,
+    }),
+  );
+  const bytes = await window.evaluate(async (file) => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const imported = await core.importWordFile({ path: file, origin: "own" });
+    if (!imported.ok) throw new Error(imported.refusal);
+    const opened = await core.openMind(imported.mind.id);
+    await core.closeMind(imported.mind.id);
+    return Array.from(opened.state);
+  }, path);
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, new Uint8Array(bytes));
+    const found = doc
+      .getXmlFragment(MIND_CONTENT_FIELD)
+      .toArray()
+      .find((node) => node instanceof Y.XmlElement && node.nodeName === "wordBlock");
+    if (!(found instanceof Y.XmlElement)) throw new Error("The Word Block was not imported.");
+    return found.clone();
+  } finally {
+    doc.destroy();
+  }
+}
+
+function pictureChange(): Y.XmlElement[] {
+  return (["delete", "insert"] as const).map((kind) =>
+    mindNode("picture", {
+      id: kind === "delete" ? "old-picture" : "new-picture",
+      src: PICTURE,
+      alt: kind === "delete" ? "Old picture" : "New picture",
+      width: 240,
+      height: 120,
+      [PROPOSAL_ATTRIBUTE]: blockProposal({ id: "change", request: "request" }, kind, ""),
+    }),
+  );
 }
 
 async function select(window: Page, kind: Kind) {
@@ -278,32 +330,7 @@ for (const language of ["en", "zh-CN"] as const)
             return docs[0].id;
           });
         }
-        if (kind === "word") {
-          const path = join(sources, "Kept.docx");
-          await writeFile(
-            path,
-            wordFile({
-              body: `<w:sdt><w:sdtPr><w:alias w:val="Kept"/><w:lock w:val="sdtContentLocked"/></w:sdtPr><w:sdtContent>${wordParagraph("Kept words.")}</w:sdtContent></w:sdt>`,
-            }),
-          );
-          const bytes = await window.evaluate(async (file) => {
-            const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-            const imported = await core.importWordFile({ path: file, origin: "own" });
-            if (!imported.ok) throw new Error(imported.refusal);
-            const opened = await core.openMind(imported.mind.id);
-            await core.closeMind(imported.mind.id);
-            return Array.from(opened.state);
-          }, path);
-          const doc = new Y.Doc();
-          Y.applyUpdate(doc, new Uint8Array(bytes));
-          const found = doc
-            .getXmlFragment(MIND_CONTENT_FIELD)
-            .toArray()
-            .find((node) => node instanceof Y.XmlElement && node.nodeName === "wordBlock");
-          if (!(found instanceof Y.XmlElement)) throw new Error("The Word Block was not imported.");
-          word = found.clone();
-          doc.destroy();
-        }
+        if (kind === "word") word = await keptWordBlock(window, sources);
         const make = () =>
           makeNote(window, `Input ${kind}`, [
             mindNode("paragraph", { id: "before" }, ["Before words."]),
@@ -373,6 +400,125 @@ for (const language of ["en", "zh-CN"] as const)
       } finally {
         await running.app.close();
         for (const folder of [data, home, sources]) await removeDataFolder(folder);
+      }
+    });
+
+for (const language of ["en", "zh-CN"] as const)
+  for (const kind of ["old-picture", "new-picture", "first-word", "checklist"] as const)
+    test(`input after clicking ${kind} finishes and undoes (${language})`, async () => {
+      const data = await createDataFolder();
+      const home = await realpath(await createDataFolder());
+      const sources = await createDataFolder();
+      const { app, window } = await launchApp(data, { home });
+      try {
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        const paragraph = (id: string, text: string) => mindNode("paragraph", { id }, [text]);
+        const blocks =
+          kind === "first-word"
+            ? [await keptWordBlock(window, sources)]
+            : kind === "checklist"
+              ? [
+                  mindNode("taskList", { id: "tasks" }, [
+                    mindNode("taskItem", { checked: true }, [paragraph("item", "Todo checked.")]),
+                  ]),
+                ]
+              : [paragraph("before", "Before."), ...pictureChange()];
+        const id = await makeNote(window, `Input ${kind}`, [
+          ...blocks,
+          paragraph("after", "After."),
+        ]);
+        await openFromAllByKey(window, `mind:${id}`);
+        const editor = frontMind(window).getByTestId("mind-editor");
+        if (kind === "first-word") await editor.getByTestId("word-block").click();
+        else if (kind === "checklist") await editor.locator('p[data-id="item"]').click();
+        else
+          await editor
+            .getByTestId("mind-picture")
+            .nth(kind === "old-picture" ? 0 : 1)
+            .click();
+        const before = await savedAsShown(window, id);
+        await compose(window, "潮汐");
+        await window.keyboard.type("x");
+        const text = await editor.evaluate(
+          (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.textContent,
+        );
+        expect(text.match(/潮汐/g)).toHaveLength(1);
+        expect(text).not.toContain("chao");
+        expect(text).toContain("x");
+        await savedAsShown(window, id);
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => saved(window, id)).toEqual(before);
+      } finally {
+        await app.close();
+        for (const folder of [data, home, sources]) await removeDataFolder(folder);
+      }
+    });
+
+for (const language of ["en", "zh-CN"] as const)
+  for (const ending of ["commit", "cancel"] as const)
+    test(`Select all with waiting changes ${ending}s input safely (${language})`, async () => {
+      const data = await createDataFolder();
+      const home = await realpath(await createDataFolder());
+      const { app, window } = await launchApp(data, { home });
+      try {
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        const ref = { id: "rewrite", request: "request", target: recordedTarget("Old words.") };
+        const text = new Y.XmlText();
+        text.insert(0, "Old words.", { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.insert("Old words.".length, "New words.", {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        const id = await makeNote(window, "Changes", [
+          mindNode("paragraph", { id: "rewrite" }, [text]),
+          ...pictureChange(),
+          mindNode("paragraph", { id: "after" }, ["After."]),
+        ]);
+        await openFromAllByKey(window, `mind:${id}`);
+        const editor = frontMind(window).getByTestId("mind-editor");
+        await editor.locator('p[data-id="rewrite"]').click();
+        await window.keyboard.press("ControlOrMeta+a");
+        const before = await savedAsShown(window, id);
+        const cdp = await window.context().newCDPSession(window);
+        try {
+          await cdp.send("Input.imeSetComposition", {
+            text: "chao",
+            selectionStart: 4,
+            selectionEnd: 4,
+          });
+          if (ending === "commit") {
+            await cdp.send("Input.insertText", { text: "潮汐" });
+            await window.keyboard.type("x");
+            const visible = await editor.evaluate(
+              (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.textContent,
+            );
+            expect(visible.match(/潮汐/g)).toHaveLength(1);
+            expect(visible).toContain("x");
+            expect(visible).not.toContain("chao");
+            await window.keyboard.press("ControlOrMeta+z");
+          } else {
+            await window.keyboard.press("Escape");
+            await cdp.send("Input.imeSetComposition", {
+              text: "",
+              selectionStart: 0,
+              selectionEnd: 0,
+            });
+          }
+        } finally {
+          await cdp.detach();
+        }
+        await expect
+          .poll(() =>
+            editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
+          )
+          .toBe(false);
+        await expect.poll(() => saved(window, id)).toEqual(before);
+      } finally {
+        await app.close();
+        await removeDataFolder(data);
+        await removeDataFolder(home);
       }
     });
 
