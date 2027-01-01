@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
@@ -7,6 +7,8 @@ import { DataFromNewerVersionError } from "../../src/core/errors";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { assertLibraryThere, restoreLibraryCopy } from "../../src/main/libraryAside";
 import { libraryCopyPath, makeLibraryCopy, newestGoodCopy } from "../../src/main/libraryCopyFiles";
+import { libraryDialog } from "../../src/main/startupError";
+import { formatShortDateTime } from "../../src/shared/dates";
 import { pendingProposals } from "../../src/shared/proposals";
 import { startCore } from "../helpers/core";
 import { getBackReading, makeGetBackLibrary } from "../helpers/getBackWalk";
@@ -37,10 +39,32 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     await made.core.close();
     const firstStart = startCore(made.dataDir);
     const before = await getBackReading(firstStart);
+    if (seed % 5 === 0) {
+      const parent = await firstStart.createLibraryGroup({
+        name: `Temporary parent ${seed}`,
+        description: "",
+      });
+      await firstStart.moveLibraryGroups([{ id: folder.id, parentId: parent.id }]);
+      await firstStart.deleteLibraryGroup(folder.id);
+      await firstStart.deleteLibraryGroup(parent.id);
+      await firstStart.restore([{ kind: "folder", id: folder.id }]);
+      expect(
+        (await firstStart.getLibrary()).groups.find((item) => item.id === folder.id)?.parentId,
+      ).toBeNull();
+      await firstStart.restore([{ kind: "folder", id: parent.id }]);
+      await firstStart.deleteLibraryGroup(parent.id);
+      await firstStart.deletePermanently([{ kind: "folder", id: parent.id }]);
+    }
     const actions = random(seed).pick([
       ["note", "document", "folder", "conversation"],
       ["folder", "conversation", "note", "document"],
       ["document", "folder", "conversation", "note"],
+      ["note"],
+      ["document"],
+      ["folder"],
+      ["conversation"],
+      ["folder", "document"],
+      ["folder", "note", "document"],
     ] as const);
     for (const action of actions) {
       if (action === "note") await firstStart.deleteMind(made.target);
@@ -52,7 +76,11 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     const continued = await connectToMind(firstStart, later.id);
     writeMind(continued, [note(`Work after deletion ${seed}.`)]);
     await continued.settled();
-    if (seed % 3 === 0) {
+    if (
+      seed % 3 === 0 &&
+      actions.some((action) => action === "folder") &&
+      actions.some((action) => action === "note")
+    ) {
       const taken = await firstStart.createLibraryGroup({
         name: folder.name,
         description: "",
@@ -89,6 +117,7 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     const laterNote = after.notes.find((item) => item.id === later.id);
     expect(JSON.stringify(laterNote)).toContain(`Work after deletion ${seed}.`);
     after.notes = after.notes.filter((item) => item.id !== later.id);
+    after.mindOrder = after.mindOrder.filter((id) => id !== later.id);
     expect(
       differences(indexed(after), indexed(before)),
       `seed ${seed}, order ${actions.join(", ")}`,
@@ -108,6 +137,8 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     const restored = (await getBackReading(reopened)).notes.find((item) => item.id === made.target);
     expect(restored?.blocks).toEqual(selected.blocks);
     expect(restored?.comments).toEqual(selected.comments);
+    expect(restored?.figureRuns).toEqual(selected.figureRuns);
+    expect(restored?.citations).toEqual(selected.citations);
     editMind(client, (blocks) => [...blocks, note(`After restore ${seed}.`)]);
     await client.settled();
     const { before: afterRestore } = await reopened.restoreCheckpoint(made.target, undo.id);
@@ -134,6 +165,8 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     const again = (await getBackReading(final)).notes.find((item) => item.id === made.target);
     expect(again?.blocks).toEqual(selected.blocks);
     expect(again?.comments).toEqual(selected.comments);
+    expect(again?.figureRuns).toEqual(selected.figureRuns);
+    expect(again?.citations).toEqual(selected.citations);
     expect((await final.listCheckpoints(made.target)).checkpoints.map((item) => item.id)).toEqual(
       expect.arrayContaining([old.id, undo.id, afterRestore.id]),
     );
@@ -144,6 +177,11 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     const copy = newestGoodCopy(made.dataDir);
     expect(copy?.madeAt).toBe("2026-12-24T18:40:12.000Z");
     if (!copy) throw new Error("No good Library copy");
+    for (const language of ["en", "zh-CN"] as const) {
+      const dialog = libraryDialog("damaged", language, made.dataDir, copy.madeAt);
+      expect(dialog.buttons[0]).toContain(formatShortDateTime(copy.madeAt, language));
+      expect(dialog.choices[0]).toBe("restore");
+    }
     const laterMind = await final.createMind({ title: `After copy ${seed}` });
     const laterClient = await connectToMind(final, laterMind.id);
     writeMind(laterClient, [note(`New work after copy ${seed}.`)]);
@@ -151,7 +189,21 @@ test.each(Array.from({ length: count }, (_, at) => first + at))(
     await final.close();
     const database = join(made.dataDir, DATABASE_FILE);
     const damaged = join(made.dataDir, "Library copies", "incarnamind-2026-12-25T184012Z.db");
-    await writeFile(damaged, "broken copy");
+    await copyFile(libraryCopyPath(made.dataDir, copy), damaged);
+    const copyMode = seed % 4;
+    if (copyMode === 0) {
+      const bytes = await readFile(damaged);
+      await writeFile(damaged, bytes.subarray(0, Math.floor(bytes.length / 2)));
+    } else if (copyMode === 1) await writeFile(damaged, "");
+    else if (copyMode === 2) {
+      const db = new DatabaseSync(damaged);
+      db.exec("PRAGMA user_version = 99999");
+      db.close();
+    } else {
+      const bytes = await readFile(damaged);
+      bytes.fill(7, 0, Math.min(128, bytes.length));
+      await writeFile(damaged, bytes);
+    }
     expect(newestGoodCopy(made.dataDir)).toEqual(copy);
     const bytes = await readFile(database);
     const mode = seed % 6;

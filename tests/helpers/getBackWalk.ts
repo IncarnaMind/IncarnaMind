@@ -9,7 +9,10 @@ import {
   GENERATED_MARK,
   MIND_COMMENTS_FIELD,
   MIND_CONTENT_FIELD,
+  MIND_FIGURE_RUNS_FIELD,
+  MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_SETTINGS_FIELD,
+  MIND_SIGN_OFFS_FIELD,
 } from "../../src/core";
 import { indexText } from "../../src/core/conversations/search";
 import { openDatabase } from "../../src/core/storage";
@@ -274,13 +277,14 @@ export async function makeGetBackLibrary(seed: number) {
 
 /** Reads the same public data a Note and Library window use, with no timestamps of an edit. */
 export async function getBackReading(core: Core) {
-  const [minds, documents, library, tags, conversations, kept] = await Promise.all([
+  const [minds, documents, library, tags, conversations, kept, linked] = await Promise.all([
     core.listMinds(),
     core.listDocuments(),
     core.getLibrary(),
     core.listTags(),
     core.listConversations(),
     core.listKeptCitationTexts(),
+    core.listLinkedFolders(),
   ]);
   const notes = [];
   for (const mind of [...minds].sort((a, b) => a.id.localeCompare(b.id))) {
@@ -306,6 +310,9 @@ export async function getBackReading(core: Core) {
       folderId: mind.folderId,
       blocks: shownBlocks(parsed.toJSON()),
       comments: doc.getMap(MIND_COMMENTS_FIELD).toJSON(),
+      figureRuns: doc.getMap(MIND_FIGURE_RUNS_FIELD).toJSON(),
+      signOffs: doc.getMap(MIND_SIGN_OFFS_FIELD).toJSON(),
+      proposalRequests: doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).toJSON(),
       settings: doc.getMap(MIND_SETTINGS_FIELD).toJSON(),
       citations,
       proposals: pendingProposals(blocks),
@@ -330,12 +337,20 @@ export async function getBackReading(core: Core) {
   }
   return {
     notes,
+    mindOrder: minds.map(({ id }) => id),
     files,
-    folders: library.groups
-      .map(({ id, name, parentId, keepInside }) => ({ id, name, parentId, keepInside }))
-      .sort((a, b) => a.id.localeCompare(b.id)),
+    fileOrder: documents.map(({ id }) => id),
+    folders: library.groups.map(({ id, name, parentId, keepInside }) => ({
+      id,
+      name,
+      parentId,
+      keepInside,
+    })),
     assignments: [...library.assignments].sort((a, b) => a.documentId.localeCompare(b.documentId)),
     tags: tags.map(({ id, name }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id)),
+    linked: linked
+      .map(({ id, path, folderId, status, layout }) => ({ id, path, folderId, status, layout }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
     conversations: await Promise.all(
       conversations.map(async ({ id }) => {
         const value = await core.getConversation(id);
