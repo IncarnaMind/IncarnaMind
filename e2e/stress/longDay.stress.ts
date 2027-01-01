@@ -188,6 +188,8 @@ test("a long day of work and hidden idle", async () => {
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await connectOwnAiStandIn(window);
+    await setLanguage(window, "en");
+    await setAppearance(window, "light");
     await addDocuments(
       window,
       files.map((name) => join(sources, name)),
@@ -391,9 +393,14 @@ test("a long day of work and hidden idle", async () => {
         );
         expect(contents.split("Mid-run update 11")).toHaveLength(2);
       }
-      await checkNote(window);
-      await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
-      await expect(window.getByTestId("claim-mark").first()).toBeAttached({ timeout: 60_000 });
+      const focusedGroup = window.locator('[data-testid="tab-group"][data-focused]');
+      await checkNote(window, focusedGroup);
+      await expect(focusedGroup.getByTestId("note-check-stop")).toHaveCount(0, {
+        timeout: 60_000,
+      });
+      await expect(frontMind(window).getByTestId("claim-mark").first()).toBeAttached({
+        timeout: 60_000,
+      });
       const turns = await window.evaluate(async (mindId) => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         const conversation = await core.latestNoteConversation(mindId);

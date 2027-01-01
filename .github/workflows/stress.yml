@@ -2,8 +2,8 @@ name: Stress
 
 # Runs the #4226 stress suites on macOS on a schedule (separate from Nightly so it never adds to
 # Nightly's queue) and by hand on any branch (`workflow_dispatch`). Seven suites run every night;
-# `stress:meetings:duration` (~40 min) runs once a week on Sunday. Each suite is its own job so one
-# red suite never hides another, the summary job lists every suite's counts, and a red scheduled
+# `stress:meetings:duration` (~40 min) and `stress:long-day` run once a week on Sunday. Each suite
+# is its own job so one red suite never hides another, and a red scheduled
 # run on main updates the shared "Nightly is red" issue (#4262, docs/agents/checks.md).
 # The scheduled run judges every functional, memory, layout-animation, reduced-motion, idle-CPU,
 # and scroll long-task check, and only records rAF frame-clock counts (p95, dropped frames >32 ms)
@@ -13,7 +13,7 @@ on:
   schedule:
     # Nightly (04:17 UTC, after Nightly at 02:23 UTC and Nightly real models at 03:47 UTC).
     - cron: "17 4 * * *"
-    # Weekly (Sunday 05:17 UTC) for the long meetings duration suite.
+    # Weekly (Sunday 05:17 UTC) for the long meetings and long-day suites.
     - cron: "17 5 * * 0"
   workflow_dispatch:
     inputs:
@@ -57,7 +57,7 @@ on:
           - small
           - large
       os:
-        description: "walk, refusals, calls, call-window: auto splits even/odd across Linux and Windows; pick one OS to run all seeds there"
+        description: "long-day: auto runs all three OSes; walk, refusals, calls, call-window: auto splits seeds across Linux and Windows"
         type: choice
         default: auto
         options:
