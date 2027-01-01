@@ -778,6 +778,49 @@ describe("a composition over a Block", () => {
     expect(read(editor)).toEqual(["Before.", "Theirs. ", "After."]);
     expect(read(other)).toEqual(read(editor));
   });
+
+  for (const container of ["list", "table"] as const)
+    for (const ending of ["keep", "cancel"] as const)
+      it(`${ending} a selected picture inside a ${container}`, async () => {
+        const { editor, other } = note(["Before.", "After."]);
+        const picture = blocks[0];
+        if (!picture) throw new Error("The picture is missing.");
+        const inside = [paragraph("Inside before."), picture, paragraph("Inside after.")];
+        const nested =
+          container === "list"
+            ? { type: "bulletList", content: [{ type: "listItem", content: inside }] }
+            : {
+                type: "table",
+                content: [{ type: "tableRow", content: [{ type: "tableCell", content: inside }] }],
+              };
+        other.commands.setContent({
+          type: "doc",
+          content: [paragraph("Before."), nested, paragraph("After.")],
+        });
+        const before = editor.getJSON();
+        let pos = -1;
+        editor.state.doc.descendants((node, at) => {
+          if (node.type.name === "picture") pos = at;
+        });
+        expect(pos).toBeGreaterThanOrEqual(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+        );
+        const ime = compose(editor);
+        ime.show("chao");
+        if (ending === "keep") {
+          await ime.keep("潮汐");
+          expect(read(editor)).toEqual([
+            "Before.",
+            "Inside before.",
+            "潮汐",
+            "Inside after.",
+            "After.",
+          ]);
+          await undoInNote(editor);
+        } else await ime.cancel();
+        expect(editor.getJSON()).toEqual(before);
+      });
 });
 
 describe("a composition over a whole Note or table", () => {
