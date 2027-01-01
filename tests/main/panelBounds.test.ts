@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  createPanelSizer,
   fitPanelWindow,
   initialPanelBounds,
   type PanelRect,
@@ -114,5 +115,22 @@ describe("call window bounds across zoom factors", () => {
     expect(level).toBe(2);
     expect(bounds.width).toBe(Math.ceil(408 * 1.44));
     expect(bounds.x + bounds.width).toBe(934 + 408);
+  });
+
+  test("createPanelSizer keeps a saved corner on a second display instead of clamping to the app window's display", () => {
+    const displayA: PanelRect = { x: 0, y: 0, width: 1440, height: 900 };
+    const displayB: PanelRect = { x: 1440, y: 0, width: 1440, height: 900 };
+    const sizer = createPanelSizer({
+      frontWindow: () => ({
+        getBounds: () => ({ x: 100, y: 100, width: 1200, height: 800 }),
+        setBounds: () => undefined,
+        webContents: { getZoomFactor: () => 1 },
+      }),
+      workAreaOf: (rect) => (rect.x >= 1440 ? displayB : displayA),
+      cursorWorkArea: () => displayA,
+      margin: 24,
+    });
+    const placed = sizer.place(408, 320, { right: 2800, top: 40 });
+    expect(placed).toEqual({ x: 2392, y: 40, width: 408, height: 320 });
   });
 });

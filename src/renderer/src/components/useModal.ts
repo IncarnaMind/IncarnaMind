@@ -134,6 +134,7 @@ export function useModal(
   const restoreFocus = useCallback(
     (element: HTMLDialogElement) => {
       if (!opened.current) return;
+      if (element.open && element.isConnected) return;
       opened.current = false;
       if (!focus.giveBack(element)) focusPageFallback(element);
     },

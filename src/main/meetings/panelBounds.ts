@@ -101,7 +101,11 @@ export function createPanelSizer(deps: {
       const front = deps.frontWindow();
       const live = front && !front.isDestroyed?.() ? front : undefined;
       const factor = live ? live.webContents.getZoomFactor() : 1;
-      const area = live ? deps.workAreaOf(live.getBounds()) : deps.cursorWorkArea();
+      const area = corner
+        ? deps.workAreaOf({ x: corner.right - width, y: corner.top, width, height })
+        : live
+          ? deps.workAreaOf(live.getBounds())
+          : deps.cursorWorkArea();
       return initialPanelBounds({ width, height }, factor, corner, area, deps.margin);
     },
     attach(window: ZoomablePanelWindow): void {

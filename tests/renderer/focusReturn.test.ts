@@ -55,6 +55,25 @@ class FakeField extends FakeElement {
   }
 }
 
+class FakeSvgElement {
+  isConnected = true;
+  focused = 0;
+  hidden = new Set<string>();
+
+  hasAttribute(name: string): boolean {
+    return this.hidden.has(name);
+  }
+
+  closest(): null {
+    return null;
+  }
+
+  focus(): void {
+    this.focused += 1;
+    page.activeElement = this;
+  }
+}
+
 const page = {
   activeElement: null as unknown,
   body: new FakeElement(),
@@ -74,6 +93,7 @@ beforeAll(() => {
   Object.assign(globalThis, {
     document: page,
     HTMLElement: FakeElement,
+    SVGElement: FakeSvgElement,
     HTMLInputElement: FakeField,
     HTMLTextAreaElement: FakeField,
   });
@@ -248,4 +268,24 @@ test("focusPageFallback picks a visible control outside the overlay and skips hi
 
   expect(focusPageFallback(node<Element>(overlay))).toBe(true);
   expect(page.activeElement).toBe(visibleControl);
+});
+
+test("a focusable SVG element (such as a chart value rect) is remembered and receives focus back", () => {
+  const rect = new FakeSvgElement();
+  page.activeElement = rect;
+  const where = rememberFocus();
+  expect(where?.element).toBe(rect);
+  expect(where?.caret).toBeNull();
+
+  // After a dialog closes, focus returns to the SVG rect instead of falling back to the page.
+  page.activeElement = page.body;
+  expect(giveFocusBack(where, null)).toBe(true);
+  expect(page.activeElement).toBe(rect);
+  expect(rect.focused).toBe(1);
+
+  // If the browser already placed focus on an SVG element outside the overlay, keep it there.
+  page.activeElement = rect;
+  expect(giveFocusBack(null, null)).toBe(true);
+  expect(page.activeElement).toBe(rect);
+  expect(rect.focused).toBe(1);
 });
