@@ -389,7 +389,7 @@ function PictureView({ item, context }: { item: PictureItem; context: Context })
       <button
         type="button"
         data-picture-button={url ? "" : undefined}
-        aria-label={url ? item.alt || undefined : undefined}
+        aria-label={item.alt || t("editor.picture.open")}
         disabled={!url}
         style={{
           position: "absolute",

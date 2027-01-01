@@ -70,6 +70,7 @@ const NO_FOOTING: NoteFooting = new Map();
 const PROPS = {
   attributes: {
     "data-testid": "note-ask-reply",
+    role: "presentation",
     class: "mind-editor assistant-answer-text note-ask-reply-text",
   },
 };

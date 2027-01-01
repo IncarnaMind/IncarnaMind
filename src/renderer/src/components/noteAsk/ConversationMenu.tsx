@@ -122,6 +122,7 @@ export function ConversationMenu({
         {...menu.buttonProps}
         type="button"
         data-testid="conversation-name"
+        aria-label={`${title} — ${t("noteColumn.title")}`}
         title={title}
         className="note-conversation-name"
       >

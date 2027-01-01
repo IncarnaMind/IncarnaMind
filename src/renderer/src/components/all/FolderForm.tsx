@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LibraryGroup } from "../../../../core/api";
 import { errorMessage } from "../../errors";
 import { translateNow, useT } from "../../i18n";
@@ -6,6 +6,7 @@ import { useAppStore } from "../../store";
 import { ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { buttonStyle, errorTextClass, fieldLabelClass, inputClass } from "../ui";
+import { focusPageFallback, useFocusReturn } from "../useFocusReturn";
 
 /** Runs a change to the Library, then reads it again; says what went wrong, in place. */
 function useLibraryAction() {
@@ -43,10 +44,20 @@ export function FolderForm({
 }) {
   const t = useT();
   const { busy, error, act } = useLibraryAction();
+  const formRef = useRef<HTMLFormElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
+  const focusBack = useFocusReturn();
+  useLayoutEffect(() => {
+    focusBack.remember();
+  }, [focusBack]);
   useEffect(() => {
     nameInput.current?.focus();
   }, []);
+  const closeForm = () => {
+    const element = formRef.current;
+    close();
+    if (!focusBack.giveBack(element)) focusPageFallback(element);
+  };
   const [name, setName] = useState(group.name);
   const [description, setDescription] = useState(group.description);
   const [countsOwnFiles, setCountsOwnFiles] = useState(group.countsOwnFiles);
@@ -54,18 +65,19 @@ export function FolderForm({
   const leftOut = useAppStore((state) => state.settings?.user.leaveOutOwnFiles ?? true);
   return (
     <form
+      ref={formRef}
       data-testid="folder-form"
       className={`max-w-xl border-y border-rule py-4 ${className}`}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
-        close();
+        closeForm();
       }}
       onSubmit={(event) => {
         event.preventDefault();
         void act(async () => {
           await useAppStore.getState().editFolder(group.id, { name, description, countsOwnFiles });
-          close();
+          closeForm();
         });
       }}
     >
@@ -118,7 +130,7 @@ export function FolderForm({
         <button type="submit" disabled={busy || !name.trim()} className={buttonStyle("primary")}>
           {t("library.save")}
         </button>
-        <button type="button" className={buttonStyle("ghost")} onClick={close}>
+        <button type="button" className={buttonStyle("ghost")} onClick={closeForm}>
           {t("library.cancel")}
         </button>
       </div>

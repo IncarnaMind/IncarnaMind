@@ -14,6 +14,7 @@ import { zhCN } from "../../src/shared/i18n/zh-CN";
 import type { TestHooks } from "../../src/shared/testHooks";
 import { buildPdf } from "../../tests/helpers/pdf";
 import { random } from "../../tests/helpers/random";
+import { auditAccessibilityTree, inspectFocus } from "../a11yAudit";
 import { openFromAllByKey } from "../all";
 import {
   acceptPlainTextKeys,
@@ -170,7 +171,13 @@ type Kind =
   | "theme"
   | "undo-all"
   | "wait"
-  | "quit";
+  | "quit"
+  | "kb-move"
+  | "kb-activate"
+  | "kb-menu"
+  | "kb-escape"
+  | "kb-tab-trap"
+  | "kb-type";
 
 /** One step, whole: performed again as it stands when a walk is shortened. */
 export interface Step {
@@ -283,6 +290,8 @@ export interface WalkOptions {
   ensureSecondWindow?: boolean;
   /** Weights steps towards the large Note, long lists, search, Folder tree, and tab switching. */
   largeWeights?: boolean;
+  /** Runs the walk using keyboard input only (Tab, Shift+Tab, arrows, Enter, Space, Esc, menu keys, typing). */
+  keyboardOnly?: boolean;
 }
 
 interface WalkInWindow {
@@ -1230,6 +1239,9 @@ export class Walk {
   private lastPage: Page | null = null;
   /** The menus and ⌘K each window had open as the language changed, while one of them still is. */
   private oldWords = new Map<Page, string[]>();
+  /** Focus opener tag active before the top layer opened by keyboard. */
+  private kbLayerOpener = new WeakMap<Page, string>();
+  private languageEverChanged = false;
 
   private found(wrong: Wrong): void {
     const key = signature(wrong);
@@ -1291,22 +1303,79 @@ export class Walk {
         .catch(() => false));
     const languageWrong = async (look: Look): Promise<Wrong[]> => {
       if (!shouldScanLanguage) return [];
-      const scanned = await scanInterfaceLanguages(page).catch(() => []);
-      return scanned
+      const currentLang = await page
+        .evaluate(() => (document.documentElement.lang === "zh-CN" ? "zh-CN" : "en"))
+        .catch(() => this.language);
+      if (currentLang !== this.language) this.languageEverChanged = true;
+      const languageSwitched =
+        this.languageEverChanged || this.steps.some((each) => each.kind === "language");
+      const [scanned, a11y] = await Promise.all([
+        scanInterfaceLanguages(page).catch(() => []),
+        auditAccessibilityTree(page, {
+          checkLanguage: !keepsOld(look) && !languageSwitched,
+        }).catch(() => []),
+      ]);
+      const langFaults = scanned
         .filter(
-          ({ kind, where }) =>
-            kind !== "in the other language" ||
-            (!keepsOld(look) &&
-              !(
-                /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
-                this.steps.some((each) => each.kind === "language")
-              )),
+          ({ kind }) => kind !== "in the other language" || (!keepsOld(look) && !languageSwitched),
         )
         .map(({ kind, where, attr, text }) => ({
           kind,
           where: attr === "text" ? where : `${where}[${attr}]`,
           text,
         }));
+      const a11yFaults: Wrong[] = a11y
+        .filter(({ kind }) => kind !== "accessible name in the other language" || !keepsOld(look))
+        .map(({ kind, where, text }) => ({ kind, where, text }));
+      return [...langFaults, ...a11yFaults];
+    };
+    const keyboardFocusWrong = async (): Promise<Wrong[]> => {
+      if (!step) return [];
+      const kbStep =
+        this.options.keyboardOnly ||
+        step.kind === "kb-move" ||
+        step.kind === "kb-activate" ||
+        step.kind === "kb-menu" ||
+        step.kind === "kb-escape" ||
+        step.kind === "kb-tab-trap" ||
+        step.kind === "kb-type";
+      if (!kbStep || step.kind === "wait" || step.kind === "quit") return [];
+      const focus = await inspectFocus(page).catch(() => null);
+      if (!focus) return [];
+      const issues: Wrong[] = [];
+      if (focus.onBody) {
+        issues.push({
+          kind: "keyboard focus dropped to page body",
+          where: focus.topLayer ?? "window",
+          text: `after ${step.kind}${step.words ? ` (${step.words})` : ""}${step.key ? ` on ${step.key}` : ""}`,
+        });
+      } else {
+        if (focus.behindLayer) {
+          issues.push({
+            kind: "keyboard focus behind modal layer",
+            where: focus.testId || focus.role,
+            text: `focused ${focus.key} while ${focus.topLayer ?? "modal"} is open`,
+          });
+        }
+        if (!focus.visible || !focus.inViewport) {
+          issues.push({
+            kind: "keyboard focus not visible on screen",
+            where: focus.testId || focus.role,
+            text: `${focus.key} (visible=${focus.visible}, inViewport=${focus.inViewport})`,
+          });
+        }
+        if (
+          (step.kind === "kb-move" || step.kind === "kb-escape" || step.kind === "kb-tab-trap") &&
+          !focus.hasRing
+        ) {
+          issues.push({
+            kind: "keyboard focus has no visible ring",
+            where: focus.testId || focus.role,
+            text: focus.key,
+          });
+        }
+      }
+      return issues;
     };
     const keepsOld = (look: Look) =>
       look.layers.some((each) => this.oldWords.get(page)?.includes(each));
@@ -1351,13 +1420,17 @@ export class Walk {
             .map((each) => ({ kind: "news behind the dialog", where: each, text: "" }))
         : []),
     ];
-    const first = reading(now, await languageWrong(now)).filter(
+    const extra = async (look: Look): Promise<Wrong[]> => [
+      ...(await languageWrong(look)),
+      ...(await keyboardFocusWrong()),
+    ];
+    const first = reading(now, await extra(now)).filter(
       (each) => !this.faults.has(signature(each)),
     );
     if (first.length > 0) {
       await page.waitForTimeout(900);
       now = await this.look(page);
-      const still = new Set(reading(now, await languageWrong(now)).map(signature));
+      const still = new Set(reading(now, await extra(now)).map(signature));
       for (const each of first) if (still.has(signature(each))) this.found(each);
     }
     if (!keepsOld(now)) this.oldWords.delete(page);
@@ -1448,6 +1521,9 @@ export class Walk {
       "theme",
       "escape",
       "wait",
+      "kb-escape",
+      "kb-tab-trap",
+      "kb-menu",
     ];
     for (const [id, said] of Object.entries(now.notes)) {
       const kept = this.words.get(id);
@@ -1531,12 +1607,50 @@ export class Walk {
     const step: Step = {
       n,
       kind: "press",
-      window: next() < 0.8 ? 0 : 1,
-      hurries: next() < 0.25,
+      window: this.options.keyboardOnly ? 0 : next() < 0.8 ? 0 : 1,
+      hurries: this.options.keyboardOnly ? false : next() < 0.25,
       place: next(),
     };
     const die = next();
     const at = (kind: Kind, more: Partial<Step> = {}): Step => ({ ...step, kind, ...more });
+    const kbMoveKeys = [
+      "Tab",
+      "Tab",
+      "Tab",
+      "Shift+Tab",
+      "ArrowDown",
+      "ArrowUp",
+      "ArrowRight",
+      "ArrowLeft",
+    ] as const;
+    const kbMenuKeys = ["ControlOrMeta+k", "ControlOrMeta+,", "Shift+F10"] as const;
+    if (this.options.keyboardOnly) {
+      if (look.layers.length > 0) {
+        if (die < 0.35) return at("kb-escape");
+        if (die < 0.72) return at("kb-move", { words: pick(kbMoveKeys) });
+        if (die < 0.86) return at("kb-type", { words: pick(WORDS[this.language]) });
+        return at("kb-activate", {
+          words: next() < 0.7 ? "Enter" : "Space",
+          ai: pick(WALK_AI_REPLY_KINDS),
+        });
+      }
+      if (die < 0.42) return at("kb-move", { words: pick(kbMoveKeys) });
+      if (die < 0.56)
+        return at("kb-activate", {
+          words: next() < 0.75 ? "Enter" : "Space",
+          ai: pick(WALK_AI_REPLY_KINDS),
+        });
+      if (die < 0.68) return at("kb-menu", { words: pick(kbMenuKeys) });
+      if (die < 0.78) return at("kb-type", { words: pick(WORDS[this.language]) });
+      if (die < 0.86) return at("kb-tab-trap");
+      if (die < 0.92)
+        return at("keys", {
+          words: pick(["ControlOrMeta+n", "ControlOrMeta+\\", "Control+Tab", "ControlOrMeta+z"]),
+        });
+      if (die < 0.96) return at("resize", { size: pick(SIZES) });
+      if (die < 0.98) return at("wait");
+      return at("language");
+    }
     const able = look.controls.filter((each) => !LEAVES_THE_TEST.test(`${each.key} ${each.name}`));
     const withAi = (chosen: Partial<Step> & { kind: Kind }): Step => {
       const triggersAi =
@@ -1571,7 +1685,7 @@ export class Walk {
         words: pick(WORDS[this.language]),
         enter: next() < 0.6,
       });
-    if (die < 0.27) {
+    if (die < 0.25) {
       const largeKeys = [
         "ControlOrMeta+k",
         "ControlOrMeta+f",
@@ -1586,18 +1700,29 @@ export class Walk {
         ...(key === "Enter" ? { ai: pick(WALK_AI_REPLY_KINDS) } : {}),
       });
     }
-    if (die < 0.29) return at("escape");
-    if (die < 0.31) return at("close-tab");
-    if (die < 0.32) return at("split");
-    if (die < 0.35) return at("resize", { size: pick(SIZES) });
-    if (die < 0.36) return at("language");
-    if (die < 0.37) return at("theme");
-    if (die < 0.38) return at(this.windows().length > 1 ? "shut-window" : "window");
-    if (die < 0.4) return at("undo-all");
-    if (die < 0.42) return at("wait");
-    if (die < 0.43) return at("quit");
+    if (die < 0.3) {
+      if (look.layers.length > 0 && next() < 0.4) return at("kb-escape");
+      if (next() < 0.5) return at("kb-move", { words: pick(kbMoveKeys) });
+      if (next() < 0.72)
+        return at("kb-activate", {
+          words: next() < 0.75 ? "Enter" : "Space",
+          ai: pick(WALK_AI_REPLY_KINDS),
+        });
+      if (next() < 0.88) return at("kb-menu", { words: pick(kbMenuKeys) });
+      return at("kb-tab-trap");
+    }
+    if (die < 0.31) return at("escape");
+    if (die < 0.32) return at("close-tab");
+    if (die < 0.33) return at("split");
+    if (die < 0.36) return at("resize", { size: pick(SIZES) });
+    if (die < 0.37) return at("language");
+    if (die < 0.38) return at("theme");
+    if (die < 0.39) return at(this.windows().length > 1 ? "shut-window" : "window");
+    if (die < 0.41) return at("undo-all");
+    if (die < 0.43) return at("wait");
+    if (die < 0.44) return at("quit");
     if (
-      die < 0.55 &&
+      die < 0.56 &&
       able.some((each) => each.away === undefined && /^(?:note|home)-ask-input /.test(each.key))
     )
       return at("ask", {
@@ -1677,6 +1802,12 @@ export class Walk {
       "undo-all": "undo to the start, then redo",
       wait: "wait until everything is done",
       quit: "quit and start again",
+      "kb-move": `keyboard move (${step.words ?? "Tab"})`,
+      "kb-activate": `keyboard activate (${step.words ?? "Enter"})`,
+      "kb-menu": `keyboard open layer (${step.words ?? "ControlOrMeta+k"})`,
+      "kb-escape": "keyboard Escape top layer",
+      "kb-tab-trap": "keyboard check Tab is not trapped",
+      "kb-type": `keyboard type “${step.words}”`,
     }[step.kind];
     return `${step.n}. ${line}${step.window ? " [window 2]" : ""}${step.hurries ? " (and go on at once)" : ""}`;
   }
@@ -2155,6 +2286,157 @@ export class Walk {
         return this.settled(page);
       case "quit":
         return this.restart();
+      case "kb-move": {
+        const focused = await inspectFocus(page);
+        const key = step.words ?? "Tab";
+        // Arrow keys do not move focus off document.body when nothing is focused yet; press Tab to enter.
+        const actualKey = focused.onBody && key.startsWith("Arrow") ? "Tab" : key;
+        step.key = focused.key;
+        await page.keyboard.press(actualKey);
+        // Electron passes through document.body once when Tab wraps from the last stop to the first.
+        if (actualKey === "Tab" || actualKey === "Shift+Tab") {
+          const after = await inspectFocus(page);
+          if (after.onBody) await page.keyboard.press(actualKey);
+        }
+        return;
+      }
+      case "kb-activate": {
+        const focused = await inspectFocus(page);
+        if (focused.onBody) {
+          await page.keyboard.press("Tab");
+          return;
+        }
+        if (LEAVES_THE_TEST.test(`${focused.testId} ${focused.name}`)) {
+          await page.keyboard.press("Tab");
+          return;
+        }
+        step.key = focused.key;
+        if (/^(?:note-check|claim-check-again)$/.test(focused.testId)) this.judged.clear();
+        const key = step.words ?? "Enter";
+        // On text inputs/editors, Space only inserts a character; use Enter to submit or Tab onward.
+        const isTextField =
+          focused.tag === "input" || focused.tag === "textarea" || focused.role === "textbox";
+        const pressedKey = isTextField && key === "Space" ? "Tab" : key;
+        await page.keyboard.press(pressedKey);
+        if (pressedKey === "Tab") {
+          const after = await inspectFocus(page);
+          if (after.onBody) await page.keyboard.press("Tab");
+        }
+        return;
+      }
+      case "kb-menu": {
+        const menuKey = step.words ?? "ControlOrMeta+k";
+        if (menuKey === "Shift+F10") {
+          const beforeMenu = await inspectFocus(page);
+          if (beforeMenu.onBody) await page.keyboard.press("Tab");
+        }
+        const openerKey = await page.evaluate(() => {
+          for (const old of document.querySelectorAll("[data-walk-opener]")) {
+            old.removeAttribute("data-walk-opener");
+          }
+          const active = document.activeElement as HTMLElement | null;
+          if (!active || active === document.body || active === document.documentElement) {
+            return "";
+          }
+          active.setAttribute("data-walk-opener", "1");
+          return active.closest("[data-testid]")?.getAttribute("data-testid") ?? active.tagName;
+        });
+        if (openerKey) this.kbLayerOpener.set(page, openerKey);
+        await page.keyboard.press(menuKey);
+        return;
+      }
+      case "kb-escape": {
+        const before = await this.look(page);
+        if (before.layers.length === 0) {
+          await page.keyboard.press("Escape");
+          return;
+        }
+        await page.keyboard.press("Escape");
+        await this.pause(page, 350);
+        const after = await this.look(page);
+        if (before.layers.length >= 2 && after.layers.length < before.layers.length - 1) {
+          this.found({
+            kind: "Escape closed more than the top layer",
+            where: before.layers.at(-1) ?? "layer",
+            text: `layers dropped from ${before.layers.length} to ${after.layers.length}`,
+          });
+        }
+        if (after.layers.length < before.layers.length && after.layers.length === 0) {
+          const openerCheck = await page.evaluate(() => {
+            const opener = document.querySelector<HTMLElement>("[data-walk-opener]");
+            if (!opener) return null;
+            opener.removeAttribute("data-walk-opener");
+            const visible =
+              opener.isConnected &&
+              opener.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+              !opener.closest("[inert]");
+            if (!visible) return null;
+            const active = document.activeElement as HTMLElement | null;
+            const returned =
+              active === opener ||
+              (active !== null && (opener.contains(active) || active.contains(opener)));
+            const activeName =
+              active?.closest("[data-testid]")?.getAttribute("data-testid") ??
+              active?.tagName.toLowerCase() ??
+              "none";
+            const openerName =
+              opener.closest("[data-testid]")?.getAttribute("data-testid") ??
+              opener.tagName.toLowerCase();
+            return { returned, openerName, activeName };
+          });
+          if (openerCheck && !openerCheck.returned) {
+            this.found({
+              kind: "Escape did not return focus to opener",
+              where: openerCheck.openerName,
+              text: `focus landed on ${openerCheck.activeName} instead of ${openerCheck.openerName}`,
+            });
+          }
+        }
+        return;
+      }
+      case "kb-tab-trap": {
+        const before = await this.look(page);
+        if (before.layers.some((each) => /dialog/i.test(each))) return;
+        const inEditor = await page.evaluate(
+          () => (document.activeElement as HTMLElement | null)?.isContentEditable === true,
+        );
+        if (inEditor) return;
+        const visited = new Set<string>();
+        for (let i = 0; i < 6; i += 1) {
+          await page.keyboard.press("Tab");
+          const now = await inspectFocus(page);
+          if (now.inModal || now.testId === "mind-editor") return;
+          visited.add(now.key);
+        }
+        if (visited.size <= 2) {
+          this.found({
+            kind: "Tab trapped outside a dialog",
+            where: [...visited].join(" <-> "),
+            text: `6 Tab presses stayed within ${visited.size} control(s)`,
+          });
+        }
+        return;
+      }
+      case "kb-type": {
+        const isEditable = await page.evaluate(() => {
+          const active = document.activeElement as HTMLElement | null;
+          if (!active) return false;
+          return (
+            active.isContentEditable ||
+            active.tagName === "TEXTAREA" ||
+            (active.tagName === "INPUT" &&
+              !/^(?:checkbox|radio|button|submit|range|color|file)$/i.test(
+                (active as HTMLInputElement).type,
+              ))
+          );
+        });
+        if (!isEditable) {
+          await page.keyboard.press("Tab");
+          return;
+        }
+        await page.keyboard.type(step.words ?? WORDS[this.language][0] ?? "harbour");
+        return;
+      }
     }
   }
 

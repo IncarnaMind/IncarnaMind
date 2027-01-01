@@ -35,6 +35,7 @@ import { type LargeLibraryCounts, makeLargeLibrary } from "./walkLargeLibrary";
 const SEEDS = (process.env.WALK_SEEDS || "1").split(",").map(Number);
 const STEPS = Number(process.env.WALK_STEPS || 300);
 const SIZE = process.env.WALK_SIZE === "large" ? "large" : "small";
+const KEYBOARD_ONLY = process.env.WALK_KEYBOARD === "1";
 
 interface CachedProfile {
   root: string;
@@ -262,7 +263,9 @@ for (const seed of SEEDS) {
       await makeLibrary(places, language);
       const pristine = ["data", "sources", "home", "out"] as const;
       for (const each of pristine) cpSync(places[each], join(kept, each), { recursive: true });
-      const walk = new Walk(places, language, `seed-${seed}`, results);
+      const walk = new Walk(places, language, `seed-${seed}`, results, {
+        ...(KEYBOARD_ONLY && { keyboardOnly: true }),
+      });
       await walk.random(seed, STEPS);
 
       const until = Date.now() + SHORTEN_FOR_MS;
@@ -274,7 +277,9 @@ for (const seed of SEEDS) {
           await removeDataFolder(places[each]).catch(() => undefined);
           cpSync(join(kept, each), places[each], { recursive: true });
         }
-        const again = new Walk(places, language, `try-${tries}`, null);
+        const again = new Walk(places, language, `try-${tries}`, null, {
+          ...(KEYBOARD_ONLY && { keyboardOnly: true }),
+        });
         return (await again.again(steps, key).catch(() => null)) !== null;
       };
       for (const [key, fault] of walk.faults)

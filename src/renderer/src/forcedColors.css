@@ -12,9 +12,22 @@
   dialog,
   [popover]:not(.editor-popover),
   .editor-popover > *,
+  .find-bar,
+  [data-testid="home-ask-box"],
   [class*="shadow-popover"],
   [class*="shadow-dialog"] {
     border: 1px solid CanvasText;
+  }
+
+  [data-testid="home-ask-box"]:focus-within,
+  .note-ask-box:focus-within {
+    outline: 2px solid Highlight;
+  }
+
+  .pane-divider:focus-visible {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    outline: 2px solid Highlight;
   }
 
   button:is(.bg-ink, .bg-danger, .note-check-button, .citation-card-action) {
@@ -43,14 +56,37 @@
     }
   }
 
+  [role="progressbar"] {
+    forced-color-adjust: none;
+    min-height: 6px;
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+
+    & > * {
+      background-color: Highlight;
+    }
+  }
+
+  .note-check-dot::before {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+
   .tab[aria-selected="true"] .tab-inner,
   .tab-slot[data-selected] .tab-tail,
   .viewer-sheet-tab[aria-selected="true"],
+  [role="tab"]:not(.tab)[aria-selected="true"],
   [role="option"][aria-selected="true"],
+  [role="row"][aria-selected="true"],
+  [role="row"][data-selected],
+  [role="gridcell"][aria-selected="true"],
+  [role="treeitem"][aria-selected="true"],
+  button[aria-pressed="true"],
   [aria-current="page"],
   label:has(> input[type="radio"].sr-only:checked) {
     forced-color-adjust: none;
     background-color: Highlight;
+    border-color: Highlight;
 
     &,
     & * {

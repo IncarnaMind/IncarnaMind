@@ -238,6 +238,7 @@ export function DraftComment({
   doc: Y.Doc;
   readOnly?: boolean;
 }) {
+  const t = useT();
   const draft = useCommentsUi((state) => (state.draft?.mindId === mindId ? state.draft : null));
   const comments = useLiveComments(editor, doc);
   const endDraft = useCommentsUi((state) => state.endDraft);
@@ -274,6 +275,7 @@ export function DraftComment({
     <Popover
       anchor={anchor}
       placement="bottom-start"
+      aria-label={t("comments.card")}
       onDismiss={() => {
         cancelComment(editor, doc, comment.id, place);
         endDraft();
@@ -418,6 +420,7 @@ export function CommentCard({
                 <TypingTextarea
                   ref={draft && editing?.kind === "new" ? field : undefined}
                   className="comment-field"
+                  aria-label={draft ? t("comments.comment") : t("comments.edit")}
                   value={draftText}
                   autoFocus
                   rows={3}
@@ -465,6 +468,7 @@ export function CommentCard({
           <div className="comment-compose">
             <TypingTextarea
               className="comment-field"
+              aria-label={t("comments.reply")}
               value={reply}
               autoFocus
               rows={2}
@@ -704,15 +708,11 @@ export function CommentsList({
     <Popover
       anchor={anchor}
       placement="bottom-end"
+      aria-label={t("comments.list")}
       onDismiss={onClose}
       className="comments-list-popover"
     >
-      <div
-        role="dialog"
-        aria-label={t("comments.list")}
-        className="comments-list"
-        data-testid="comments-list"
-      >
+      <div className="comments-list" data-testid="comments-list">
         <div className="comments-list-head">{t("comments.list")}</div>
         {inOrder.map(({ comment, place }) => (
           <button
@@ -759,6 +759,7 @@ export function AskedComment({
   fallback: HTMLElement | null;
   readOnly?: boolean;
 }) {
+  const t = useT();
   const asked = useCommentsUi((state) => (state.asked?.mindId === mindId ? state.asked : null));
   const shown = useCommentsUi((state) => state.askedShown);
   const comments = useLiveComments(editor, doc);
@@ -781,7 +782,12 @@ export function AskedComment({
         }
       : (fallback ?? editor.view.dom);
   return (
-    <Popover anchor={anchor} placement="bottom-end" onDismiss={shown}>
+    <Popover
+      anchor={anchor}
+      placement="bottom-end"
+      aria-label={t("comments.card")}
+      onDismiss={shown}
+    >
       <div className="comment-card-place comment-card-place--asked">
         <CommentCard
           editor={editor}

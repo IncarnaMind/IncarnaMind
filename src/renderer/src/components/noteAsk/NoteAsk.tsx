@@ -578,8 +578,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
             line={sendProblem ?? (otherNoteNews ? null : line)}
             unread={sendProblem || otherNoteNews ? null : persistedUnread}
             onOpen={() => {
+              focusNoteAsk(mindId, foot.current);
               if (!otherNoteNews && !line && persistedUnread && !upward) {
-                focusNoteAsk(mindId);
                 openColumnAt(persistedUnread.turnId);
               } else {
                 toggle();
@@ -706,38 +706,33 @@ function ConversationHandle({
   onOpen(): void;
 }) {
   const t = useT();
+  const label = t("noteAsk.showConversation");
+  const toggleClass = line
+    ? "note-ask-chevron"
+    : `note-ask-pill ${unread ? "note-ask-pill-has-unread" : "note-ask-pill-text"}`;
   return (
     <div data-testid="note-ask-handle" className="note-ask-handle">
-      {line ?? (
-        <button
-          type="button"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={onOpen}
-          className={
-            unread ? "note-ask-pill note-ask-pill-has-unread" : "note-ask-pill note-ask-pill-text"
-          }
-        >
-          <span className={unread ? "note-ask-pill-text" : undefined}>
-            {t("noteAsk.showConversation")}
-          </span>
-          {unread && (
-            <span data-testid="note-ask-unread-foot" className="note-ask-unread">
-              {t("noteAsk.unreadFoot", unread)}
-            </span>
-          )}
-        </button>
-      )}
+      {line}
       <button
         type="button"
         data-testid="note-ask-handle-toggle"
         aria-expanded="false"
-        aria-label={t("noteAsk.showConversation")}
-        title={t("noteAsk.showConversation")}
+        aria-label={unread && !line ? undefined : label}
+        title={line ? label : undefined}
         onMouseDown={(event) => event.preventDefault()}
         onClick={onOpen}
-        className="note-ask-chevron"
+        className={toggleClass}
       >
-        <ChevronRightLineIcon className="-rotate-90" />
+        {!line && <span className={unread ? "note-ask-pill-text" : undefined}>{label}</span>}
+        {!line && unread && (
+          <span data-testid="note-ask-unread-foot" className="note-ask-unread">
+            {t("noteAsk.unreadFoot", unread)}
+          </span>
+        )}
+        <ChevronRightLineIcon
+          aria-hidden="true"
+          className={line ? "-rotate-90" : "note-ask-chevron ms-auto -rotate-90"}
+        />
       </button>
     </div>
   );

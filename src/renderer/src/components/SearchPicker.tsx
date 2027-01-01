@@ -14,7 +14,7 @@ import { registerNativePopover, unregisterNativePopover } from "../editor/Popove
 import { enterFrom, exitToward } from "../motion";
 import { CheckLineIcon } from "./icons";
 import { menuClass, menuFrameClass, menuItemUnavailableClass, menuTitleClass } from "./ui";
-import { useFocusReturn } from "./useFocusReturn";
+import { focusPageFallback, useFocusReturn } from "./useFocusReturn";
 import { usePlacedOnResize } from "./usePlacedOnResize";
 
 const GAP_PX = 4;
@@ -391,7 +391,7 @@ export function SearchPicker<Id>({
           setActive(0);
           setScrollTop(0);
           onClose();
-          focus.giveBack(panel.current, anchor);
+          if (!focus.giveBack(panel.current, anchor)) focusPageFallback(panel.current);
         }
       }}
       onKeyDown={onKeyDown}

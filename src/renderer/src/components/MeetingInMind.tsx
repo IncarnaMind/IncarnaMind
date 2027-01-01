@@ -21,6 +21,7 @@ import { LineAction, ProblemLine } from "./ProblemLine";
 import { TranscriptLines } from "./TranscriptLines";
 import { useTabPlace } from "./tabs/tabItems";
 import { buttonStyle, fieldLabelClass, inputClass } from "./ui";
+import { focusPageFallback } from "./useFocusReturn";
 
 /**
  * A Meeting's place in its Note, under the title: the start block while it is ready, and a voice
@@ -239,7 +240,13 @@ export function MeetingAudioLine({
   const asking = asked && audio.kept;
   const said = useAudioSaid(meeting, t, language);
   const problem = useMeetings((state) => state.audioProblems[meeting.id]);
-  useDismissOnEscape(asking, () => keepAudio(meeting.id));
+  const confirmRef = useRef<HTMLParagraphElement>(null);
+  const dismissConfirm = () => {
+    const line = confirmRef.current;
+    keepAudio(meeting.id);
+    if (line?.contains(document.activeElement)) focusPageFallback(line);
+  };
+  useDismissOnEscape(asking, dismissConfirm);
   // Asked about while this line wasn't on screen, it is a question nobody saw.
   useEffect(() => {
     if (!raisedToAsk) keepAudio(meeting.id);
@@ -250,6 +257,7 @@ export function MeetingAudioLine({
     );
     return (
       <p
+        ref={confirmRef}
         role="alert"
         data-testid="meeting-audio-confirm"
         // Esc inside the question keeps the audio before anything around it folds.
@@ -257,7 +265,7 @@ export function MeetingAudioLine({
           if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented)
             return;
           event.preventDefault();
-          keepAudio(meeting.id);
+          dismissConfirm();
         }}
         className={`font-sans text-ui leading-5 break-words text-ink-meta ${className}`}
       >
@@ -269,7 +277,7 @@ export function MeetingAudioLine({
           autoFocus
           data-testid="meeting-audio-delete-confirm"
           onClick={() => {
-            keepAudio(meeting.id);
+            dismissConfirm();
             void deleteAudio(meeting.id);
           }}
           className="rounded-sm text-ink underline underline-offset-2"
@@ -279,7 +287,7 @@ export function MeetingAudioLine({
         <span aria-hidden="true"> · </span>
         <button
           type="button"
-          onClick={() => keepAudio(meeting.id)}
+          onClick={dismissConfirm}
           className="rounded-sm text-accent underline-offset-2 hover:underline"
         >
           {t("meetings.audio.keep")}
