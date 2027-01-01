@@ -98,6 +98,7 @@ for (const kind of ["picture", "chart", "word", "empty"] as const)
         };
       });
       const cdp = await window.context().newCDPSession(window);
+      if (kind !== "empty") await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Process", code: "KeyC", windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
       for (const text of ["c", "ch", "chao", "chaoxi"]) {
         await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
         await window.waitForTimeout(300);

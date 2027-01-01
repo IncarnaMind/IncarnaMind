@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { AllSelection, NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -89,46 +90,51 @@ function needsPreparation(state: EditorState): boolean {
 }
 
 export function compositionSelectionPlugin(editor: Editor): Plugin {
+  const prepare = (view: EditorView) => {
+  if (!view.editable || view.composing) return false;
+  const { state } = view;
+  if (!needsPreparation(state)) return false;
+  const { selection } = state;
+  const existing = new Set<string>();
+  state.doc.descendants((node) => {
+    const id = node.attrs[BLOCK_ID_ATTRIBUTE];
+    if (typeof id === "string") existing.add(id);
+  });
+  const paragraph = state.schema.nodes.paragraph;
+  let tr = state.tr;
+  if (selection instanceof NodeSelection && selection.node.isBlock && paragraph) {
+    const id = crypto.randomUUID();
+    tr = tr.replaceSelectionWith(paragraph.create({ [BLOCK_ID_ATTRIBUTE]: id }));
+    tr.setSelection(TextSelection.create(tr.doc, selection.from + 1));
+  } else {
+    tr = tr.deleteSelection();
+  }
+  view.dispatch(tr.scrollIntoView());
+  const created = new Set<string>();
+  view.state.doc.descendants((node) => {
+    const id = node.attrs[BLOCK_ID_ATTRIBUTE];
+    if (
+      node.type.name === "paragraph" &&
+      !node.content.size &&
+      typeof id === "string" &&
+      !existing.has(id)
+    ) {
+      created.add(id);
+    }
+  });
+  placeholders.set(editor, created);
+  if (view.hasFocus()) view.focus();
+  return false;
+  };
   return new Plugin({
     key: new PluginKey("compositionSelection"),
     props: {
       handleDOMEvents: {
-        compositionstart(view) {
-          if (!view.editable || view.composing) return false;
-          const { state } = view;
-          if (!needsPreparation(state)) return false;
-          const { selection } = state;
-          const existing = new Set<string>();
-          state.doc.descendants((node) => {
-            const id = node.attrs[BLOCK_ID_ATTRIBUTE];
-            if (typeof id === "string") existing.add(id);
-          });
-          const paragraph = state.schema.nodes.paragraph;
-          let tr = state.tr;
-          if (selection instanceof NodeSelection && selection.node.isBlock && paragraph) {
-            const id = crypto.randomUUID();
-            tr = tr.replaceSelectionWith(paragraph.create({ [BLOCK_ID_ATTRIBUTE]: id }));
-            tr.setSelection(TextSelection.create(tr.doc, selection.from + 1));
-          } else {
-            tr = tr.deleteSelection();
-          }
-          view.dispatch(tr.scrollIntoView());
-          const created = new Set<string>();
-          view.state.doc.descendants((node) => {
-            const id = node.attrs[BLOCK_ID_ATTRIBUTE];
-            if (
-              node.type.name === "paragraph" &&
-              !node.content.size &&
-              typeof id === "string" &&
-              !existing.has(id)
-            ) {
-              created.add(id);
-            }
-          });
-          placeholders.set(editor, created);
-          if (view.hasFocus()) view.focus();
+        keydown(view, event) {
+          if (event.keyCode === 229 && event.code === "KeyC" && !event.ctrlKey && !event.altKey && !event.metaKey && view.state.selection instanceof NodeSelection) prepare(view);
           return false;
         },
+        compositionstart: prepare,
       },
     },
   });
