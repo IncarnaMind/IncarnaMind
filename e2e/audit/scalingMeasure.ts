@@ -3,6 +3,11 @@ import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import { inspectFocus } from "../a11yAudit";
 import { setWindowSize } from "../app";
 
+interface SurfaceProbe {
+  open: () => Promise<void>;
+  close: () => Promise<void>;
+}
+
 export async function measureScaling(
   app: ElectronApplication,
   window: Page,
@@ -10,6 +15,7 @@ export async function measureScaling(
   screen: string,
   scale: number,
   language: string,
+  surfaceProbe?: SurfaceProbe,
 ) {
   const browserWindow = await app.browserWindow(window);
   const id = await browserWindow.evaluate((win) => win.id);
@@ -32,9 +38,15 @@ export async function measureScaling(
     [1280, 800],
     [900, 640],
   ] as const) {
-    await setZoom(1);
-    await setWindowSize(app, window, width, height);
     for (const zoom of [1, 5]) {
+      await setZoom(1);
+      await setWindowSize(app, window, width, height);
+      let openError: string | null = null;
+      try {
+        await surfaceProbe?.open();
+      } catch (error) {
+        openError = String(error);
+      }
       await setZoom(zoom);
       const actualZoom = await browserWindow.evaluate((win) => win.webContents.getZoomFactor());
       if (Math.abs(actualZoom - zoom) > 0.01)
@@ -257,11 +269,37 @@ export async function measureScaling(
       }, screen);
       const name = `${screen}-${language}-scale${scale}-${width}x${height}-zoom${zoom}`;
       const focus = await inspectFocus(window);
+      const contentSize = await browserWindow.evaluate((win) => win.getContentSize());
+      const sizeMismatch =
+        Math.abs(result.viewport.width * actualZoom - width) > 2 ||
+        Math.abs(result.viewport.height * actualZoom - height) > 2;
+      const scaleMismatch = Math.abs(result.viewport.deviceScale - scale * actualZoom) > 0.05;
       await window.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" });
+      let closeError: string | null = null;
+      try {
+        await surfaceProbe?.close();
+      } catch (error) {
+        closeError = String(error);
+      }
       await writeFile(
         info.outputPath(`${name}.json`),
         JSON.stringify(
-          { screen, language, scale, width, height, zoom, actualZoom, ...result, focus },
+          {
+            screen,
+            language,
+            scale,
+            width,
+            height,
+            zoom,
+            actualZoom,
+            contentSize,
+            sizeMismatch,
+            scaleMismatch,
+            ...result,
+            focus,
+            openError,
+            closeError,
+          },
           null,
           2,
         ),

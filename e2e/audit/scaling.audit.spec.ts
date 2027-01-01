@@ -75,7 +75,8 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         await setWindowSize(app, window, 1280, 800);
         await dismissChatSetup(window);
         await setLanguage(window, language);
-        const capture = (name: string) => measureScaling(app, window, info, name, scale, language);
+        const capture = (name: string, probe?: Parameters<typeof measureScaling>[6]) =>
+          measureScaling(app, window, info, name, scale, language, probe);
         await capture("home");
         await window.evaluate(async () => {
           const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -101,8 +102,15 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         const lastItem = allItems(window).last();
         await lastItem.scrollIntoViewIfNeeded();
         const menu = await openAllItemMenu(window, lastItem);
-        await capture("lower-right-menu");
-        await window.keyboard.press("Escape");
+        await capture("lower-right-menu", {
+          open: async () => {
+            if (!(await menu.isVisible())) await openAllItemMenu(window, allItems(window).last());
+          },
+          close: async () => {
+            await window.keyboard.press("Escape");
+            await menu.waitFor({ state: "hidden", timeout: 2_000 });
+          },
+        });
         await expect(menu).toBeHidden();
         const note = await seedNote(window, "Harbour notes", (doc, blocks) => {
           blocks.insert(0, [
@@ -117,8 +125,16 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         await capture("note-table-picture-change");
         await openExportOptions(window);
         await expect(window.getByTestId("export-dialog")).toBeVisible();
-        await capture("export-dialog");
-        await window.keyboard.press("Escape");
+        const dialog = window.getByTestId("export-dialog");
+        await capture("export-dialog", {
+          open: async () => {
+            if (!(await dialog.isVisible())) await openExportOptions(window);
+          },
+          close: async () => {
+            await window.keyboard.press("Escape");
+            await dialog.waitFor({ state: "hidden", timeout: 2_000 });
+          },
+        });
         await expect(window.getByTestId("export-dialog")).toBeHidden();
         await window.keyboard.press("ControlOrMeta+f");
         await capture("find");
@@ -160,13 +176,20 @@ for (const scale of [1, 1.25, 1.5, 2]) {
         await openFromAllByKey(window, `mind:${askNote}`);
         await writeFile(join(bin, "mode"), "ask-twenty");
         const group = window.locator('[data-testid="tab-group"][data-focused]');
-        await group.getByTestId("note-ask-input").click();
-        await window.keyboard.type("Check the ferry plans");
-        await window.keyboard.press("Enter");
         const card = window.getByTestId("own-ask-card").filter({ visible: true });
-        await expect(card).toBeVisible({ timeout: 30_000 });
-        await capture("note-conversation-ask");
-        await card.getByTestId("own-ask-deny").click();
+        await capture("note-conversation-ask", {
+          open: async () => {
+            if (await card.isVisible()) return;
+            await group.getByTestId("note-ask-input").click();
+            await window.keyboard.type("Check the ferry plans");
+            await window.keyboard.press("Enter");
+            await card.waitFor({ state: "visible", timeout: 30_000 });
+          },
+          close: async () => {
+            await card.getByTestId("own-ask-deny").click({ timeout: 2_000 });
+            await card.waitFor({ state: "hidden", timeout: 2_000 });
+          },
+        });
         const control = await recordMeeting(window);
         await expect(control).toHaveAttribute("data-status", "recording");
         await openMeetingSheet(window);
@@ -230,6 +253,16 @@ for (const scale of [1, 1.25, 1.5, 2]) {
           "checked-file-partly-supported",
           scale,
           language,
+          {
+            open: async () => {
+              if (!(await claimCard.isVisible())) await mark.click();
+              await claimCard.waitFor({ state: "visible", timeout: 2_000 });
+            },
+            close: async () => {
+              await checked.window.keyboard.press("Escape");
+              await claimCard.waitFor({ state: "hidden", timeout: 2_000 });
+            },
+          },
         );
       } finally {
         await checked.app.close();
