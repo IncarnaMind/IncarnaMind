@@ -61,7 +61,9 @@ export function setupStorage(ctx: Stage0 & { db: Database }) {
   const systemPaper = () =>
     paperFor(systemRegion(adapters.systemRegion?.(), adapters.systemLanguages()));
   const events = createEventHub();
-  const sleep = createSleepTracker();
+  const sleep = createSleepTracker({
+    onMissedWake: () => (adapters.log ?? silentLogger).warn("sleep.missedWake"),
+  });
   const knownSecrets = new Set<string>();
   // Logs what happens from here on, from the events: never the User's content.
   const activity = logActivity(events, adapters.log ?? silentLogger, knownSecrets);

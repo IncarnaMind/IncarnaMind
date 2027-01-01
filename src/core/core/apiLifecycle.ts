@@ -157,6 +157,7 @@ export function apiLifecycle(
       // As if each tab closed, before anything below stops (#1337).
       leftEmptyNotes.quitting();
       layouts.close();
+      sleep.close();
       lifetime.abort();
       libraryCopies.close();
       // First, so no layout reads a Document after the database below has closed.

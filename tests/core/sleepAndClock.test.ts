@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ASKED_CHECK_MS, createAskedChecks } from "../../src/core/agents/askedChecks";
 import { createStartLimit } from "../../src/core/agents/startLimit";
 import { heldTime } from "../../src/core/answers/checks/heldTime";
@@ -16,6 +16,10 @@ import { scriptedModel } from "../helpers/models";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("sleep and clock safeguards in core", () => {
   test("createStartLimit does not end a turn that was only asleep past its limit", async () => {
@@ -221,5 +225,138 @@ describe("sleep and clock safeguards in core", () => {
     const abort = new AbortController();
     const sig = held.timeout(50, abort.signal);
     await expect.poll(() => sig.aborted, { timeout: 1_000 }).toBe(true);
+  });
+
+  test("sleepTracker ends a missed sleep after 12 on-time beats and ignores a late wake", async () => {
+    vi.useFakeTimers();
+    let missed = 0;
+    let wakes = 0;
+    const sleep = createSleepTracker({
+      onMissedWake: () => {
+        missed += 1;
+      },
+    });
+    sleep.onWake(() => {
+      wakes += 1;
+    });
+    try {
+      sleep.sleep();
+      await vi.advanceTimersByTimeAsync(11 * 5_000);
+      expect(sleep.sleeping()).toBe(true);
+      expect(missed).toBe(0);
+      expect(wakes).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sleep.sleeping()).toBe(false);
+      expect(missed).toBe(1);
+      expect(wakes).toBe(1);
+
+      // A late OS resume after self-wake is a harmless no-op.
+      sleep.wake();
+      expect(missed).toBe(1);
+      expect(wakes).toBe(1);
+    } finally {
+      sleep.close();
+    }
+  });
+
+  test("sleepTracker resets its missed-wake count after a real sleep gap between beats", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const realPerf = performance.now.bind(performance);
+    let nowMs = 1_000;
+    performance.now = () => nowMs;
+    let missed = 0;
+    let wakes = 0;
+    const sleep = createSleepTracker({
+      onMissedWake: () => {
+        missed += 1;
+      },
+    });
+    sleep.onWake(() => {
+      wakes += 1;
+    });
+    try {
+      sleep.sleep();
+      for (let i = 0; i < 6; i++) {
+        nowMs += 5_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      expect(sleep.sleeping()).toBe(true);
+
+      // Simulate an OS sleep gap (> 2 * beatMs) before the next beat fires.
+      nowMs += 30_000;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sleep.sleeping()).toBe(true);
+      expect(missed).toBe(0);
+
+      // Count restarted at 0: 11 fresh on-time beats are still not enough.
+      for (let i = 0; i < 11; i++) {
+        nowMs += 5_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      expect(sleep.sleeping()).toBe(true);
+      expect(missed).toBe(0);
+
+      // The 12th consecutive on-time beat ends the missed sleep.
+      nowMs += 5_000;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sleep.sleeping()).toBe(false);
+      expect(missed).toBe(1);
+      expect(wakes).toBe(1);
+    } finally {
+      sleep.close();
+      performance.now = realPerf;
+    }
+  });
+
+  test("heldTime spends only the remaining awake budget after sleep past the limit", async () => {
+    vi.useFakeTimers();
+    const sleep = createSleepTracker();
+    const base = {
+      now: () => performance.now(),
+      sleep: (ms: number, signal: AbortSignal) =>
+        new Promise<void>((resolve, reject) => {
+          if (signal.aborted) return reject(signal.reason);
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          }, ms);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+    };
+    const held = heldTime(base, sleep);
+    const stop = new AbortController();
+    try {
+      let sleepDone = false;
+      const sleeping = held.timers.sleep(100, stop.signal).then(() => {
+        sleepDone = true;
+      });
+      const timedOut = held.timeout(100, stop.signal);
+
+      // 20 ms awake, then asleep from 20 ms to 250 ms (past the 100 ms limit).
+      await vi.advanceTimersByTimeAsync(20);
+      sleep.sleep();
+      await vi.advanceTimersByTimeAsync(230);
+      expect(sleepDone).toBe(false);
+      expect(timedOut.aborted).toBe(false);
+      sleep.wake();
+
+      // Only ~80 ms of awake budget remains (not a second full 100 ms).
+      await vi.advanceTimersByTimeAsync(79);
+      expect(sleepDone).toBe(false);
+      expect(timedOut.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await sleeping;
+      expect(sleepDone).toBe(true);
+      expect(timedOut.aborted).toBe(true);
+    } finally {
+      stop.abort();
+      sleep.close();
+    }
   });
 });

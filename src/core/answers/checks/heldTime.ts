@@ -104,10 +104,12 @@ export function heldTime(base: PaceTimers, sleep?: SleepTracker): HeldTime {
         let left = ms;
         while (left > 0) {
           if (holding > 0) await free(signal);
+          const started = base.now();
           const from = heldSoFar();
           await base.sleep(left, signal);
-          // Only the time held inside the sleep is owed: `free` sits out the rest of it.
-          left = Math.min(left, heldSoFar() - from);
+          const heldInSleep = heldSoFar() - from;
+          const awakeSpent = Math.max(0, base.now() - started - heldInSleep);
+          left -= awakeSpent;
           if (holding > 0) await free(signal);
         }
       } finally {
@@ -128,9 +130,12 @@ export function heldTime(base: PaceTimers, sleep?: SleepTracker): HeldTime {
           let left = ms;
           while (left > 0) {
             if (holding > 0) await free(until);
+            const started = performance.now();
             const from = heldHereSoFar();
             await sleepHere(left, until);
-            left = Math.min(left, heldHereSoFar() - from);
+            const heldInSleep = heldHereSoFar() - from;
+            const awakeSpent = Math.max(0, performance.now() - started - heldInSleep);
+            left -= awakeSpent;
             if (holding > 0) await free(until);
           }
           timedOut.abort(new DOMException("The check's time limit passed.", "TimeoutError"));

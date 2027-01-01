@@ -46,6 +46,8 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+export const EXPECTED_SLEEP_WALK_SCENARIOS = 10;
+
 export interface WalkReport {
   seed: number;
   sleepMinutes: number;
@@ -314,7 +316,6 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
     void linked;
 
     // Scenario 3: Note conversation writing + queued (held) message across sleep -> lands once!
-    scenarios.push("conversation-write-and-queue-across-sleep");
     const note = await core.createMind({ title: `Sleep Note ${seed}` });
     const mindClient = await connectToMind(core, note.id);
     writeMind(mindClient, [
@@ -332,48 +333,53 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
     if (t1.kind !== "started" && t1.kind !== "sent") {
       faults.push(`seed ${seed}: t1 did not start: ${t1.kind}`);
     } else {
-      // Queue a second message while t1 is writing
-      nextMode = "quick";
-      const t2 = await core.askInNote({
-        mindId: note.id,
-        pairingId: ownPairing.id,
-        conversationId: t1.conversationId,
-        words: `Queued sleep ask ${seed}`,
-      });
-      if (t2.kind !== "sent" && t2.kind !== "started") {
-        faults.push(`seed ${seed}: queued t2 failed: ${t2.kind}`);
-      }
-      // Wait until the runner actually entered run() before sleeping!
+      // Wait until the first runner has actually entered run() before changing nextMode or queueing t2.
       const waitRun1 = Date.now() + 3_000;
       while (Date.now() < waitRun1 && runGate.release === null) {
         await new Promise((r) => setTimeout(r, 10));
       }
-      await imitateSleep(sleepMs);
-      runGate.release?.();
-      runGate.release = null;
+      if (runGate.release === null) {
+        faults.push(`seed ${seed}: t1 never entered write-across-sleep runner`);
+      } else {
+        // Queue a second message while t1 is writing
+        nextMode = "quick";
+        const t2 = await core.askInNote({
+          mindId: note.id,
+          pairingId: ownPairing.id,
+          conversationId: t1.conversationId,
+          words: `Queued sleep ask ${seed}`,
+        });
+        if (t2.kind !== "sent" && t2.kind !== "started") {
+          faults.push(`seed ${seed}: queued t2 failed: ${t2.kind}`);
+        } else {
+          scenarios.push("conversation-write-and-queue-across-sleep");
+        }
+        await imitateSleep(sleepMs);
+        runGate.release();
+        runGate.release = null;
 
-      const waitEnd = Date.now() + 5_000;
-      while (Date.now() < waitEnd) {
+        const waitEnd = Date.now() + 5_000;
+        while (Date.now() < waitEnd) {
+          const turns = await core.noteTurnsForMind(note.id);
+          if (turns.length >= 2 && turns.every((t) => t.outcome === "landed")) break;
+          await new Promise((r) => setTimeout(r, 20));
+        }
         const turns = await core.noteTurnsForMind(note.id);
-        if (turns.length >= 2 && turns.every((t) => t.outcome === "landed")) break;
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      const turns = await core.noteTurnsForMind(note.id);
-      if (turns.length !== 2 || !turns.every((t) => t.outcome === "landed")) {
-        faults.push(
-          `seed ${seed}: turns after sleep=${JSON.stringify(turns.map((t) => t.outcome))}`,
-        );
-      }
-      // Exactly 2 requests sent (no duplicate sends!)
-      if (sentRequests.length - beforeSent !== 2) {
-        faults.push(
-          `seed ${seed}: expected 2 AI requests, saw ${sentRequests.length - beforeSent}`,
-        );
+        if (turns.length !== 2 || !turns.every((t) => t.outcome === "landed")) {
+          faults.push(
+            `seed ${seed}: turns after sleep=${JSON.stringify(turns.map((t) => t.outcome))}`,
+          );
+        }
+        // Exactly 2 requests sent (no duplicate sends!)
+        if (sentRequests.length - beforeSent !== 2) {
+          faults.push(
+            `seed ${seed}: expected 2 AI requests, saw ${sentRequests.length - beforeSent}`,
+          );
+        }
       }
     }
 
     // Scenario 4: Ask card waiting for User's yes across 10m/9h sleep -> answerable after wake!
-    scenarios.push("ask-card-across-sleep");
     nextMode = "ask-across-sleep";
     const askNote = await core.createMind({ title: `Ask Card Note ${seed}` });
     const askStart = await core.askInNote({
@@ -382,7 +388,9 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
       conversationId: null,
       words: `Run tool ${seed}`,
     });
-    if (askStart.kind === "started" || askStart.kind === "sent") {
+    if (askStart.kind !== "started" && askStart.kind !== "sent") {
+      faults.push(`seed ${seed}: ask-card start failed: ${askStart.kind}`);
+    } else {
       let questionId: string | null = null;
       const qWait = Date.now() + 3_000;
       while (Date.now() < qWait && !questionId) {
@@ -395,6 +403,7 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
       if (!questionId) {
         faults.push(`seed ${seed}: ask card never appeared`);
       } else {
+        scenarios.push("ask-card-across-sleep");
         await imitateSleep(sleepMs);
         await core.answerInNote(askStart.conversationId, questionId, "once");
         const w = Date.now() + 3_000;
@@ -411,7 +420,6 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
     }
 
     // Scenario 5: AI program ended during sleep -> never stuck working!
-    scenarios.push("ai-exited-during-sleep");
     nextMode = "exit-during-sleep";
     const exitNote = await core.createMind({ title: `Exit Note ${seed}` });
     const exitStart = await core.askInNote({
@@ -420,33 +428,41 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
       conversationId: null,
       words: `Exit mid-sleep ${seed}`,
     });
-    if (exitStart.kind === "started" || exitStart.kind === "sent") {
+    if (exitStart.kind !== "started" && exitStart.kind !== "sent") {
+      faults.push(`seed ${seed}: exit-during-sleep start failed: ${exitStart.kind}`);
+    } else {
       const waitRunExit = Date.now() + 3_000;
       while (Date.now() < waitRunExit && runGate.release === null) {
         await new Promise((r) => setTimeout(r, 10));
       }
-      await imitateSleep(10 * MINUTE, () => {
-        runGate.release?.();
-        runGate.release = null;
-      });
-      const w = Date.now() + 3_000;
-      while (Date.now() < w) {
+      if (runGate.release === null) {
+        faults.push(`seed ${seed}: exit-during-sleep never entered runner`);
+      } else {
+        scenarios.push("ai-exited-during-sleep");
+        await imitateSleep(10 * MINUTE, () => {
+          runGate.release?.();
+          runGate.release = null;
+        });
+        const w = Date.now() + 3_000;
+        while (Date.now() < w) {
+          const turns = await core.noteTurnsForMind(exitNote.id);
+          if (turns[0] && turns[0].outcome !== "working") break;
+          await new Promise((r) => setTimeout(r, 20));
+        }
         const turns = await core.noteTurnsForMind(exitNote.id);
-        if (turns[0] && turns[0].outcome !== "working") break;
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      const turns = await core.noteTurnsForMind(exitNote.id);
-      if (turns[0]?.outcome === "working") {
-        faults.push(`seed ${seed}: turn stuck working after AI program exited during sleep`);
-      }
-      const running = await core.noteRunningTurns();
-      if (running.some((r) => r.mindId === exitNote.id)) {
-        faults.push(`seed ${seed}: noteRunningTurns still lists exited turn`);
+        if (turns.length === 0) {
+          faults.push(`seed ${seed}: exit-during-sleep left no ended turn`);
+        } else if (turns[0]?.outcome === "working") {
+          faults.push(`seed ${seed}: turn stuck working after AI program exited during sleep`);
+        }
+        const running = await core.noteRunningTurns();
+        if (running.some((r) => r.mindId === exitNote.id)) {
+          faults.push(`seed ${seed}: noteRunningTurns still lists exited turn`);
+        }
       }
     }
 
     // Scenario 6: Built-in Check across sleep longer than claimTimeLimitMs + offline->online recovery!
-    scenarios.push("builtin-check-sleep-and-offline");
     pauseNextCheck = true;
     const claimPromise = core.checkClaim({ claim: claimSentence });
     const waitCheckHold = Date.now() + 3_000;
@@ -455,6 +471,8 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
     }
     if (checkGate.release === null) {
       faults.push(`seed ${seed}: built-in check never reached model call before sleep`);
+    } else {
+      scenarios.push("builtin-check-sleep-and-offline");
     }
     core.systemSleeping();
     await new Promise((r) => setTimeout(r, 360)); // longer than 300ms claimTimeLimitMs!

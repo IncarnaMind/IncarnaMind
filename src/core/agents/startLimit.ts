@@ -28,21 +28,7 @@ export function createStartLimit(
   stopping: AbortSignal,
   silent: () => void,
   sleep?: SleepTracker,
-): StartLimit;
-export function createStartLimit(
-  ms: number,
-  stopping: AbortSignal,
-  sleep: SleepTracker | undefined,
-  silent: () => void,
-): StartLimit;
-export function createStartLimit(
-  ms: number,
-  stopping: AbortSignal,
-  third: (() => void) | SleepTracker | undefined,
-  fourth?: (() => void) | SleepTracker,
 ): StartLimit {
-  const silent = typeof third === "function" ? third : (fourth as () => void);
-  const sleep = typeof third === "function" ? (fourth as SleepTracker | undefined) : third;
   let timer: ReturnType<typeof setInterval> | undefined;
   let heard = false;
   const end = () => {

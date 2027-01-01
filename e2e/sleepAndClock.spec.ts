@@ -294,11 +294,11 @@ test("across sleep and wake, a writing Note conversation, queued follow-up, unse
       .poll(
         async () => {
           const outcomes = await outcomesOf(window, mindId);
-          return outcomes[3];
+          return outcomes.length === 4 ? outcomes[3] : null;
         },
         { timeout: 30_000 },
       )
-      .not.toBe("working");
+      .toMatch(/^(failed|stopped|landed)$/);
     await expect
       .poll(() =>
         window.evaluate(async () => {

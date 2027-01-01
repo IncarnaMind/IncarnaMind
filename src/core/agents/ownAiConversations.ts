@@ -2077,10 +2077,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let calls = 0;
     let compacting = false;
     let quiet: NoteTurnEvent["quiet"] = false;
-    const startLimit = createStartLimit(START_MS, signal, options.sleep, () => {
+    const onNoAnswer = () => {
       lost ??= "no-answer";
       stop.abort();
-    });
+    };
+    const startLimit = createStartLimit(START_MS, signal, onNoAnswer, options.sleep);
     const heard = () => {
       startLimit.alive();
       heardAt = awake();
