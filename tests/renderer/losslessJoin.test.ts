@@ -68,12 +68,12 @@ function nestedNote(context: "list" | "cell") {
 
 function press(
   editor: ReturnType<typeof note>,
-  key: "Backspace" | "Delete",
+  key: "Backspace" | "Delete" | "h",
   modifiers: Partial<Pick<KeyboardEvent, "ctrlKey" | "altKey" | "metaKey" | "shiftKey">> = {},
 ) {
   const event = {
     key,
-    keyCode: key === "Backspace" ? 8 : 46,
+    keyCode: key === "Backspace" ? 8 : key === "Delete" ? 46 : 72,
     shiftKey: false,
     altKey: false,
     ctrlKey: false,
@@ -204,6 +204,28 @@ describe("joining Blocks with incompatible content", () => {
     expect(editor.getJSON()).toEqual(typed);
     editor.commands.undo();
     expect(editor.getJSON()).toEqual(initial);
+  });
+
+  test("Control+H at the edge keeps the formula on macOS", () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { platform: "MacIntel", userAgent: "Macintosh" },
+    });
+    try {
+      const editor = note();
+      const before = editor.getJSON();
+      const boundary = editor.state.doc.child(0).nodeSize;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, boundary + 1)),
+      );
+      expect(press(editor, "h", { ctrlKey: true })).toBe(true);
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.state.selection.from).toBe(boundary - 1);
+    } finally {
+      if (original) Object.defineProperty(globalThis, "navigator", original);
+      else Reflect.deleteProperty(globalThis, "navigator");
+    }
   });
 
   for (const generated of [false, true])
