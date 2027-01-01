@@ -304,5 +304,5 @@ export function stripHiddenFromSelection(
   }
   const from = tr.mapping.map(selection.from, 1);
   const to = tr.mapping.map(selection.to, -1);
-  return tr.doc.slice(from, Math.max(from, to));
+  return tr.doc.slice(from, Math.max(from, to), true);
 }

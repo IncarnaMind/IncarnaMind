@@ -108,6 +108,8 @@ export const markFoundMeta = (match: FindMatch): [PluginKey<FindState>, FindMeta
  */
 export const FindInMind = Extension.create({
   name: "findInMind",
+  // After ProposalRewrites (priority 90) so hiddenProposalRanges is updated before Find reads it.
+  priority: 80,
 
   addProseMirrorPlugins() {
     return [

@@ -15,13 +15,16 @@ import {
   MIND_CONTENT_FIELD,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
 } from "../../src/core/api";
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
 import {
   FindInMind,
   findMatches,
+  findStateOf,
   replaceAllInMind,
   replaceMatches,
+  setFindQuery,
 } from "../../src/renderer/src/editor/findInMind";
 import { collectHiddenProposalRanges } from "../../src/renderer/src/editor/hiddenProposalRanges";
 import {
@@ -34,6 +37,7 @@ import {
   changedBlocks,
   hiddenProposalRanges,
   ProposalRewrites,
+  proposalRewritesKey,
 } from "../../src/renderer/src/editor/proposalRewrites";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { boundEditorTo } from "../helpers/editor";
@@ -307,7 +311,39 @@ describe("hidden Proposal block operations, moves, copies, Find & Replace, and b
       expect(proposalsIn(editor.state.doc)).toHaveLength(1);
     }
 
-    // 2. Applying change: hidden deleted words are stripped on Copy, keeping only visible text.
+    // 2. Applying change: hidden deleted words are stripped on Copy, keeping only visible text and parent wrappers (e.g. heading).
+    {
+      const { editor } = openFixture(
+        (b) => {
+          const h = new Y.XmlElement("heading");
+          h.setAttribute(BLOCK_ID_ATTRIBUTE, "h1");
+          h.setAttribute("level", 2 as unknown as string);
+          const t = new Y.XmlText();
+          const ref = { id: "chg-1", request: REQ };
+          t.insert(0, "OLD words", { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+          t.insert("OLD words".length, "NEW heading", {
+            [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+            [GENERATED_MARK]: {},
+          });
+          h.insert(0, [t]);
+          b.insert(0, [h]);
+        },
+        { applying: true },
+      );
+      const b = blockAt(editor, 0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          TextSelection.create(editor.state.doc, b.pos + 1, b.pos + b.size - 1),
+        ),
+      );
+      let copied = editor.state.selection.content();
+      for (const p of editor.state.plugins) {
+        if (p.props.transformCopied) copied = p.props.transformCopied.call(p, copied, editor.view);
+      }
+      expect(copied.content.firstChild?.type.name).toBe("heading");
+      expect(copied.content.firstChild?.textContent).toBe("NEW heading");
+    }
+
     {
       const { editor } = openFixture(two, { applying: true });
       const b = blockAt(editor, 1);
@@ -383,10 +419,21 @@ describe("hidden Proposal block operations, moves, copies, Find & Replace, and b
         ]),
       );
       const start = show(editor);
-      // Hidden "OLD" in paragraph b must not be found
+      // Hidden "OLD" in paragraph b must not be found (both direct helper and live FindInMind plugin)
       expect(
         findMatches(editor.state.doc, "OLD", {}, hiddenProposalRanges(editor.state)),
       ).toHaveLength(1);
+      setFindQuery(editor, "OLD");
+      expect(findStateOf(editor).matches).toHaveLength(1);
+      // Toggling "Show original" refreshes FindInMind so the now-visible original is found
+      editor.view.dispatch(
+        editor.state.tr.setMeta(proposalRewritesKey, { toggle: "proposal:chg-1" }),
+      );
+      expect(findStateOf(editor).matches).toHaveLength(2);
+      editor.view.dispatch(
+        editor.state.tr.setMeta(proposalRewritesKey, { toggle: "proposal:chg-1" }),
+      );
+      expect(findStateOf(editor).matches).toHaveLength(1);
       // Even raw matches touching hidden "OLD" in paragraph b must be skipped by replaceMatches
       const rawOld = findMatches(editor.state.doc, "OLD");
       expect(rawOld).toHaveLength(2);
@@ -402,6 +449,57 @@ describe("hidden Proposal block operations, moves, copies, Find & Replace, and b
       undoOnce(editor);
       expect(show(editor)).toBe(start);
       expect(proposalsIn(editor.state.doc)).toHaveLength(1);
+    }
+
+    // 4. Replacing a substring inside a Word Proposal with matching text never inherits Proposal mark (survives Refuse)
+    {
+      const { editor } = openFixture((b) => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute(BLOCK_ID_ATTRIBUTE, "w1");
+        const ref = { id: `${WORD_CHANGE_ID}1`, request: "word" };
+        const t = new Y.XmlText();
+        t.insert(0, "ab", { bold: {}, [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref });
+        t.insert(2, "cd", { [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref });
+        p.insert(0, [t]);
+        b.insert(0, [p]);
+      });
+      expect(replaceAllInMind(editor, "bcd", "b", {})).toBe(1);
+      resolveInEditor(editor, "all", "reject");
+      expect(show(editor)).toBe("b");
+    }
+
+    // 5. Ctrl+Backspace on a nonempty selection overlapping hidden + visible text deletes only visible text
+    {
+      const { editor } = openFixture(two);
+      const b = blockAt(editor, 1);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          TextSelection.create(editor.state.doc, b.pos + 1, b.pos + b.size - 1),
+        ),
+      );
+      let prevented = false;
+      const ev = {
+        key: "Backspace",
+        ctrlKey: true,
+        altKey: false,
+        metaKey: false,
+        shiftKey: false,
+        isComposing: false,
+        keyCode: 8,
+        preventDefault: () => {
+          prevented = true;
+        },
+      } as unknown as KeyboardEvent;
+      let handled = false;
+      for (const p of editor.state.plugins) {
+        if (p.props.handleKeyDown?.call(p, editor.view, ev)) {
+          handled = true;
+          break;
+        }
+      }
+      expect(handled).toBe(true);
+      expect(prevented).toBe(true);
+      expect(show(editor)).toBe("Before line | [-OLD words here-] | After line");
     }
   });
 

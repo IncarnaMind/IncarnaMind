@@ -237,15 +237,12 @@ export function hiddenProposalEditPlugin(
           event.preventDefault();
           return true;
         }
-        // Let word/line deletes (Alt/Ctrl/Meta + Backspace/Delete) reach beforeinput so
-        // getTargetRanges() supplies the exact visual word or line range on screen.
-        if (
-          (event.key === "Backspace" || event.key === "Delete") &&
-          !event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey
-        ) {
+        if (event.key === "Backspace" || event.key === "Delete") {
           const dir: -1 | 1 = event.key === "Backspace" ? -1 : 1;
+          const modified = event.altKey || event.ctrlKey || event.metaKey;
+          // Collapsed word/line deletes fall through to beforeinput for getTargetRanges();
+          // nonempty overlapping selections run here before Tiptap's Mod-Backspace keymap.
+          if (modified && view.state.selection.empty) return false;
           if (!applyVisibleDelete(view, hidden, dir, "char")) return false;
           event.preventDefault();
           return true;

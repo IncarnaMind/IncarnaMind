@@ -20,6 +20,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   dragBlock,
+  expectReadyDocuments,
   frontMind,
   launchApp,
   pointAndClick,
@@ -138,7 +139,10 @@ async function clickLeftEdge(window: Page, locator: ReturnType<Page["locator"]>)
 
 async function rejectChange(window: Page): Promise<void> {
   const editor = frontMind(window).getByTestId("mind-editor");
-  await pointAndClick(window, editor.locator("ins.proposal-insert, del.proposal-delete").first());
+  await pointAndClick(
+    window,
+    editor.locator("ins.proposal-insert:visible, del.proposal-delete:visible").first(),
+  );
   const reject = frontMind(window).getByTestId("change-reject").first();
   await expect(reject).toBeVisible();
   await pointAndClick(window, reject);
@@ -521,12 +525,14 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
     const docPath = join(sources, "Harbour.txt");
     await writeFile(docPath, "Harbour quote from the north quay log.\n");
     await addDocuments(window, [docPath]);
-    const docId = await window.evaluate(async () => {
+    await expectReadyDocuments(window, 1);
+    const docInfo = await window.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const docs = await core.listDocuments();
-      return docs[0]?.id ?? "";
+      const first = docs[0];
+      return first ? { id: first.id, name: first.name, contentHash: first.contentHash } : null;
     });
-    expect(docId).not.toBe("");
+    expect(docInfo).not.toBeNull();
 
     const cutId = await seedNote(window, "Cut paste citation", (c) => {
       const p1 = new Y.XmlElement("paragraph");
@@ -535,8 +541,13 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
       const tBefore = new Y.XmlText();
       tBefore.insert(0, "OLD cited ", { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
       const cite = new Y.XmlElement(CITATION_NODE);
-      cite.setAttribute("documentId", docId);
+      cite.setAttribute("passageId", `passage-${docInfo?.id ?? ""}`);
+      cite.setAttribute("documentId", docInfo?.id ?? "");
+      cite.setAttribute("documentName", docInfo?.name ?? "Harbour.txt");
+      cite.setAttribute("contentHash", docInfo?.contentHash ?? "");
+      cite.setAttribute("location", { kind: "text", offset: 0, length: 38 } as unknown as string);
       cite.setAttribute("quote", "Harbour quote from the north quay log.");
+      cite.setAttribute("check", "found");
       setProposal(cite, blockProposal(ref, "delete", ""));
       const tAfter = new Y.XmlText();
       tAfter.insert(0, "NEW visible words.", {
@@ -579,15 +590,17 @@ test("Replace all and Cut + Paste with a Citation preserve hidden originals, Ref
     });
     await focusAtDocPos(window, targetEnd);
     await window.keyboard.press("ControlOrMeta+v");
-    await expect(cutEditor.locator("p").nth(1).locator(".citation-marker")).toHaveCount(1);
+    await expect(cutEditor.locator("p").nth(1).getByTestId("citation")).toHaveCount(1);
     await expect(cutEditor.locator("p").nth(1)).toContainText("Target: OLD cited");
 
     // 1 Undo removes paste; another Undo restores the cut rewritten paragraph; Refuse restores original.
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(cutEditor.locator("p").nth(1).locator(".citation-marker")).toHaveCount(0);
+    await expect(cutEditor.locator("p").nth(1).getByTestId("citation")).toHaveCount(0);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(cutEditor.locator("p.change-rewritten")).toBeVisible();
     await rejectChange(window);
     await expect(cutEditor.locator("p").first()).toContainText("OLD cited");
-    await expect(cutEditor.locator("p").first().locator(".citation-marker")).toHaveCount(1);
+    await expect(cutEditor.locator("p").first().getByTestId("citation")).toHaveCount(1);
   } finally {
     await app.close();
     await removeDataFolder(sources);

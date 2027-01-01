@@ -1,7 +1,7 @@
 import type { VirtualElement } from "@floating-ui/dom";
 import { NodeRangeSelection } from "@tiptap/extension-node-range";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, Selection } from "@tiptap/pm/state";
+import { type EditorState, NodeSelection, Selection } from "@tiptap/pm/state";
 import { CellSelection, cellAround } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -16,14 +16,26 @@ import { findBlock, questionWithAnswer } from "./blockCommands";
 import { ClipboardMenuItems } from "./clipboardItems";
 import { focusNow } from "./footnoteSchema";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { hiddenProposalRanges } from "./proposalRewrites";
 
-/** The position just inside a node's first textblock, if it has one. */
-function firstTextPos(node: ProseMirrorNode, pos: number): number | null {
-  if (node.isTextblock) return pos + 1;
+function firstVisibleIn(state: EditorState, textblock: ProseMirrorNode, pos: number): number {
+  let at = pos + 1;
+  const end = pos + textblock.nodeSize - 1;
+  for (const h of hiddenProposalRanges(state)) {
+    if (h.kind !== "inline" || h.to <= at) continue;
+    if (h.from > at) break;
+    at = Math.min(h.to, end);
+  }
+  return at;
+}
+
+/** The first visible position inside a node's first textblock, if it has one. */
+function firstTextPos(state: EditorState, node: ProseMirrorNode, pos: number): number | null {
+  if (node.isTextblock) return firstVisibleIn(state, node, pos);
   let found: number | null = null;
   node.descendants((child, offset) => {
     if (found !== null) return false;
-    if (child.isTextblock) found = pos + 1 + offset + 1;
+    if (child.isTextblock) found = firstVisibleIn(state, child, pos + 1 + offset);
     return found === null;
   });
   return found;
@@ -85,7 +97,7 @@ function itemUnderPointer(
     const node = $pos.node(depth);
     if (node.type.name !== "listItem" && node.type.name !== "taskItem") continue;
     const pos = $pos.before(depth);
-    return { node, pos, textPos: firstTextPos(node, pos) };
+    return { node, pos, textPos: firstTextPos(editor.state, node, pos) };
   }
   return null;
 }
@@ -110,15 +122,15 @@ function handleAnchor(
       // The text edge: the editor's box reaches over the margin (styles.css, `--editor-gutter`).
       const edge = view.dom.getBoundingClientRect().left + Number.parseFloat(style.paddingLeft);
       const item = itemUnderPointer(editor, block, pointer);
-      const textPos = item?.textPos ?? firstTextPos(block.node, block.pos);
+      const textPos = item?.textPos ?? firstTextPos(editor.state, block.node, block.pos);
       const first = textPos === null ? null : firstOfLine(editor, item ?? block, textPos);
       const x = first === null ? edge - gap : first.left - (first.touching ? 0 : gap);
       let y: number;
-      if (textPos !== null) {
-        const line = view.coordsAtPos(textPos);
+      const line = textPos === null ? null : view.coordsAtPos(textPos, 1);
+      if (line && (line.top !== 0 || line.bottom !== 0)) {
         y = (line.top + line.bottom) / 2;
       } else {
-        // A formula or a rule: the middle of its first line.
+        // A formula, a rule, or a block whose leading text is hidden: the middle of its first line.
         const dom = view.nodeDOM(block.pos);
         const rect = dom instanceof Element ? dom.getBoundingClientRect() : new DOMRect();
         y = rect.top + Math.min(rect.height, Number.parseFloat(style.lineHeight) || 28) / 2;
