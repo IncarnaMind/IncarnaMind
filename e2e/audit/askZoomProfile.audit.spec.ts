@@ -91,6 +91,28 @@ test("a repeated ask stays responsive at maximum zoom", async () => {
     await card.waitFor({ state: "hidden" });
     await ask();
     await window.screenshot({ path: info.outputPath("ask-before-zoom.png") });
+    const layouts: string[] = [];
+    window.on("console", (message) => {
+      if (message.text().startsWith("AUDIT_LAYOUT ")) layouts.push(message.text());
+    });
+    await window.evaluate(() => {
+      const oldRect = Element.prototype.getBoundingClientRect;
+      const oldRanges = Range.prototype.getClientRects;
+      let count = 0;
+      const record = () => {
+        count += 1;
+        if (count < 20 || (count <= 100_000 && count % 1_000 === 0))
+          console.log(`AUDIT_LAYOUT ${count} ${new Error().stack}`);
+      };
+      Element.prototype.getBoundingClientRect = function () {
+        record();
+        return oldRect.call(this);
+      };
+      Range.prototype.getClientRects = function () {
+        record();
+        return oldRanges.call(this);
+      };
+    });
     const cdp = await window.context().newCDPSession(window);
     await cdp.send("Profiler.enable");
     await cdp.send("Profiler.start");
@@ -109,7 +131,7 @@ test("a repeated ask stays responsive at maximum zoom", async () => {
     const profile = await within(cdp.send("Profiler.stop"), 8_000);
     await writeFile(
       info.outputPath("ask-zoom-profile.json"),
-      JSON.stringify({ responsive, profile }),
+      JSON.stringify({ responsive, profile, layouts }),
     );
     expect(
       responsive,
