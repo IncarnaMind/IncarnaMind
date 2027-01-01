@@ -9,7 +9,13 @@
  *   accepted AI text.
  */
 import type { MarkType, Mark as ProseMirrorMark, Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import {
+  type EditorState,
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
@@ -158,6 +164,7 @@ function removedMarkedCounts(
 /** Keeps Proposal marks off what the User types, pastes or composes, while preserving moved Proposals. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
+    key: new PluginKey("ownProposalMarks"),
     appendTransaction(transactions, before, state) {
       const types = proposalMarkTypes(state);
       if (types.length === 0 || !transactions.some(isLocalEdit)) return null;
