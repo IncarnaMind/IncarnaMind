@@ -1,6 +1,11 @@
 import type * as Y from "yjs";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
-import { movedAnchorFor, type ToldVersionEntry, type ToldVersionsState } from "./namedNotePlaces";
+import {
+  movedAnchorFor,
+  type ToldVersionEntry,
+  type ToldVersionsState,
+  versionFromOtherNote,
+} from "./namedNotePlaces";
 import { type Beside, besideOf, changedCause, writtenOver, wroteSince } from "./noteWriteCause";
 import {
   type AskedChange,
@@ -92,6 +97,14 @@ export function inspectNoteVersion(input: {
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
     return { ok: true, kind: "no-record", note, currentBlocks };
+  }
+  // A version nobody was told, such as "0", has nothing to write over in an empty Note.
+  if (
+    !then &&
+    isEmptyNoteForFirstWrite(blocks) &&
+    !versionFromOtherNote(versions, pairingId, mindId, version)
+  ) {
+    return { ok: true, kind: "empty", note, emptyNote: true };
   }
   const settled = settledOf(blocks, pairingId, reaches);
   if (!then) return { ok: false, reason: "conflict", kept, then, settled };
