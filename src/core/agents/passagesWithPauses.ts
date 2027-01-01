@@ -68,6 +68,25 @@ export async function runCheckTaskTurn<T>(
   return inCheckTurn(work);
 }
 
+/** Wraps `checkTask` and `landJudged` so each runs in a cooperative turn without growing `access.ts`. */
+export function createCheckTurns<
+  TaskArgs extends [string, ...unknown[]],
+  TaskResult,
+  LandArgs extends unknown[],
+  LandResult,
+>(
+  warmNote: ((mindId: string, yieldTurn: () => Promise<void>) => Promise<void>) | undefined,
+  checkTask: (...args: TaskArgs) => TaskResult,
+  landJudged: (...args: LandArgs) => LandResult,
+) {
+  return {
+    task: (...args: TaskArgs): Promise<TaskResult> =>
+      runCheckTaskTurn(warmNote, args[0], () => checkTask(...args)),
+    land: (before: () => void, ...args: LandArgs): Promise<LandResult> =>
+      inCheckTurn(() => landJudged(...args), before),
+  };
+}
+
 /**
  * Yields to the macrotask queue once synchronous work in the current turn passes the slice budget.
  * Uses `Date.now()` so fake-timer unit tests (where `Date.now()` stays frozen) never stall.
@@ -87,12 +106,13 @@ export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
  * otherwise). Only runs synchronous work so async I/O (such as embeddings) never holds the turn
  * queue. Uses `Date.now()` so fake-timer unit tests never stall.
  */
-export async function inCheckTurn<T>(work: () => T): Promise<T> {
+export async function inCheckTurn<T>(work: () => T, beforeWork?: () => void): Promise<T> {
   const now = Date.now();
   if (now - lastWorkEndedAt >= IDLE_GAP_MS) sliceBusyMs = 0;
   const limit = isUserTyping(now) ? TYPING_TURN_YIELD_MS : IDLE_TURN_YIELD_MS;
   // Fast path when no other turn is waiting and the current slice budget still has room.
   if (checkQueueDepth === 0 && !isUserTyping(now) && sliceBusyMs < limit) {
+    beforeWork?.();
     const start = Date.now();
     try {
       return work();
@@ -121,6 +141,7 @@ export async function inCheckTurn<T>(work: () => T): Promise<T> {
     } else if (waited) {
       turnEpoch += 1;
     }
+    beforeWork?.();
     const start = Date.now();
     const result = work();
     const after = Date.now();

@@ -306,7 +306,7 @@ import { areMonthsOfOne } from "./ownPeriodPassages";
 import { workedFrom } from "./ownWorking";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
-import { inCheckTurn, runCheckTaskTurn } from "./passagesWithPauses";
+import { createCheckTurns } from "./passagesWithPauses";
 import {
   createPassageWindowFormatter,
   excerpt,
@@ -2315,8 +2315,7 @@ export function createAgentAccess(
   const checkShareMod = createCheckShare(stage3, readPartsMod, checkSheetsMod, checkFactsMod);
   const { standingShareState, redoLeadOf, redoOf, rowsAsked, packDrawn, inItsTask } = checkShareMod;
 
-  const checkTaskTurn = (...args: Parameters<typeof deps.checkTask>) =>
-    runCheckTaskTurn(deps.warmNote, args[0], () => deps.checkTask(...args));
+  const checkTurns = createCheckTurns(deps.warmNote, deps.checkTask, deps.landJudged);
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
@@ -2380,7 +2379,7 @@ export function createAgentAccess(
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
       for (;;) {
-        const peeked = await checkTaskTurn(
+        const peeked = await checkTurns.task(
           mindId,
           checkReach(pairing),
           every,
@@ -2469,7 +2468,7 @@ export function createAgentAccess(
             return { ok: true, value: { task: provisionalTask, sentences: [] } };
           }
           const longIds = new Set(tooLongIds);
-          const claimedLong = await checkTaskTurn(
+          const claimedLong = await checkTurns.task(
             mindId,
             checkReach(pairing),
             every,
@@ -2587,7 +2586,7 @@ export function createAgentAccess(
         }
         const keptIds = allPending.slice(0, shownCount).map(sentenceIdOf);
         const keptSet = new Set(keptIds);
-        const claimed = await checkTaskTurn(
+        const claimed = await checkTurns.task(
           mindId,
           checkReach(pairing),
           every,
@@ -2728,7 +2727,7 @@ export function createAgentAccess(
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
       const { taskLimits, rollback } = claimSharedDraw(share, draws, deps);
-      const drawn = await checkTaskTurn(
+      const drawn = await checkTurns.task(
         mindId,
         checkReach(pairing),
         every,
@@ -6806,32 +6805,30 @@ export function createAgentAccess(
           const landed: Judged<LandedCheck> =
             held && !holder
               ? { ok: false, reason: "unknown-task" }
-              : await inCheckTurn(() => {
-                  notStopped(hears);
-                  return deps.landJudged(
-                    mind.id,
-                    inScope,
-                    pairing.name,
-                    task,
-                    [
-                      ...judged.flatMap((each) =>
-                        passHolds.has(each.n)
-                          ? []
-                          : sentBefore.has(each.n)
-                            ? [{ ...each, sentBack: "before" as const }]
-                            : [each],
-                      ),
-                      ...sentBack,
-                    ],
-                    libraryVersionOf(pairing, scopeMindId),
-                    share,
-                    reportRunKey,
-                    reportedReadIds,
-                    only?.narrow ?? narrowCheck.narrowOf(grant),
-                    grant?.reportedModel?.() ?? null,
-                    allDocumentsOfGrant(grant),
-                  );
-                });
+              : await checkTurns.land(
+                  () => notStopped(hears),
+                  mind.id,
+                  inScope,
+                  pairing.name,
+                  task,
+                  [
+                    ...judged.flatMap((each) =>
+                      passHolds.has(each.n)
+                        ? []
+                        : sentBefore.has(each.n)
+                          ? [{ ...each, sentBack: "before" as const }]
+                          : [each],
+                    ),
+                    ...sentBack,
+                  ],
+                  libraryVersionOf(pairing, scopeMindId),
+                  share,
+                  reportRunKey,
+                  reportedReadIds,
+                  only?.narrow ?? narrowCheck.narrowOf(grant),
+                  grant?.reportedModel?.() ?? null,
+                  allDocumentsOfGrant(grant),
+                );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
           if (!landed.ok) {
@@ -7396,9 +7393,8 @@ export function createAgentAccess(
               } else if (error instanceof MindReadOnlyError) {
                 drawError = readOnlyMessage(error);
                 drawReadOnly = true;
-              } else if (error instanceof AgentRefusedError) {
-                drawError = error.message;
-              } else {
+              } else if (error instanceof AgentRefusedError) drawError = error.message;
+              else {
                 deps.reportError(error);
                 drawError = t("agents.check.nextDrawFailed");
               }
