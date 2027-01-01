@@ -1710,6 +1710,7 @@ export async function runProfileCli(
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
         "  --program-bin <bin> Explicit binary path (default: found on PATH)",
+        "                      For real native standalone runs, use a wrapper that confines access to the run folder.",
         "  --command <cmd>     Full custom ACP command (for --program custom-acp)",
         "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
         "  --dry-run           Run against eval/ownAiLive/dryRunFake.mjs with empty temp HOME",
@@ -1821,6 +1822,8 @@ export async function runProfileCli(
         envOverrides.INCARNAMIND_STRESS_SCENARIO_DIR = scenarioDir;
       } else if (spec.id === "claude-code") {
         prefixArgs = [DRY_RUN_FAKE, "--claude-cli"];
+      } else if (spec.id === "codex") {
+        prefixArgs = [DRY_RUN_FAKE, "--codex-cli"];
       } else {
         prefixArgs = [DRY_RUN_FAKE];
       }
