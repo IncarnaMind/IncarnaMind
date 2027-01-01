@@ -28,7 +28,7 @@ export const INTERFACE_STRINGS: [string, string, string][] = Object.keys(en).map
  * that must never leak verbatim into visible UI text or hover tooltips.
  */
 export const TECHNICAL_ERROR_SOURCE = [
-  "Too large to open(?: \\(limit [^)]+\\))?",
+  "Too large to open \\(limit [^)]+\\)",
   "Not a ZIP package",
   "ZIP64 packages",
   "package(?:'s| is) (?:corrupt|cut short)",
@@ -466,7 +466,12 @@ export async function scanInterfaceLanguages(page: Page): Promise<LanguageFault[
             NodeFilter.SHOW_ELEMENT,
             (node) => {
               const el = node as Element;
-              if (el.matches(ownSelector) || !seen(el)) return NodeFilter.FILTER_REJECT;
+              if (el.matches(ownSelector)) return NodeFilter.FILTER_REJECT;
+              if (!seen(el)) {
+                return getComputedStyle(el).display === "contents"
+                  ? NodeFilter.FILTER_SKIP
+                  : NodeFilter.FILTER_REJECT;
+              }
               return NodeFilter.FILTER_ACCEPT;
             },
           );

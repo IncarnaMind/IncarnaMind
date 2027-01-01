@@ -5,7 +5,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CheckButton } from "../../src/renderer/src/editor/CheckButton";
 import type { CheckButtonView } from "../../src/renderer/src/editor/checkButtonState";
 
-vi.mock("../../src/renderer/src/i18n", () => ({ useT: () => (key: string) => key }));
+let currentLanguage: "en" | "zh-CN" = "en";
+vi.mock("../../src/renderer/src/i18n", () => ({
+  useT: () => (key: string) => key,
+  useLanguage: () => currentLanguage,
+}));
 
 const dom = new DOMParser().parseFromString(
   "<!doctype html><html><head></head><body></body></html>",
@@ -55,6 +59,7 @@ const said = async () => {
 };
 
 beforeEach(() => {
+  currentLanguage = "en";
   vi.useFakeTimers();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -78,5 +83,15 @@ test("says what a check ended in, and nothing when the button goes on to another
 
   await draw("file-1", RUNNING);
   await draw("file-2", view({ words: "Checked", title: "Checked" }));
+  expect(await said()).toBe("");
+});
+
+test("clears a prior announcement when the interface language changes", async () => {
+  await draw("file-1", RUNNING);
+  await draw("file-1", view({}));
+  expect(await said()).toBe("2 need a look");
+
+  currentLanguage = "zh-CN";
+  await draw("file-1", view({ words: "2 处需查看", title: "2 处需查看" }));
   expect(await said()).toBe("");
 });

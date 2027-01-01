@@ -187,6 +187,7 @@ export function settingSaveMessage(
 function providerErrorKindKey(kind: ProviderErrorKind): MessageKey {
   switch (kind) {
     case "unknown":
+    case "data-retention":
       return "error.action.plain";
     case "not-signed-in":
     case "plan-limit":

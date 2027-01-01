@@ -266,6 +266,11 @@ describe("a provider's error", () => {
     expect(providerErrorText(unknown, words("zh-CN"))).toBe(
       translate("zh-CN", "error.action.plain"),
     );
+    const retention = { kind: "data-retention", message: "ZDR required" } as const;
+    expect(providerErrorText(retention, english)).toBe(translate("en", "error.action.plain"));
+    expect(providerErrorText(retention, words("zh-CN"))).toBe(
+      translate("zh-CN", "error.action.plain"),
+    );
   });
 });
 
