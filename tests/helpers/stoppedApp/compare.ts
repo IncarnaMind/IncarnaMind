@@ -173,7 +173,7 @@ function partlyChecked(there: View, before: View, after: View | undefined, step?
     if (at >= 0) marked.splice(at, 1);
     return at >= 0;
   });
-  // One a refused write kept from being checked says so.
+  // A Not found can differ when its saved unread list names the source the finished run found.
   const isKnown = (mark: string, index: number) => {
     if (known.has(mark) || mark.startsWith(EVIDENCE_UNKEPT)) return true;
     const prefix = "unsupported: ";
