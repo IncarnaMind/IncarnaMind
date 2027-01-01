@@ -1,6 +1,7 @@
 import { cleanQuote } from "../../shared/quotedSpans";
 import { findQuote } from "../../shared/quoteMatch";
 import type { RestatedQuote } from "../../shared/restated";
+import { repeatedLines } from "../../shared/units";
 import type {
   CitationLocation,
   CitationRecheck,
@@ -9,7 +10,172 @@ import type {
   TranscriptSpeakers,
 } from "../api";
 import { quotesHidden } from "../documents/hiddenWords";
-import type { AnswerDocuments } from "./citations";
+import type { PageText } from "../documents/passages";
+import type { AnswerDocuments, PageRange } from "./citations";
+
+export interface SheetCandidate {
+  sheet: string;
+  ranges: PageRange[];
+}
+
+export type SheetSearch = { kind: "as-cited" } | { kind: "sheets"; sheets: SheetCandidate[] };
+
+function rangesOnSheet(
+  sheetUnits: readonly PageText[],
+  location: Extract<CitationLocation, { kind: "rows" }>,
+  cited: PageRange,
+): PageRange[] {
+  const ranges: PageRange[] = [];
+  const seen = new Set<string>();
+  const add = (pageFrom: number, pageTo: number) => {
+    const key = `${pageFrom}:${pageTo}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      ranges.push({ pageFrom, pageTo });
+    }
+  };
+  const pages = sheetUnits.flatMap((u) => (u.page === null ? [] : [u.page]));
+  const { pageFrom: citedFrom, pageTo: citedTo } = cited;
+  if (citedFrom !== null && citedTo !== null) {
+    const inCited = pages.filter((p) => p >= citedFrom && p <= citedTo);
+    const first = inCited[0];
+    const last = inCited.at(-1);
+    if (first !== undefined && last !== undefined) add(first, last);
+  }
+  const overlapping = sheetUnits.flatMap((unit, index) => {
+    if (unit.page === null) return [];
+    const rows = unit.label?.rows ?? [];
+    const body = index === 0 ? rows : rows.slice(repeatedLines(unit.label));
+    const first = body[0];
+    const last = body.at(-1);
+    return first !== undefined &&
+      last !== undefined &&
+      first <= location.to &&
+      last >= location.from
+      ? [unit.page]
+      : [];
+  });
+  const firstOverlap = overlapping[0];
+  const lastOverlap = overlapping.at(-1);
+  if (firstOverlap !== undefined && lastOverlap !== undefined) {
+    add(firstOverlap, lastOverlap);
+    for (const page of overlapping) add(page, page);
+  }
+  const solePage = pages[0];
+  if (pages.length === 1 && solePage !== undefined) add(solePage, solePage);
+  return ranges;
+}
+
+/**
+ * Decides which workbook sheets (and Unit ranges on each) may hold a row Citation:
+ * - if the cited sheet name exists now, only that sheet;
+ * - if the cited sheet is hidden, no visible sheet (so `notOnPages` reports `hidden-sheet`);
+ * - if the cited sheet name is gone and the cited version's text is kept, only sheets whose names
+ *   did not exist in the cited version (a renamed sheet, never an already-named sheet that slid);
+ * - if the cited version's text is no longer kept, fall back to the cited Unit as before.
+ */
+export function sheetSearchFor(
+  documents: RecheckDocuments,
+  input: Pick<CitationToRecheck, "documentId" | "location" | "pageFrom" | "pageTo"> & {
+    contentHash?: string | null;
+  },
+  currentUnits: readonly PageText[],
+): SheetSearch {
+  const { location } = input;
+  if (
+    location?.kind !== "rows" ||
+    location.sheet === null ||
+    !currentUnits.some((unit) => unit.kind === "rows")
+  ) {
+    return { kind: "as-cited" };
+  }
+  const bySheet = new Map<string, PageText[]>();
+  for (const unit of currentUnits) {
+    const name = unit.kind === "rows" ? (unit.label?.sheet ?? null) : null;
+    if (name === null) continue;
+    const list = bySheet.get(name);
+    if (list) list.push(unit);
+    else bySheet.set(name, [unit]);
+  }
+  const cited: PageRange = { pageFrom: input.pageFrom, pageTo: input.pageTo };
+  const sameSheet = bySheet.get(location.sheet);
+  if (sameSheet) {
+    return {
+      kind: "sheets",
+      sheets: [{ sheet: location.sheet, ranges: rangesOnSheet(sameSheet, location, cited) }],
+    };
+  }
+  const [doc] = documents.getMany?.([input.documentId]) ?? [];
+  if (doc?.unreadParts?.hiddenSheets.includes(location.sheet)) {
+    return { kind: "sheets", sheets: [] };
+  }
+  const citedUnits = input.contentHash
+    ? documents.pageTexts(input.documentId, input.contentHash, null, null)
+    : [];
+  if (citedUnits.length === 0) return { kind: "as-cited" };
+  const oldNames = new Set(
+    citedUnits.flatMap((unit) =>
+      unit.kind === "rows" && unit.label?.sheet ? [unit.label.sheet] : [],
+    ),
+  );
+  const sheets: SheetCandidate[] = [];
+  for (const [name, sheetUnits] of bySheet) {
+    if (!oldNames.has(name)) {
+      sheets.push({ sheet: name, ranges: rangesOnSheet(sheetUnits, location, cited) });
+    }
+  }
+  return { kind: "sheets", sheets };
+}
+
+/**
+ * Matches a Citation against the current version's Units, applying `sheetSearchFor` when it is a
+ * workbook row Citation. If multiple new sheets hold the quote, takes the one at the cited Unit,
+ * else returns null so the caller reports `not-found`.
+ */
+export function matchOnWorkbookSheets(
+  documents: RecheckDocuments,
+  input: Pick<CitationToRecheck, "documentId" | "location" | "pageFrom" | "pageTo"> & {
+    contentHash?: string | null;
+  },
+  units: readonly PageText[],
+  inRange: (range: PageRange) => readonly PageText[],
+  matchIn: (
+    range: readonly PageText[],
+    target: PageRange,
+    targetLocation: CitationLocation | null | undefined,
+  ) => CitationRecheck | null,
+): { matched: CitationRecheck | null; restricted: boolean } {
+  const cited: PageRange = { pageFrom: input.pageFrom, pageTo: input.pageTo };
+  const search = sheetSearchFor(documents, input, units);
+  if (search.kind === "as-cited") {
+    return { matched: matchIn(inRange(cited), cited, input.location), restricted: false };
+  }
+  const matches: CitationRecheck[] = [];
+  for (const { sheet, ranges } of search.sheets) {
+    const sheetLocation =
+      input.location?.kind === "rows" ? { ...input.location, sheet } : input.location;
+    for (const candidate of ranges) {
+      const sheetRange = inRange(candidate).filter(
+        (unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === sheet,
+      );
+      const hit = matchIn(sheetRange, candidate, sheetLocation);
+      if (hit) {
+        matches.push(hit);
+        break;
+      }
+    }
+  }
+  if (matches.length === 1 && matches[0]) return { matched: matches[0], restricted: true };
+  const { pageFrom: citedFrom, pageTo: citedTo } = cited;
+  if (matches.length > 1 && citedFrom !== null && citedTo !== null) {
+    const atCited = matches.filter(
+      (m) =>
+        m.pageFrom !== null && m.pageTo !== null && m.pageFrom <= citedTo && m.pageTo >= citedFrom,
+    );
+    if (atCited.length === 1 && atCited[0]) return { matched: atCited[0], restricted: true };
+  }
+  return { matched: null, restricted: true };
+}
 
 /** What re-checking a Citation against the current version needs from Documents. */
 export interface RecheckDocuments {

@@ -125,7 +125,12 @@ import {
 } from "./quotedWords";
 import { readDocumentPages } from "./readDocumentPages";
 import { toldOfPicture } from "./readFromPicture";
-import { notOnPages, type RecheckDocuments, recheckAtItsTime } from "./recheckDocuments";
+import {
+  matchOnWorkbookSheets,
+  notOnPages,
+  type RecheckDocuments,
+  recheckAtItsTime,
+} from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
 import { workedValuesIn } from "./workedCells";
@@ -1102,7 +1107,10 @@ function changedQuote(
     .join("")
     .replace(/\s+/gu, " ")
     .trim();
-  const now = words === "" ? null : recheckInCurrent(documents, { ...input, quote: words });
+  const now =
+    words === ""
+      ? null
+      : recheckInCurrent(documents, { ...input, contentHash: version, quote: words });
   return now?.check === "found" ? { parts, now: { ...now, quote: words } } : null;
 }
 
@@ -1126,18 +1134,26 @@ function recheckInCurrent(
     const hidden = quotesHidden(quote, documents.hiddenWords?.(input.documentId) ?? []);
     return result({ check: "cant-check", checkReason: hidden ? "hidden-text" : "no-text" }, cited);
   }
-  const range = inRange(cited);
-  const [first, second] = range;
-  const whole = cited.pageFrom === null || cited.pageTo === null;
-  const rowsSpan = isRowsSpan(range, input.location);
-  if (
-    range.length > 0 &&
-    (whole ||
-      rowsSpan ||
-      (range.length <= MAX_CITED_PAGES && (!first || !second || sameRun(first, second)))) &&
-    quote !== ""
-  ) {
-    const speaker = input.location?.kind === "time" ? input.location.speaker : undefined;
+  const matchIn = (
+    range: readonly PageText[],
+    target: PageRange,
+    targetLocation: CitationLocation | null | undefined,
+  ): CitationRecheck | null => {
+    const [first, second] = range;
+    const whole = target.pageFrom === null || target.pageTo === null;
+    const rowsSpan = isRowsSpan(range, targetLocation);
+    if (
+      range.length === 0 ||
+      !(
+        whole ||
+        rowsSpan ||
+        (range.length <= MAX_CITED_PAGES && (!first || !second || sameRun(first, second)))
+      ) ||
+      quote === ""
+    ) {
+      return null;
+    }
+    const speaker = targetLocation?.kind === "time" ? targetLocation.speaker : undefined;
     const newer = !!input.contentHash && input.contentHash !== contentHash;
     const renamed =
       speaker !== undefined &&
@@ -1145,30 +1161,34 @@ function recheckInCurrent(
       !units.some((unit) => unit.kind === "cues" && unit.label?.speakers?.includes(speaker));
     const speakers = documents.speakersOf?.(input.documentId) ?? null;
     const found =
-      quoteForRecheck(range, quote, matching, input.location, !renamed, speakers) ??
+      quoteForRecheck(range, quote, matching, targetLocation, !renamed, speakers) ??
       (newer && speaker === SPEAKER_UNKNOWN
-        ? quoteForRecheck(range, quote, matching, input.location, false, speakers)
+        ? quoteForRecheck(range, quote, matching, targetLocation, false, speakers)
         : null);
-    if (found) {
-      const unsure = unsureWordsCovered(range, found);
-      const checked = result(
-        unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND,
-        cited,
-        found,
-      );
-      const inputLocation = input.location;
-      const unchangedSpan =
-        rowsSpan &&
-        inputLocation?.kind === "rows" &&
-        !!input.contentHash &&
-        input.contentHash === contentHash &&
-        checked.location?.kind === "rows" &&
-        checked.location.sheet === inputLocation.sheet &&
-        checked.location.from === inputLocation.from;
-      return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
-    }
-  }
-  return notOnPages(documents, input, (check) => result(check, cited));
+    if (!found) return null;
+    const unsure = unsureWordsCovered(range, found);
+    const checked = result(
+      unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND,
+      target,
+      found,
+    );
+    const inputLocation = input.location;
+    const unchangedSpan =
+      rowsSpan &&
+      inputLocation?.kind === "rows" &&
+      !!input.contentHash &&
+      input.contentHash === contentHash &&
+      checked.location?.kind === "rows" &&
+      checked.location.sheet === inputLocation.sheet &&
+      checked.location.from === inputLocation.from;
+    return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
+  };
+  const { matched, restricted } = matchOnWorkbookSheets(documents, input, units, inRange, matchIn);
+  if (matched) return matched;
+  return notOnPages(documents, input, (check) => {
+    const out = result(check, cited);
+    return restricted ? { ...out, location: input.location ?? null } : out;
+  });
 }
 
 /** About this many characters of a version are matched between yields: some 15 ms of the matcher. */
