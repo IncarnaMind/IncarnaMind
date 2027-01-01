@@ -1,7 +1,7 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import type { Citation } from "../src/core/api";
+import type { Citation, CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openFromAllByKey } from "./all";
 import {
@@ -18,6 +18,8 @@ import {
   takeKeyLatency,
 } from "./app";
 import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiScenario } from "./ownAiStandIn";
+import { launch, type Places, savedNotes } from "./stress/walkEngine";
+import { makeLargeLibrary } from "./stress/walkLargeLibrary";
 import { citationsOf, documentsSettled } from "./upgrade/cited";
 import { writeCorpus } from "./upgrade/corpus";
 import { viaCore } from "./upgrade/layout";
@@ -27,12 +29,13 @@ import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "./upgrade
  * Measures per-key typing latency in a ~500-sentence Note with Citations under four conditions:
  * (a) at rest, (b) while a Check of that Note runs, (c) in another Note while that Check runs,
  * (d) while the AI writes into that Note. Also captures main-process CPU profile + event-loop
- * delay and renderer CPU profile + long tasks during (b).
+ * delay and renderer CPU profile + long tasks during (b) and (d), and splits large-Library
+ * restart time into stopping, starting, and walk waiting.
  */
 
 const SENTENCES = 500;
 const KEYS_TO_TYPE = "The dredger returns on Monday morning ok"; // 40 keys
-const CORPUS_COUNT = 60;
+const CORPUS_COUNT = 120;
 
 interface CpuProfileNode {
   id: number;
@@ -111,8 +114,8 @@ function summarizeProfile(profile: CpuProfile) {
   return {
     totalMs: Math.round(sumUs / 1000),
     sampleCount: samples.length,
-    topSelf: top(selfUs, 20),
-    topTotal: top(totalUs, 20),
+    topSelf: top(selfUs, 25),
+    topTotal: top(totalUs, 25),
   };
 }
 
@@ -168,16 +171,19 @@ function pct(sorted: readonly number[], p: number): number {
   return Math.round((sorted[idx] ?? 0) * 10) / 10;
 }
 
+async function focusParagraph(window: Page, which: "first" | "last"): Promise<void> {
+  const editor = window.getByTestId("mind-editor").first();
+  await expect(editor).toBeVisible();
+  const para = which === "first" ? editor.locator("p").first() : editor.locator("p").last();
+  await para.scrollIntoViewIfNeeded();
+  await para.click({ force: true });
+  await window.keyboard.press("End");
+  await window.keyboard.press("Enter");
+}
+
 async function typeAndMeasure(window: Page, text: string): Promise<KeyStats> {
   await installKeyLatency(window);
   await takeKeyLatency(window);
-  const editor = window.getByTestId("mind-editor").first();
-  await expect(editor).toBeVisible();
-  const lastParagraph = editor.locator("p").last();
-  await lastParagraph.scrollIntoViewIfNeeded();
-  await lastParagraph.click();
-  await window.keyboard.press("End");
-  await window.keyboard.press("Enter");
 
   const perKey: number[] = [];
   const totalStart = performance.now();
@@ -304,7 +310,7 @@ test.afterEach(async () => {
 
 // protects=measures typing latency in a 500-sentence Note with Citations at rest, during Check, in another Note during Check, and during AI writing; fails_when=Check or AI writing stalls typing beyond the target.
 test("measure typing latency in a 500-sentence Note: at rest, during Check, in another Note, and during AI writing", async () => {
-  test.setTimeout(300_000);
+  test.setTimeout(360_000);
   const corpusDir = join(sources, "corpus");
   await mkdir(corpusDir, { recursive: true });
   await writeFile(
@@ -335,11 +341,13 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
     await connectOwnAiStandIn(window);
 
     await addDocuments(window, [join(sources, "Costs.md"), join(sources, "Harbour guide.pdf")]);
-    await viaCore(
-      window,
-      (core, paths) => core.addDocuments(paths),
-      corpus.map((f) => join(corpusDir, f.path)),
-    );
+    for (let at = 0; at < corpus.length; at += 60) {
+      await viaCore(
+        window,
+        (core, paths) => core.addDocuments(paths),
+        corpus.slice(at, at + 60).map((f) => join(corpusDir, f.path)),
+      );
+    }
     const documents = await documentsSettled(window, CORPUS_COUNT + 2, 20);
     const citations = await citationsOf(window, corpus, documents, 80);
     const blocks = buildLargeNoteBlocks(citations);
@@ -368,6 +376,7 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
 
     // (a) At rest on the 500-sentence Note.
     await openFromAllByKey(window, `mind:${longNote1}`);
+    await focusParagraph(window, "first");
     const restStats = await typeAndMeasure(window, KEYS_TO_TYPE);
     console.log("MEASURE (a) at rest:", JSON.stringify(restStats));
 
@@ -389,12 +398,20 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
     const checkStart = performance.now();
     await pointAndClick(window, noteCheck(window));
     await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
+    await focusParagraph(window, "first");
+    const checkStateBeforeB = await noteCheck(window)
+      .innerText()
+      .catch(() => "");
 
     await startMainProfiling(app);
     await cdp.send("Profiler.start");
     const checkSameStats = await typeAndMeasure(window, KEYS_TO_TYPE);
     const rendererProf = (await cdp.send("Profiler.stop")) as { profile: CpuProfile };
     const mainProf = await stopMainProfiling(app);
+    const checkStateAfterB = await noteCheck(window)
+      .innerText()
+      .catch(() => "");
+    const checkRunningAfterB = (await window.getByTestId("note-check-stop").count()) > 0;
     const longTasks = await window.evaluate(
       () => (window as unknown as { __longTasks?: number[] }).__longTasks ?? [],
     );
@@ -402,7 +419,15 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 180_000 });
     const checkDurationMs = Math.round(performance.now() - checkStart);
     console.log("MEASURE (b) during Check (same Note):", JSON.stringify(checkSameStats));
-    console.log("MEASURE (b) Check duration ms:", checkDurationMs);
+    console.log(
+      "MEASURE (b) Check state:",
+      JSON.stringify({
+        before: checkStateBeforeB,
+        after: checkStateAfterB,
+        stillRunningAfterTyping: checkRunningAfterB,
+        checkDurationMs,
+      }),
+    );
     console.log("MEASURE (b) Main event-loop delay:", JSON.stringify(mainProf.eldSummary));
     console.log(
       "MEASURE (b) Main CPU profile:",
@@ -426,14 +451,18 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
     await pointAndClick(window, noteCheck(window));
     await expect(noteCheck(window)).toHaveAttribute("data-state", "checking", { timeout: 20_000 });
     await openFromAllByKey(window, `mind:${shortNote}`);
+    await focusParagraph(window, "first");
+    await startMainProfiling(app);
     const checkOtherStats = await typeAndMeasure(window, KEYS_TO_TYPE);
+    const mainProfC = await stopMainProfiling(app);
     console.log("MEASURE (c) during Check (other Note):", JSON.stringify(checkOtherStats));
+    console.log("MEASURE (c) Main event-loop delay:", JSON.stringify(mainProfC.eldSummary));
     await viaCore(window, (core, id) => core.stopOwnAiCheck(id), longNote2);
 
     // (d) Typing in the 500-sentence Note while AI streams/writes into that Note.
     await openFromAllByKey(window, `mind:${longNote1}`);
     const longDraft = Array.from(
-      { length: 24 },
+      { length: 120 },
       (_, i) =>
         `Draft update paragraph ${i + 1}: harbour lighting, dredging schedules, and berth inspections remain on track across all twelve quays.`,
     ).join("\n\n");
@@ -447,14 +476,84 @@ test("measure typing latency in a 500-sentence Note: at rest, during Check, in a
     await expect(askInput).toBeVisible();
     await askInput.fill("Add an executive update to this note");
     await askInput.press("Enter");
-    // Wait until streaming has started before typing into the Note.
     await expect(window.getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
+    await focusParagraph(window, "first");
+    await startMainProfiling(app);
     const aiWriteStats = await typeAndMeasure(window, KEYS_TO_TYPE);
-    console.log("MEASURE (d) during AI writing:", JSON.stringify(aiWriteStats));
-    // Release gate / stop AI turn cleanly.
+    const mainProfD = await stopMainProfiling(app);
+    const aiStillRunning = await window
+      .getByTestId("note-ask-stop")
+      .isVisible()
+      .catch(() => false);
+    console.log(
+      "MEASURE (d) during AI writing:",
+      JSON.stringify({ ...aiWriteStats, aiStillRunningAfterTyping: aiStillRunning }),
+    );
+    console.log("MEASURE (d) Main event-loop delay:", JSON.stringify(mainProfD.eldSummary));
+    console.log(
+      "MEASURE (d) Main CPU profile:",
+      JSON.stringify(summarizeProfile(mainProfD.profile)),
+    );
     const stopBtn = window.getByTestId("note-ask-stop");
-    if (await stopBtn.isVisible()) await stopBtn.click().catch(() => undefined);
+    if (await stopBtn.isVisible().catch(() => false)) await stopBtn.click().catch(() => undefined);
   } finally {
     await app.close();
+  }
+});
+
+// protects=measures stopping, starting, and walk waiting time on a large Library; fails_when=restart breakdown cannot be collected.
+test("measure restart split on large Library (Linux)", async () => {
+  test.skip(process.platform !== "linux", "Step 5 restart split is for Linux");
+  test.setTimeout(360_000);
+  const out = await realpath(await createDataFolder());
+  const linked = await realpath(await createDataFolder());
+  const places: Places = {
+    data: dataDir,
+    sources,
+    home,
+    bin,
+    script: scenarioDir,
+    out,
+    calendars: "http://127.0.0.1:1/",
+  };
+  try {
+    const counts = await makeLargeLibrary(places, linked, "en");
+    console.log("MEASURE Step 5 built large Library:", JSON.stringify(counts));
+    const splits: Record<string, number>[] = [];
+    for (let round = 1; round <= 2; round += 1) {
+      const tLaunchStart = Date.now();
+      const { app, window } = await launch(places);
+      const startMs = Date.now() - tLaunchStart;
+
+      const tPostStart = Date.now();
+      const mindIds = await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMinds()).map((each) => each.id);
+      });
+      await savedNotes(window, mindIds);
+      const postStartSavedNotesMs = Date.now() - tPostStart;
+
+      // Mirror Walk.restart(): pre-quit savedNotes(all), then app.close(), then next launch.
+      const tPreQuit = Date.now();
+      await savedNotes(window);
+      const preQuitSavedNotesMs = Date.now() - tPreQuit;
+
+      const tStop = Date.now();
+      await app.close();
+      const stopMs = Date.now() - tStop;
+
+      splits.push({
+        round,
+        startMs,
+        stopMs,
+        preQuitSavedNotesMs,
+        postStartSavedNotesMs,
+        totalLikeWalkMs: preQuitSavedNotesMs + stopMs + startMs,
+      });
+    }
+    console.log("MEASURE Step 5 restart splits:", JSON.stringify(splits));
+  } finally {
+    await removeDataFolder(out);
+    await removeDataFolder(linked);
   }
 });
