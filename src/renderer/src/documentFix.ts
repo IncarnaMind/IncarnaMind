@@ -34,6 +34,10 @@ export interface DocumentFix {
 export const diskWasFull = (failure: Pick<DocumentFailure, "reason" | "message">): boolean =>
   failure.reason === "processing-error" && systemReason(failure.message) === "error.system.full";
 
+/** Whether its parts stand so deep inside each other that reading it runs out of stack. */
+export const nestedTooDeep = (failure: Pick<DocumentFailure, "reason" | "message">): boolean =>
+  failure.reason === "processing-error" && /call stack size exceeded/i.test(failure.message);
+
 /** What a Document with no text says, by why it has none (#4032). */
 const NO_TEXT: Readonly<Partial<Record<UnreadReason, MessageKey>>> = {
   scan: "library.fix.scan",
@@ -140,6 +144,9 @@ export function documentFix(doc: Document): DocumentFix | null {
     case "forms-unread":
       return { reason: "library.fix.forms", open: here, retry: here ? "print" : null };
     case "processing-error":
+      if (nestedTooDeep(doc.failure)) {
+        return { reason: "library.fix.unreadable", open: here, retry: null };
+      }
       return {
         reason: diskWasFull(doc.failure) ? "library.fix.diskFull" : "library.fix.processing",
         open: false,

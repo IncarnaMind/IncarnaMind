@@ -95,7 +95,7 @@ describe("Cost in words", () => {
   test("in Chinese, an amount under a cent sits in its sentence with no space between Chinese words", () => {
     const under = formatMoney({ amount: 0.0048, currency: "USD" }, "zh-CN");
     expect(translate("zh-CN", "claim.reason.read-budget", { spent: under })).toBe(
-      "已停止 · 已花费不到 $0.01",
+      "已停止 · 已花费不到 $0.01。可单独核对这句话。",
     );
     expect(translate("zh-CN", "cost.provider.thisMonth", { spent: under })).toBe(
       "本月已花不到 $0.01",
@@ -109,8 +109,8 @@ describe("Cost in words", () => {
   });
 
   test.each([
-    ["en", "Stopped · Under $0.01 spent"],
-    ["zh-CN", "已停止 · 已花费不到 $0.01"],
+    ["en", "Stopped · Under $0.01 spent. Check this sentence on its own."],
+    ["zh-CN", "已停止 · 已花费不到 $0.01。可单独核对这句话。"],
   ] as const)("a stopped read says what it spent (%s)", (language, line) => {
     const detail = JSON.stringify({
       most: { amount: 0.5, currency: "USD" },
@@ -207,7 +207,7 @@ describe("Cost in words", () => {
     expect(chinese[0]).toBe("已达到订阅用量上限");
     expect(chinese[1]).toMatch(/^(14:30|下午2:30) 后可重试$/);
     expect(runStopParts({ reason: "cost-cap" }, t("en"), "en", now)).toEqual([
-      "Could pass your monthly cap",
+      "Stopped: this could go over your monthly cap",
     ]);
     const tomorrow = new Date(2026, 9, 13, 14, 30).toISOString();
     expect(
@@ -368,8 +368,8 @@ test.each([
 
 describe("A whole read stopped at the most it may spend", () => {
   test.each([
-    ["en", "Stopped · $0.38 spent"],
-    ["zh-CN", "已停止 · 已花费 $0.38"],
+    ["en", "Stopped · $0.38 spent. Check this sentence on its own."],
+    ["zh-CN", "已停止 · 已花费 $0.38。可单独核对这句话。"],
   ] as const)("says what it spent (%s)", (language, line) => {
     const detail = JSON.stringify({
       most: { amount: 0.41, currency: "USD" },
@@ -379,8 +379,8 @@ describe("A whole read stopped at the most it may spend", () => {
   });
 
   test.each([
-    ["en", "Stopped at the most this read may spend."],
-    ["zh-CN", "已停止：已达到这次读取最多可花的费用。"],
+    ["en", "Stopped at this read’s limit. Check this sentence on its own."],
+    ["zh-CN", "已达此次读取上限，已停止。可单独核对这句话。"],
   ] as const)(
     "a detail it can't read still says it stopped, without amounts (%s)",
     (language, line) => {

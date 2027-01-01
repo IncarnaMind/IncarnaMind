@@ -4,20 +4,27 @@ import { readClaimChange } from "../../shared/claimChange";
 import { claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import { headUnsupportedWord } from "../../shared/claimReason";
+import { onlyOwnWorkings } from "../../shared/ownWorkings";
 import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
 import { isFootnote } from "../answers/checks/footnotes";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
 import { inTextBox } from "../answers/checks/textBox";
-import type { CitationAttributes, ExportMindOptions, RecordCiteResult, SearchScope } from "../api";
+import {
+  CITATION_NODE,
+  type CitationAttributes,
+  type ExportMindOptions,
+  type RecordCiteResult,
+  type SearchScope,
+} from "../api";
 
 /** Parsed export options: every choice filled in except optional comment overrides. */
 export type ParsedExportOptions = Required<
   Omit<ExportMindOptions, "includeMyComments" | "checkComments">
 > & { includeMyComments?: boolean };
 
-import { withPageConfirmed } from "../../shared/scanConfirmed";
+import { enclosingWalledAnalysisTable, walledDetailOfSpan } from "../checkRecord/analysisWall";
 import {
   canShowPassage,
   evaluateSentenceMarkWall,
@@ -27,6 +34,7 @@ import {
 } from "../checkRecord/wallGate";
 import { noteFooting } from "../figureSchedule";
 import type { FailedSentence, RecordCiteComment } from "../mindText";
+import { withoutSources } from "./commentsTell";
 
 /** What the checks of a Mind's sentences are compared with, and how an export names things. */
 export interface SentenceCheckContext {
@@ -111,9 +119,25 @@ export function failedSentences(
   const rowClaims = fragment.doc !== null && verificationOf(fragment.doc) !== null;
   for (const marked of checkedSentences(fragment)) {
     const ofFootnote = isFootnote(marked.element);
+    const ofEndnote =
+      ofFootnote && (marked.element.getAttributes() as Record<string, unknown>).endnote === true;
     if (ofFootnote && context.withholdsNote?.(marked.element)) continue;
+    if (enclosingWalledAnalysisTable(marked.element, context.gate)) continue;
     const { cited } = marked;
-    const check = withPageConfirmed(marked.check);
+    const isRow = rowClaims && inTableCell(marked.element) && !inTextBox(marked.element);
+    const cell = marked.element.parent;
+    const row = isRow && cell instanceof Y.XmlElement ? cell.parent : null;
+    const sentenceWalled =
+      !context.gate.seesAllDocuments &&
+      (walledDetailOfSpan(
+        marked.element,
+        marked.sentences.from,
+        marked.sentences.to,
+        context.gate,
+      ) !== null ||
+        marked.citations.some((cite) => !canShowPassage(cite, context.gate)) ||
+        (row instanceof Y.XmlElement && rowHasWalledContent(row, context.gate)));
+    const check = reading.asNow(marked.check);
     const { id } = check;
     const shown = reading.ofMarked(marked, check);
     const names = new Set<string>();
@@ -151,10 +175,7 @@ export function failedSentences(
       });
     } else if (shown.state === "unsupported" && check.citedCaseUnchecked) {
       failed.set(id, { id, check: "cited-case-unchecked", unsupported: true });
-    } else if (
-      shown.state === "unsupported" &&
-      check.excluded.some((left) => left.reason === "own-workings")
-    ) {
+    } else if (onlyOwnWorkings(shown, check)) {
       failed.set(id, { id, check: "own-workings" });
     } else if (shown.state === "unsupported") {
       const { evidence } = check;
@@ -232,14 +253,33 @@ export function failedSentences(
     if (kept) {
       failed.set(id, {
         ...kept,
-        ...(change && { change: { sentence: marked.sentence, change } }),
+        // A row's change may be of any of its cells, which the comment on it stands beside.
+        ...(change && { change: { sentence: isRow ? "" : marked.sentence, change } }),
         ...(names.size > 0 && { names: [...names] }),
       });
     }
     const found = failed.get(id);
-    if (found && rowClaims && inTableCell(marked.element) && !inTextBox(marked.element))
-      failed.set(id, { ...found, row: true });
-    else if (found && ofFootnote) failed.set(id, { ...found, inNote: marked.sentence.trim() });
+    if (found && isRow) failed.set(id, { ...found, row: true });
+    else if (found && ofFootnote) {
+      failed.set(id, {
+        ...found,
+        inNote: marked.sentence.trim(),
+        ...(ofEndnote && { inEndnote: true }),
+      });
+    }
+    const result = failed.get(id);
+    if (sentenceWalled && result) {
+      const {
+        change: _change,
+        sums: _sums,
+        recordCites: _cites,
+        inNote: _note,
+        inEndnote: _endnote,
+        names: _names,
+        ...bare
+      } = result;
+      failed.set(id, withoutSources(bare));
+    }
   }
   return failed;
 }
@@ -247,3 +287,12 @@ export function failedSentences(
 const inTableCell = (element: Y.XmlElement): boolean =>
   element.parent instanceof Y.XmlElement &&
   (element.parent.nodeName === "tableCell" || element.parent.nodeName === "tableHeader");
+
+function rowHasWalledContent(element: Y.XmlElement, gate: WallGate): boolean {
+  if (walledDetailOfSpan(element, 0, Number.POSITIVE_INFINITY, gate) !== null) return true;
+  if (element.nodeName === CITATION_NODE && !canShowPassage(element.getAttributes(), gate))
+    return true;
+  return element
+    .toArray()
+    .some((child) => child instanceof Y.XmlElement && rowHasWalledContent(child, gate));
+}

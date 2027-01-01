@@ -236,3 +236,9 @@ export function meetingsLeftApartSaid(db: Database, ids: unknown, now: string): 
     [now, now, JSON.stringify(parseIds(ids, "The meetings said"))],
   );
 }
+
+/** The Transcript Document the Meeting's own row names. */
+export const linkedTranscriptOf = (db: Database, meetingId: string): string | null =>
+  db.get<{ id: string | null }>("SELECT transcript_document_id AS id FROM meetings WHERE id = ?", [
+    meetingId,
+  ])?.id ?? null;

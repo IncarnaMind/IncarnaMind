@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
+import { pillClearance, useUndoPillBands } from "./undoPill";
 
 /** Marks a tab or viewer's bottom foot bar so floating toasts and pills always stand above it (#4853). */
 export const PAGE_FOOT_SELECTOR = "[data-page-foot], [data-deck-ask-foot]";
@@ -197,13 +198,28 @@ export function watchPageFeet(
   };
 }
 
-/** Live clamped `bottom` offset (px, or 0 when no foot is visible) above any visible page foot. */
-export function usePageFootClearance(
+/** `el`'s left in the card as laid out: a slide's transform must not count. */
+function leftInCard(el: HTMLElement): number {
+  let left = 0;
+  let at: Element | null = el;
+  while (at instanceof HTMLElement && !at.classList.contains("app-card")) {
+    left += at.offsetLeft;
+    at = at.offsetParent;
+  }
+  return left;
+}
+
+/**
+ * Live clamped `bottom` offset (px, or 0 when neither is there) that keeps a message above any
+ * visible page foot and above the undo pill where the two would meet.
+ */
+export function useMessageClearance(
   anchor: RefObject<HTMLElement | null>,
   enabled: boolean,
   gap = 12,
 ): number {
   const [bottom, setBottom] = useState(0);
+  const pill = useUndoPillBands((state) => state.pill);
   useLayoutEffect(() => {
     const floating = anchor.current;
     const container = floating?.parentElement;
@@ -212,16 +228,24 @@ export function usePageFootClearance(
       return;
     }
     const measure = () => {
-      const clearance = footClearanceIn(container);
+      const box = container.getBoundingClientRect();
+      const message = floating.firstElementChild;
+      const card = container.closest(".app-card");
+      let clearance = footClearanceIn(container);
+      if (pill && card && message instanceof HTMLElement) {
+        const left = leftInCard(message);
+        const above = pillClearance(pill, { left, right: left + message.offsetWidth });
+        clearance = Math.max(clearance, above - (card.getBoundingClientRect().bottom - box.bottom));
+      }
       const next = clampedFootBottom(
         clearance,
         gap,
-        container.getBoundingClientRect().height,
+        box.height,
         floating.getBoundingClientRect().height,
       );
       setBottom((current) => (current === next ? current : next));
     };
-    return watchPageFeet(container, measure, () => [floating]);
-  }, [anchor, enabled, gap]);
+    return watchPageFeet(container, measure, () => [floating, ...floating.children]);
+  }, [anchor, enabled, gap, pill]);
   return bottom;
 }

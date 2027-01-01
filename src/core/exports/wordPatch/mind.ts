@@ -10,10 +10,12 @@ import * as Y from "yjs";
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
 import { withoutInertBrackets } from "../../../shared/inertBrackets";
 import { markValueOf } from "../../../shared/markKeys";
+import type { TableColumnState } from "../../../shared/omittedColumns";
 import { readTextColor, readTextFont, readTextSize } from "../../../shared/paragraphFormat";
-import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
+import { readProposalAttribute, readProposalRef, TABLE_PARTS } from "../../../shared/proposals";
 import { readWordAtom } from "../../../shared/wordFiles";
 import { marksOfRun } from "../../answers/blocks";
+import { childTableState, tableNodeAttrs } from "../wordTableChanges";
 import { type ListPlace, listPlaceOf } from "./lists";
 
 export type { ListPlace };
@@ -21,6 +23,7 @@ export type { ListPlace };
 import {
   ANSWER_BLOCK,
   COMMENT_MARK,
+  GENERATED_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -123,7 +126,7 @@ export function nodePendings(node: NodeJSON, review: ReviewReading | undefined):
 export function textPendings(node: NodeJSON, review: ReviewReading | undefined): Pendings {
   const attrsOf = (type: string) => node.marks?.find((mark) => mark.type === type)?.attrs;
   const inserted = pendingOf(attrsOf(PROPOSAL_INSERT_MARK), review);
-  const deleted = pendingOf(attrsOf(PROPOSAL_DELETE_MARK), review);
+  const deleted = inserted ? undefined : pendingOf(attrsOf(PROPOSAL_DELETE_MARK), review);
   return { ...(inserted && { inserted }), ...(deleted && { deleted }) };
 }
 
@@ -181,7 +184,8 @@ export function importedChangesWithin(node: NodeJSON): Map<string, string> {
 /**
  * A Mind's node as JSON, as the Mind reads it: what a Proposal adds, which
  * isn't the Mind's until it is accepted, is left out (ADR-0003), unless read
- * for review (#107), when only what a change out of date adds is. `elements`
+ * for review (#107), when only what a change out of date adds is. A row or a
+ * cell's change (`rowChange`) is also on the Blocks it holds. `elements`
  * maps each node back to its element, for what reads the Mind's own way
  * (Citations, footnotes).
  */
@@ -189,9 +193,19 @@ export function mindJson(
   element: Y.XmlElement,
   elements: Map<NodeJSON, Y.XmlElement>,
   review?: ReviewReading,
+  rowChange?: unknown,
+  state?: TableColumnState,
+  omitGenerated = false,
 ): NodeJSON | null {
-  const attribute = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  if (state?.dropped.has(element)) return null;
+  const kept = state?.keptUserCells.has(element) === true;
+  const own = kept
+    ? undefined
+    : (state?.inherited.get(element) ?? element.getAttribute(PROPOSAL_ATTRIBUTE));
+  const attribute = readProposalAttribute(own);
   if (attribute?.kind === "insert" && !pendingOf(attribute, review)) return null;
+  const childState = childTableState(element, review, state);
+  const childOmit = omitGenerated || kept;
   const content: NodeJSON[] = [];
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlText) {
@@ -202,22 +216,36 @@ export function mindJson(
         const attributes = run.attributes ?? {};
         const added = markValueOf(PROPOSAL_INSERT_MARK, attributes);
         if (added !== undefined && !pendingOf(added, review)) continue;
+        if (childOmit && GENERATED_MARK in attributes) continue;
         if (typeof run.insert !== "string" || run.insert === "") continue;
         const marks: MarkJSON[] = marksOfRun(attributes);
         // An outside agent's inert brackets read as written in the file (#352).
-        const text = withoutInertBrackets(run.insert);
-        content.push({ type: "text", text, ...(marks.length > 0 && { marks }) });
+        content.push({
+          type: "text",
+          text: withoutInertBrackets(run.insert),
+          ...(marks.length > 0 && { marks }),
+        });
       }
     } else if (child instanceof Y.XmlElement) {
-      const node = mindJson(child, elements, review);
+      if (childOmit && (element.nodeName === "paragraph" || element.nodeName === "heading"))
+        continue;
+      const node = mindJson(
+        child,
+        elements,
+        review,
+        TABLE_PARTS.has(element.nodeName) ? (own ?? rowChange) : null,
+        childState,
+        childOmit,
+      );
       if (node) content.push(node);
     }
   }
-  const node: NodeJSON = {
-    type: element.nodeName,
-    attrs: element.getAttributes() as Record<string, unknown>,
-    content,
-  };
+  const finalContent =
+    kept && content.some((child) => child.type !== "paragraph" || (child.content?.length ?? 0) > 0)
+      ? content.filter((child) => child.type !== "paragraph" || (child.content?.length ?? 0) > 0)
+      : content;
+  const node: NodeJSON = { type: element.nodeName, attrs: {}, content: finalContent };
+  node.attrs = tableNodeAttrs(element, attribute !== null, rowChange, state);
   elements.set(node, element);
   return node;
 }

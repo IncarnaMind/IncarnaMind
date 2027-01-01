@@ -3,6 +3,8 @@ import { modelCatalogVersion, subscribeModelCatalog } from "../../core/providers
 import { type ModelSource, modelName } from "../../shared/modelName";
 import { useAnswers } from "./answers";
 import { useT } from "./i18n";
+import { providerById, serviceNameOf } from "./problems";
+import { useProviderById } from "./providerLookup";
 import { useAppStore } from "./store";
 
 /** What shows a model: its name, and its id for the tooltip where the two differ. */
@@ -21,10 +23,7 @@ export function shownModelNow(modelId: string, providerId?: string | null): Show
   const groups = useAnswers.getState().models;
   const readiness = useAppStore.getState().chatReadiness;
   const group = providerId ? groups?.find((each) => each.provider.id === providerId) : undefined;
-  const current =
-    providerId && readiness?.ready === true && readiness.provider.id === providerId
-      ? readiness.provider
-      : undefined;
+  const current = providerById(providerId ?? null, null, readiness);
   const source: ModelSource = group
     ? { kind: group.provider.kind, endpoint: group.provider.endpoint, names: group.names }
     : current
@@ -45,10 +44,5 @@ export function useModelNames(): (modelId: string, providerId?: string | null) =
 /** The company a failed request went to, else its kind: how a problem line says whose side failed. */
 export function useServiceName(providerId: string | null): string {
   const t = useT();
-  const provider = useAnswers(
-    (state) => state.models?.find((group) => group.provider.id === providerId)?.provider,
-  );
-  return provider
-    ? (provider.service?.name ?? t(`providers.kind.${provider.kind}`))
-    : t("answer.error.thisService");
+  return serviceNameOf(useProviderById(providerId), t);
 }

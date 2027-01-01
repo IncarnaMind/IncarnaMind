@@ -222,6 +222,31 @@ for (const language of ["en", "zh-CN"] as const) {
     await shot(window, `settings-dialog-all-${language}`, 1440, 900);
     await shot(window, `settings-dialog-all-${language}`, 900, 700);
     await setWindowSize(app, window, 1440, 900);
+
+    // An app unticked goes from the button's count and from Details; Cancel connects nothing.
+    const allow = dialog.getByTestId("connect-many-allow");
+    const three = await allow.innerText();
+    await dialog.getByTestId("connect-many-details").locator("summary").first().click();
+    await expect(dialog.getByTestId("connect-many-app-detail")).toHaveCount(3);
+    await dialog
+      .locator('[data-testid="connect-many-app"][data-client="zed"]')
+      .getByRole("checkbox")
+      .uncheck();
+    await expect(dialog.getByTestId("connect-many-app-detail")).toHaveCount(2);
+    await expect(allow).toHaveText(three.replace("3", "2"));
+    const reads = await dialog.getByTestId("connect-many-reads").innerText();
+    await dialog.getByTestId("connect-many-propose").uncheck();
+    await expect(dialog.getByTestId("connect-many-reads")).toHaveText(reads);
+    await shot(window, `settings-dialog-unticked-${language}`, 1024, 720);
+    await setWindowSize(app, window, 1440, 900);
+    await dialog.getByTestId("connect-many-cancel").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId("agent-pairing")).toHaveCount(0);
+    expect(await readFile(join(home, ".copilot", "mcp-config.json"), "utf8")).toBe(VSCODE_BEFORE);
+
+    await offerRow.getByTestId("agents-connect-all").click();
+    await expect(dialog.getByTestId("connect-many-app-detail")).toHaveCount(3);
+    await expect(dialog.getByTestId("connect-many-propose")).toBeChecked();
     await dialog.getByTestId("agent-share-folders").check();
     await dialog.getByTestId("agent-folder").check();
     await shot(window, `settings-dialog-${language}`, 1440, 900);
@@ -230,7 +255,18 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(dialog.getByTestId("connect-many-result")).toBeVisible();
     await expect(dialog.locator('[data-client="vscode"][data-outcome="connected"]')).toBeVisible();
     await expect(dialog.locator('[data-client="cline"][data-outcome="connected"]')).toBeVisible();
-    await expect(dialog.locator('[data-client="zed"][data-outcome="copy"]')).toBeVisible();
+    const zed = dialog.locator('[data-client="zed"][data-outcome="copy"]');
+    await expect(zed).toBeVisible();
+    // Zed takes a paste: its help opens, and Copy puts the settings with the real key.
+    await zed.getByRole("link").click();
+    await expect
+      .poll(async () => (await urlsOpened(app as ElectronApplication)).at(-1))
+      .toMatch(/^https:\/\/github\.com\/IncarnaMind\/IncarnaMind\//);
+    const zedShown = await zed.getByTestId("connect-many-paste-text").innerText();
+    await zed.getByTestId("connect-many-copy").click();
+    const zedCopied = await copied(window);
+    expect(zedCopied).toContain("incarnamind");
+    expect(zedCopied).not.toBe(zedShown);
     await dialog.getByTestId("connect-many-done").click();
     await expect(dialog).toBeHidden();
 
@@ -293,7 +329,18 @@ for (const language of ["en", "zh-CN"] as const) {
     await writeFile(clineSettings, CLINE_BEFORE);
     await failed.getByTestId("connect-many-retry").click();
     await expect(dialog.locator('[data-client="cline"][data-outcome="connected"]')).toBeVisible();
+
+    // Cursor's link opens again, and Undo takes back VS Code alone.
+    const cursorLinks = async () =>
+      (await urlsOpened(app as ElectronApplication)).filter((each) => each.startsWith("cursor://"))
+        .length;
+    expect(await cursorLinks()).toBe(1);
+    await dialog.getByTestId("connect-many-open-again").click();
+    await expect.poll(cursorLinks).toBe(2);
+    await dialog.locator('[data-client="vscode"]').getByTestId("connect-many-undo").click();
+    await expect(dialog.locator('[data-client="vscode"][data-outcome="undone"]')).toBeVisible();
+    expect(await readFile(join(home, ".copilot", "mcp-config.json"), "utf8")).toBe(VSCODE_BEFORE);
     await dialog.getByTestId("connect-many-done").click();
-    await expect(page.getByTestId("agent-pairing")).toHaveCount(3);
+    await expect(page.getByTestId("agent-pairing")).toHaveCount(2);
   });
 }

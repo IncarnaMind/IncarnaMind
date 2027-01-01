@@ -6,6 +6,7 @@ import type {
 } from "../../core/api";
 import { citationState, citedSpeakers, quoteStanding } from "../../shared/citations";
 import { citationLocation, formatLocation } from "../../shared/locations";
+import { asReadNow } from "../../shared/restated";
 import { type CitedSource, useComposer } from "./composer";
 import { core } from "./core";
 import { translateNow } from "./i18n";
@@ -39,7 +40,7 @@ function sourceIsUsable(source: CitedSource, state: AppState): boolean {
  * Document already open is kept.
  */
 export function openCited(
-  citation: Pick<CitationAttributes, "pageFrom" | "pageTo" | "quote" | "contentHash"> & {
+  cited: Pick<CitationAttributes, "pageFrom" | "pageTo" | "quote" | "contentHash"> & {
     documentId: string;
     location?: CitationAttributes["location"];
   },
@@ -67,13 +68,18 @@ export function openCited(
     line?: CheckedLine | null;
   },
 ): void {
+  const { documents } = useAppStore.getState();
+  const citation = asReadNow(cited, documents);
+  const quotes = how.quotes?.map(
+    (quote) => asReadNow({ ...cited, quote }, documents).quote ?? quote,
+  );
   const target = {
     documentId: citation.documentId,
     // A whole TXT or Markdown file cited before Locations, whose quote wasn't found, opens at the top.
     pageFrom: (how.place ? how.place.pageFrom : citation.pageFrom) ?? undefined,
     pageTo: (how.place ? how.place.pageTo : citation.pageTo) ?? undefined,
     quote: how.withQuote && citation.quote ? citation.quote : undefined,
-    ...(how.withQuote && how.quotes && how.quotes.length > 1 && { quotes: [...how.quotes] }),
+    ...(how.withQuote && quotes && quotes.length > 1 && { quotes }),
     ...(how.currentVersion && { currentVersion: true as const }),
     ...(citation.location?.kind === "section" && citation.location.figure
       ? { figure: citation.location.figure }

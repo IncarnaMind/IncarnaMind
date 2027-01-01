@@ -1,8 +1,9 @@
 import type { NodeViewRenderer } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Decoration } from "@tiptap/pm/view";
-import type { WordAtomAttributes, WordAtomKind } from "../../../core/api";
+import { PROPOSAL_ATTRIBUTE, type WordAtomAttributes, type WordAtomKind } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
+import { readProposalAttribute } from "../../../shared/proposals";
 import { BREAK_WORD_ATOMS, INVISIBLE_WORD_ATOMS, readWordAtom } from "../../../shared/wordFiles";
 import { iconMarkup } from "../components/icons";
 import { languageNow, translateNow } from "../i18n";
@@ -145,7 +146,12 @@ export const wordAtomView: NodeViewRenderer = ({ node: initial, decorations, edi
     atom.kind === "footnote" || atom.kind === "endnote" ? "sup" : "span",
   );
   dom.contentEditable = "false";
+  const strike = (node: ProseMirrorNode) => {
+    if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "delete")
+      dom.classList.add("word-atom-deletion");
+  };
   drawAtom(dom, atom);
+  strike(initial);
   return {
     dom,
     update(next: ProseMirrorNode, nextDecorations: readonly Decoration[]) {
@@ -154,6 +160,7 @@ export const wordAtomView: NodeViewRenderer = ({ node: initial, decorations, edi
       if ((BOXED.has(nextAtom.kind) || nextAtom.info?.display === true) !== display) return false;
       atom = nextAtom;
       drawAtom(dom, atom);
+      strike(next);
       return true;
     },
     ignoreMutation: () => true,

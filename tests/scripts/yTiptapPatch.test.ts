@@ -619,4 +619,34 @@ describe("the installed package", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  test("attributesToMarks drops mutually-excluding marks deterministically so doc.check passes", () => {
+    stubEditorDom();
+    try {
+      const doc = new Y.Doc();
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute("id", "p1");
+      const ytext = new Y.XmlText();
+      ytext.insert(0, "Conflicting", {
+        "proposalDelete--bbbbbbbb": { id: "d1", request: "r2", target: "t2" },
+        "proposalInsert--aaaaaaaa": { id: "i1", request: "r1", target: "t1" },
+      });
+      p.insert(0, [ytext]);
+      doc.getXmlFragment(MIND_CONTENT_FIELD).insert(0, [p]);
+      const editor = new Editor({
+        element: document.createElement("div"),
+        extensions: [
+          ...noteExtensions(),
+          Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        ],
+      });
+      expect(() => editor.state.doc.check()).not.toThrow();
+      const textNode = editor.state.doc.child(0).child(0);
+      expect(textNode.marks.map((m) => m.type.name)).toEqual(["proposalInsert"]);
+      editor.destroy();
+      doc.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

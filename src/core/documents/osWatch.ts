@@ -1,12 +1,10 @@
 /**
- * Platform OS folder watcher host (#4407). On macOS and Linux, hosts `fs.watch` on one shared
- * unref'd worker thread: on macOS so `uv__fsevents_close` never stalls the main process; on Linux
- * so synchronous throws from Node's JS `recursive_watch.js` (`lstatSync`/`statSync`/`watch` inside
- * `FSEvent._handle.onchange`) never crash the core process. Windows uses native libuv
- * `ReadDirectoryChangesW` (`watchers.js`), which delivers errors on `watcher.on("error")` without
- * JS `lstatSync` callbacks, so Windows stays in-process.
+ * Platform OS folder watcher host (#4407). Hosts `fs.watch` on one shared unref'd worker thread:
+ * on macOS so `uv__fsevents_close` never stalls the main process; on Linux so synchronous throws
+ * from Node's JS `recursive_watch.js` (`lstatSync`/`statSync`/`watch` inside
+ * `FSEvent._handle.onchange`) never crash the core process; on Windows so libuv's lookup of each
+ * changed file's long name on the disk (`GetLongPathNameW`) never holds up the window (#4184).
  */
-import { type FSWatcher, watch } from "node:fs";
 import { resolve, sep } from "node:path";
 import type { Worker } from "node:worker_threads";
 import { closeWorkerThread } from "../workerClose";
@@ -24,7 +22,6 @@ interface WorkerSubscription {
   onPosted?: () => void;
 }
 
-const USE_WATCH_WORKER = process.platform === "darwin" || process.platform === "linux";
 const MAX_RESPAWNS_IN_WINDOW = 3;
 const RESPAWN_WINDOW_MS = 10_000;
 
@@ -268,56 +265,42 @@ export function openOsWatch(
   onDropped?: (delayMs?: number) => void,
   onDeferred?: (waiting: boolean) => void,
 ): () => void {
-  if (USE_WATCH_WORKER) {
-    const id = nextWatchId++;
-    workerSubs.set(id, {
-      id,
-      root,
-      roots: [resolve(root)],
-      recursive,
-      onEvent,
-      onError,
-      ...(onDropped && { onDropped }),
-      ...(onDeferred && { onPosted: () => onDeferred(false) }),
-    });
-    try {
-      if (sharedWorker) {
-        const message: WatchWorkerRequest = { kind: "add", id, root, recursive };
-        sharedWorker.postMessage(message);
-      } else {
-        const wait = respawnWaitMs();
-        if (wait > 0) {
-          onDeferred?.(true);
-          scheduleDeferredWorkerStart(wait);
-        } else flushWorkerSubs(recentRespawns.length > 0);
-      }
-    } catch (error) {
-      failAllSubs(error);
-    }
-    return () => {
-      if (!workerSubs.delete(id)) return;
-      if (workerSubs.size === 0) {
-        retireIdleWatchWorker();
-        return;
-      }
-      const remove: WatchWorkerRequest = { kind: "remove", id };
-      try {
-        sharedWorker?.postMessage(remove);
-      } catch {
-        // Worker already gone.
-      }
-    };
-  }
-  let watcher: FSWatcher | undefined;
+  const id = nextWatchId++;
+  workerSubs.set(id, {
+    id,
+    root,
+    roots: [resolve(root)],
+    recursive,
+    onEvent,
+    onError,
+    ...(onDropped && { onDropped }),
+    ...(onDeferred && { onPosted: () => onDeferred(false) }),
+  });
   try {
-    watcher = watch(root, { recursive, persistent: false }, (_event, filename) => {
-      onEvent(filename ? filename.toString() : null);
-    });
-    watcher.on("error", onError);
+    if (sharedWorker) {
+      const message: WatchWorkerRequest = { kind: "add", id, root, recursive };
+      sharedWorker.postMessage(message);
+    } else {
+      const wait = respawnWaitMs();
+      if (wait > 0) {
+        onDeferred?.(true);
+        scheduleDeferredWorkerStart(wait);
+      } else flushWorkerSubs(recentRespawns.length > 0);
+    }
   } catch (error) {
-    queueMicrotask(() => onError(error));
+    failAllSubs(error);
   }
   return () => {
-    watcher?.close();
+    if (!workerSubs.delete(id)) return;
+    if (workerSubs.size === 0) {
+      retireIdleWatchWorker();
+      return;
+    }
+    const remove: WatchWorkerRequest = { kind: "remove", id };
+    try {
+      sharedWorker?.postMessage(remove);
+    } catch {
+      // Worker already gone.
+    }
   };
 }

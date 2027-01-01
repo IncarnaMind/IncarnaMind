@@ -113,9 +113,9 @@ export function createPairingLifecycle(ctx: PairingLifecycleContext) {
         return db
           .all<{ id: string }>(
             `SELECT c.id FROM own_ai_conversations c
-             WHERE c.id IN (${ids.map(() => "?").join(", ")})
+             WHERE c.id IN (SELECT value FROM json_each(?))
                AND ${purgedOnlyClause}`,
-            [...ids],
+            [JSON.stringify(ids)],
           )
           .map((row) => row.id);
       });

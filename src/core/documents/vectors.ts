@@ -15,6 +15,7 @@
  * so nothing is loaded; vectors stored from before stay unused.
  */
 import type { Database } from "../storage";
+import { bestInOrder } from "./documentOrder";
 import { type EmbeddingSlot, SLOT_COLUMNS } from "./embeddingSlots";
 
 /** Vectors are L2-normalised, so their dot product is their cosine similarity. */
@@ -132,8 +133,8 @@ export function createVectorIndex(
       documents ??= load();
       const dimensions = query.length;
       // The best hits so far, best first.
-      const top: VectorHit[] = [];
-      const scan = (entry: DocumentVectors) => {
+      const top: (VectorHit & { documentId: string; place: number })[] = [];
+      const scan = (entry: DocumentVectors, documentId: string) => {
         if (entry.dimensions !== dimensions) return;
         const { data, seqs, count } = entry;
         for (let index = 0; index < count; index++) {
@@ -141,22 +142,27 @@ export function createVectorIndex(
           let score = 0;
           for (let d = 0; d < dimensions; d++)
             score += (data[offset + d] as number) * (query[d] as number);
-          if (top.length === limit && score <= (top[limit - 1] as VectorHit).score) continue;
+          const last = top[limit - 1]?.score;
+          if (last !== undefined && score < last) continue;
           let at = top.length;
           while (at > 0 && (top[at - 1] as VectorHit).score < score) at--;
-          top.splice(at, 0, { seq: seqs[index] as number, score });
-          if (top.length > limit) top.pop();
+          top.splice(at, 0, { seq: seqs[index] as number, score, documentId, place: index });
+          // Those as good as the last one wait, for the order of their Documents to decide.
+          const kept = top[limit - 1]?.score;
+          while (kept !== undefined && (top.at(-1) as VectorHit).score < kept) top.pop();
         }
       };
       if (documentIds) {
         for (const id of new Set(documentIds)) {
           const entry = documents.get(id);
-          if (entry) scan(entry);
+          if (entry) scan(entry, id);
         }
       } else {
-        for (const entry of documents.values()) scan(entry);
+        for (const [id, entry] of documents) scan(entry, id);
       }
-      return top;
+      return bestInOrder(db, top, limit, (a, b) => b.score - a.score || a.place - b.place).map(
+        ({ seq, score }) => ({ seq, score }),
+      );
     },
   };
 }

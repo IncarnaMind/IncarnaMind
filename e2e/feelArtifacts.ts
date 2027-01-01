@@ -61,6 +61,30 @@ export interface LongTaskSample {
   }[];
 }
 
+export type InputWaitCause = "app" | "paint-only";
+
+export interface ShiftSource {
+  name: string;
+  /** `data-testid` values of strict ancestors of the shifted element. */
+  within: readonly string[];
+  /** Optional element tag and rect change (`x,y w×h -> x,y w×h`) for diagnosing shifts. */
+  detail?: string;
+}
+
+export interface ShiftEntry {
+  at: number;
+  value: number;
+  hadRecentInput: boolean;
+  sources: readonly ShiftSource[];
+}
+
+export interface RecordedShift {
+  value: number;
+  moved: string[];
+  hadRecentInput?: true;
+  details?: string[];
+}
+
 export interface InputDistribution {
   count: number;
   p50: number;
@@ -184,6 +208,111 @@ export function overlappingLongTasks(
 ): LongTaskSample[] {
   const end = event.at + event.duration;
   return tasks.filter((task) => task.at < end && task.at + task.duration > event.at);
+}
+
+/**
+ * Tells a runner compositor paint wait apart from the app's own main-thread time:
+ * - The app's own time for the interaction (`inputDelayMs + max(processingMs, interactionProcessingMs)`)
+ *   stays within the 100 ms target.
+ * - No single overlapping renderer long task froze the main thread (`<= 250 ms`).
+ * - At least 85% of the total duration was spent waiting for the compositor to paint.
+ */
+export function classifyInputWait(sample: {
+  duration: number;
+  inputDelayMs: number;
+  processingMs: number;
+  interactionProcessingMs: number;
+  presentationDelayMs: number;
+  overlappingLongTasks: readonly LongTaskSample[];
+}): InputWaitCause {
+  const appWorkMs =
+    sample.inputDelayMs + Math.max(sample.processingMs, sample.interactionProcessingMs);
+  const maxLongTaskMs = sample.overlappingLongTasks.reduce(
+    (longest, task) => Math.max(longest, task.duration),
+    0,
+  );
+  if (
+    appWorkMs <= 100 &&
+    maxLongTaskMs <= 250 &&
+    sample.duration > 0 &&
+    sample.presentationDelayMs >= sample.duration * 0.85
+  ) {
+    return "paint-only";
+  }
+  return "app";
+}
+
+/**
+ * Selects unexpected shifts for one step:
+ * - Shifts without recent input are always unexpected, except what the action itself moves
+ *   (`moves`): one shift for a single name, or the contiguous frames (`<= 100 ms`) of one
+ *   multi-part transition (e.g. a split pane opening and its anchored popover repositioning).
+ * - When `actedOn` is set (e.g. `"mind-editor"` on a typing step), shifts during recent input
+ *   whose moved elements fall outside `actedOn` are also unexpected.
+ */
+export function unexpectedShiftsForStep(
+  entries: readonly ShiftEntry[],
+  options: { moves?: string | readonly string[]; actedOn?: string | readonly string[] } = {},
+): RecordedShift[] {
+  const acted =
+    options.actedOn === undefined
+      ? []
+      : typeof options.actedOn === "string"
+        ? [options.actedOn]
+        : [...options.actedOn];
+  const movedNames = (sources: readonly ShiftSource[]) => [
+    ...new Set(sources.map((source) => source.name)),
+  ];
+  const noInput = entries.filter((shift) => shift.value > 0 && !shift.hadRecentInput);
+  const excused = new Set<ShiftEntry>();
+  if (typeof options.moves === "string") {
+    const target = options.moves;
+    const asked = noInput.find((shift) => {
+      const names = movedNames(shift.sources);
+      return names.length > 0 && names.every((each) => each === target);
+    });
+    if (asked) excused.add(asked);
+  } else if (options.moves !== undefined && options.moves.length > 0) {
+    const allowed = options.moves;
+    let firstAt: number | null = null;
+    for (const shift of noInput) {
+      const names = movedNames(shift.sources);
+      if (names.length === 0 || !names.every((each) => allowed.includes(each))) continue;
+      if (firstAt === null) firstAt = shift.at;
+      if (shift.at - firstAt <= 100) excused.add(shift);
+    }
+  }
+  const detailsOf = (sources: readonly ShiftSource[]) =>
+    sources.flatMap((source) => (source.detail ? [source.detail] : []));
+  const out: RecordedShift[] = noInput
+    .filter((shift) => !excused.has(shift))
+    .map((shift) => {
+      const details = detailsOf(shift.sources);
+      return {
+        value: shift.value,
+        moved: movedNames(shift.sources),
+        ...(details.length > 0 && { details }),
+      };
+    });
+  if (acted.length > 0) {
+    for (const shift of entries) {
+      if (shift.value <= 0 || !shift.hadRecentInput) continue;
+      const outsideSources = shift.sources.filter(
+        (source) => source.name !== "(gone)" && !source.within.some((id) => acted.includes(id)),
+      );
+      const outside = [...new Set(outsideSources.map((source) => source.name))];
+      if (outside.length > 0) {
+        const details = detailsOf(outsideSources);
+        out.push({
+          value: shift.value,
+          moved: outside,
+          hadRecentInput: true,
+          ...(details.length > 0 && { details }),
+        });
+      }
+    }
+  }
+  return out;
 }
 
 /** Builds a unique, collision-free per-execution artifact layout under `baseFolder/runs/<flow>/<id>/`. */

@@ -23,6 +23,7 @@ import {
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS, questionOfAcp } from "./acpAsks";
 import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
+import { qwenTries } from "./acpTries";
 import { object } from "./agentCommand";
 import {
   buildQwenSealedEnv,
@@ -269,6 +270,7 @@ export const QWEN_ACP_PROGRAM: AcpProgram = {
     actsModes: new Set(["yolo"]),
   },
   classifyError: classifyQwenError,
+  tries: qwenTries,
   prepareRun: prepareQwenRun,
 };
 
@@ -278,6 +280,7 @@ export const QWEN_SEALED_CHECK_PROGRAM: AcpSealedCheckProgram = {
   serverName: QWEN_SERVER,
   asks: GENERAL_ACP_ASKS,
   classifyError: classifyQwenError,
+  tries: qwenTries,
   prepareCheck: (run, env) => prepareQwenSealedCheck(run, env),
 };
 

@@ -14,13 +14,16 @@ import type { Core, Document, ExportMindOptions, RecordCiteResult } from "../../
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
 import {
+  ALL_SHARED_ID,
   ANSWER_BLOCK,
   CALCULATED_FIGURE_NODE,
   COMPARISON_TABLE_NODE,
+  DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   MIND_SETTINGS_FIELD,
 } from "../../src/core/api";
 import { createWallGate } from "../../src/core/checkRecord/wallGate";
+import { withheldDocumentLabel } from "../../src/core/checkRecord/withheldLabel";
 import { citationCard } from "../../src/core/exports/citationCards";
 import { footnoteOf } from "../../src/core/exports/index";
 import { failedSentences } from "../../src/core/exports/sentenceChecks";
@@ -33,11 +36,12 @@ import { setBibliographyShown } from "../../src/shared/mindBibliography";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";
 import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
-import { writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import { fakePrinter } from "../helpers/printer";
+import { paragraph as docxParagraph, wordFile } from "../helpers/word";
 import { fromAnotherComputer, importWordBytes } from "../helpers/wordMinds";
 
 const ASKED = "2026-10-12T14:30:00.000Z";
@@ -103,6 +107,41 @@ function citationNode(
       quote,
       check,
       ...more,
+    },
+  };
+}
+
+function workbookTextFigure(document: Document, value: string): JSONContent {
+  const citation = { ...citationNode(document, "found", value).attrs };
+  return {
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: randomUUID(),
+      figure: {
+        label: "Clause",
+        formula: "",
+        inputs: [],
+        value,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: value,
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+        workbook: {
+          cell: { sheet: "Sheet", ref: "C4", label: "Clause", formula: "", value, input: null },
+          steps: [],
+          formulaCells: 0,
+          moreInputs: 0,
+          saved: value,
+          savedShown: value,
+          text: { value, citation },
+          changes: [],
+          kept: [],
+          engine: 1,
+        },
+      },
     },
   };
 }
@@ -468,6 +507,571 @@ async function setupFixture(
     wallSecret,
   };
 }
+
+test.each([
+  ["contradicted", false],
+  ["unsupported", false],
+  ["contradicted", true],
+  ["unsupported", true],
+] as const)(
+  "withholds a %s comment derived from a walled workbook text figure (row: %s)",
+  async (state, row) => {
+    const fx = await setupFixture("en");
+    const secret = "Confidential side-letter zebra";
+    const check = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "walled-sentence",
+      state,
+      row ? "Clause." : `Clause ${secret}.`,
+      {
+        evidence: fx.openEvidence,
+        says: secret,
+        unsupported: {
+          reason: secret,
+          covered: secret,
+          uncovered: secret,
+          quoted: fx.openEvidence,
+        },
+        recordCites: [{ raw: secret, outcome: "not-found" }],
+      },
+    );
+    const open = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "open-sentence",
+      "contradicted",
+      "Open sentence.",
+      { evidence: fx.openEvidence, says: "An open explanation remains." },
+    );
+    const figure: JSONContent = {
+      type: CALCULATED_FIGURE_NODE,
+      attrs: {
+        id: "walled-figure",
+        figure: {
+          label: "Clause",
+          formula: "",
+          inputs: [],
+          value: secret,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: secret,
+          show: { language: "en", as: null, decimals: null, scale: null },
+          literals: [],
+          engine: FORMULA_VERSION,
+          written: null,
+          workbook: {
+            cell: {
+              sheet: "Sheet",
+              ref: "C4",
+              label: "Clause",
+              formula: "",
+              value: secret,
+              input: null,
+            },
+            steps: [],
+            formulaCells: 0,
+            moreInputs: 0,
+            saved: secret,
+            savedShown: secret,
+            text: { value: secret, citation: fx.secretEvidence },
+            changes: [],
+            kept: [],
+            engine: 1,
+          },
+        },
+      },
+    };
+    const client = await connectToMind(fx.core, fx.mind.id);
+    const checked = row
+      ? {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    paragraph(
+                      text("Clause.", [check]),
+                      citationNode(fx.openDoc, "found", fx.openQuote),
+                    ),
+                  ],
+                },
+                { type: "tableCell", content: [paragraph(figure)] },
+              ],
+            },
+          ],
+        }
+      : paragraph(
+          text("Clause ", [check]),
+          figure,
+          text(".", [check]),
+          citationNode(fx.openDoc, "found", fx.openQuote),
+        );
+    writeMind(client, [checked, paragraph(text("Open sentence.", [open]))]);
+    if (row)
+      client.doc.getMap(MIND_SETTINGS_FIELD).set("verification", {
+        documentId: fx.openDoc.id,
+        documentName: fx.openDoc.name,
+        pages: {},
+        claims: null,
+        comments: true,
+      });
+    await client.settled();
+    await fx.wallSecret();
+    const word = await inspectDocx(fx.core, fx.mind.id, { commentFailedChecks: true });
+    expect(word.allText).not.toContain(secret);
+    expect(word.part("word/comments.xml")).toContain(
+      "Contradicted: An open explanation remains (“Open Report states Q3 gross margin was 18%.”, Open Report, p. 1)",
+    );
+    expect(word.part("word/comments.xml")).toContain(
+      state === "contradicted" ? "Contradicted" : "Unsupported",
+    );
+  },
+);
+
+test("withholds a checked workbook figure from a connected fix request", async () => {
+  const fx = await setupFixture("en", true);
+  const secret = "Confidential side-letter zebra";
+  const sentence = `Clause ${secret}.`;
+  const check = checkMark(
+    [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+    "walled-fix",
+    "contradicted",
+    sentence,
+    { evidence: fx.openEvidence, says: secret },
+  );
+  const figure: JSONContent = {
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: "walled-fix-figure",
+      figure: {
+        label: "Clause",
+        formula: "",
+        inputs: [],
+        value: secret,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: secret,
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+        workbook: {
+          cell: {
+            sheet: "Sheet",
+            ref: "C4",
+            label: "Clause",
+            formula: "",
+            value: secret,
+            input: null,
+          },
+          steps: [],
+          formulaCells: 0,
+          moreInputs: 0,
+          saved: secret,
+          savedShown: secret,
+          text: { value: secret, citation: fx.secretEvidence },
+          changes: [],
+          kept: [],
+          engine: 1,
+        },
+      },
+    },
+  };
+  const client = await connectToMind(fx.core, fx.mind.id);
+  writeMind(client, [paragraph(text("Clause ", [check]), figure, text(".", [check]))]);
+  await client.settled();
+  await fx.wallSecret();
+  const { pairing, launch } = await fx.core.connectAgent({
+    name: "Fixer",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  try {
+    await fx.core.askAgent({
+      pairingId: pairing.id,
+      mindId: fx.mind.id,
+      ask: {
+        kind: "fix",
+        sentences: [
+          { sentence, checkId: "walled-fix", verdict: "contradicted", quote: fx.openQuote },
+        ],
+      },
+    });
+    const request = resultText(await agent.callTool({ name: "read_request", arguments: {} }));
+    expect(request).not.toContain(secret);
+  } finally {
+    await agent.close();
+  }
+});
+
+describe("sentences in conversation requests", () => {
+  for (const item of ["figure", "chip", "citation"] as const) {
+    for (const kind of ["fix-one", "fix-all", "web-search", "update-citation"] as const) {
+      for (const when of ["before", "between", "granted"] as const) {
+        test(`${kind}: ${item}, ${when}`, async () => {
+          const firstStarted = Promise.withResolvers<void>();
+          const releaseFirst = Promise.withResolvers<void>();
+          const secondStarted = Promise.withResolvers<void>();
+          const prompts: string[] = [];
+          const runner: OwnAiRunner = {
+            installed: async () => true,
+            status: async () => ({ kind: "ready" }),
+            choosesModes: () => true,
+            purge: async () => true,
+            async run(request) {
+              prompts.push(request.prompt);
+              request.started?.();
+              if (prompts.length === 1) {
+                firstStarted.resolve();
+                await releaseFirst.promise;
+              } else secondStarted.resolve();
+              return { kind: "finished", reply: "Done." };
+            },
+          };
+          const fx = await setupFixture("en", true, runner);
+          const openFolder = await fx.core.createLibraryGroup({
+            name: "Open Work",
+            description: "",
+          });
+          await fx.core.moveToFolder({
+            mindIds: [fx.mind.id],
+            documentIds: [fx.secretDoc.id, fx.openDoc.id],
+            folderId: openFolder.id,
+          });
+          const value = "Private workbook phrase";
+          const sentence =
+            item === "figure"
+              ? `Before ${value} after.`
+              : item === "chip"
+                ? "Before \uFFFC after."
+                : "Before  after.";
+          const mark = checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "request-check",
+            "contradicted",
+            sentence,
+            { evidence: fx.openEvidence },
+          );
+          const inline =
+            item === "figure"
+              ? workbookTextFigure(fx.secretDoc, value)
+              : item === "chip"
+                ? {
+                    type: DOCUMENT_CHIP_NODE,
+                    attrs: { documentId: fx.secretDoc.id, name: fx.secretDoc.name },
+                  }
+                : citationNode(fx.secretDoc, "found", fx.secretQuote);
+          const client = await connectToMind(fx.core, fx.mind.id);
+          writeMind(client, [
+            paragraph(text("Before ", [mark]), inline, text(" after.", [mark])),
+            paragraph(text("Open sentence.")),
+          ]);
+          await client.settled();
+          const vault = when === "between" ? null : await fx.wallSecret();
+          if (when === "granted" && vault)
+            await fx.core.moveToFolder({
+              mindIds: [fx.mind.id],
+              documentIds: [fx.openDoc.id],
+              folderId: vault.id,
+            });
+          const { pairing } = await fx.core.connectAgent({
+            name: "Fixer",
+            client: "claude-code",
+            folderIds: when === "granted" && vault ? [vault.id] : [openFolder.id],
+            propose: true,
+          });
+          await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+          const asked = {
+            sentence,
+            checkId: "request-check",
+            verdict: "contradicted" as const,
+            quote: fx.openQuote,
+          };
+          const task =
+            kind === "fix-one" || kind === "fix-all"
+              ? {
+                  fixAsk: true as const,
+                  fix: {
+                    language: "en" as const,
+                    sentences:
+                      kind === "fix-all"
+                        ? [asked, { sentence: "Open sentence.", verdict: "not-found" as const }]
+                        : [asked],
+                  },
+                }
+              : {
+                  composed:
+                    kind === "web-search"
+                      ? { kind, sentence, language: "en" as const }
+                      : {
+                          kind,
+                          sentence,
+                          documentId: fx.openDoc.id,
+                          documentName: fx.openDoc.name,
+                          newQuote: fx.openQuote,
+                          language: "en" as const,
+                        },
+                };
+          const first = await fx.core.askInNote({
+            mindId: fx.mind.id,
+            pairingId: pairing.id,
+            words: "",
+            ...task,
+          });
+          expect(first.kind).toBe("started");
+          if (first.kind !== "started") return;
+          await firstStarted.promise;
+          const second = await fx.core.askInNote({
+            mindId: fx.mind.id,
+            pairingId: pairing.id,
+            conversationId: first.conversationId,
+            words: "",
+            ...task,
+          });
+          expect(second.kind).toBe("sent");
+          if (when === "between") await fx.wallSecret();
+          releaseFirst.resolve();
+          await secondStarted.promise;
+          const safe = prompts[1] ?? "";
+          if (when === "granted") {
+            expect(safe).toContain(sentence);
+            if (kind === "fix-one" || kind === "fix-all") expect(safe).toContain(fx.openQuote);
+          } else {
+            expect(safe).not.toContain(value);
+            expect(safe).not.toContain(fx.secretQuote);
+            expect(safe).not.toContain(fx.secretDoc.name);
+            expect(safe).toContain("Kept inside");
+          }
+        });
+      }
+    }
+  }
+});
+
+describe("sentences in linked-program requests", () => {
+  for (const item of ["figure", "chip", "citation"] as const) {
+    for (const kind of ["fix-one", "fix-all", "web-search", "update-citation"] as const) {
+      for (const when of ["before", "between", "granted"] as const) {
+        if (when === "between" && kind !== "fix-one" && kind !== "fix-all") continue;
+        test(`${kind}: ${item}, ${when}`, async () => {
+          const fx = await setupFixture("en", true);
+          const value = "Private workbook phrase";
+          const sentence =
+            item === "figure"
+              ? `Before ${value} after.`
+              : item === "chip"
+                ? "Before \uFFFC after."
+                : "Before  after.";
+          const mark = checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "linked-check",
+            "contradicted",
+            sentence,
+            { evidence: fx.openEvidence },
+          );
+          const inline =
+            item === "figure"
+              ? workbookTextFigure(fx.secretDoc, value)
+              : item === "chip"
+                ? {
+                    type: DOCUMENT_CHIP_NODE,
+                    attrs: { documentId: fx.secretDoc.id, name: fx.secretDoc.name },
+                  }
+                : citationNode(fx.secretDoc, "found", fx.secretQuote);
+          const client = await connectToMind(fx.core, fx.mind.id);
+          writeMind(client, [
+            paragraph(text("Before ", [mark]), inline, text(" after.", [mark])),
+            paragraph(text("Open sentence.")),
+          ]);
+          await client.settled();
+          const vault = when === "between" ? null : await fx.wallSecret();
+          if (when === "granted" && vault)
+            await fx.core.moveToFolder({
+              mindIds: [fx.mind.id],
+              documentIds: [fx.openDoc.id],
+              folderId: vault.id,
+            });
+          const { pairing, launch } = await fx.core.connectAgent({
+            name: "Fixer",
+            folderIds: when === "granted" && vault ? [vault.id] : [ALL_SHARED_ID],
+            propose: true,
+          });
+          const agent = await connectLegacyAgent(launch);
+          try {
+            const asked = {
+              sentence,
+              checkId: "linked-check",
+              verdict: "contradicted" as const,
+              quote: fx.openQuote,
+            };
+            const ask =
+              kind === "fix-one" || kind === "fix-all"
+                ? {
+                    kind: "fix" as const,
+                    sentences:
+                      kind === "fix-all"
+                        ? [asked, { sentence: "Open sentence.", verdict: "not-found" as const }]
+                        : [asked],
+                  }
+                : {
+                    kind: "question" as const,
+                    text: sentence,
+                    composed:
+                      kind === "web-search"
+                        ? { kind, sentence, language: "en" as const }
+                        : {
+                            kind,
+                            sentence,
+                            documentId: fx.openDoc.id,
+                            documentName: fx.openDoc.name,
+                            newQuote: fx.openQuote,
+                            language: "en" as const,
+                          },
+                  };
+            const result = await fx.core.askAgent({
+              pairingId: pairing.id,
+              mindId: fx.mind.id,
+              ask,
+              openChat: true,
+            });
+            if (when === "between") await fx.wallSecret();
+            const delivered =
+              kind === "fix-one" || kind === "fix-all"
+                ? resultText(await agent.callTool({ name: "read_request", arguments: {} }))
+                : result.kind === "copy"
+                  ? result.text
+                  : "";
+            if (when === "granted") {
+              expect(delivered).toContain(sentence);
+              if (kind === "fix-one" || kind === "fix-all")
+                expect(delivered).toContain(fx.openQuote);
+            } else {
+              expect(delivered).toContain("Kept inside");
+              expect(delivered).not.toContain(value);
+              expect(delivered).not.toContain(fx.secretQuote);
+              expect(delivered).not.toContain(fx.secretDoc.name);
+            }
+          } finally {
+            await agent.close();
+          }
+        });
+      }
+    }
+  }
+});
+
+test.each([false, true])(
+  "a Fix edited while waiting keeps the instruction but not a newly walled figure (quote: %s)",
+  async (withQuote) => {
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const prompts: string[] = [];
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      purge: async () => true,
+      async run(request) {
+        prompts.push(request.prompt);
+        request.started?.();
+        if (prompts.length === 1) {
+          firstStarted.resolve();
+          await releaseFirst.promise;
+        } else secondStarted.resolve();
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const fx = await setupFixture("en", true, runner);
+    const folder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+    await fx.core.moveToFolder({
+      mindIds: [fx.mind.id],
+      documentIds: [fx.secretDoc.id, fx.openDoc.id],
+      folderId: folder.id,
+    });
+    const secret = "Private workbook phrase";
+    const sentence = `Clause ${secret}.`;
+    const mark = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "edited-fix",
+      "contradicted",
+      sentence,
+      { evidence: fx.openEvidence },
+    );
+    const client = await connectToMind(fx.core, fx.mind.id);
+    writeMind(client, [
+      paragraph(
+        text("Clause ", [mark]),
+        workbookTextFigure(fx.secretDoc, secret),
+        text(".", [mark]),
+      ),
+    ]);
+    await client.settled();
+    const { pairing } = await fx.core.connectAgent({
+      name: "Fixer",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+    const first = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      pairingId: pairing.id,
+      words: "First request.",
+    });
+    if (first.kind !== "started") throw new Error("Expected first request");
+    await firstStarted.promise;
+    const held = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      pairingId: pairing.id,
+      conversationId: first.conversationId,
+      words: "",
+      fixAsk: true,
+      fix: {
+        language: "en",
+        sentences: [
+          {
+            sentence,
+            checkId: "edited-fix",
+            verdict: "contradicted",
+            ...(withQuote && { quote: fx.openQuote }),
+          },
+        ],
+      },
+    });
+    if (held.kind !== "sent") throw new Error("Expected waiting Fix");
+    await fx.core.editHeldInNote({
+      conversationId: first.conversationId,
+      turnId: held.turnId,
+      clientId: "test",
+      edit: { kind: "open" },
+    });
+    await fx.core.editHeldInNote({
+      conversationId: first.conversationId,
+      turnId: held.turnId,
+      clientId: "test",
+      edit: {
+        kind: "save",
+        words: `Please shorten: ${sentence}${withQuote ? ` Evidence: ${fx.openQuote}` : ""}`,
+      },
+    });
+    await fx.wallSecret();
+    releaseFirst.resolve();
+    await Promise.race([
+      secondStarted.promise,
+      new Promise((resolve) => setTimeout(resolve, 5_000)),
+    ]);
+    if (prompts.length < 2)
+      throw new Error(JSON.stringify(await fx.core.noteConversation(first.conversationId)));
+    expect(prompts[1]).toContain("Please shorten:");
+    expect(prompts[1]).not.toContain(secret);
+    expect(prompts[1]).toContain("Kept inside");
+    if (withQuote) expect(prompts[1]).not.toContain(fx.openQuote);
+  },
+);
 
 describe.each(["en", "zh-CN"] as const)(
   "Word file and shared page wall gate (%s, #4059)",
@@ -1721,6 +2325,15 @@ describe.each(["en", "zh-CN"] as const)(
       expect(shared.html).toContain(keptInside);
       expect(shared.html).toContain(openCellText);
 
+      const schedule = await fx.core.saveFigureScheduleExport(fx.mind.id);
+      expect(schedule.status).toBe("saved");
+      if (schedule.status === "saved") {
+        const xml = [...unzip(await readFile(schedule.file.path)).values()]
+          .map((bytes) => bytes.toString("utf8"))
+          .join("\n");
+        expect(xml).not.toContain(secretCellText);
+      }
+
       const savedXlsx = await fx.core.saveComparisonExport({ mindId: fx.mind.id, tableId });
       expect(savedXlsx.status).toBe("saved");
       if (savedXlsx.status === "saved") {
@@ -1901,6 +2514,46 @@ describe.each(["en", "zh-CN"] as const)(
       const insideDocx = await inspectDocx(fx.core, untitled.id);
       expect(insideDocx.result.fileName).toContain(secretCellText);
       expect(insideDocx.part("docProps/core.xml")).toContain(secretCellText);
+    });
+
+    test("a withheld user footnote makes note-style Citations stand alone", async () => {
+      const fx = await setupFixture(language);
+      await fx.wallSecret();
+      const open = await fx.core.updateReference(fx.openDoc.id, {
+        type: "book",
+        title: "Open report",
+        authors: [{ family: "Wells", given: "Pat" }],
+        issued: "2020",
+      });
+      const mind = await fx.core.createMind({ title: "Footnotes" });
+      await fx.core.setMindCitationStyle(mind.id, "oscola");
+      const client = await connectToMind(fx.core, mind.id);
+      const openAt = (page: number) =>
+        citationNode(open, "found", fx.openQuote, {
+          location: { kind: "page", from: page, to: page },
+          pageFrom: page,
+          pageTo: page,
+        });
+      writeMind(client, [
+        paragraph(
+          text("Before"),
+          openAt(1),
+          {
+            type: FOOTNOTE_NODE,
+            attrs: { id: randomUUID() },
+            content: [text("Private note "), citationNode(fx.secretDoc, "found", fx.secretQuote)],
+          },
+          text("After"),
+          openAt(2),
+        ),
+      ]);
+      await client.settled();
+      const docx = await inspectDocx(fx.core, mind.id);
+      const notes = docx.part("word/footnotes.xml");
+      expect(notes).not.toMatch(/\bibid\b|同上|\bid\.|\(n\s+\d+\)|同注\s*\d+/i);
+      expect(notes).not.toContain(fx.secretDoc.name);
+      expect(notes).not.toContain(fx.secretQuote);
+      expect(notes).toContain("Wells");
     });
 
     // protects=a footnote tied to a walled Citation is withheld whole in Word (native and patched), PDF, HTML, shared pages, and Markdown without leaving a visible numbering gap (#4059); fails_when=any export keeps the rest of the footnote body or skips a footnote number.
@@ -2713,6 +3366,10 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
 
     const sOpen = "Gross margin reached 40% in Q3.";
     const sSecret = "Net debt was zero in Q3.";
+    const figureWords = "Private workbook phrase";
+    const sFigure = `Clause ${figureWords}.`;
+    const sChip = "Ownership \uFFFC is planned.";
+    const sCitation = "Operations continue.";
     const sTailOpen = "Operating cash flow was zero in Q3.";
     const padSentence = (index: number) =>
       `Filler sentence ${index} ${"padding words ".repeat(110)}end-${index}.`;
@@ -2744,6 +3401,63 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
         ]),
       ),
       ...fillerBlocks,
+      paragraph(
+        text("Clause ", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-figure-tail",
+            "contradicted",
+            sFigure,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+        workbookTextFigure(fx.secretDoc, figureWords),
+        text(".", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-figure-tail",
+            "contradicted",
+            sFigure,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+      ),
+      paragraph(
+        text("Ownership ", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-chip-tail",
+            "contradicted",
+            sChip,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+        {
+          type: DOCUMENT_CHIP_NODE,
+          attrs: { documentId: fx.secretDoc.id, name: fx.secretDoc.name },
+        },
+        text(" is planned.", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-chip-tail",
+            "contradicted",
+            sChip,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+      ),
+      paragraph(
+        text(sCitation, [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-citation-tail",
+            "contradicted",
+            sCitation,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+        citationNode(fx.secretDoc, "found", fx.secretQuote),
+      ),
       paragraph(
         text(sSecret, [
           checkMark(
@@ -2830,6 +3544,24 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
               checkId: `c-pad-${idx}`,
             })),
             {
+              sentence: sFigure,
+              verdict: "contradicted",
+              checkId: "c-figure-tail",
+              quote: fx.openQuote,
+            },
+            {
+              sentence: sChip,
+              verdict: "contradicted",
+              checkId: "c-chip-tail",
+              quote: fx.openQuote,
+            },
+            {
+              sentence: sCitation,
+              verdict: "contradicted",
+              checkId: "c-citation-tail",
+              quote: fx.openQuote,
+            },
+            {
               sentence: sSecret,
               verdict: "contradicted",
               checkId: "c-secret-app",
@@ -2873,6 +3605,11 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
       expect(combinedTail).toContain(sSecret);
       expect(combinedTail).not.toContain(fx.secretFigure);
       expect(combinedTail).not.toContain(fx.secretQuote);
+      expect(combinedTail).not.toContain(figureWords);
+      expect(combinedTail).toContain("Kept inside Private Folder");
+      expect(combinedTail.match(/Kept inside Private Folder/g)?.length ?? 0).toBeGreaterThanOrEqual(
+        3,
+      );
       expect(combinedTail).toContain(sTailOpen);
       expect(combinedTail).toContain(secondOpenQuote);
     } finally {
@@ -3012,5 +3749,245 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     const carriedTurn = turns.find((each) => each.id === carriedFix.turnId);
     expect(carriedTurn?.outcome).toBe("unsent");
     expect(prompts.some((each) => each.includes("Follow-up after failed carried fix."))).toBe(true);
+  });
+});
+
+describe("Document chips in sent files", () => {
+  const chip = (doc: Document): JSONContent => ({
+    type: DOCUMENT_CHIP_NODE,
+    attrs: { documentId: doc.id, name: doc.name },
+  });
+
+  const zipDump = (bytes: Uint8Array): string => {
+    const parts = unzip(bytes);
+    const out: string[] = [];
+    for (const [name, data] of parts) {
+      if (name.endsWith(".xml") || name.endsWith(".rels")) {
+        const xml = data.toString("utf8");
+        checkWellFormed(xml);
+        out.push(`--- ${name} ---\n${xml}`);
+      }
+    }
+    return out.join("\n");
+  };
+
+  async function setUpChips() {
+    const dataDir = await createTempDataFolder();
+    const outDir = await createTempDataFolder();
+    const sourcesDir = await createSourceFolder();
+    const { printed, printer } = fakePrinter();
+    const core = startCore(dataDir, { printer });
+    await core.setOutputLocation(outDir);
+    const secretFile = await writeSourceFile(sourcesDir, "KestrelVaultLedger.md", "Secret row.");
+    const openFile = await writeSourceFile(sourcesDir, "HarborPublicBrief.md", "Open row.");
+    const [secret, open] = await addAndProcess(core, [secretFile, openFile]);
+    if (!secret || !open) throw new Error("Expected both Documents.");
+    const vault = await core.createLibraryGroup({ name: "KestrelVault", description: "" });
+    const openFolder = await core.createLibraryGroup({ name: "Harbor", description: "" });
+    await core.assignDocumentGroup(secret.id, vault.id);
+    await core.assignDocumentGroup(open.id, openFolder.id);
+    await core.updateLibraryGroup(vault.id, {
+      name: vault.name,
+      description: "",
+      keepInside: true,
+    });
+    return { core, outDir, sourcesDir, printed, secret, open, vault, openFolder };
+  }
+
+  // protects=a walled Document chip's name is withheld in Word, patched Word, Markdown, HTML, PDF, share-page, source-pack, Excel and CSV exports, and when reopened as a Note, while an own-wall or open chip stays; fails_when=a walled Document's name appears in any part of a sent file or its reopened Note
+  test("withholds walled Document chips across sent files and keeps own-wall and open chips", async () => {
+    const { core, printed, secret, open, vault, openFolder } = await setUpChips();
+    try {
+      const tableId = randomUUID();
+      const blocks: JSONContent[] = [
+        paragraph(text("Sources: "), chip(secret), text(" and "), chip(open), text(".")),
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: { id: tableId, title: "Review table", questions: [{ id: "q1", text: "Notes" }] },
+          content: [
+            {
+              type: "comparisonRow",
+              attrs: { documentId: open.id, documentName: open.name },
+              content: [
+                {
+                  type: "comparisonCell",
+                  attrs: { questionId: "q1" },
+                  content: [paragraph(text("See "), chip(secret), text(" and "), chip(open))],
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const outside = await core.createMind({ title: "Outside Review", folderId: openFolder.id });
+      const outsideClient = await connectToMind(core, outside.id);
+      writeMind(outsideClient, blocks);
+      await outsideClient.settled();
+
+      const inside = await core.createMind({ title: "Inside Review", folderId: vault.id });
+      const insideClient = await connectToMind(core, inside.id);
+      writeMind(insideClient, blocks);
+      await insideClient.settled();
+
+      // Word (native): every XML/rels part (including docProps) withholds secret and never names the Folder.
+      const docx = await core.exportMind(outside.id, { format: "docx" });
+      const docxXml = zipDump(docx.data);
+      expect(docxXml).not.toContain("KestrelVaultLedger");
+      expect(docxXml).not.toContain("KestrelVault");
+      expect(docxXml).toContain("HarborPublicBrief");
+      expect(docxXml).toContain(
+        withheldDocumentLabel((key, params) => translate("en", key, params)),
+      );
+
+      // Reopened as a Note: no hidden copy of the walled Document's name survives.
+      const reopened = await importWordBytes(
+        core,
+        await createSourceFolder(),
+        Buffer.from(docx.data),
+        { name: "Reopened.docx", origin: "own", folderId: openFolder.id },
+      );
+      const reopenedJson = JSON.stringify(readMind(reopened.client).toJSON());
+      expect(reopenedJson).not.toContain("KestrelVaultLedger");
+      expect(reopenedJson).not.toContain("KestrelVault");
+      expect(reopenedJson).toContain("HarborPublicBrief");
+
+      // Markdown, HTML, share-page, PDF
+      const md = decode((await core.exportMind(outside.id, { format: "markdown" })).data);
+      expect(md).not.toContain("KestrelVaultLedger");
+      expect(md).not.toContain("KestrelVault");
+      expect(md).toContain("HarborPublicBrief");
+
+      const html = decode((await core.exportMind(outside.id, { format: "html" })).data);
+      expect(html).not.toContain("KestrelVaultLedger");
+      expect(html).not.toContain("KestrelVault");
+      expect(html).toContain("HarborPublicBrief");
+
+      const share = decode((await core.exportMind(outside.id, { format: "share-page" })).data);
+      expect(share).not.toContain("KestrelVaultLedger");
+      expect(share).not.toContain("KestrelVault");
+      expect(share).toContain("HarborPublicBrief");
+
+      printed.length = 0;
+      await core.exportMind(outside.id, { format: "pdf" });
+      const pdfHtml = JSON.stringify(printed);
+      expect(pdfHtml).not.toContain("KestrelVaultLedger");
+      expect(pdfHtml).not.toContain("KestrelVault");
+      expect(pdfHtml).toContain("HarborPublicBrief");
+
+      // Comparison Excel (.xlsx) and CSV (.csv)
+      const xlsxSaved = await core.saveComparisonExport({ mindId: outside.id, tableId });
+      expect(xlsxSaved.status).toBe("saved");
+      if (xlsxSaved.status === "saved") {
+        const xlsxDump = zipDump(await readFile(xlsxSaved.file.path));
+        expect(xlsxDump).not.toContain("KestrelVaultLedger");
+        expect(xlsxDump).not.toContain("KestrelVault");
+        expect(xlsxDump).toContain("HarborPublicBrief");
+      }
+      const csvSaved = await core.saveComparisonCsvExport({ mindId: outside.id, tableId });
+      expect(csvSaved.status).toBe("saved");
+      if (csvSaved.status === "saved") {
+        const csvText = await readFile(csvSaved.file.path, "utf8");
+        expect(csvText).not.toContain("KestrelVaultLedger");
+        expect(csvText).not.toContain("KestrelVault");
+        expect(csvText).toContain("HarborPublicBrief");
+      }
+
+      // Patched Word file: editing an existing paragraph to insert a walled chip withholds it too.
+      const patched = await importWordBytes(
+        core,
+        await createSourceFolder(),
+        wordFile({ body: docxParagraph("Original line.") }),
+        { name: "Original.docx", origin: "own", folderId: openFolder.id },
+      );
+      const existing = (readMind(patched.client).toJSON().content ?? []) as JSONContent[];
+      const first = existing[0];
+      if (!first) throw new Error("Expected imported paragraph.");
+      first.content = [
+        ...(first.content ?? []),
+        text(" Ref "),
+        chip(secret),
+        text(" and "),
+        chip(open),
+      ];
+      writeMind(patched.client, existing);
+      await patched.client.settled();
+      const patchedDocx = await core.exportMind(patched.mindId, { format: "docx" });
+      const patchedXml = zipDump(patchedDocx.data);
+      expect(patchedXml).not.toContain("KestrelVaultLedger");
+      expect(patchedXml).not.toContain("KestrelVault");
+      expect(patchedXml).toContain("HarborPublicBrief");
+
+      // Reverse: Note inside the same wall keeps its own Document chip intact.
+      const insideXml = zipDump((await core.exportMind(inside.id, { format: "docx" })).data);
+      expect(insideXml).toContain("KestrelVaultLedger");
+      expect(insideXml).toContain("HarborPublicBrief");
+      const insideMd = decode((await core.exportMind(inside.id, { format: "markdown" })).data);
+      expect(insideMd).toContain("KestrelVaultLedger");
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=an untitled Note whose first line is a walled Document chip does not leak that name into exported file names, titles, docProps, check records or figure schedule workbooks; fails_when=the walled name appears in fileName, title, docProps or body
+  test("withholds a walled Document chip on the first line of an untitled Note", async () => {
+    const { core, printed, secret, open, vault, openFolder } = await setUpChips();
+    try {
+      const untitledOutside = await core.createMind({ title: "", folderId: openFolder.id });
+      const outClient = await connectToMind(core, untitledOutside.id);
+      writeMind(outClient, [paragraph(chip(secret), text(" summary"))]);
+      await outClient.settled();
+
+      const preview = await core.previewMindExport(untitledOutside.id, { format: "docx" });
+      expect(preview.fileName).not.toContain("KestrelVaultLedger");
+      expect(preview.fileName).not.toContain("KestrelVault");
+
+      const docx = await core.exportMind(untitledOutside.id, { format: "docx" });
+      expect(docx.fileName).not.toContain("KestrelVaultLedger");
+      expect(docx.fileName).not.toContain("KestrelVault");
+      const docxXml = zipDump(docx.data);
+      expect(docxXml).not.toContain("KestrelVaultLedger");
+      expect(docxXml).not.toContain("KestrelVault");
+
+      const md = await core.exportMind(untitledOutside.id, { format: "markdown" });
+      expect(md.fileName).not.toContain("KestrelVaultLedger");
+      expect(decode(md.data)).not.toContain("KestrelVaultLedger");
+
+      printed.length = 0;
+      const record = await core.saveCheckRecord(untitledOutside.id);
+      expect(record.status).toBe("saved");
+      if (record.status === "saved") {
+        expect(record.file.path).not.toContain("KestrelVaultLedger");
+        const recordHtml = JSON.stringify(printed);
+        expect(recordHtml).not.toContain("KestrelVaultLedger");
+        expect(recordHtml).not.toContain("KestrelVault");
+      }
+
+      const schedule = await core.saveFigureScheduleExport(untitledOutside.id);
+      expect(schedule.status).toBe("saved");
+      if (schedule.status === "saved") {
+        expect(schedule.file.path).not.toContain("KestrelVaultLedger");
+        const xlsxDump = zipDump(await readFile(schedule.file.path));
+        expect(xlsxDump).not.toContain("KestrelVaultLedger");
+        expect(xlsxDump).not.toContain("KestrelVault");
+      }
+
+      // Reverse: untitled Note inside the same wall and untitled Note with an open chip keep their names.
+      const untitledInside = await core.createMind({ title: "", folderId: vault.id });
+      const inClient = await connectToMind(core, untitledInside.id);
+      writeMind(inClient, [paragraph(chip(secret), text(" summary"))]);
+      await inClient.settled();
+      const insideDocx = await core.exportMind(untitledInside.id, { format: "docx" });
+      expect(insideDocx.fileName).toContain("KestrelVaultLedger");
+
+      const untitledOpen = await core.createMind({ title: "", folderId: openFolder.id });
+      const openClient = await connectToMind(core, untitledOpen.id);
+      writeMind(openClient, [paragraph(chip(open), text(" summary"))]);
+      await openClient.settled();
+      const openDocx = await core.exportMind(untitledOpen.id, { format: "docx" });
+      expect(openDocx.fileName).toContain("HarborPublicBrief");
+    } finally {
+      core.close();
+    }
   });
 });

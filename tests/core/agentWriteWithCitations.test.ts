@@ -728,6 +728,12 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(clipped).not.toContain(first.shortTag(1));
     expect(clipped).toContain(`${first.shortTag(2)} Second sentence has 42% growth.`);
 
+    // Words an excerpt's end cuts are never left to the tag before them, another sentence's.
+    const cutAt = full.indexOf("42%") + 3;
+    const cut = formatCitedWindow(full, 0, cutAt, first, true);
+    expect(cut).toContain(`${first.shortTag(2)} Second sentence has 42%…`);
+    expect(formatCitedWindow(full, 0, cutAt, first)).not.toContain(first.shortTag(2));
+
     const timed =
       "[0:00 Me] First sentence of the passage. Second sentence has 42% growth.\n[0:05 Them] 第三句是中文陈述。";
     expect(formatCitedTimedText(timed, first)).toBe(

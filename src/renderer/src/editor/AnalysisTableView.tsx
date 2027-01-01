@@ -175,6 +175,7 @@ export function AnalysisTableView({
         here={here}
         without={["check.anyway", "check.useDocumentWording", "check.findSources"]}
         className="calculated-figure-more"
+        tabIndex={-1}
       />
       {open &&
         marker.current &&

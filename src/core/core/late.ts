@@ -1,3 +1,4 @@
+import type * as Y from "yjs";
 import type { CoreAdapters } from "../adapters";
 import type { HandedMarks } from "../agentFiles/handOver";
 import type { createAgents } from "../agents";
@@ -42,6 +43,8 @@ export interface CoreLate {
   agentsMindsChanged: () => void;
   agentsModelChanged: (ready: boolean) => void;
   allowFixQuote: ReturnType<typeof createNoteQuoteGate>["allowFixQuote"];
+  allowDocumentQuote: ReturnType<typeof createNoteQuoteGate>["allowDocumentQuote"];
+  sentenceGateFor: ReturnType<typeof createNoteQuoteGate>["sentenceGateFor"];
   announceTagged: (documentIds: readonly string[]) => void;
   answers: ReturnType<typeof createAnswers>;
   api: Core | null;
@@ -71,6 +74,7 @@ export interface CoreLate {
   fileInBoundFolder: (
     documentId: string,
   ) => ReturnType<ReturnType<typeof createLibrary>["file"]> | null;
+  givenFirstLine: ((mindId: string, fragment: Y.XmlFragment) => string | null) | undefined;
   handedMarks: (
     mindId: string,
     reach: ReadonlySet<string> | null,
@@ -109,6 +113,7 @@ export interface CoreLate {
   replyTurns: OwnAiConversations | null;
   retainCheckEvidence: ((mindId: string) => void) | null;
   settings: ReturnType<typeof createSettings>;
+  stopFileChecks: ((ids: readonly string[]) => void) | undefined;
   stopMeeting: (meetingId: unknown) => Meeting;
   syncMeetingTemplate: ((mindId: string) => void) | undefined;
   transcriber: CoreAdapters["transcriber"];

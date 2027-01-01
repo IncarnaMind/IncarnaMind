@@ -10,8 +10,10 @@ import {
   launchApp,
   panelOf,
   panelOpen,
+  pointAndClick,
   pressHelp,
   pressHelpPrompt,
+  pressToClose,
   recordMeeting,
   removeDataFolder,
   setLanguage,
@@ -123,10 +125,7 @@ async function shownAgain(
   panel: Page,
   call: (typeof CALLS)[number],
 ): Promise<Page> {
-  const close = panel.getByTestId("panel-close");
-  await close.hover();
-  // The window goes as the click lands, which a click Playwright waits on would call a failure.
-  await close.evaluate((button) => setTimeout(() => (button as HTMLElement).click(), 0));
+  await pressToClose(panel, panel.getByTestId("panel-close"));
   await expect.poll(() => panelOpen(app)).toBe(false);
   await window.keyboard.press("ControlOrMeta+k");
   await window.keyboard.type(call.showPanel);
@@ -423,6 +422,11 @@ for (const call of CALLS) {
     const whole = again.getByTestId("help-option").first().getByTestId("help-quote");
     await expect(whole).toHaveAttribute("data-state", "found");
     expect(await whole.getAttribute("data-held")).toBeNull();
+    // A click on the ✓ says what it means.
+    const mark = whole.getByTestId("help-quote-found");
+    const means = await mark.getAttribute("aria-label");
+    await pointAndClick(shown, mark);
+    await expect(shown.getByRole("tooltip")).toHaveText(means ?? "");
     expect((await topOf(whole)).height).toBeGreaterThan(after.room.height);
     await shot(shown, `call-help-quotes-held-anew-${call.interface}`);
     await app.close();

@@ -7,10 +7,12 @@ import type { NoteHealth } from "./noteHealth";
 const OUT_OF_DATE: ReadonlySet<RecheckReason> = new Set([
   "new-version",
   "document-removed",
+  "document-not-cited",
   "library",
   "scope",
   "search-scope",
   "figures",
+  "linked-page",
 ]);
 
 /** Whether what a result rests on, or where it looked, has changed since the check. */

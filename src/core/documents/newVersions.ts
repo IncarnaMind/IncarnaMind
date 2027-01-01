@@ -2,6 +2,7 @@ import type { Document, NewVersionMade } from "../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { CheckedFiles } from "./checkedFiles";
 import { isLegacyCopy } from "./files";
+import type { FileExchange } from "./libraryTypes";
 
 export interface NewVersionsDependencies {
   dataDir: string;
@@ -10,11 +11,13 @@ export interface NewVersionsDependencies {
   textFingerprinted(): Promise<void>;
   documents: {
     getMany(ids: readonly string[]): Document[];
-    newVersionFrom(documentId: string, path: string): Promise<boolean>;
+    newVersionFrom(documentId: string, path: string, exchange: FileExchange): Promise<boolean>;
   };
   isChecked(documentId: string): boolean;
   remove(documentId: string): void;
   restore(documentId: string): void;
+  /** Says a Document is there after all, once its removal was undone with the write it was part of. */
+  stillThere(documentId: string): void;
 }
 
 /**
@@ -66,15 +69,21 @@ export function createNewVersions(deps: NewVersionsDependencies) {
       const older = live(documentId);
       const added = live(addedId);
       if (!older || !added) throw new NotFoundError({ key: "error.document.notFound" });
-      if (!alone(older) || !alone(added) || older.kind !== added.kind) {
+      if (!alone(older) || !alone(added) || older.id === added.id || older.kind !== added.kind) {
         throw new InvalidInputError({ key: "error.document.notNewVersion" });
       }
-      deps.remove(added.id);
+      let removed = false;
       let taken = false;
       try {
-        taken = await deps.documents.newVersionFrom(older.id, added.path);
+        taken = await deps.documents.newVersionFrom(older.id, added.path, {
+          replacing: added.id,
+          before: () => {
+            removed = true;
+            deps.remove(added.id);
+          },
+        });
       } finally {
-        if (!taken) deps.restore(added.id);
+        if (removed && !taken) deps.stillThere(added.id);
       }
       if (!taken) throw new InvalidInputError({ key: "error.document.notNewVersion" });
       const now = live(older.id);
@@ -93,10 +102,10 @@ export function createNewVersions(deps: NewVersionsDependencies) {
       if (typeof before !== "string" || typeof addedId !== "string" || !live(documentId)) {
         throw new NotFoundError({ key: "error.document.notFound" });
       }
-      if (!(await deps.documents.newVersionFrom(documentId as string, before))) {
-        throw new InvalidInputError({ key: "error.document.olderGone" });
-      }
-      deps.restore(addedId);
+      const back = await deps.documents.newVersionFrom(documentId as string, before, {
+        after: () => deps.restore(addedId),
+      });
+      if (!back) throw new InvalidInputError({ key: "error.document.olderGone" });
     },
   };
 }

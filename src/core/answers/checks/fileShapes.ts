@@ -3,17 +3,22 @@
  * deck's slides (#3275) and a Word file's headings, lists and tables (#110, #4170). Its text, as read for the Library, still
  * makes the check when the file can't be read again: only the shape is lost.
  */
+
 import { readFile } from "node:fs/promises";
+import type { CellList } from "../../../shared/cellLists";
 import type { Logger } from "../../adapters";
 import type { Document } from "../../api";
-import { type PagePart, pdfTablePages } from "../../documents/extract";
+import { type PagePart, pdfMetadata, pdfTablePages } from "../../documents/extract";
 import { readWordDocument, type WordStructure } from "../../documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
+import { HIDDEN_KEPT } from "../../documents/formats/wordControls";
 import { wordHeadingNumbers } from "../../documents/formats/wordHeadingNumbers";
 import { type UnreadWordPicture, wordPictures } from "../../documents/formats/wordPictures";
 import { type SheetLeftOut, sheetsLeftOut } from "../../documents/formats/xlsxLeftOut";
+import { cellLists } from "../../documents/formats/xlsxLists";
 import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
+import { readReference } from "../../referenceRecords/read";
 
 /** A Word file's Blocks and package metadata, for checking and exporting back with comments (#110, #4170). */
 export interface WordCheckSource {
@@ -52,6 +57,20 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
   };
 
   return {
+    readPdfTitle: async (documentId: string): Promise<string | null> =>
+      document(documentId).kind === "pdf"
+        ? readAgain(documentId, "verify.title_unread", async (bytes) => {
+            const meta = await pdfMetadata(bytes, 0, await pdfPassword(documentId));
+            return (
+              readReference({
+                kind: "pdf",
+                info: { title: meta.title, author: meta.author },
+                xmp: meta.xmpPacket,
+                firstPages: [],
+              }).title ?? null
+            );
+          })
+        : null,
     /** A PDF's tables by page; none for another kind of file, or when it can't be read again. */
     readTables: async (documentId: string): Promise<ReadonlyMap<number, PagePart[]>> =>
       (document(documentId).kind === "pdf"
@@ -86,6 +105,11 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
       readAgain(documentId, "verify.sheets_left_out_unread", (bytes) =>
         sheetsLeftOut(bytes, hidden),
       ),
+    /** The lists a workbook's cells are chosen from; none for another kind of file, or when it can't be read again. */
+    readCellLists: async (documentId: string): Promise<CellList[]> =>
+      (document(documentId).kind === "xlsx"
+        ? await readAgain(documentId, "verify.cell_lists_unread", cellLists)
+        : null) ?? [],
     /**
      * A Word file's Blocks and where each came from, as Word import reads them; null for another
      * kind of file, or when it can't be read again.
@@ -94,7 +118,7 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
       document(documentId).kind === "docx"
         ? readAgain(documentId, "verify.word_unread", async (bytes) => {
             const pkg = await openWordPackage(bytes);
-            const read = await readWordDocument(pkg, await reviewOf(pkg));
+            const read = await readWordDocument(pkg, await reviewOf(pkg), HIDDEN_KEPT);
             return {
               structure: read.structure,
               pictures: wordPictures(read),

@@ -87,12 +87,16 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
     await expect(editorOf(window)).toBeFocused();
   });
   await feel.expectFocus("new Mind", editorOf(window));
-  await feel.step("write a line", async () => {
-    await window.keyboard.type("Harbour notes");
-    await window.keyboard.press("Enter");
-    await window.keyboard.type("Harbours publish the times of high water every 6 months.");
-    await expect(editorOf(window)).toContainText("every 6 months");
-  });
+  await feel.step(
+    "write a line",
+    async () => {
+      await window.keyboard.type("Harbour notes");
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Harbours publish the times of high water every 6 months.");
+      await expect(editorOf(window)).toContainText("every 6 months");
+    },
+    { actedOn: "mind-editor" },
+  );
 
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
@@ -111,10 +115,26 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
   });
   await window.getByTestId("note-ask-input").focus();
   const chip = editorOf(window).getByTestId("citation-chip").first();
-  await feel.step("open a Citation", async () => {
-    await pointAndClick(window, chip);
-    await expect(window.getByTestId("citation-card")).toBeVisible();
-  });
+  // Clicking a Citation opens the cited Document in a group beside the Note, which intentionally
+  // moves the Note pane and its anchored cards when paint lands >500 ms after the click (#5269).
+  await feel.step(
+    "open a Citation",
+    async () => {
+      await pointAndClick(window, chip);
+      await expect(window.getByTestId("citation-card")).toBeVisible();
+    },
+    {
+      moves: [
+        "tab-group",
+        "note-controls",
+        "mind-pane",
+        "note-ask-box",
+        "applied-change-card",
+        "applied-change-narrow",
+        "citation-card",
+      ],
+    },
+  );
   await feel.step("close the Citation", async () => {
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("citation-card")).toBeHidden();
@@ -141,6 +161,11 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
       window,
       window.getByTestId("palette-item").filter({ hasText: "Checks this note" }).first(),
     );
+    await expect(window.getByTestId("palette")).toBeHidden();
+  });
+  await feel.expectFocus("check the Mind", editorOf(window));
+
+  await feel.step("open the Check card", async () => {
     // The one Check runs from its one press; its card opens from the Check button when it is done.
     const noteGroup = window.getByTestId("tab-group").filter({ has: editorOf(window) });
     await expect(noteCheck(noteGroup)).not.toHaveAttribute("data-state", "check", {
@@ -178,14 +203,20 @@ test("typing in a long Mind, its count shown", async () => {
     await openFromAll(window, "Harbour log", false);
     await expect(editorOf(window)).toContainText("Paragraph 1:");
   });
-  await showCountWhileWriting(window);
-
-  await feel.step("type at the start", async () => {
-    await pointAndClick(window, editorOf(window).getByText("Paragraph 1:"));
-    await window.keyboard.press("End");
-    await window.keyboard.type(" The pilot boarded at dawn and the tug came alongside at seven.");
-    await expect(editorOf(window)).toContainText("came alongside at seven.");
+  await feel.step("show word count", async () => {
+    await showCountWhileWriting(window);
   });
+
+  await feel.step(
+    "type at the start",
+    async () => {
+      await pointAndClick(window, editorOf(window).getByText("Paragraph 1:"));
+      await window.keyboard.press("End");
+      await window.keyboard.type(" The pilot boarded at dawn and the tug came alongside at seven.");
+      await expect(editorOf(window)).toContainText("came alongside at seven.");
+    },
+    { actedOn: "mind-editor" },
+  );
   await feel.step("scroll down", async () => {
     const box = await editorOf(window).boundingBox();
     if (!box) throw new Error("The Mind isn't showing.");
@@ -199,16 +230,24 @@ test("typing in a long Mind, its count shown", async () => {
         .find((paragraph) => paragraph.getBoundingClientRect().top > 300)
         ?.textContent?.split(":")[0] ?? "",
   );
-  await feel.step("type further down", async () => {
-    await pointAndClick(window, editorOf(window).getByText(`${shown}:`));
-    await window.keyboard.press("End");
-    await window.keyboard.type(" Rain at noon; the crane stopped for an hour.");
-    await expect(editorOf(window)).toContainText("stopped for an hour.");
-  });
-  await feel.step("delete a word", async () => {
-    for (let key = 0; key < 6; key++) await window.keyboard.press("Backspace");
-    await expect(editorOf(window)).toContainText("stopped for an ");
-  });
+  await feel.step(
+    "type further down",
+    async () => {
+      await pointAndClick(window, editorOf(window).getByText(`${shown}:`));
+      await window.keyboard.press("End");
+      await window.keyboard.type(" Rain at noon; the crane stopped for an hour.");
+      await expect(editorOf(window)).toContainText("stopped for an hour.");
+    },
+    { actedOn: "mind-editor" },
+  );
+  await feel.step(
+    "delete a word",
+    async () => {
+      for (let key = 0; key < 6; key++) await window.keyboard.press("Backspace");
+      await expect(editorOf(window)).toContainText("stopped for an ");
+    },
+    { actedOn: "mind-editor" },
+  );
 
   await endFeel(run);
 });

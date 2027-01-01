@@ -7,6 +7,7 @@
  */
 import type { UnitLabel } from "../../shared/units";
 import type { Database } from "../storage/database";
+import { NOT_STOPPED } from "./libraryHelpers";
 
 /** The statuses of a Document whose text can be searched, asked about and cited. */
 export const USABLE_STATUSES: ReadonlySet<string> = new Set([
@@ -42,7 +43,7 @@ export function createStillReading(db: Database): StillReading {
       `SELECT dp.document_id, dp.content_hash, dp.page FROM document_pages dp
        JOIN documents d ON d.id = dp.document_id AND d.content_hash = dp.content_hash
        WHERE dp.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 AND json_extract(dp.label, '$.pending') = 1
-         AND d.status IN ('ready', 'embedding', 'waiting-for-model') AND (? IS NULL OR d.id = ?)
+         AND d.status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED} AND (? IS NULL OR d.id = ?)
        ORDER BY dp.page`,
       [documentId, documentId],
     )) {

@@ -18,6 +18,7 @@ export const messages = {
   "wordAtom.kind.footer": "页脚",
   "wordAtom.kind.footnote": "脚注",
   "wordAtom.kind.header": "页眉",
+  "wordAtom.kind.hidden": "隐藏文字",
   "wordAtom.kind.insertion": "插入",
   "wordAtom.kind.object": "嵌入对象",
   "wordAtom.kind.other": "Word 内容",

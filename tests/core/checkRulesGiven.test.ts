@@ -21,11 +21,18 @@ import {
 import { checkingModel, numberRuns } from "../helpers/checks";
 import { createMemoryKeychain, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
-import { editMind, takeResultOff } from "../helpers/minds";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
+import { editMind, heading, takeResultOff } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 import { noteCheckView } from "../helpers/noteCheckView";
-import { type Agent, called, type Given, runner, written } from "../helpers/ownRunShared";
+import {
+  type Agent,
+  called,
+  type Given,
+  pagedRulesRunner,
+  runner,
+  written,
+} from "../helpers/ownRunShared";
 
 const RULES = "Judge every sentence below by these rules";
 const REPEATED = translate("en", "agents.check.rulesRepeated");
@@ -78,6 +85,7 @@ async function library(sentences: readonly string[]) {
     markdown: sentences.join("\n\n"),
   });
   const { mindId } = created.given as { mindId: string };
+  await removeCreatedTitle(core, mindId, "Harbour notes");
   return { core, dataDir, keychain, model, folder, pairing, launch, agent, mindId, harbour };
 }
 
@@ -166,6 +174,29 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
   beforeAll(async () => {
     await buildAgentShim();
   }, 120_000);
+
+  it("does not count a heading set aside as a held result", async () => {
+    const { core, agent, mindId } = await library([longSentence(1), longSentence(2)]);
+    try {
+      const client = await connectToMind(core, mindId);
+      editMind(client, (blocks) => [heading(1, "Background"), ...blocks]);
+      await client.settled();
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      const title = first.sentences?.find((sentence) => sentence.text === "Background");
+      if (!title) throw new Error("Missing heading");
+      const after = (
+        await page(agent, "report_check", {
+          mindId,
+          task: first.task,
+          results: [{ n: title.n, verdict: "nothing to check" }],
+        })
+      ).given;
+      expect(after.next ?? "").not.toContain("holds 1 result");
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  });
 
   // protects=a check asked for in chat hands its next page in the report's result, with the rules, first saying they are the same as before, until every sentence has a result, each page within the bound; fails_when=a report's result holds no next page, or a page in it comes without the rules, or without the line that they are the same
   it("hands each next page on in the report's result, with the rules and the line that they are the same", async () => {
@@ -532,7 +563,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       const handed = (await report(agent, mindId, first)).given;
       // A late report of the first page, naming numbers no page gave, is answered with a page of
       // the same task that its longer lead leaves shorter.
-      const noPageGave = Array.from({ length: 100 }, (_, at) => ({
+      const noPageGave = Array.from({ length: 130 }, (_, at) => ({
         n: 9001 + at * 2,
         verdict: "not found",
       }));
@@ -1268,7 +1299,7 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
   // protects=a run's later draws, in its reports' results, carry the rules again, first saying they are the same as before; fails_when=a later draw comes without the rules or without that line, or the first draw says they are the same
   it("gives the rules on every later draw, saying they are the same", async () => {
     const draws: (string | undefined)[] = [];
-    const run = runner(async (agent, request) => {
+    const run = pagedRulesRunner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       let next = (await page(agent, "check_mind_yourself", { mindId })).given;
       draws.push(next.how);
@@ -1400,7 +1431,7 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
   it("tells a run of a Document read in part since its rules came, on the page its report hands on", async () => {
     let addLedger: () => Promise<void> = async () => undefined;
     const pages: Page[] = [];
-    const run = runner(async (agent, request) => {
+    const run = pagedRulesRunner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const first = (await page(agent, "check_mind_yourself", { mindId })).given;
       pages.push(first);

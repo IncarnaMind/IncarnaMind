@@ -1,4 +1,5 @@
 import { BODY_FADE } from "./ownAskBodyLayout";
+import { hasMoreBelow, overflowsVertically, scrollEndSlack } from "./scrollEnd";
 
 function scrollerOf(element: HTMLElement): HTMLElement | null {
   for (let at = element.parentElement; at; at = at.parentElement) {
@@ -20,17 +21,14 @@ export function commandNeedsMore(
 ): boolean {
   if (!shownBox) return false;
   if (cutBelow || !seenShown) return true;
-  if (shownBox.scrollHeight > shownBox.clientHeight + 1) return true;
+  if (overflowsVertically(shownBox)) return true;
   const sRect = shownBox.getBoundingClientRect();
   if (sRect.height < 1) return false;
-  if (body && body.scrollHeight > body.clientHeight + 1) {
+  if (body && overflowsVertically(body)) {
     const bRect = body.getBoundingClientRect();
     const bTop = bRect.top + body.clientTop + (body.scrollTop > 1 ? BODY_FADE : 0);
     const bBottom =
-      bRect.top +
-      body.clientTop +
-      body.clientHeight -
-      (body.scrollTop + body.clientHeight < body.scrollHeight - 1 ? BODY_FADE : 0);
+      bRect.top + body.clientTop + body.clientHeight - (hasMoreBelow(body) ? BODY_FADE : 0);
     if (sRect.top < bTop - 1 || sRect.bottom > bBottom + 1) return true;
   }
   const outer = card ? scrollerOf(card) : null;
@@ -57,21 +55,21 @@ export function scrollCommandToEnd(
   actions: HTMLElement | null,
   afterScroll: () => void,
 ) {
-  if (shownBox && shownBox.scrollHeight > shownBox.clientHeight + 1) {
+  if (shownBox && overflowsVertically(shownBox)) {
     shownBox.scrollTop = shownBox.scrollHeight;
   }
-  if (body && shownBox && body.scrollHeight > body.clientHeight + 1) {
+  if (body && shownBox && overflowsVertically(body)) {
     const bRect = body.getBoundingClientRect();
     const sRect = shownBox.getBoundingClientRect();
     const bodyTop = bRect.top + body.clientTop;
     const bodyBottom = bodyTop + body.clientHeight;
     const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
     const clearTop = bodyTop + (body.scrollTop > 1 ? BODY_FADE : 0);
-    const clearBottom = bodyBottom - (body.scrollTop < maxScroll - 1 ? BODY_FADE : 0);
+    const clearBottom = bodyBottom - (hasMoreBelow(body) ? BODY_FADE : 0);
     if (sRect.bottom > clearBottom) {
       const toEdge = body.scrollTop + Math.ceil(sRect.bottom - bodyBottom);
       body.scrollTop =
-        toEdge >= maxScroll - 1
+        toEdge >= maxScroll - scrollEndSlack()
           ? maxScroll
           : Math.min(maxScroll, body.scrollTop + Math.ceil(sRect.bottom - clearBottom));
     } else if (sRect.top < clearTop) {
@@ -80,7 +78,7 @@ export function scrollCommandToEnd(
     body.dispatchEvent(new Event("scroll", { bubbles: false }));
   }
   const outer = card ? scrollerOf(card) : null;
-  if (outer && shownBox && outer.scrollHeight > outer.clientHeight + 1) {
+  if (outer && shownBox && overflowsVertically(outer)) {
     const oRect = outer.getBoundingClientRect();
     const foot = Number.parseFloat(getComputedStyle(outer).paddingBottom) || 0;
     const topClear =

@@ -56,6 +56,7 @@ const health = (parts: Partial<NoteHealth>): NoteHealth => ({
   notYetCited: [],
   citable: [],
   ownViews: [],
+  worksOut: [],
   checkable: 0,
   supported: 0,
   checkedAt: null,
@@ -271,9 +272,9 @@ describe("A note's state (D266)", () => {
     expect(en(running)).toBe("Not checked yet");
     expect(zh(running)).toBe("未核对");
     expect(en(one)).toBe("1 needs a look");
-    expect(zh(one)).toBe("需要留意 1 处");
+    expect(zh(one)).toBe("1 处需要留意");
     expect(en(two)).toBe("2 need a look");
-    expect(zh(two)).toBe("需要留意 2 处");
+    expect(zh(two)).toBe("2 处需要留意");
     expect(en(done)).toBe(`Checked ${when} · 3 files couldn’t be read`);
     expect(zh(done)).toBe(
       `已核对 ${formatDateTime(CHECKED_AT, "zh-CN", { now })} · 3 个文件未能读取`,
@@ -305,7 +306,7 @@ describe("A note's state (D266)", () => {
       ) ?? fail();
     expect(look).toMatchObject({ kind: "needs-look", look: 2, notChecked: 1, canBeCited: 3 });
     expect(words(look, "en")).toEqual(["2 need a look", "1 not checked yet", "3 can be cited"]);
-    expect(words(look, "zh-CN")).toEqual(["需要留意 2 处", "1 句未核对", "3 句可添加引用"]);
+    expect(words(look, "zh-CN")).toEqual(["2 处需要留意", "1 句未核对", "3 句可添加引用"]);
 
     const lookWithCantCheck =
       noteStateOf(
@@ -333,7 +334,7 @@ describe("A note's state (D266)", () => {
       "1 can’t be checked",
     ]);
     expect(words(lookWithCantCheck, "zh-CN")).toEqual([
-      "需要留意 1 处",
+      "1 处需要留意",
       "1 句未核对",
       "1 句无法核对",
     ]);

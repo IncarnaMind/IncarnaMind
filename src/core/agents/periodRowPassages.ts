@@ -3,7 +3,7 @@
  * words, so "Fernway employed 146 people in March 2026" found three Documents that say "Fernway",
  * "people" and "employed", and not the workbook whose row says "Mar 2026" under "Employees".
  */
-import type { UnitText } from "../../shared/units";
+import { repeatedLines, repeatsMerged, type UnitText } from "../../shared/units";
 import { wideRowLabels } from "../answers/wideRows";
 import { looksLikeFigure } from "../documents/formats/grid";
 import { keywordTerms } from "../documents/keywords";
@@ -68,7 +68,7 @@ interface PeriodQuestion {
   readonly subjects: readonly ReadonlySet<string>[];
 }
 
-const FIGURE = /\d|[〇零一二两三四五六七八九十百千万亿]{2,}/;
+export const FIGURE = /\d|[〇零一二两三四五六七八九十百千万亿]{2,}/;
 
 /** What to ask the sheets for a sentence under `heading`; null for one without a figure and a period. */
 function periodQuestionOf(text: string, heading = ""): PeriodQuestion | null {
@@ -148,7 +148,8 @@ function rowsOfUnit(unit: UnitText, document: string): HeadedRow[] {
       counts,
       words: wordsOf(cells.filter((cell) => !looksLikeFigure(cell.trim())).join(" ")),
     };
-    const repeated = label.header === true && at === 0;
+    if (repeatsMerged(label, at)) return;
+    const repeated = at < repeatedLines(label);
     if (repeated || (!holdsFigure(row) && cells.filter((cell) => cell.trim() !== "").length > 1)) {
       head = row;
     } else headed.push({ row, head, title, year, labelled });

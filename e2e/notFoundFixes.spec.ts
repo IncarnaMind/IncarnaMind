@@ -296,7 +296,15 @@ for (const language of ["en", "zh-CN"] as const) {
       window,
       window.getByTestId("citation-document-picker").getByText("Harbour times", { exact: true }),
     );
-    await pointAndClick(window, window.getByTestId("citation-pick-cancel"));
+    // Another Document takes the wait with it, and back again.
+    const waiting = window.getByTestId("citation-pick-line").filter({ visible: true });
+    for (const name of ["Seabirds", "Harbour times"]) {
+      await pointAndClick(window, waiting.getByTestId("citation-pick-other"));
+      await pickDocument(window, name);
+      await expect(window.getByTestId("viewer-title").filter({ visible: true })).toHaveText(name);
+      await expect(waiting).toContainText("Gulls sleep on the old pier.");
+    }
+    await pointAndClick(window, waiting.getByTestId("citation-pick-cancel"));
     await expect(window.getByTestId("citation-pick-line")).toHaveCount(0);
     await selectOwn(window);
     await expect(window.getByTestId("viewer-selection-cite")).toHaveCount(0);
@@ -539,6 +547,15 @@ test("⌘K Choose the Citation… opens the Document for the sentence's Citation
   await expect(window.getByTestId("viewer-selection-menu")).toHaveCount(0);
   await expect(window.getByTestId("citation-pick-line")).toBeVisible();
   await window.keyboard.press("Escape");
+  await expect(window.getByTestId("citation-pick-line")).toHaveCount(0);
+
+  // Asked again, ⌘K's Use as Citation takes the words held, as the menu's first item does.
+  await pointAndClick(window, editor.getByText("deep bay"));
+  await runCommand(window, "check.chooseCitation", "Choose the Citation");
+  await pickDocument(window, "Harbour times");
+  await selectOwn(window);
+  await runCommand(window, "viewer.selection.useAsCitation", "Use as Citation");
+  await expect(window.getByTestId("undo-message")).toHaveText("Added the Citation");
   await expect(window.getByTestId("citation-pick-line")).toHaveCount(0);
   await app.close();
 });

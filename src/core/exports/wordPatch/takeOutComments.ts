@@ -18,18 +18,20 @@ const without = (each: XmlElement): Splice => ({ from: startOf(each), to: endOf(
 /**
  * Takes the comments `ids` (their `w:id`) out of the finished document: their ranges and marks in
  * the text, and their entries in every part about comments. One whose mark isn't in the text, such
- * as one in a footnote, stays whole; "all" takes every comment, those in the notes too. Says how
- * many went.
+ * as one in a footnote, stays whole; "all" takes every comment, those in the notes too. Those in
+ * `unmarked` lost their mark with the words they were on: only their entries are left. Says how
+ * many of `ids` went.
  */
 export async function takeOutComments(
   writer: PackageWriter,
   document: string,
   relationships: PartRelationships,
   ids: ReadonlySet<string> | "all",
+  unmarked: ReadonlySet<string> = new Set(),
 ): Promise<number> {
   const all = ids === "all";
-  if (!all && ids.size === 0) return 0;
-  const placed = new Set<string>();
+  if (!all && ids.size === 0 && unmarked.size === 0) return 0;
+  const placed = new Set(unmarked);
   const parts = [
     document,
     ...(all ? NOTES.flatMap((type) => relationships.ofType(type)?.target ?? []) : []),
@@ -82,7 +84,7 @@ export async function takeOutComments(
     (each) => all || durable.has(named(each, "w16cex:durableId")),
     { optional: true },
   );
-  return comments.length;
+  return comments.filter((each) => !unmarked.has(each.attrs["w:id"] ?? "")).length;
 }
 
 /** Takes the ranges and marks of `ids` out of one part, and adds each whose mark was there to `placed`. */

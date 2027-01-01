@@ -21,6 +21,7 @@ import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { useVersionView } from "../components/versions/useVersions";
 import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChip";
+import { nameWithPlace, useFolderAmongAlike } from "../documentPlaces";
 import { useLeftOutOfEvidence } from "../evidence";
 import { useHandedOnDisk } from "../handedOnDisk";
 import { useGap, useLanguage, useT } from "../i18n";
@@ -143,6 +144,8 @@ function Toolbar({
   const language = useLanguage();
   const gap = useGap();
   const { document, tabId, preview, keep, target, embedded } = useContext(ViewerFrameContext);
+  const folder = useFolderAmongAlike(document?.id ?? null);
+  const shownName = document ? nameWithPlace(displayName(document), folder) : "";
   const viewingOldVersion = useVersionView((state) => (tabId ? tabId in state.byTab : false));
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -289,13 +292,13 @@ function Toolbar({
               data-testid="viewer-title"
               title={
                 displayName(document) === sourceOf(document)
-                  ? displayName(document)
-                  : `${displayName(document)}
+                  ? shownName
+                  : `${shownName}
 ${sourceOf(document)}`
               }
               className="viewer-title cursor-default text-left"
             >
-              {displayName(document)}
+              {shownName}
             </button>
           ) : null}
         </div>

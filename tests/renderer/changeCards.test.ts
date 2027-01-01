@@ -1,4 +1,5 @@
 import { getSchema } from "@tiptap/core";
+import { DOMParser } from "linkedom";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { PROPOSAL_ATTRIBUTE } from "../../src/core/api";
@@ -10,6 +11,11 @@ import {
   removesWithoutReplacing,
   stackMarginCards,
 } from "../../src/renderer/src/editor/changeCards";
+import {
+  sameCardGroupList,
+  setMarginCardsHeight,
+  touchesCommentCards,
+} from "../../src/renderer/src/editor/changeCardsMargin";
 import { MARGIN_CARDS_EDGE, marginCheckEdge } from "../../src/renderer/src/editor/marginMarks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { PendingProposal } from "../../src/renderer/src/editor/proposalReview";
@@ -277,7 +283,6 @@ describe("Change Card grouping, description, metadata and margin stacking", () =
     expect(meta.author).toBe("Claude Code");
     expect(meta.pairingId).toBe("pair-1");
     expect(meta.when).toBeTruthy();
-    expect(meta.canRegenerate).toBe(false);
   });
 
   test("stacks margin cards level with their words without overlapping each other or comment cards", () => {
@@ -318,5 +323,108 @@ describe("Change Card grouping, description, metadata and margin stacking", () =
     );
     expect(removesWithoutReplacing({ removed: "", added: "new text", block: null })).toBe(false);
     expect(removesWithoutReplacing({ removed: "", added: "", block: "insert" })).toBe(false);
+  });
+});
+
+describe("touchesCommentCards", () => {
+  // protects=ChangeCardsLayer re-measures when margin comment cards mount, move, or unmount without looping on its own change-card style updates; fails_when=comment-card mutations are missed or change-card mutations trigger re-measurement
+  test("detects comment card mutations and ignores change-card slot updates", () => {
+    const doc = new DOMParser().parseFromString(
+      `<div class="mind-editor-frame">
+        <div data-testid="comment-layer"><div data-comment-card="c1" style="top: 40px"></div></div>
+        <div data-testid="change-cards-layer"><div data-change-card-slot="p1" style="top: 80px"></div></div>
+      </div>`,
+      "text/html",
+    );
+    const frame = doc.querySelector(".mind-editor-frame");
+    const commentLayer = doc.querySelector('[data-testid="comment-layer"]');
+    const commentCard = doc.querySelector('[data-comment-card="c1"]');
+    const changeSlot = doc.querySelector('[data-change-card-slot="p1"]');
+    if (!frame || !commentLayer || !commentCard || !changeSlot) throw new Error("Missing DOM.");
+    const prevElement = globalThis.Element;
+    globalThis.Element = doc.defaultView.Element as unknown as typeof Element;
+    try {
+      const recordOf = (
+        target: Node,
+        addedNodes: Node[] = [],
+        removedNodes: Node[] = [],
+      ): MutationRecord => ({ target, addedNodes, removedNodes }) as unknown as MutationRecord;
+
+      expect(touchesCommentCards([recordOf(commentCard)])).toBe(true);
+      expect(touchesCommentCards([recordOf(frame, [commentLayer])])).toBe(true);
+      expect(touchesCommentCards([recordOf(frame, [], [commentCard])])).toBe(true);
+      expect(touchesCommentCards([recordOf(changeSlot)])).toBe(false);
+      expect(touchesCommentCards([recordOf(frame, [changeSlot])])).toBe(false);
+    } finally {
+      globalThis.Element = prevElement;
+    }
+  });
+});
+
+describe("typing above waiting Change Cards", () => {
+  // protects=typing before waiting Change Cards does not invalidate card snapshots or bounce --change-cards-height on every keystroke; fails_when=offset-only shifts compare unequal or setMarginCardsHeight writes unchanged heights
+  test("sameCardGroupList ignores document offset shifts while detecting card changes", () => {
+    const doc = makeDoc([{ text: "Intro paragraph." }, { text: "Second paragraph with edits." }]);
+    const before = groupChangeCards(doc, [
+      proposal({ id: "p1", request: "r1", from: 20, to: 30, removed: "old", added: "new" }),
+    ]);
+    const shifted = groupChangeCards(doc, [
+      proposal({ id: "p1", request: "r1", from: 21, to: 31, removed: "old", added: "new" }),
+    ]);
+    const staled = groupChangeCards(doc, [
+      proposal({
+        id: "p1",
+        request: "r1",
+        from: 21,
+        to: 31,
+        removed: "old",
+        added: "new",
+        outOfDate: true,
+      }),
+    ]);
+    const reworded = groupChangeCards(doc, [
+      proposal({ id: "p1", request: "r1", from: 21, to: 31, removed: "old", added: "newer" }),
+    ]);
+    expect(sameCardGroupList(before, shifted)).toBe(true);
+    expect(sameCardGroupList(before, staled)).toBe(false);
+    expect(sameCardGroupList(before, reworded)).toBe(false);
+  });
+
+  test("setMarginCardsHeight skips redundant style writes when height is unchanged", () => {
+    const values = new Map<string, string>();
+    let writes = 0;
+    let removes = 0;
+    const frame = {
+      style: {
+        getPropertyValue: (name: string) => values.get(name) ?? "",
+        setProperty: (name: string, value: string) => {
+          writes += 1;
+          values.set(name, value);
+        },
+        removeProperty: (name: string) => {
+          removes += 1;
+          values.delete(name);
+          return "";
+        },
+      },
+    } as unknown as HTMLElement;
+
+    setMarginCardsHeight(frame, 0);
+    expect(writes).toBe(0);
+    expect(removes).toBe(0);
+
+    setMarginCardsHeight(frame, 420.2);
+    setMarginCardsHeight(frame, 420.8);
+    expect(writes).toBe(1);
+    expect(values.get("--change-cards-height")).toBe("421px");
+
+    setMarginCardsHeight(frame, 500);
+    expect(writes).toBe(2);
+    expect(values.get("--change-cards-height")).toBe("500px");
+
+    setMarginCardsHeight(frame, 0);
+    setMarginCardsHeight(frame, 0);
+    expect(removes).toBe(1);
+    expect(values.get("--change-cards-height")).toBeUndefined();
   });
 });

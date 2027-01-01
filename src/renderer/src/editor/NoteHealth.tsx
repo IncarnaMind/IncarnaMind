@@ -30,6 +30,7 @@ import { unreadForCard } from "../unreadInChecks";
 import { AddedDocumentsLine } from "./AddedDocumentsLine";
 import { AnswerError } from "./AnswerView";
 import { AskedCheckLine } from "./AskedCheckLine";
+import { BlankAnswersRow } from "./BlankAnswersRow";
 import { CheckCardHead, checkedByOf } from "./CheckCardHead";
 import { CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
@@ -38,6 +39,7 @@ import { useCardPlace } from "./checkPlace";
 import { coverageOf, sameCoverage, shownClaims } from "./claimChecks";
 import { OUTDATED_WORDS, ROW_WORDS, RowMark } from "./HealthCardBody";
 import { type CheckRow, checkRows, type NoteHealth as Health } from "./healthCounts";
+import { NoteLinkedPagesLine } from "./LinkedPagesLine";
 import { goToSentence, scrollToPlace } from "./lookWalk";
 import { MailThreadLine } from "./MailThreadLine";
 import { CheckedMore } from "./MindCheckLine";
@@ -125,6 +127,7 @@ export function HealthCard({
     return t(count === 1 ? `${key}.one` : key, { count: format(count) });
   };
   const rows = checkRows(health);
+  const blanks = health.blankAnswers ?? [];
   const placesOf = (row: CheckRow): readonly number[] =>
     rows.find((each) => each.row === row)?.places ?? [];
   // The card keeps the height it opened with while a check runs (#2313): what the check's end
@@ -143,7 +146,7 @@ export function HealthCard({
 
   const rowsRef = useRef<HTMLDivElement>(null);
   const cardOver = () => rowsRef.current?.closest(".check-card") ?? null;
-  const goToUnread = ({ at }: Pick<UnreadPlace, "at">) => {
+  const goToPlace = ({ at }: Pick<UnreadPlace, "at">) => {
     if (editor.isDestroyed) return;
     const { doc } = editor.state;
     const node = at < doc.content.size ? doc.nodeAt(at) : null;
@@ -279,6 +282,7 @@ export function HealthCard({
       )}
       <MailThreadLine editor={editor} doc={doc} mindId={mindId} running={running !== undefined} />
       <AddedDocumentsLine doc={doc} mindId={mindId} />
+      <NoteLinkedPagesLine editor={editor} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
         {rows
           .filter(({ row: part }) => rowShownAt(stage, part, readLess(checkedAll)))
@@ -287,7 +291,18 @@ export function HealthCard({
           <UnreadPlacesRow
             places={state.unreadPlaces}
             testId="health-unread-places"
-            onShow={goToUnread}
+            onShow={goToPlace}
+          />
+        )}
+        {stage?.kind !== "checking" && (health.checkedAt ?? health.lastCheckedAt) && (
+          <BlankAnswersRow
+            blanks={blanks}
+            testId="health-blank-answers"
+            onNext={() => {
+              const { head } = editor.state.selection;
+              const next = blanks.find(({ at }) => at > head) ?? blanks[0];
+              if (next) goToPlace(next);
+            }}
           />
         )}
       </div>

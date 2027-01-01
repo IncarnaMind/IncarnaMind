@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -14,8 +15,10 @@ import {
   dismissChatSetup,
   interceptOpenDialog,
   interceptOpenExternal,
+  interceptOpenPath,
   launchApp,
   motionSettled,
+  pathsOpened,
   pointAndClick,
   releaseReading,
   removeDataFolder,
@@ -69,6 +72,17 @@ const WORD_REPORT = wordFile({
     paragraph(CONTRADICTED),
     paragraph(UNSUPPORTED),
   ].join(""),
+});
+
+/** Its claims as a list whose bullets hang left of the text, the way Word sets one. */
+const LISTED_REPORT = wordFile({
+  body: [
+    paragraph("Harbour report", { style: "Heading1" }),
+    paragraph(CONTRADICTED, { numId: 1 }),
+    paragraph(UNSUPPORTED, { numId: 1 }),
+  ].join(""),
+  numbering:
+    '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>',
 });
 
 const row = (...cells: string[]) =>
@@ -180,6 +194,40 @@ async function checkFile(window: Page, check: Locator): Promise<Locator> {
   await expect(card).toBeVisible();
   return card;
 }
+
+test("a Word file's marks stand left of a list's bullets, not over them (#5175)", async () => {
+  const { app, window } = await launch(
+    { "Tides.pdf": TIDES, "Harbour report.docx": LISTED_REPORT },
+    "en",
+  );
+  try {
+    await checkFile(window, await openFile(window, "Harbour report"));
+    const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
+    await expect(marks).toHaveCount(2);
+    await window.keyboard.press("Escape");
+    await screenshot(window, "5175-word-list-marks");
+    const over = await window.evaluate(() => {
+      const line = [...document.querySelectorAll<HTMLElement>(".docx-view p")].find((each) =>
+        each.textContent?.includes("Penguins nest"),
+      );
+      if (!line) throw new Error("The list is not drawn.");
+      const box = line.getBoundingClientRect();
+      const hangs = Number.parseFloat(getComputedStyle(line).textIndent);
+      const bullet = box.left + hangs * (box.width / line.offsetWidth);
+      return {
+        hangs: hangs < 0,
+        over: [
+          ...document.querySelectorAll(
+            '[data-testid="file-check-marks"] [data-testid="claim-mark"]',
+          ),
+        ].filter((mark) => mark.getBoundingClientRect().right > bullet).length,
+      };
+    });
+    expect(over).toEqual({ hangs: true, over: 0 });
+  } finally {
+    await app.close();
+  }
+});
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a PDF (${language}): one press checks it, the marks stand beside its sentences, and the card counts them`, async () => {
@@ -418,6 +466,14 @@ for (const language of ["en", "zh-CN"] as const) {
         words.row,
       );
       await screenshot(window, `4972-left-out-cell-${language}`);
+
+      await interceptOpenPath(app);
+      const inExcel = window.getByTestId("claim-card").getByTestId("claim-open-in");
+      await expect(inExcel).toHaveText(translate(language, "viewer.sheet.openInExcel"));
+      await pointAndClick(window, inExcel);
+      await expect
+        .poll(() => pathsOpened(app))
+        .toEqual([expect.stringMatching(/Station costs.*\.xlsx$/)]);
     } finally {
       await app.close();
     }

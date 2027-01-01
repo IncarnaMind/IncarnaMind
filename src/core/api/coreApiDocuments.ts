@@ -488,8 +488,8 @@ export interface DocumentsCoreApi {
   /** Takes back a delete. */
   restoreAnnotation(id: string): Promise<Annotation>;
   /**
-   * Searches the User's annotations' quotes and notes, best match first
-   * (#327): what Search, ⌘K and the assistant find by. `limit` defaults to 50.
+   * Searches the User's annotations for those whose quote and note hold every word, best match
+   * first (#327): what ⌘K finds by. `limit` defaults to 50.
    */
   searchAnnotations(query: string, options?: { limit?: number }): Promise<AnnotationMatch[]>;
   /**

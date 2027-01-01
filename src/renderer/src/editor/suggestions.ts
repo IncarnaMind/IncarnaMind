@@ -55,7 +55,11 @@ export interface SuggestionsOptions {
    * Asks for a suggestion at a pause: the paragraph's text up to the caret.
    * Null when there is none (suggestions off, no support, cancelled).
    */
-  request(input: { requestId: string; paragraph: string }): Promise<Suggestion | null>;
+  request(input: {
+    requestId: string;
+    paragraph: string;
+    blockId?: string;
+  }): Promise<Suggestion | null>;
   /** The User went on before the reply came: stop asking. */
   cancel(requestId: string): void;
   /** The User accepted a suggestion, `characters` of it. */
@@ -279,7 +283,7 @@ export const Suggestions = Extension.create<SuggestionsOptions>({
             const typed = suggestionsKey.getState(view.state)?.typed;
             const requestId = crypto.randomUUID();
             waiting = requestId;
-            options.request({ requestId, paragraph: place.text }).then(
+            options.request({ requestId, paragraph: place.text, blockId: place.blockId }).then(
               (suggestion) => {
                 if (waiting !== requestId) return;
                 waiting = null;

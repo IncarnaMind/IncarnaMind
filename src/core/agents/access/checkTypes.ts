@@ -1,7 +1,8 @@
 import type { PartVerdictWord } from "../../../shared/claimReason";
+import type { CitedNumber } from "../../answers/checks/citedNumbers";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
 import type { ReferenceAsked, ReferenceQuestions } from "../../answers/checks/referenceEntries";
-import type { SumGap } from "../../answers/checks/tableTotals";
+import type { GivenWorking, SumGap } from "../../answers/checks/tableTotals";
 import type { TextEnds } from "../../answers/checks/textEnds";
 import type { ClaimChange } from "../../api";
 import type { CheckRecord } from "../../checkRecord";
@@ -87,6 +88,8 @@ export interface AgentCheckCounts {
   canBeCited?: number;
   /** Writer's own views (#3322): none needs a look; omitted when 0. */
   ownViews?: number;
+  /** Figures no Document states that others in the file come to (#5150); omitted when 0. */
+  worksOut?: number;
 }
 
 /** A Note's results, counted as its page counts them. */
@@ -121,21 +124,31 @@ export interface AgentCheckFrame {
   headers?: string;
   firstRow?: string;
   rowLine?: string;
+  sectionOpening?: string;
+  tableNote?: string;
+  notes?: string;
+  slide?: number;
 }
 
 /** A sentence to judge, with the Passages a check started by IncarnaMind reads first (#3946). */
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  before?: string;
   grouped?: string;
+  takesOnly?: readonly string[];
   frame?: number;
   cell?: string;
   row?: string;
   column?: string;
   rowText?: string;
   sums?: SumGap[];
+  /** Its figures that others of its file work out (#5150). */
+  workings?: GivenWorking[];
   /** What stands in the text at each clause it names (#5090). */
   clauses?: string[];
+  /** The Documents its links lead to, by name, with what each link stands on (#5152). */
+  links?: { on: string; document: string }[];
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */
@@ -157,6 +170,14 @@ export interface CheckAside {
 export interface CheckAsideDeps {
   /** How the text a check of the Note or file judges begins and ends. */
   textEnds?(mindId: string): TextEnds | null;
+  /** The entries of its own reference list that `texts`, sentences of it, cite by number (#5143). */
+  citedNumbers?(mindId: string, texts: readonly string[]): CitedNumber[];
+  /** Records the exact `before` and `sectionOpening` kept on `task` after result-bound fitting. */
+  reconcileDelivered?(
+    task: string,
+    sentences: readonly { n: number; before?: string; frame?: number }[],
+    frames: readonly { id: number; sectionOpening?: string }[] | undefined,
+  ): void;
 }
 
 /** A Note's sentences that hold no result yet, for the agent to judge with its own model (#3342). */
@@ -170,12 +191,16 @@ export interface AgentCheckTask extends CheckAside {
   /** Distinct Note framing entries referenced by `sentences[].frame`, sent once per result (#3973). */
   frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
+  /** What the numbers the sentences cite stand for, each once (#5143). */
+  citedNumbers?: CitedNumber[];
   /** In a file's check, Blocks of its reference list the page asks about, by number (#4244). */
   references?: ReferenceAsked[];
   /** In a check IncarnaMind started, the Passages its sentences name (#3946). */
   passages?: AgentCheckPassage[];
   /** In a check IncarnaMind started, how many sentences are still to be given out after these. */
   left?: number;
+  /** For a deck, each referenced slide's text as the file holds it, keyed by slide number (#3455). */
+  slides?: Record<string, string>;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
@@ -214,6 +239,8 @@ export interface AgentReportInput {
     opening?: boolean;
     /** Of its `sums`, the ones whose total should be the plain sum of their rows (#2994). */
     doesntAddUp?: number[];
+    /** Of its `workings`, the figures meant to be what they come to (#5150). */
+    worksOut?: number[];
   }[];
   /**
    * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on
@@ -250,11 +277,14 @@ export interface AgentReported extends CheckAside {
   task?: string;
   frames?: AgentCheckFrame[];
   sentences?: AgentCheckSentence[];
+  citedNumbers?: CitedNumber[];
   references?: ReferenceAsked[];
   passages?: AgentCheckPassage[];
   left?: number;
   /** How to judge the next sentences: the rules, or that this check gave them (#3948). */
   how?: string;
+  /** For a deck, each referenced slide's text as the file holds it, keyed by slide number (#3455). */
+  slides?: Record<string, string>;
   /** Updated workbook sheet context when the sheets changed since the last draw (#3920). */
   sheets?: string[];
   /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
@@ -313,6 +343,7 @@ export interface DrawnTask {
   tooLongVerdicts?: readonly CheckVerdictEntry[];
   /** None of them fits beside the rules or a report, though each fits a page of its own (#3948). */
   waits?: boolean;
+  slides?: Record<string, string>;
   sheets?: string[];
   framingSheets?: string[];
   sheetFraming?: readonly SheetFramingInput[];
@@ -337,6 +368,7 @@ export interface DrawnPart {
   how?: string;
   facts?: string;
   redoLead?: string;
+  slides?: Record<string, string>;
   sheets?: string[];
   sheetsNext?: number;
   /** Sheets whose rows past the cap are left to read with `sheetsFrom`, one line each. */
@@ -401,6 +433,8 @@ export interface DirectCheck {
    * as its own while the sentence holds that id: any later check gives it another (#3948).
    */
   landed: Map<string, string | null>;
+  /** Tasks that landed at least one result, excluding lines set aside. */
+  resultTasks: Set<string>;
   /** Whether a report ended it; it is kept so a late report of it is still known as its own. */
   ended: boolean;
   /**

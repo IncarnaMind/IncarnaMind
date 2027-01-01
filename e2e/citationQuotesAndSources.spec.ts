@@ -240,6 +240,19 @@ test("a Citation's card shows a quote cut at a line-end hyphen in its whole sent
     await expect(quote).toHaveText(
       "The harbour committee will review the case for the existence of tides near the pier.",
     );
+    // Wrapped at any width, it has no scrollbar under it: which width leaves one depends on the font.
+    const widthsWithBar = await quote.evaluate((element) => {
+      if (!(element instanceof HTMLElement)) throw new Error("The quote isn't an element.");
+      const full = element.clientWidth;
+      const found: number[] = [];
+      for (let width = full; width > full - 80; width--) {
+        element.style.width = `${width}px`;
+        if (element.offsetHeight > element.clientHeight) found.push(width);
+      }
+      element.style.removeProperty("width");
+      return found;
+    });
+    expect(widthsWithBar).toEqual([]);
   } finally {
     await app.close();
   }
@@ -571,6 +584,11 @@ for (const call of CALLS) {
       await expect(card.getByTestId("citation-reason")).toHaveText(call.reason);
       await expect(card.getByTestId("citation-check-again")).toHaveCount(0);
       await expect(card.getByTestId("citation-open")).toBeVisible();
+
+      await window.keyboard.press("Escape");
+      await expect(card).toHaveCount(0);
+      await pointAndClick(window, sheet.getByTestId("old-conversation-close"));
+      await expect(sheet).toBeHidden();
     } finally {
       await app.close();
     }

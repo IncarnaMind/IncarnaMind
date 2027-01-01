@@ -23,7 +23,6 @@ export function useMenuEditLine(editor: Editor, mindId: string, readOnly: boolea
   const openSettings = useAppStore((state) => state.openSettings);
   const pending = useEdits((state) => state.pending[mindId]);
   const problem = useEdits((state) => state.problems[mindId]);
-  const menuShown = useEdits((state) => state.menuShows[mindId] === true);
   // Words handed to the User's own AI: what became of them, until the change or the reply (#3612).
   const handed = useAskedAgent({ kind: "change", mindId });
   const asked = handed?.asked ?? null;
@@ -35,10 +34,6 @@ export function useMenuEditLine(editor: Editor, mindId: string, readOnly: boolea
       const kind = appliedLineIn(editor.state)?.kind;
       if (kind === "ask" || kind === "running" || kind === "failed") setAppliedLine(editor, null);
     };
-    if (menuShown) {
-      clear();
-      return;
-    }
     if (pending?.ask && pending.menu) {
       // It waits for the User's go, with its estimate, where its Undo line will land (#2348).
       const { blockId } = pending.menu;
@@ -133,19 +128,7 @@ export function useMenuEditLine(editor: Editor, mindId: string, readOnly: boolea
       return;
     }
     clear();
-  }, [
-    editor,
-    mindId,
-    readOnly,
-    pending,
-    problem,
-    menuShown,
-    t,
-    language,
-    openSettings,
-    asked,
-    askedWords,
-  ]);
+  }, [editor, mindId, readOnly, pending, problem, t, language, openSettings, asked, askedWords]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -154,7 +137,6 @@ export function useMenuEditLine(editor: Editor, mindId: string, readOnly: boolea
       const running = useEdits.getState().pending[mindId];
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (!running || (!running.menu && !running.ask) || running.stopped) return;
-      if (useEdits.getState().menuShows[mindId]) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (running.ask) answerEditAsk(mindId, false);

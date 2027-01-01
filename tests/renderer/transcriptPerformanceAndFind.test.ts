@@ -207,6 +207,7 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     });
     await flush();
     expect(container.querySelectorAll('[data-testid="transcript-turn"]')).toHaveLength(600);
+    expect(container.querySelectorAll("[data-turn-group]")).toHaveLength(12);
 
     const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
     const speakerSpy = vi.spyOn(speakersModule, "shownSpeaker");
@@ -460,5 +461,197 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
       latestApi?.barProps.onStep(1);
     });
     expect(onNavigate).toHaveBeenCalledTimes(2);
+  });
+
+  test("scrollTranscriptTo scrolls to an off-screen content-visibility turn whose inner rect starts at zero", async () => {
+    const { scrollTranscriptTo } = await import("../../src/renderer/src/viewer/lineAnchors");
+    const scrollerEl = document.createElement("div") as unknown as HTMLDivElement;
+    const turnEl = document.createElement("li") as unknown as HTMLLIElement;
+    const lineEl = document.createElement("span") as unknown as HTMLSpanElement;
+    turnEl.dataset.turn = "t1";
+    turnEl.append(lineEl);
+    scrollerEl.append(turnEl);
+    scrollerEl.scrollTop = 0;
+
+    // Viewport is y=[100, 400] (height 300). Turn sits at y=2500 relative to viewport when scrollTop=0.
+    Object.defineProperty(scrollerEl, "getBoundingClientRect", {
+      value: () => ({ top: 100, bottom: 400, height: 300, left: 0, right: 400, width: 400 }),
+    });
+    Object.defineProperty(turnEl, "getBoundingClientRect", {
+      value: () => ({
+        top: 2500 - scrollerEl.scrollTop,
+        bottom: 2580 - scrollerEl.scrollTop,
+        height: 80,
+        left: 0,
+        right: 380,
+        width: 380,
+      }),
+    });
+    // Inner range rect is 0x0 while off-screen, then reports exact line rect (+260px inside a tall turn) once visible.
+    const range = {
+      getBoundingClientRect: () => {
+        const turnTop = 2500 - scrollerEl.scrollTop;
+        if (turnTop > 400 || turnTop + 320 < 100) {
+          return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 } as DOMRect;
+        }
+        return {
+          top: turnTop + 260,
+          bottom: turnTop + 280,
+          height: 20,
+          left: 0,
+          right: 300,
+          width: 300,
+        } as DOMRect;
+      },
+    };
+
+    scrollTranscriptTo(scrollerEl, range, lineEl, true);
+    // First pass brings turn (2500) to y=200 (scrollTop=2300); line sits at y=460 (> 352), so second pass places it at y=200 (scrollTop=2560).
+    expect(scrollerEl.scrollTop).toBe(2560);
+  });
+
+  test("Citation highlight survives when an earlier row shifts a 50-row group boundary", async () => {
+    Object.defineProperty(document, "createRange", {
+      configurable: true,
+      value: () => {
+        let startNode: Text | null = null;
+        let startOffset = 0;
+        let endOffset = 0;
+        return {
+          setStartBefore() {},
+          setEndAfter() {},
+          setStart(node: Text, offset: number) {
+            startNode = node;
+            startOffset = offset;
+          },
+          setEnd(_node: Text, offset: number) {
+            endOffset = offset;
+          },
+          surroundContents(wrapper: HTMLElement) {
+            if (!startNode) return;
+            const before = startNode.data.slice(0, startOffset);
+            const mid = startNode.data.slice(startOffset, endOffset);
+            const after = startNode.data.slice(endOffset);
+            const parent = startNode.parentNode;
+            if (!parent) return;
+            if (before) parent.insertBefore(document.createTextNode(before), startNode);
+            wrapper.textContent = mid;
+            parent.insertBefore(wrapper, startNode);
+            if (after) parent.insertBefore(document.createTextNode(after), startNode);
+            parent.removeChild(startNode);
+          },
+        };
+      },
+    });
+    const { TranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+
+    // 55 turns -> group 0 has turns 1..50, group 1 starts at turn 51 (cited).
+    servedVtt = makeVtt(55);
+    const citedTarget: ViewerTarget = {
+      documentId: "doc-600",
+      request: 1,
+      quote: "Turn number 51 discusses Rotterdam roof budget item 51.",
+      transcriptCue: { startMs: 50 * 6_000, endMs: 50 * 6_000 + 4_000, part: true },
+    };
+    const savedMeeting = {
+      ...liveMeeting(55),
+      status: "stopped",
+      stoppedAt: "2026-10-14T10:00:00.000Z",
+      transcript: { ...liveMeeting(55).transcript, state: "saved" },
+    } as unknown as Meeting;
+    await act(async () => {
+      useMeetings.setState({ meetings: [savedMeeting] });
+      root?.render(
+        createElement(TranscriptView, { document: transcriptDoc("v55"), target: citedTarget }),
+      );
+    });
+    await flush();
+    const marksBefore = container.querySelectorAll("[data-quote-highlight]").length;
+    expect(marksBefore).toBeGreaterThan(0);
+
+    // Prepend one cue before turn 51, shifting group 1's first turn from 51 to 50 and remounting group 1.
+    const extraCue = "00:00:00.000 --> 00:00:01.000\n<v Them>Opening remark.\n\n";
+    servedVtt = servedVtt.replace("WEBVTT\n\n", `WEBVTT\n\n${extraCue}`);
+    await act(async () => {
+      useMeetings.setState({
+        meetings: [
+          {
+            ...savedMeeting,
+            transcript: { ...savedMeeting.transcript, lines: 56 },
+          } as unknown as Meeting,
+        ],
+      });
+      root?.render(
+        createElement(TranscriptView, { document: transcriptDoc("v56"), target: citedTarget }),
+      );
+    });
+    await flush();
+    expect(container.querySelectorAll("[data-quote-highlight]").length).toBe(marksBefore);
+  });
+
+  test("useMicPausedVisible rebinds IntersectionObserver when MicrophonePausedRow moves to another group", async () => {
+    const observed: Element[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe(el: Element) {
+          observed.push(el);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const { MeetingTranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+
+    // 49 turns before microphonePausedAtMs -> paused row is index 49 (last row of group 0).
+    servedVtt = makeVtt(49);
+    const pausedAt = 49 * 6_000 + 5_000;
+    const pausedMeeting = {
+      ...liveMeeting(49),
+      microphonePausedAtMs: pausedAt,
+    } as unknown as Meeting;
+    const onVisible = vi.fn();
+    await act(async () => {
+      useMeetings.setState({ meetings: [pausedMeeting] });
+      root?.render(
+        createElement(MeetingTranscriptView, {
+          meeting: pausedMeeting,
+          document: transcriptDoc("v49"),
+          target: TARGET,
+          bare: true,
+          onMicPausedVisible: onVisible,
+        }),
+      );
+    });
+    await flush();
+    const firstRow = container.querySelector('[data-testid="transcript-mic-paused"]');
+    expect(firstRow).not.toBeNull();
+    expect(observed.at(-1)).toBe(firstRow);
+
+    // One late pre-pause turn arrives (50 turns before pausedAt) -> paused row moves to group 1 (new DOM node).
+    servedVtt = makeVtt(50);
+    const nextMeeting = {
+      ...liveMeeting(50),
+      microphonePausedAtMs: pausedAt,
+    } as unknown as Meeting;
+    await act(async () => {
+      useMeetings.setState({ meetings: [nextMeeting] });
+      root?.render(
+        createElement(MeetingTranscriptView, {
+          meeting: nextMeeting,
+          document: transcriptDoc("v50"),
+          target: TARGET,
+          bare: true,
+          onMicPausedVisible: onVisible,
+        }),
+      );
+    });
+    await flush();
+    const movedRow = container.querySelector('[data-testid="transcript-mic-paused"]');
+    expect(movedRow).not.toBeNull();
+    expect(movedRow).not.toBe(firstRow);
+    expect(observed.at(-1)).toBe(movedRow);
   });
 });

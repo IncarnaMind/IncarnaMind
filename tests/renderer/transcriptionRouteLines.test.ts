@@ -1,6 +1,6 @@
 import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
   CloudTranscriptionRoute,
@@ -103,6 +103,7 @@ beforeEach(async () => {
     "<html><head></head><body></body></html>",
     "text/html",
   );
+  Object.assign(document, { oninput: null });
   const window = document.defaultView;
   Object.assign(window, { incarnamind: bridge, incarnamindFiles: bridge });
   Object.assign(window.HTMLElement.prototype, { scrollIntoView: () => undefined });
@@ -110,6 +111,7 @@ beforeEach(async () => {
     document,
     window,
     HTMLElement: window.HTMLElement,
+    HTMLInputElement: window.HTMLInputElement,
     Element: window.Element,
     Event: window.Event,
     Node: window.Node,
@@ -124,6 +126,7 @@ beforeEach(async () => {
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
   container = document.createElement("div", {});
   document.body.append(container);
+  const { createRoot } = await import("react-dom/client");
   root = createRoot(container);
   const settingsPath = "../../src/renderer/src/components/meetings/TranscriptionSettings.tsx";
   const settings: {
@@ -263,14 +266,14 @@ describe.each(["en", "zh-CN"] as const)(
 
     // protects=a cloud route saved, before the list of services is read: Local mode says it is paused, as it will once the list is read, and never what choosing a service sends; fails_when=the line says a service gets the audio and the words while Local mode sends nothing; no_claim=how long the read takes.
     test.each([
-      [false, "once"],
+      [false, null],
       [true, "paused"],
     ] as const)(
       "with a cloud service saved, the list not read yet and Local mode %s, says the line for that mode",
       async (localOnly, line) => {
         setUp(language, "soniox", localOnly);
         await render({ state: "loading" });
-        expect(paragraphs()).toEqual([said[line]]);
+        expect(paragraphs()).toEqual(line === null ? [] : [said[line]]);
       },
     );
   },
@@ -545,6 +548,103 @@ describe.each(["en", "zh-CN"] as const)("Setting up a transcription service (%s)
       `${said.paused}${sheet.price}`,
     );
     expect(container.textContent).not.toContain(said.full);
+  });
+
+  test.each([false, true])("saving a transcription key with Local mode %s", async (localOnly) => {
+    setUp(language, null, localOnly);
+    const done = vi.fn();
+    const setKey = vi.fn(async () => undefined);
+    const saveSettings = vi.fn(async () => undefined);
+    const originalSetKey = useServices.getState().setKey;
+    const originalSaveSettings = useAppStore.getState().saveSettings;
+    useServices.setState({ setKey });
+    useAppStore.setState({ saveSettings });
+    try {
+      await mount(createElement(SetUp, { service: soniox({ hasKey: false }), onDone: done }));
+      expect(byTestId("transcription-key-save")?.textContent).toBe(
+        localOnly
+          ? language === "en"
+            ? "Save"
+            : "保存"
+          : language === "en"
+            ? "Use this"
+            : "使用这个",
+      );
+      const input = byTestId("transcription-key-input") as HTMLInputElement;
+      const value = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      expect(value).toBeDefined();
+      await act(async () => {
+        value?.call(input, "soniox-valid-key");
+        input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      expect((byTestId("transcription-key-save") as HTMLButtonElement).disabled).toBe(false);
+      await act(async () => {
+        container
+          .querySelector("form")
+          ?.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(setKey).toHaveBeenCalledOnce();
+      expect(saveSettings).toHaveBeenCalledTimes(localOnly ? 0 : 1);
+      if (localOnly) expect(done).toHaveBeenCalledOnce();
+    } finally {
+      await act(() => {
+        useServices.setState({ setKey: originalSetKey });
+        useAppStore.setState({ saveSettings: originalSaveSettings });
+      });
+    }
+  });
+
+  test("a key saved in Local mode does not choose a service if the mode changes during the save", async () => {
+    setUp(language, null, true);
+    let finish: (() => void) | undefined;
+    const setKey = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const saveSettings = vi.fn(async () => undefined);
+    const originalSetKey = useServices.getState().setKey;
+    const originalSaveSettings = useAppStore.getState().saveSettings;
+    useServices.setState({ setKey });
+    useAppStore.setState({ saveSettings });
+    try {
+      await mount(
+        createElement(SetUp, { service: soniox({ hasKey: false }), onDone: () => undefined }),
+      );
+      const input = byTestId("transcription-key-input") as HTMLInputElement;
+      const value = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      await act(async () => {
+        value?.call(input, "soniox-valid-key");
+        input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        container
+          .querySelector("form")
+          ?.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      expect(setKey).toHaveBeenCalledOnce();
+      await act(async () => {
+        useAppStore.setState({ embedding: { localOnly: false } as never } as never);
+        finish?.();
+        await Promise.resolve();
+      });
+      expect(saveSettings).not.toHaveBeenCalled();
+    } finally {
+      await act(() => {
+        useServices.setState({ setKey: originalSetKey });
+        useAppStore.setState({ saveSettings: originalSaveSettings });
+      });
+    }
   });
 
   function SetUpPicker({ read }: { read: ServicesView }) {

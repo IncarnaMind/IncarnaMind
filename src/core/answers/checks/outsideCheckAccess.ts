@@ -5,8 +5,10 @@ import { createSearchedTranscripts, type NoteTranscript } from "./searchedTransc
 type OutsideChecks = Pick<
   ReturnType<typeof createChecks>,
   | "checkTaskOutside"
+  | "givenContextOutside"
   | "checkSheetsOutside"
   | "textEndsOutside"
+  | "citedNumbersOutside"
   | "sheetDeliveryOutside"
   | "landJudgedOutside"
   | "leftOutOutside"
@@ -15,6 +17,7 @@ type OutsideChecks = Pick<
   | "giveBackOutside"
   | "trimOutside"
   | "keepTaskOnlyOutside"
+  | "reconcileDeliveredOutside"
   | "onlyCheckOutside"
   | "markTooLongOutside"
 >;
@@ -35,9 +38,11 @@ export function outsideCheckAccess(
   return {
     checkTask: (...args: Parameters<OutsideChecks["checkTaskOutside"]>) =>
       checks.checkTaskOutside(...args),
+    givenContext: checks.givenContextOutside,
     checkSheets: (...args: Parameters<OutsideChecks["checkSheetsOutside"]>) =>
       checks.checkSheetsOutside(...args),
     textEnds: checks.textEndsOutside,
+    citedNumbers: checks.citedNumbersOutside,
     sheetDelivery: checks.sheetDeliveryOutside,
     searching: transcripts.searching,
     landJudged: (...args: Parameters<OutsideChecks["landJudgedOutside"]>) => {
@@ -55,6 +60,7 @@ export function outsideCheckAccess(
     trim: (...args: Parameters<OutsideChecks["trimOutside"]>) => checks.trimOutside(...args),
     keepTaskOnly: (...args: Parameters<OutsideChecks["keepTaskOnlyOutside"]>) =>
       checks.keepTaskOnlyOutside(...args),
+    reconcileDelivered: checks.reconcileDeliveredOutside,
     onlyCheck: checks.onlyCheckOutside,
     markTooLong: (...args: Parameters<OutsideChecks["markTooLongOutside"]>) =>
       checks.markTooLongOutside(...args),

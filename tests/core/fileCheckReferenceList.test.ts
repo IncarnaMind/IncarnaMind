@@ -50,13 +50,197 @@ const ZHANG = "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。";
 const UNNUMBERED = [ALDRIDGE, BHATIA].map((entry) => entry.replace(/^\[\d+\] /, ""));
 
 describe("a file's Check leaves its reference list out of its sentences (#4244)", () => {
+  test.each([
+    [
+      "English",
+      false,
+      "# References",
+      PROSE,
+      (n: number) => `[${n}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    ],
+    [
+      "Chinese",
+      false,
+      "# 参考文献",
+      ZH_PROSE,
+      (n: number) => `[${n}] 张三. 港口调查第${n}号[J]. 海洋科学, 2024, 1(2): 1-10.`,
+    ],
+    [
+      "English without an answer",
+      true,
+      "# References",
+      PROSE,
+      (n: number) => `[${n}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    ],
+    [
+      "Chinese without an answer",
+      true,
+      "# 参考文献",
+      ZH_PROSE,
+      (n: number) => `[${n}] 张三. 港口调查第${n}号[J]. 海洋科学, 2024, 1(2): 1-10.`,
+    ],
+  ])(
+    "asks once more about an empty reference answer in %s",
+    async (_language, missing, heading, prose, makeEntry) => {
+      const entries = Array.from({ length: 6 }, (_, at) => makeEntry(at + 1));
+      const body = [
+        ...prose,
+        ...Array.from(
+          { length: 12 },
+          (_, n) =>
+            `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+        ),
+      ];
+      let answers = 0;
+      const run = await checkFile(
+        ["# Coastal overview", ...body, heading, ...entries],
+        (asked) => {
+          answers++;
+          return answers === 1 ? (missing ? undefined : []) : every(asked);
+        },
+        { apart: 1000 },
+      );
+      expect(answers).toBe(2);
+      expect(run.asked).toEqual([...entries, ...entries]);
+      expect(run.checked).toEqual(body);
+      for (const sentence of body)
+        expect(run.drawn.filter((text) => text === sentence)).toHaveLength(1);
+      expect(run.leftOut).toBe(entries.length);
+    },
+    120_000,
+  );
+
+  test("two empty reference answers leave every entry to be checked", async () => {
+    const entries = Array.from(
+      { length: 6 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const body = [
+      ...PROSE,
+      ...Array.from(
+        { length: 12 },
+        (_, n) =>
+          `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+      ),
+    ];
+    let answers = 0;
+    const run = await checkFile(
+      ["# Coastal overview", ...body, "# References", ...entries],
+      () => {
+        answers++;
+        return [];
+      },
+      { apart: 1000 },
+    );
+    expect(answers).toBe(2);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...body, ...entries]);
+  }, 120_000);
+
+  test("an empty answer about four entries is not asked again", async () => {
+    const entries = Array.from(
+      { length: 4 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const body = [
+      ...PROSE,
+      ...Array.from(
+        { length: 12 },
+        (_, n) =>
+          `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+      ),
+    ];
+    let answers = 0;
+    const run = await checkFile(
+      ["# Coastal overview", ...body, "# References", ...entries],
+      () => {
+        answers++;
+        return [];
+      },
+      { apart: 1000 },
+    );
+    expect(answers).toBe(1);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...body, ...entries]);
+  }, 120_000);
+
+  test("an unanswered list is checked when no other sentence remains", async () => {
+    const entries = Array.from(
+      { length: 6 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const run = await checkFile(
+      ["# Coastal overview", ...PROSE, "# References", ...entries],
+      () => [],
+      { apart: 1000 },
+    );
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...PROSE, ...entries]);
+    expect(run.asked.length).toBeLessThanOrEqual(12);
+  }, 120_000);
+
+  test.each([5, 6])(
+    "%i entries in one paragraph count for the retry",
+    async (count) => {
+      const entries = Array.from(
+        { length: count },
+        (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+      );
+      const body = [
+        ...PROSE,
+        ...Array.from(
+          { length: 12 },
+          (_, n) =>
+            `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+        ),
+      ];
+      let answers = 0;
+      const run = await checkFile(
+        ["# Coastal overview", ...body, "# References", entries.join(" ")],
+        (asked) => {
+          answers++;
+          return answers === 1 ? [] : every(asked);
+        },
+        { apart: 1000 },
+      );
+      expect(answers).toBe(2);
+      expect(run.asked).toEqual([...entries, ...entries]);
+      expect(run.checked).toEqual(body);
+      expect(run.leftOut).toBe(entries.length);
+    },
+    120_000,
+  );
+
+  test("prose under References stays checkable after an empty answer", async () => {
+    const prose = Array.from(
+      { length: 6 },
+      (_, n) => `Smith, J. (2025) reported that ${511 + n} vessels called at Berth 1.`,
+    );
+    let answers = 0;
+    const run = await checkFile(
+      ["# Coastal overview", ...PROSE, "# References", ...prose],
+      () => {
+        answers++;
+        return [];
+      },
+      { apart: 1000 },
+    );
+    expect(answers).toBeLessThanOrEqual(2);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...PROSE, ...prose]);
+  }, 120_000);
+
   // protects=a file with no reference list is checked exactly as before #4244; fails_when=a page or report it is given differs by a byte from main's
   test("a file with no reference list is given the very pages it was given before", async () => {
-    const { steps, record, asked, leftOut } = await checkFile([
-      "# Harbour report",
-      ...PROSE,
-      "[1] Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62.",
-    ]);
+    const { steps, record, asked, leftOut } = await checkFile(
+      [
+        "# Harbour report",
+        ...PROSE,
+        "[1] Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62.",
+      ],
+      reader,
+      { rulesOnPages: true },
+    );
     expect(asked).toEqual([]);
     expect(leftOut).toBe(0);
     await expect(stable([...steps, { record }])).toMatchFileSnapshot(
@@ -127,8 +311,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(part.toSend).toEqual([ALDRIDGE, `${middle} ${long}`, COLE]);
   });
 
-  // protects=two short entries in one Block are asked about once and left out together, each counted; fails_when=the Block is asked about twice
-  test("two entries in one Block are asked about by it once", async () => {
+  // protects=two short entries in one Block are asked about one by one, each by its own words, and left out together when both are named, each counted (#4244); fails_when=the Block is asked about once by all its words, or is checked
+  test("two entries in one Block are asked about one by one", async () => {
     const both =
       "[1] Aldridge, A. (2001). Coastal Record. Press. [2] Bhatia, B. (2004). Dredging Survey. Ocean.";
     const after = "Berth 3 handled 120 vessels in 2025.";
@@ -136,13 +320,16 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       ["# Harbour report", ...PROSE, "# References", both, "# Appendix", after],
       every,
     );
-    expect(asked).toEqual([both]);
+    expect(asked).toEqual([
+      "[1] Aldridge, A. (2001). Coastal Record. Press.",
+      "[2] Bhatia, B. (2004). Dredging Survey. Ocean.",
+    ]);
     expect(checked).toEqual([...PROSE, after]);
     expect(leftOut).toBe(2);
   });
 
-  // protects=a Block longer than the model is shown is asked about, its start and end shown, only when the whole Block is one entry; a long Block of several entries is checked whatever the model says; fails_when=a long Block of three entries is asked about or left out, or a long entry is shown cut with its end hidden
-  test("a long Block is asked about only when it is one entry, shown by its start and end", async () => {
+  // protects=a Block longer than the model is shown is asked about, its start and end shown, when the whole Block is one entry; a long Block of several is left out when the model saw every word of each and named each, and is checked when one of them is too long to show whole (#4244); fails_when=a sentence hidden in the middle of an entry the model saw cut goes unchecked with a Block of several, or a long entry is shown cut with its end hidden
+  test("a long Block of one entry is shown by its start and end, and one of several by each entry", async () => {
     const long = (n: number) =>
       `[${n}] Aldridge, A., Bhatia, B. and Cole, M. (${2000 + n}). Coastal sediment transport and harbour dredging records for berth ${n}, a long-run survey of the northern quays. Journal of Maritime Studies, ${n}(2), 10-30. doi:10.5555/jms.${2000 + n}.${n}`;
     const merged = [
@@ -156,8 +343,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       ["# Harbour report", ...PROSE, "# References", first, second, merged],
       every,
     );
-    // The merged Block too, for the lookup alone (#4382): it is checked all the same.
-    expect(asked).toHaveLength(3);
+    expect(asked).toHaveLength(5);
+    expect(asked.slice(2).join(" ")).toBe(merged);
     for (const [shown, entry] of [
       [asked[0] ?? "", first],
       [asked[1] ?? "", second],
@@ -167,8 +354,17 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       expect(entry.endsWith(shown.split(" … ")[1] ?? "")).toBe(true);
       expect([...shown].length).toBeLessThanOrEqual(203);
     }
-    expect(checked).toEqual([...PROSE, merged]);
-    expect(leftOut).toBe(2);
+    expect(checked).toEqual(PROSE);
+    expect(leftOut).toBe(5);
+
+    const cut = `[3] Dunn, D. (2011). Tide gauges at Berth 3. Ocean Journal, 2(1), 1-9. ${long(4)}`;
+    const oneCut = await checkFile(
+      ["# Harbour report", ...PROSE, "# References", first, second, cut],
+      every,
+    );
+    expect(oneCut.asked).toHaveLength(4);
+    expect(oneCut.checked).toEqual([...PROSE, cut]);
+    expect(oneCut.leftOut).toBe(2);
   });
 
   // protects=a sentence that is a paragraph of its own between two entries, which the model doesn't name, is checked, and the entries beside it are still left out, counted and sent without its words; fails_when=it goes unchecked with the entry before it, the card's count is off, or the entry before it is neither checked nor looked up

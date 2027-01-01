@@ -82,14 +82,16 @@ async function addReport(window: Page, groupId: string | null): Promise<string> 
     { path, groupId },
   );
   await expect
-    .poll(() =>
-      window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const found = (await bridge.listDocuments()).find((each) =>
-          each.name.startsWith("Harbour report"),
-        );
-        return found?.status === "ready" ? found.id : null;
-      }),
+    .poll(
+      () =>
+        window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const found = (await bridge.listDocuments()).find((each) =>
+            each.name.startsWith("Harbour report"),
+          );
+          return found?.status === "ready" ? found.id : null;
+        }),
+      { timeout: 30_000 },
     )
     .not.toBeNull();
   return (
@@ -125,12 +127,21 @@ test("a file checked by the User's own AI with no model: the card never asks to 
     await expect(button).toHaveAttribute("data-state", "check");
     await noConnectLine(window);
 
-    // While it runs, the button says so; stopped, it is back to Check.
+    // While it runs, the button says so; Stop stays anchored to the right edge of its reserved room
+    // as the progress count arrives, and clicking it returns the button to Check.
     await nextRun("wait");
     await pointAndClick(window, button);
     await expect(button).toHaveAttribute("data-state", "checking");
     await noConnectLine(window);
-    await pointAndClick(window, window.getByTestId("note-check-stop"));
+    const place = window.getByTestId("file-check").getByTestId("note-check-place");
+    const stop = window.getByTestId("file-check").getByTestId("note-check-stop");
+    await expect(stop).toBeVisible();
+    const [placeBox, stopBox] = [await place.boundingBox(), await stop.boundingBox()];
+    expect((stopBox?.x ?? 0) + (stopBox?.width ?? 0)).toBeCloseTo(
+      (placeBox?.x ?? 0) + (placeBox?.width ?? 0),
+      0,
+    );
+    await pointAndClick(window, stop);
     await expect(button).toHaveAttribute("data-state", "check");
     await noConnectLine(window);
 

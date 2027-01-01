@@ -6,9 +6,14 @@
 import { autoUpdate } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
-import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
+import {
+  drawnNoteAskBox,
+  noteFootTop,
+  watchDrawnNoteAskBox,
+} from "../components/noteAsk/noteAskBox";
 import { type ChangeBarBox, footBarPlace, GAP_PX, narrowCardPlace } from "./changeBarPlace";
 import type { ChangeCardGroup } from "./changeCards";
+import { liveCardOf } from "./changeCardsMargin";
 import { holdEndRoom, releaseEndRoom } from "./endRoom";
 import { rangeBox, toBox, unionBox } from "./rangeBox";
 
@@ -66,7 +71,8 @@ export function NarrowAnchoredCard({
     if (!element || editor.isDestroyed) return;
     const place = () => {
       if (editor.isDestroyed) return;
-      const box = rangeBox(editor, card.from, card.end);
+      const live = liveCardOf(editor, card);
+      const box = rangeBox(editor, live.from, live.end);
       const pageOf = editor.view.dom.closest(".mind-tab-page");
       const page = pageOf?.getBoundingClientRect();
       if (!box || !page) return;
@@ -95,7 +101,7 @@ export function NarrowAnchoredCard({
         footBar ? Math.min(footBar.top, expectedFootTop) : page.bottom,
         input ? input.top : page.bottom,
       );
-      const paragraph = paragraphBoxOf(editor, card.from, card.end) ?? box;
+      const paragraph = paragraphBoxOf(editor, live.from, live.end) ?? box;
       const changedBoxes = [
         box,
         ...visibleBoxes(
@@ -137,10 +143,12 @@ export function NarrowAnchoredCard({
       element.dataset.place = final.kind;
       const inner = element.firstElementChild;
       if (inner instanceof HTMLElement) inner.dataset.place = final.kind;
+      const overlapsInput = input !== undefined && final.y + fitted.height > input.top;
       Object.assign(element.style, {
         left: `${final.x}px`,
         top: `${final.y}px`,
-        visibility: "visible",
+        visibility: overlapsInput ? "hidden" : "visible",
+        pointerEvents: overlapsInput ? "none" : "",
       });
       // Docked over the change's last lines: room at the Note's end for those lines to scroll up
       // and the card to take its place under the last one.
@@ -160,7 +168,7 @@ export function NarrowAnchoredCard({
       if (scroller) releaseEndRoom(scroller);
       if (!editor.isDestroyed) editor.off("update", place);
     };
-  }, [editor, card.from, card.end]);
+  }, [editor, card]);
 
   return (
     <div
@@ -183,9 +191,9 @@ export function NarrowAppliedDock({ editor, children }: { editor: Editor; childr
     const place = () => {
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
-      const page = pageOf?.getBoundingClientRect();
-      if (!page) return;
-      const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
+      if (!pageOf) return;
+      const page = pageOf.getBoundingClientRect();
+      const inputRect = drawnNoteAskBox(pageOf)?.getBoundingClientRect();
       const inputBox: ChangeBarBox | null = inputRect
         ? {
             left: inputRect.left,
@@ -202,12 +210,13 @@ export function NarrowAppliedDock({ editor, children }: { editor: Editor; childr
       };
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
-      const placed = footBarPlace(pageBox, null, inputBox, size, page.bottom);
+      const placed = footBarPlace(pageBox, null, inputBox, size, noteFootTop(pageOf));
       element.style.maxWidth = `${placed.maxWidth}px`;
       Object.assign(element.style, {
         left: `${placed.x}px`,
         top: `${placed.y}px`,
-        visibility: "visible",
+        visibility: placed.fits ? "visible" : "hidden",
+        pointerEvents: placed.fits ? "" : "none",
       });
     };
     const page = editor.view.dom.closest(".mind-tab-page");

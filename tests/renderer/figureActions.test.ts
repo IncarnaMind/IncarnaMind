@@ -260,6 +260,48 @@ test("Keep updates the canonical literal owner and leaves its sibling and advers
   expect(markedSentences(blocks)[0]?.check).toEqual(before);
 });
 
+// protects=Keep as my view on a figure whose sentence was judged whole keeps it, as the schedule shows (#332); fails_when=the press changes nothing, or takes the other figure's result away
+test.each(["with parts", "without parts"])(
+  "a figure of a sentence judged whole is kept with its sentence (%s)",
+  (kind) => {
+    const { blocks, editor, read, edit } = setup(undefined, false);
+    const paragraph = blocks.get(0);
+    if (!(paragraph instanceof Y.XmlElement)) throw new Error("No paragraph");
+    const judged = {
+      evidence: citation,
+      says: null,
+      unsupported: null,
+      calculation: null,
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      versions: [],
+      excluded: [],
+    };
+    markSentence(
+      paragraph,
+      0,
+      words.length,
+      kind === "with parts"
+        ? checkWithParts(basis(), [
+            partWithResult(
+              { kind: "fact", span: { start: 0, end: words.length } },
+              { verdict: "supported", ...judged },
+            ),
+          ])
+        : { ...basis(), state: "supported", evidence: citation },
+    );
+    const states = () => read().rows.map((row) => row.shown.state);
+    expect(states()).toEqual(["supported", "supported"]);
+    const schedule = read();
+    const first = schedule.rows[0];
+    if (!first) throw new Error("No figure");
+    edit((note) => keepFigureViews(note, schedule, [first.id]));
+    expect(states()).toEqual(["kept", "kept"]);
+    editor.commands.undo();
+    expect(states()).toEqual(["supported", "supported"]);
+  },
+);
+
 test("a figure can be kept before any model is configured or any Check ran", () => {
   const { blocks, editor, read, edit } = setup(undefined, false);
   const schedule = read();

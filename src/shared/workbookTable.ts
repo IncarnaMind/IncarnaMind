@@ -98,18 +98,28 @@ export function givenRowLine(line: string, sheet: string | null): string {
 
 /**
  * A figure's row as an agent is given it (#3986): named as `sheets` names it, without the sheet's
- * name above it, which the row's name now says. Its basis keeps the row as it was (`rowText`).
+ * name above it, which the row's name now says, and with what stands `beside` it. Its basis keeps
+ * the row as it was (`rowText`).
  */
-export function rowTextAsGiven(rowText: string, cellRef: string | undefined): string {
+export function rowTextAsGiven(
+  rowText: string | undefined,
+  cellRef: string | undefined,
+  beside?: string,
+): string | undefined {
+  if (rowText === undefined) return beside;
   const sheet = sheetNameOfCellRef(cellRef);
   const lines = rowText.split("\n");
   const named = lines[0] === sheet && lines.length > 1 ? lines.slice(1) : lines;
-  return named.map((line) => givenRowLine(line, sheet)).join("\n");
+  const given = named.map((line) => givenRowLine(line, sheet)).join("\n");
+  return beside ? `${given} | ${beside}` : given;
 }
+
+const FIGURE_FOOTNOTE =
+  /(?<=[\p{Nd})）%])(?:[\u00b9\u00b2\u00b3\u2070\u2074-\u2079]+|[*†‡§¶]{1,3})$/u;
 
 /** A text cell that clearly states a figure ("GBP 500,000", "USD 1 million", "14 days"), never a bare year heading. */
 export function isWorkbookTextFigure(shown: string): boolean {
-  const trimmed = shown.trim();
+  const trimmed = shown.trim().replace(FIGURE_FOOTNOTE, "");
   if (trimmed === "" || FOUR_DIGIT_YEAR.test(trimmed)) return false;
   return NUMBER_TEXT.test(trimmed) || CURRENCY_TEXT.test(trimmed) || QUANTITY_TEXT.test(trimmed);
 }

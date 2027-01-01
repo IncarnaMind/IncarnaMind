@@ -1062,6 +1062,17 @@ export function createHandOver(deps: HandOverDeps) {
     return documentId;
   }
 
+  async function fileNeedsVersion(documentId: string, contentHash: string): Promise<boolean> {
+    const doc = deps.document(documentId);
+    if (doc.contentHash !== contentHash) return true;
+    if (doc.linkedFolderId !== null) return false;
+    try {
+      return hashBytes(await deps.readKept(doc.path)) !== contentHash;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Makes a kept version the item's Document's newest, and the Note of its check, from wherever
    * an earlier try stopped within the same run: a failure leaves the version kept, and the same
@@ -1097,7 +1108,8 @@ export function createHandOver(deps: HandOverDeps) {
       if (file.folderId !== null) deps.assign(documentId, file.folderId);
       store.setDocument(file.id, documentId);
       takes.added = { documentId, before: file.documentId, shape: deps.shapeOf(documentId) };
-    } else if (deps.document(documentId).contentHash !== contentHash) {
+    } else if (await fileNeedsVersion(documentId, contentHash)) {
+      stillThere(file);
       const was = deps.document(documentId);
       // A Linked folder's Document is the agent's file itself: it is read again, never written.
       if (was.linkedFolderId === null) {

@@ -9,6 +9,12 @@ export const messages = {
   "agents.mind.fromOutOfRange": "{from} 不在这篇笔记中：段落范围为 {first} 至 {last}。",
   "agents.mind.left":
     "这不是整篇笔记：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
+  "agents.mind.leftOut":
+    "（这里是用户自己的一段，内容完整，只是没有给 AI 看，所以你看不到文字；请让它留在原处，不要说它是空的或占位内容）",
+  "agents.mind.leftOutChosen":
+    "（这里是用户自己的一段，内容完整，只是没有给 AI 看：你只能看到用户选中的这些文字，修改时也只会替换这些文字）",
+  "agents.mind.leftOutMany":
+    "（这里是用户自己的几段，内容完整，只是没有给 AI 看，所以你看不到文字；请让它们留在原处，不要说它们是空的或占位内容）",
   "agents.mind.leftNamed":
     "这不是整篇笔记：从 {from} 起还有 {count} 个字符（共 {total} 个）未读。请带 named: true，把 from 设为“{from}”接着读。",
   "agents.mind.leftNamedMid":
@@ -70,6 +76,7 @@ export const messages = {
   "agents.mind.usersChanged": "(用户改过)",
   "agents.mind.usersWrote": "(用户写的)",
   "agents.mind.waiting": "(修订待处理)",
+  "agents.mind.waitingNotInText": "有一项修订待处理，未包含在这段文字中。",
   "agents.mind.yours": "✓",
   "agents.mind.yoursRemoved": "✗",
 } satisfies Record<keyof typeof english, string>;

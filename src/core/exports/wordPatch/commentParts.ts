@@ -201,8 +201,11 @@ export class DocumentCommentsExtended {
         );
       });
     if (same) return;
-    this.pkg.set(this.name, commentsExtendedPart(merged));
-    if (this.part !== null) return;
+    if (this.part !== null) {
+      this.pkg.set(this.name, commentsExtendedPart(merged));
+      return;
+    }
+    this.pkg.add(this.name, commentsExtendedPart(merged));
     this.relationships.add(COMMENTS_EXTENDED_RELATIONSHIP, relativeTo(this.document, this.name));
     await this.pkg.addContentType(this.name, COMMENTS_EXTENDED_CONTENT_TYPE);
   }

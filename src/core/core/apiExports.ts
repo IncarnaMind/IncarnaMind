@@ -6,12 +6,13 @@ import { exportCheckCommentsOf } from "../answers/checks/fileCheckTargets";
 import type { CheckRecordFailure, CheckRecordFormat, SavedFile } from "../api";
 import { formatScheduleModel } from "../chatModelNames";
 import { fileCorrections } from "../checkRecord/corrections";
+import { walledScheduleBlocksIn } from "../checkRecord/figureScheduleWall";
 import { createWallGate } from "../checkRecord/wallGate";
 import { unnamedSourcesOf } from "../checkRecord/withheldLabel";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { figureScheduleBook } from "../exports/figureScheduleBook";
 import { ownFileOf } from "../exports/ledger";
-import { isPictureFile } from "../exports/markdown";
+import { isPictureFile } from "../exports/markdownPictures";
 import { setTextOnlyDocuments } from "../exports/sharedPictures";
 import { writeXlsx } from "../exports/xlsx";
 import { freeFileName, safeFileName } from "../fileNames";
@@ -203,9 +204,9 @@ export function apiExports(
       };
     },
     saveFigureScheduleExport: async (mindId) => {
+      const providers = await chat.list();
       const schedule = readFigureSchedule(mindId);
       if (schedule.progress) throw new InvalidInputError({ key: "error.figure.checking" });
-      const providers = await chat.list();
       const liveDocs = documents.names();
       const gate = createWallGate({
         documents: liveDocs,
@@ -213,12 +214,16 @@ export function apiExports(
           mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
         hasWall: hasWallOutside(mindId),
       });
+      const walled = gate.seesAllDocuments
+        ? undefined
+        : content.read(mindId, (blocks) => walledScheduleBlocksIn(blocks, gate));
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: liveDocs,
         userName: settings.get().user.authorName,
         modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate,
+        walled,
       });
       const bytes = writeXlsx(book, deflateRawSync, { author: "IncarnaMind", created: now() });
       const name = translate(settings.get().language, "figures.exportName", {

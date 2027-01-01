@@ -1,8 +1,10 @@
 /**
  * Fetches a web page from this computer (#261): http(s) only, within a time
  * and a size limit, without cookies, and only the page itself, nothing it
- * embeds.
+ * embeds. A PDF at the address comes as it is, for a caller that keeps files (#5152).
  */
+import { MAX_PDF_BYTES, PDF_TIMEOUT_MS } from "../../sources/fullText";
+import { isPdf } from "../../sources/providers/common";
 import { WebPageError } from "./errors";
 
 export interface FetchLimits {
@@ -38,11 +40,32 @@ export interface FetchedPage {
   url: string;
 }
 
+/** A PDF the address gave, whole. */
+export interface FetchedPdf {
+  pdf: Uint8Array;
+  /** After any redirects. */
+  url: string;
+}
+
+export interface FetchOptions {
+  limits?: FetchLimits;
+  fetch?: PageFetch;
+  languages?: readonly string[];
+}
+
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 
 // Some sites turn away requests that don't look like a browser's.
 export const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 IncarnaMind";
+
+const PDF_TYPES = new Set(["application/pdf", "application/x-pdf"]);
+/** What a server says of a file it doesn't know: a PDF by its address only. */
+const UNNAMED_TYPES = new Set(["application/octet-stream", "binary/octet-stream"]);
+
+const givesPdf = (mediaType: string, url: string) =>
+  PDF_TYPES.has(mediaType) ||
+  (UNNAMED_TYPES.has(mediaType) && /\.pdf$/i.test(URL.parse(url)?.pathname ?? ""));
 
 const isWebAddress = (url: string) => /^https?:$/i.test(URL.parse(url)?.protocol ?? "");
 
@@ -95,16 +118,31 @@ async function readBody(response: PageResponse, maxBytes: number): Promise<Uint8
   return bytes;
 }
 
-/** Throws `WebPageError` when it can't, saying why. */
-export async function fetchPage(
+/** Throws `WebPageError` when it can't, saying why: a file at the address too. */
+export async function fetchPage(address: string, options: FetchOptions = {}): Promise<FetchedPage> {
+  const fetched = await fetchPageOrPdf(address, options, false);
+  if ("pdf" in fetched) throw new WebPageError("not-a-page", "The address is a PDF.");
+  return fetched;
+}
+
+/** As `fetchPage`, or the PDF the address gives, in the same request, within a PDF's limits. */
+export async function fetchPageOrPdf(
   address: string,
-  options: { limits?: FetchLimits; fetch?: PageFetch; languages?: readonly string[] } = {},
-): Promise<FetchedPage> {
-  const { timeoutMs, maxBytes } = options.limits ?? FETCH_LIMITS;
+  options: FetchOptions = {},
+  pdfs = true,
+): Promise<FetchedPage | FetchedPdf> {
+  const limits = options.limits ?? FETCH_LIMITS;
+  let { timeoutMs, maxBytes } = limits;
   if (!isWebAddress(address)) {
     throw new WebPageError("invalid-address", "Only http and https addresses are fetched.");
   }
-  const signal = AbortSignal.timeout(timeoutMs);
+  const began = Date.now();
+  const stop = new AbortController();
+  const { signal } = stop;
+  let pdf = false;
+  const stopAfter = (ms: number, still: () => boolean) =>
+    AbortSignal.timeout(ms).addEventListener("abort", () => still() && stop.abort());
+  stopAfter(timeoutMs, () => !pdf);
   const languages = options.languages?.length ? options.languages.join(",") : "en";
   let response: PageResponse;
   try {
@@ -143,7 +181,12 @@ export async function fetchPage(
   if (!response.ok) return fail(new WebPageError("site-error", `The site answered ${status}.`));
   const contentType = response.headers.get("content-type");
   const mediaType = (contentType ?? "text/html").split(";")[0]?.trim().toLowerCase() ?? "";
-  if (!HTML_TYPES.has(mediaType)) {
+  pdf = pdfs && givesPdf(mediaType, url);
+  if (pdf) {
+    timeoutMs = Math.max(timeoutMs, PDF_TIMEOUT_MS);
+    maxBytes = Math.max(maxBytes, MAX_PDF_BYTES);
+    stopAfter(timeoutMs - (Date.now() - began), () => true);
+  } else if (!HTML_TYPES.has(mediaType)) {
     return fail(new WebPageError("not-a-page", `The address is a file of type ${mediaType}.`));
   }
   const length = Number(response.headers.get("content-length"));
@@ -151,7 +194,10 @@ export async function fetchPage(
     return fail(new WebPageError("too-large", `The page is ${length} bytes.`));
   }
   try {
-    return { html: decodePage(await readBody(response, maxBytes), contentType), url };
+    const bytes = await readBody(response, maxBytes);
+    if (!pdf) return { html: decodePage(bytes, contentType), url };
+    if (isPdf(bytes)) return { pdf: bytes, url };
+    throw new WebPageError("not-a-page", "The address says it is a PDF, and isn't one.");
   } catch (error) {
     if (error instanceof WebPageError) throw error;
     if (timedOut(error, signal)) {

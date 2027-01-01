@@ -483,7 +483,9 @@ test("two files with one name show where each is, and a Linked folder's row show
 
   await window.keyboard.press("ControlOrMeta+k");
   await window.getByTestId("palette-search").fill("Annual-Report");
-  const found = window.getByTestId("palette").getByTestId("palette-item");
+  const found = window.locator(
+    '[data-testid="palette"] [data-testid="palette-item"][data-key^="document:"]',
+  );
   await expect(found.filter({ hasText: "Annual-Report · 2025" })).toHaveCount(1);
   await expect(found.filter({ hasText: "Annual-Report · 2026" })).toHaveCount(1);
   await pointAndClick(
@@ -644,7 +646,7 @@ test("unlinking asks first, and leaves the folder on disk exactly as it was", as
   const dialog = window.getByTestId("unlink-folder-dialog");
   await expect(dialog.getByRole("heading")).toHaveText("Unlink “Library”?");
   await expect(dialog).toContainText("Your files aren’t touched.");
-  await expect(dialog).toContainText("It keeps only what your Citations quote");
+  await expect(dialog).toContainText("What your Citations quote stays");
   await screenshot(window, "unlink-dialog");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();

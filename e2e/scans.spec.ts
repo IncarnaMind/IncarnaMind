@@ -284,6 +284,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(window.getByTestId("citation-card")).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+z");
     await expect(inNote).toHaveAttribute("data-check", "cant-check");
+    // The Citation's right-click menu says the same.
+    await window.mouse.move(0, 0);
+    await pointAndClick(window, inNote.getByTestId("citation-chip"), { button: "right" });
+    await pointAndClick(window, inNote.getByTestId("citation.pageChecked"));
+    await expect(inNote).toHaveAttribute("data-check", "found");
     await app.close();
   });
 

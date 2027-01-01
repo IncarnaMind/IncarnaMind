@@ -32,6 +32,7 @@ import type {
 import type {
   AddedToNote,
   AddToNoteInput,
+  ClosestMatch,
   Conversation,
   ConversationAnswerInput,
   ConversationContent,
@@ -46,7 +47,7 @@ import type {
   UndoAddToNoteResult,
 } from "./conversations";
 import type { FetchWebPageAgainOptions, RestoreRef, SaveWebPageInput } from "./documents";
-import type { UnsavedChanges } from "./events";
+import type { LibraryDamage, UnsavedChanges } from "./events";
 import type { AddDocumentsOptions } from "./linkedFolders";
 import type { LayoutChange, WindowLayout } from "./meetings";
 import type {
@@ -64,10 +65,12 @@ import type {
   RenamedCheckpoint,
   UnboundFolder,
 } from "./minds";
+import type { NoteConversationMatch } from "./noteCheckEvents";
 import type { AgentChangeStep } from "./noteTurns";
 import type { Money } from "./providers";
 import type {
   Document,
+  MindSourceSaved,
   MindSourceUpdate,
   OfficeConversionResult,
   WebPageResult,
@@ -178,6 +181,10 @@ export interface LibraryCoreApi {
    * start.
    */
   deletePermanently(refs: DeletedRef[]): Promise<void>;
+  /** The damage found in the Library's database while the app runs; null for none so far. */
+  libraryDamage(): Promise<LibraryDamage | null>;
+  /** A call failed on the Library's damaged database: what a restart can put back. */
+  libraryDamageFound(): Promise<LibraryDamage>;
   /** Makes a Mind, in a Folder if given (it must exist), and returns it. */
   createMind(input?: CreateMindInput): Promise<Mind>;
   /**
@@ -188,10 +195,11 @@ export interface LibraryCoreApi {
   /**
    * Saves a snapshot of a Mind as a Document marked "Your note" (#335), in the
    * Mind's Folder and named after it: its headings and paragraphs are the
-   * Document's Locations, so a Citation points at the exact passage. A Mind
+   * Document's Locations, so a Citation points at the exact passage. What the User left out of
+   * what an AI is given isn't in it (ADR-0022). A Mind
    * with a snapshot already updates it, as `updateMindSourceSnapshot` does.
    */
-  saveMindAsSource(mindId: string): Promise<Document>;
+  saveMindAsSource(mindId: string): Promise<MindSourceSaved>;
   /**
    * Takes a new snapshot of a Mind over its Document's file, so the Document
    * has a new version and old Citations keep the version they quoted (#79).
@@ -235,6 +243,16 @@ export interface LibraryCoreApi {
    * InvalidInputError for one not imported from Word.
    */
   addWordOriginal(mindId: string, path: string): Promise<boolean>;
+  /**
+   * Goes on with an import that has stopped (`WordImportProgress.stopped`), from the copy kept
+   * of its file. Nothing for one that is done or going on. Throws NotFoundError for an unknown Mind.
+   */
+  retryWordImport(mindId: string): Promise<void>;
+  /**
+   * Leaves a Mind whose import has stopped with what was written of it, to be edited like any
+   * other. The User's file isn't touched. Throws NotFoundError for an unknown Mind.
+   */
+  removeWordImport(mindId: string): Promise<void>;
   /**
    * Converts a .doc to a .docx copy in a private temporary folder, with the
    * LibreOffice on this computer (#104), for the import screen to read: the
@@ -385,13 +403,6 @@ export interface LibraryCoreApi {
    */
   estimateAnswerCheck(input: ConversationAnswerInput): Promise<RunEstimate | null>;
   /**
-   * How many seconds the model of an Answer of a conversation usually takes
-   * before its Answers have words, from its latest ones to a Question of the
-   * same kind (one that asks to check or calculate, or not); null with too
-   * few to say (#899).
-   */
-  usualAnswerWait(answerId: string): Promise<number | null>;
-  /**
    * The conversations that aren't deleted, newest first: all of them, or those of one
    * Folder (`folderId` null: Not in a Folder). Only the assistant's History lists them.
    */
@@ -404,6 +415,12 @@ export interface LibraryCoreApi {
    * each word may be still to type), newest first, with the messages that match.
    */
   searchConversations(query: string): Promise<ConversationMatch[]>;
+  /**
+   * ⌘K's "In your conversations": the conversations the sidebar lists that hold every word of
+   * `query`, as `searchMinds` reads it, newest first, at most 100. The User's own search: no AI's
+   * tool may use it.
+   */
+  searchNoteConversations(query: string): Promise<NoteConversationMatch[]>;
   /**
    * ⌘K's "In your notes": the Minds, not deleted, whose Blocks hold every word of `query`
    * (English and Chinese, as Document search reads them; the last letters of each word may be
@@ -429,6 +446,12 @@ export interface LibraryCoreApi {
    * Passage index, whatever the embedding settings.
    */
   searchDocumentText(query: string, options?: { limit?: number }): Promise<DocumentTextMatch[]>;
+  /**
+   * ⌘K's "Closest matches", for when nothing holds every word of `query`: at most 10 Documents and
+   * Notes that hold at least two of them, in their name or text, the most first. Small words
+   * ("the", "sent", "给") don't count.
+   */
+  searchClosest(query: string): Promise<ClosestMatch[]>;
   /**
    * Gives a conversation the title the User typed (trimmed; empty goes back to its own
    * name) and returns it. A name the conversation gives itself never replaces it.
@@ -602,6 +625,8 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   checkWordFile: true,
   importWordFile: true,
   addWordOriginal: true,
+  retryWordImport: true,
+  removeWordImport: true,
   convertWordFile: true,
   discardWordFile: true,
   officeConverter: true,
@@ -617,6 +642,8 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   unsavedChanges: true,
   saveChangesAgain: true,
   takeLostChanges: true,
+  libraryDamage: true,
+  libraryDamageFound: true,
   closeMind: true,
   settleUnfinished: true,
   saveCheckpoint: true,
@@ -629,14 +656,15 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   stopConversationAnswer: true,
   checkAnswerAgain: true,
   estimateAnswerCheck: true,
-  usualAnswerWait: true,
   listConversations: true,
   getConversation: true,
   searchConversations: true,
+  searchNoteConversations: true,
   searchMinds: true,
   listMindSnippets: true,
   readMindContents: true,
   searchDocumentText: true,
+  searchClosest: true,
   renameConversation: true,
   deleteConversation: true,
   resolveReference: true,

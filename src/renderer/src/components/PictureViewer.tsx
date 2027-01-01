@@ -20,10 +20,10 @@ import {
   viewerActions,
 } from "../pictureViewer";
 import { useAppStore } from "../store";
-import { createWheelZoom, MAX_ZOOM, MIN_ZOOM, stepZoom } from "../viewer/zoom";
 import { CloseLineIcon } from "./icons";
 import { buttonStyle, iconButtonClass } from "./ui";
 import { useModal } from "./useModal";
+import { usePictureZoom } from "./usePictureZoom";
 
 /** The space the picture keeps clear of the window's edges, as DESIGN.md has it. */
 const MARGIN = 48;
@@ -32,8 +32,6 @@ const BAR = 44;
 const GAP = 8;
 /** A press on the scrim this soon after opening is the second click of a double-click on the picture. */
 const SETTLED_MS = 400;
-
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** A picture's own size, and which picture it was measured for. */
 interface Natural {
@@ -70,9 +68,7 @@ export function PictureViewer() {
   const shown = useRef(false);
   const captionId = useId();
   const [natural, setNatural] = useState<Natural | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const zoomNow = useRef(1);
-  zoomNow.current = zoom;
+  const { zoom, zoomTo, zoomSteps } = usePictureZoom(scroller, open, target?.index);
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
@@ -91,12 +87,6 @@ export function PictureViewer() {
     if (element)
       enterFrom(element, current.current?.source ?? null, undefined, { spring: "smooth" });
   }, [open]);
-
-  // Each picture stepped to starts fitted.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the picture changes, not when the zoom does
-  useEffect(() => {
-    setZoom(1);
-  }, [target?.index]);
 
   useEffect(() => {
     if (!open) return;
@@ -138,64 +128,6 @@ export function PictureViewer() {
         height: Math.max(1, Math.round(measured.height * fit * zoom)),
       }
     : null;
-
-  const zoomTo = useCallback((next: number, pointer?: { x: number; y: number }) => {
-    const bounded = Math.min(Math.max(next, MIN_ZOOM), MAX_ZOOM);
-    const element = scroller.current;
-    const from = zoomNow.current;
-    if (!element || !pointer) {
-      setZoom(bounded);
-      return;
-    }
-    const box = element.getBoundingClientRect();
-    const x = pointer.x - box.left;
-    const y = pointer.y - box.top;
-    const contentX = element.scrollLeft + x;
-    const contentY = element.scrollTop + y;
-    setZoom(bounded);
-    const ratio = bounded / from;
-    requestAnimationFrame(() => {
-      element.scrollLeft = contentX * ratio - x;
-      element.scrollTop = contentY * ratio - y;
-    });
-  }, []);
-
-  const zoomSteps = useCallback(
-    (steps: number) => {
-      const element = scroller.current;
-      const box = element?.getBoundingClientRect();
-      zoomTo(
-        stepZoom(zoomNow.current, steps),
-        box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : undefined,
-      );
-    },
-    [zoomTo],
-  );
-
-  // Ctrl (or ⌘ on macOS) with the wheel and a pinch zoom about the pointer; a plain wheel scrolls.
-  useEffect(() => {
-    const element = scroller.current;
-    if (!open || !element) return;
-    const gesture = createWheelZoom({ mac: IS_MAC });
-    const onKey = (event: KeyboardEvent) => gesture.keyChanged(event);
-    const onBlur = () => gesture.blur();
-    const onWheel = (event: WheelEvent) => {
-      if (!gesture.isZoom(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      zoomTo(gesture.zoom(event, zoomNow.current), { x: event.clientX, y: event.clientY });
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("keyup", onKey);
-    window.addEventListener("blur", onBlur);
-    element.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("keyup", onKey);
-      window.removeEventListener("blur", onBlur);
-      element.removeEventListener("wheel", onWheel);
-    };
-  }, [open, zoomTo]);
 
   const pan = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const canPan = overflows(size, room);
@@ -332,7 +264,7 @@ export function PictureViewer() {
     }
     if (mod && event.key === "0") {
       event.preventDefault();
-      setZoom(1);
+      zoomTo(1);
       return;
     }
     if (mod && event.key.toLowerCase() === "c") {

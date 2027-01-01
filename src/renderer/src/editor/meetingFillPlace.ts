@@ -8,36 +8,50 @@ export const MEETING_FILL_SLOT = '[data-testid="meeting-fill-place"]';
 
 interface FillPlace {
   addedBlockIds: readonly string[] | null;
+  /** Last top-level Block ID before the slot while filling, so appended blocks land below it (#1331). */
+  afterBlockId: string | null;
   marks: DecorationSet;
 }
 
 const meetingFillPlaceKey = new PluginKey<FillPlace>("meetingFillPlace");
 
-function decorations(doc: ProseMirrorNode, addedBlockIds: readonly string[]): DecorationSet {
+function lastBlockId(doc: ProseMirrorNode): string | null {
+  const last = doc.lastChild;
+  const id = last?.attrs[BLOCK_ID_ATTRIBUTE];
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+function firstAddedPos(doc: ProseMirrorNode, addedBlockIds: readonly string[]): number | null {
+  if (addedBlockIds.length === 0) return null;
+  let at: number | null = null;
   const ids = new Set(addedBlockIds);
-  let first: number | null = null;
   doc.descendants((node, pos) => {
-    if (first !== null) return false;
-    if (node.isBlock && ids.has(node.attrs[BLOCK_ID_ATTRIBUTE])) first = pos;
-    return node.isBlock && first === null;
+    if (at !== null) return false;
+    if (node.isBlock && ids.has(node.attrs[BLOCK_ID_ATTRIBUTE])) at = pos;
+    return node.isBlock && at === null;
   });
+  return at;
+}
+
+function decorations(
+  doc: ProseMirrorNode,
+  addedBlockIds: readonly string[],
+  afterBlockId: string | null,
+  getSlot: () => HTMLElement,
+): DecorationSet {
+  let at = firstAddedPos(doc, addedBlockIds);
+  if (at === null && afterBlockId !== null) {
+    doc.forEach((node, pos) => {
+      if (at === null && node.attrs[BLOCK_ID_ATTRIBUTE] === afterBlockId) at = pos + node.nodeSize;
+    });
+  }
   return DecorationSet.create(doc, [
-    Decoration.widget(
-      first ?? doc.content.size,
-      () => {
-        const slot = document.createElement("div");
-        slot.setAttribute("contenteditable", "false");
-        slot.dataset.testid = "meeting-fill-place";
-        slot.className = "my-3";
-        return slot;
-      },
-      {
-        key: "meeting-fill-place",
-        side: -1,
-        stopEvent: () => true,
-        ignoreSelection: true,
-      },
-    ),
+    Decoration.widget(at ?? doc.content.size, getSlot, {
+      key: "meeting-fill-place",
+      side: -1,
+      stopEvent: () => true,
+      ignoreSelection: true,
+    }),
   ]);
 }
 
@@ -45,21 +59,38 @@ export const MeetingFillPlace = Extension.create({
   name: "meetingFillPlace",
 
   addProseMirrorPlugins() {
+    let slot: HTMLDivElement | null = null;
+    const getSlot = () => {
+      if (!slot) {
+        slot = document.createElement("div");
+        slot.setAttribute("contenteditable", "false");
+        slot.dataset.testid = "meeting-fill-place";
+        slot.className = "my-3";
+      }
+      return slot;
+    };
     return [
       new Plugin<FillPlace>({
         key: meetingFillPlaceKey,
         state: {
-          init: () => ({ addedBlockIds: null, marks: DecorationSet.empty }),
+          init: () => ({ addedBlockIds: null, afterBlockId: null, marks: DecorationSet.empty }),
           apply: (tr, value, _before, state) => {
             const meta: readonly string[] | null | undefined = tr.getMeta(meetingFillPlaceKey);
             if (meta === undefined && !tr.docChanged) return value;
             const addedBlockIds = meta === undefined ? value.addedBlockIds : meta;
+            if (addedBlockIds === null) {
+              return { addedBlockIds: null, afterBlockId: null, marks: DecorationSet.empty };
+            }
+            const hasAdded = firstAddedPos(state.doc, addedBlockIds) !== null;
+            const afterBlockId = hasAdded
+              ? null
+              : meta !== undefined && value.addedBlockIds === null
+                ? lastBlockId(state.doc)
+                : value.afterBlockId;
             return {
               addedBlockIds,
-              marks:
-                addedBlockIds === null
-                  ? DecorationSet.empty
-                  : decorations(state.doc, addedBlockIds),
+              afterBlockId,
+              marks: decorations(state.doc, addedBlockIds, afterBlockId, getSlot),
             };
           },
         },

@@ -15,13 +15,16 @@ import { wordCitationPlaces } from "../wordCitationPlaces";
 import { citationFileId, citationFileIdOf, withCitationFileId } from "./wordCitationFile";
 import {
   canonicalCitationsJson,
+  lookupWordCitations,
   normalizeCitationBookmark,
   normalizeWordFootnoteText,
   parseStringList,
+  type StoredWordCitationRow,
   type WordCitationMarkAllocator,
 } from "./wordCitationMarks";
 
 export interface WordCitationTracker extends WordCitationMarkAllocator {
+  lookup(bookmarks: readonly string[]): Map<string, StoredWordCitationRow[]>;
   /** Ensures this Note owns a row for an untouched bookmark kept from its imported Word file. */
   keepExisting(
     bookmark: string,
@@ -139,6 +142,7 @@ export function createWordCitationTracker(
   };
 
   return {
+    lookup: (bookmarks) => lookupWordCitations(db, bookmarks),
     allocate(rawText, citations) {
       const expectedText = normalizeWordFootnoteText(rawText);
       const citationsJson = canonicalCitationsJson(citations);
@@ -177,6 +181,21 @@ export function createWordCitationTracker(
         db.transaction(() => {
           if (!db.get("SELECT 1 FROM minds WHERE id = ? AND purged_at IS NULL", [mindId])) return;
           for (const [bookmark, record] of changed) {
+            const existing = db.get<{
+              expected_text: string;
+              citations_json: string;
+              sentences_json: string;
+            }>(
+              `SELECT expected_text, citations_json, sentences_json FROM word_export_citations
+               WHERE mind_id = ? AND bookmark = ? AND deleted_at IS NULL`,
+              [mindId, bookmark],
+            );
+            const sentences =
+              existing &&
+              existing.expected_text === record.expectedText &&
+              existing.citations_json === record.citationsJson
+                ? [...new Set([...parseStringList(existing.sentences_json), ...record.sentences])]
+                : record.sentences;
             db.run(
               `INSERT INTO word_export_citations
                  (id, mind_id, bookmark, expected_text, citations_json, sentences_json,
@@ -194,7 +213,7 @@ export function createWordCitationTracker(
                 bookmark,
                 record.expectedText,
                 record.citationsJson,
-                JSON.stringify(record.sentences),
+                JSON.stringify(sentences),
                 at,
                 at,
               ],

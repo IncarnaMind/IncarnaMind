@@ -1,16 +1,34 @@
-import * as Y from "yjs";
+import type * as Y from "yjs";
 import { isVerifiedBlock, verificationOf } from "../../../shared/verification";
 import { BLOCK_ID_ATTRIBUTE } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import type { textBlocks } from "../../proposals/write";
-import { leftOut } from "./figureOccurrences";
 import { waitingChangesIn } from "./inlinePieces";
-import { outsideMailThread } from "./mailThread";
-import { wordsReader } from "./sentences";
+import { outsideMailThread, withoutMailThread } from "./mailThread";
+import {
+  everySentence,
+  keptAsView,
+  markedSentences,
+  type SelectedSentence,
+  wordsReader,
+} from "./sentences";
 
-function isLeftOut(element: Y.XmlElement): boolean {
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent)
-    if (leftOut(at)) return true;
-  return false;
+/**
+ * The sentences a check of the whole Note reads: none of the mail thread below its draft, nor of a
+ * Block the User left out of what a model is sent.
+ */
+export const sentencesToRead = (
+  blocks: Y.XmlFragment,
+  sentences: readonly SelectedSentence[],
+): readonly SelectedSentence[] =>
+  withoutMailThread(blocks, sentences).filter(({ element }) => !isLeftOut(element));
+
+/** The Note's own sentences a contradiction watch reads: none the User keeps as their view. */
+export function sentencesToWatch(blocks: Y.XmlFragment): readonly SelectedSentence[] {
+  const marks = markedSentences(blocks);
+  return sentencesToRead(blocks, everySentence(blocks, { noteHeadings: true })).filter(
+    (sentence) => !keptAsView(marks, sentence),
+  );
 }
 
 /**

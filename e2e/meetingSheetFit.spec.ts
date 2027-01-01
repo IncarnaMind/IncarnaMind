@@ -12,6 +12,7 @@ import {
   expectSheetFootOneRow,
   firstTranscriptLine,
   launchApp,
+  motionSettled,
   openMeetingSheet,
   openSettings,
   openTranscriptBeside,
@@ -421,3 +422,60 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+// protects=a finished call's Note in three groups, its outline open, keeps the whole input inside its
+// group in English and Chinese, and writing in it moves nothing; fails_when=the input runs past the
+// group's edge, under the next group or out of the window, or typing there scrolls the card aside.
+test("in three narrow groups the call's input stays whole inside its group", async () => {
+  test.setTimeout(150_000);
+  const { app, window } = await launchWithOwnAi(dataDir);
+  await setWindowSize(app, window, 1440, 800);
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  await recordMeeting(window);
+  await firstTranscriptLine(window);
+  await stopMeeting(window);
+  await transcriptSaved(window);
+  const groups = window.getByTestId("tab-group");
+  for (const count of [2, 3]) {
+    await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+    await expect(groups).toHaveCount(count);
+  }
+  const last = groups.nth(2);
+  await pointAndClick(window, last.getByTestId("outline-button"));
+  await expect(last.getByTestId("outline")).toBeVisible();
+  for (const language of ["en", "zh-CN"] as const) {
+    await setLanguage(window, language);
+    await motionSettled(window);
+    const group = await boxOf(last);
+    for (const part of ["note-ask-input", "note-ask-send", "meeting-foot"]) {
+      const box = await boxOf(last.getByTestId(part));
+      expect(box.x, part).toBeGreaterThanOrEqual(group.x);
+      expect(box.x + box.width, part).toBeLessThanOrEqual(group.x + group.width);
+    }
+    const before = await boxOf(groups.nth(0));
+    await pointAndClick(window, last.getByTestId("note-ask-input"));
+    await window.keyboard.type("What was agreed about the launch date?");
+    expect(await boxOf(groups.nth(0))).toEqual(before);
+    await shot(window, `meeting-foot-three-groups-${language}`);
+    await last.getByTestId("note-ask-input").fill("");
+    // In a narrow group, the Transcript sheet's title and "Copied transcript" status stay on one line (#5175).
+    await pointAndClick(window, last.getByTestId("meeting-foot-transcript"));
+    const sheet = last.getByTestId("meeting-sheet");
+    await expect(sheet).toBeVisible();
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+    await pointAndClick(window, window.getByTestId("meeting-sheet-copy"));
+    const status = sheet.getByTestId("transcript-added");
+    await expect(status).toBeVisible();
+    const head = await boxOf(sheet.locator(".meeting-sheet-head"));
+    for (const part of [sheet.locator(".meeting-sheet-title"), status]) {
+      const box = await boxOf(part);
+      expect(box.y).toBeGreaterThanOrEqual(head.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(head.y + head.height);
+      expect(box.height).toBeLessThanOrEqual(24);
+    }
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
+    await expect(sheet).toHaveCount(0);
+  }
+  await app.close();
+});

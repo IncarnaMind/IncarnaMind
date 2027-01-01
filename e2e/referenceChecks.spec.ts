@@ -2,6 +2,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import {
+  contentsControl,
+  fieldOver,
+  LIST_FIELDS,
+  listControl,
+} from "../tests/helpers/citationFields";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   type CrossrefWork,
@@ -9,6 +15,7 @@ import {
   type ReferenceServices,
   startReferenceServices,
 } from "../tests/helpers/referenceServices";
+import { paragraph, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
@@ -19,6 +26,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  urlsOpened,
 } from "./app";
 import {
   assertNoBuiltInChatModel,
@@ -76,19 +84,31 @@ const SMITH = "Smith, J. (2025) reported that 511 vessels called at Berth 1.";
  * A short paper someone else wrote, with a reference list holding one invented work, and a sentence
  * after its entries.
  */
+const ENTRIES = [
+  "Hochreiter, S., & Schmidhuber, J. (1997). Long short-term memory. Neural Computation.",
+  "LeCun, Y., Bengio, Y., & Hinton, G. (2015). Deep learning. Nature. doi:10.1038/nature14539.",
+  INVENTED,
+  "Brown, T., et al. (2020). Language models are few-shot learners. Advances in NeurIPS, 33.",
+];
 const PAPER = buildPdf([
   { lines: ["Memory in networks", "Recurrent networks remember what came before."] },
-  {
-    lines: [
-      "References",
-      "Hochreiter, S., & Schmidhuber, J. (1997). Long short-term memory. Neural Computation.",
-      "LeCun, Y., Bengio, Y., & Hinton, G. (2015). Deep learning. Nature. doi:10.1038/nature14539.",
-      INVENTED,
-      "Brown, T., et al. (2020). Language models are few-shot learners. Advances in NeurIPS, 33.",
-      SMITH,
-    ],
-  },
+  { lines: ["References", ...ENTRIES, SMITH] },
 ]);
+
+/** The same paper as a draft in Word, whose own bibliography is one content control. */
+const DRAFT = wordFile({
+  body: [
+    contentsControl(fieldOver('TOC \\o "1-3"', ["1 Memory in networks 1"])),
+    paragraph("Memory in networks", { style: "Heading1" }),
+    paragraph("Recurrent networks remember what came before [1]."),
+    listControl(
+      `${paragraph("References", { style: "Heading1" })}${fieldOver(
+        LIST_FIELDS.Word,
+        ENTRIES.map((entry, at) => `[${at + 1}] ${entry}`),
+      )}`,
+    ),
+  ].join(""),
+});
 
 let dataDir: string;
 let sources: string;
@@ -115,8 +135,12 @@ test.afterEach(async () => {
  * the stand-in names the Blocks of the reference list that read as a cited work (#4382); without,
  * it gives no answer about the list.
  */
-async function verifyPaper(width: number, answers = true) {
-  await writeFile(join(sources, "Memory paper.pdf"), PAPER);
+async function verifyPaper(
+  width: number,
+  answers = true,
+  paper = { name: "Memory paper.pdf", bytes: PAPER },
+) {
+  await writeFile(join(sources, paper.name), paper.bytes);
   await writeFile(
     join(scenarioDir, "check.json"),
     JSON.stringify(answers ? { references: "entries" } : {}),
@@ -136,11 +160,8 @@ async function verifyPaper(width: number, answers = true) {
     join(sources, "Reading notes.md"),
     "# Reading notes\n\nRecurrent networks remember what came before.\n",
   );
-  await addDocuments(window, [
-    join(sources, "Memory paper.pdf"),
-    join(sources, "Reading notes.md"),
-  ]);
-  await openDocumentFromAll(window, "Memory paper");
+  await addDocuments(window, [join(sources, paper.name), join(sources, "Reading notes.md")]);
+  await openDocumentFromAll(window, paper.name.replace(/\.\w+$/, ""));
   // One press checks the paper (#4170); its card holds the references line.
   const check = window.getByTestId("file-check").getByTestId("note-check");
   await pointAndClick(window, check);
@@ -206,6 +227,9 @@ test("a checked file's references are looked up, and the invented one is flagged
     "https://doi.org/10.1162/neco.1997.9.8.1735",
   );
   await screenshot(window, "references-flagged-en");
+  // Its DOI opens the work in the browser.
+  await pointAndClick(window, record.getByTestId("reference-doi"));
+  await expect.poll(() => urlsOpened(app)).toEqual(["https://doi.org/10.1162/neco.1997.9.8.1735"]);
   // Clicking it is the consent: nothing asked; only the references went, one a request.
   expect(await asked()).toEqual([]);
   expect(services.requests.length).toBeGreaterThanOrEqual(3);
@@ -214,10 +238,46 @@ test("a checked file's references are looked up, and the invented one is flagged
     expect(decodeURIComponent(request.path).replace(/\+/g, " ")).not.toContain("511 vessels");
   }
 
+  // Hide folds the list away and Show brings it back; Check again asks the services once more.
+  const toggle = line.getByTestId("references-toggle");
+  await expect(toggle).toHaveText("Hide");
+  await pointAndClick(window, toggle);
+  await expect(listed).toHaveCount(0);
+  await expect(toggle).toHaveText("Show");
+  await pointAndClick(window, toggle);
+  await expect(flagged).toBeVisible();
+  const asks = services.requests.length;
+  await pointAndClick(window, line.getByTestId("references-again"));
+  await expect.poll(() => services.requests.length).toBeGreaterThan(asks);
+  await expect(line.getByTestId("references-done")).toHaveText(
+    "Checked 4 references·1 not in Crossref or OpenAlex",
+  );
+  await expect(flagged).toHaveAttribute("data-mark", "not-listed");
+
   // Shown by keyboard too: the entry shows its place in the paper.
   await flagged.focus();
   await window.keyboard.press("Enter");
   await expect(window.getByTestId("file-check-card")).toBeHidden();
+  await app.close();
+});
+
+test("the list Word keeps as its own in a draft is looked up, and each entry opens at its place", async () => {
+  const { app, window } = await verifyPaper(1440, true, {
+    name: "Memory draft.docx",
+    bytes: DRAFT,
+  });
+  const line = window.getByTestId("references-line");
+  await expect(line.getByTestId("references-sends")).toHaveText(
+    "Sends 4 references, as written, to Crossref, OpenAlex or arXiv.",
+  );
+  await pointAndClick(window, line.getByTestId("references-check"));
+  const flagged = window.getByTestId("reference-check").first();
+  await expect(flagged).toContainText("Quantum gradient folding");
+  await pointAndClick(window, flagged);
+  await expect(window.getByTestId("file-check-card")).toBeHidden();
+  await expect(
+    window.getByTestId("viewer").locator("[data-quote-highlight]").first(),
+  ).toContainText("Marlowe");
   await app.close();
 });
 

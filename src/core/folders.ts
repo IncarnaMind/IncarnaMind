@@ -11,6 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
+import { nameOnOneLine } from "../shared/documentNames";
 import type { Folder } from "./api";
 import { InvalidInputError, NotFoundError } from "./errors";
 import type { Database } from "./storage";
@@ -139,7 +140,9 @@ export function createFolders(db: Database, now: () => string) {
         );
         let changed = false;
         for (const [id, relative] of wanted) {
-          const name = relative === "" ? basename(rootPath) || rootPath : basename(relative);
+          const name = nameOnOneLine(
+            relative === "" ? basename(rootPath) || rootPath : basename(relative),
+          );
           const parentId =
             relative === ""
               ? null

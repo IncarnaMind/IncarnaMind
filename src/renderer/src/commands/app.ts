@@ -18,13 +18,11 @@ import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
 import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
-import { offersSuggestions, switchSuggestions } from "../suggestionSwitch";
 import { useWordImport } from "../wordImport";
 import { addDocumentCommands } from "./addDocuments";
 import { appearanceCommands } from "./appearance";
 import { askYourAiCommands } from "./askYourAi";
 import { assistantCommands } from "./assistant";
-import { bibliographyCommands } from "./bibliography";
 import { blockCommands, noteOfBlock } from "./blocks";
 import { calendarCommands } from "./calendars";
 import { canvasCommands } from "./canvases";
@@ -401,21 +399,6 @@ const appCommands: readonly Command[] = [
         : true,
     run: () => useReferenceImport.getState().start(),
   },
-  {
-    // Suggest as I write (#282): on asks for consent first, as the switch in Settings does.
-    id: "suggestions.toggle",
-    label: (_ctx, t) =>
-      t(
-        useAppStore.getState().settings?.user.suggestWhileWriting
-          ? "command.suggestions.off"
-          : "command.suggestions.on",
-      ),
-    keywords: ["suggestions.settings.switch"],
-    group: "main",
-    reversible: true,
-    when: offersSuggestions,
-    run: switchSuggestions,
-  },
   ...blockCommands,
   {
     id: "block.openSource",
@@ -544,7 +527,6 @@ const appCommands: readonly Command[] = [
   ...pictureCommands,
   ...formatCommands,
   ...linkCommands,
-  ...bibliographyCommands,
   ...tableCommands,
   ...chartCommands,
   ...noteTabCommands,

@@ -13,6 +13,7 @@ import type {
 } from "../../../../core/api";
 import { useViewerHandle } from "../../commands/handles";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 import { errorMessage } from "../../errors";
 import { languageNow, useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -86,7 +87,7 @@ export function useDeckProposals({
       .then((list) => {
         if (live) setProposals(list);
       })
-      .catch((err: unknown) => console.error("Couldn't read deck proposals.", err));
+      .catch(logCaught);
     const off = core.on("deck.proposals", (event) => {
       if (event.documentId === document.id) {
         setProposals(event.proposals);

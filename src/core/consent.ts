@@ -224,12 +224,7 @@ export function createConsent(
     if (waiting) return waiting;
     const key = keyOf(flow);
 
-    let settle!: () => void;
-    let fail!: (error: Error) => void;
-    const promise = new Promise<void>((resolve, reject) => {
-      settle = resolve;
-      fail = reject;
-    });
+    const { promise, resolve: settle, reject: fail } = Promise.withResolvers<void>();
     const request: ConsentRequest = { requestId: randomUUID(), flow, newKinds };
     const entry: Pending = { key, request, promise, settle, fail };
     pending.set(request.requestId, entry);
@@ -254,8 +249,14 @@ export function createConsent(
   /** Records the User's answer to a waiting request, and lets the requests waiting on it go on. */
   const answer = (entry: Pending, accepted: boolean, chosen = false): string => {
     const { flow } = entry.request;
-    const id = accepted ? recordAccepted(flow, chosen) : record(flow, "declined", []);
-    close(entry, accepted);
+    if (!accepted) {
+      // Ended first: a No that can't be kept, as on a full disk, still ends what waits on it.
+      entry.fail(new ConsentDeclinedError(flow));
+      close(entry, false);
+      return record(flow, "declined", []);
+    }
+    const id = recordAccepted(flow, chosen);
+    close(entry, true);
     return id;
   };
 

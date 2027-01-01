@@ -31,11 +31,12 @@ const HAS_WORDS = /[\p{L}\p{N}]/u;
  */
 const HEADING =
   /^\s*(?:\d+(?:\.\d+)*\.?\s|(?:section|chapter|clause|article|part|table|figure)\s+\d)/iu;
-/** A table's row: three numbers or more on one line. */
-const ROW_OF_FIGURES = /(?:\d[\d,.]*%?\D+){2,}\d/u;
-const FINAL_CELL = /\p{L}\s+(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s*$/u;
+/** A table's row: three numbers or more on one line, a decimal or grouped one counted once. */
+const ROW_OF_FIGURES = /(?:(?<!\d[.,]?)\d[\d,.]*%?\D+){2,}(?<!\d[.,]?)\d/u;
+/** A row's last cell, or its last two: a figure and no full stop, which ends a sentence ("March 2026."). */
+const FINAL_CELL = /\p{L}\s+(?:\p{Sc} ?)?[+(−-]?\d(?:[\d,.]*\d)?[%)]?\s*$/u;
 const FINAL_CELLS =
-  /(?:^|\s)(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s+(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s*$/u;
+  /(?:^|\s)(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s+(?:\p{Sc} ?)?[+(−-]?\d(?:[\d,.]*\d)?[%)]?\s*$/u;
 const MONTH = String.raw`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\p{Ll}*\b`;
 /**
  * A line that starts a note, a footnote or a list's item: "*", "†", a superscript digit, a bullet

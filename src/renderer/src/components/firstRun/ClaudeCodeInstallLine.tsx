@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import type { AgentClient, AgentClientId, ClaudeCodeInstallState } from "../../../../core/api";
+import { GIT_FOR_WINDOWS_URL } from "../../../../shared/claudeCodeGitBash";
 import {
   cancelClaudeCodeInstall,
   checkClaudeCodeAuth,
@@ -110,16 +111,29 @@ function installStatus(
         line: t(installFailureKey(state.reason)),
         action:
           state.reason === "local-mode" || state.reason === "root" ? null : (
-            <button
-              type="button"
-              data-testid="setup-install-retry"
-              onClick={() =>
-                state.reason === "sign-in-failed" ? void openClaudeCodeSignIn() : start()
-              }
-              className={buttonStyle("secondary", "sm")}
-            >
-              {t("agents.install.failed.retry")}
-            </button>
+            <span className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+              {state.reason === "git-bash" && (
+                <a
+                  href={GIT_FOR_WINDOWS_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-testid="setup-install-git-windows"
+                  className={linkClass}
+                >
+                  {t("agents.install.failed.gitBashLink")}
+                </a>
+              )}
+              <button
+                type="button"
+                data-testid="setup-install-retry"
+                onClick={() =>
+                  state.reason === "sign-in-failed" ? void openClaudeCodeSignIn() : start()
+                }
+                className={buttonStyle("secondary", "sm")}
+              >
+                {t("agents.install.failed.retry")}
+              </button>
+            </span>
           ),
       };
   }

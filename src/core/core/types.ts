@@ -120,8 +120,9 @@ export interface Core extends CoreApi, CoreEventSource {
   systemSleeping(): void;
   /**
    * The system ends the session and the process with it, with no quit (Windows): the changes that
-   * wait are stored at once, a Meeting recording saves what it has, as before a sleep, and it says
-   * how many changes still wait and where, for the host to record. Never throws.
+   * wait are stored at once, a Meeting recording saves what it has, as before a sleep, a file being
+   * read is left to go on at the next start, and it says how many changes still wait and where, for
+   * the host to record. Never throws.
    */
   sessionEnding(): UnsavedAtEnd;
   /** Resolves once every hand edit of a deck being written now is written; null while none is. */

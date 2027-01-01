@@ -1,11 +1,9 @@
 import { type ReactNode, type ToggleEvent, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { DocumentStatus, EmbeddingModelError } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { mindName } from "../../../shared/naming";
 import { agentNoteWords, dismissAgentNote, openAgentNote, useAgentNotes } from "../agentNotes";
-import { Popover } from "../editor/Popover";
 import { alreadyAddedLine, savedOutsideLine, skippedNamesLine } from "../fileNoticeLines";
 import { useLanguage, useT } from "../i18n";
 import { useJoinedMeetings } from "../joinedMeetings";
@@ -36,7 +34,6 @@ import { embeddingProviderLabel, embeddingRebuildTooltip, testErrorKey } from ".
 import { useSkippedFilesDetails } from "./SkippedFilesLine";
 import { rowActionButtonClass } from "./sidebarRows";
 import { usePlacedOnResize } from "./usePlacedOnResize";
-import { useTip } from "./useTip";
 
 const statusActionClass =
   "group inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md text-small text-ink-secondary focus-visible:outline-offset-0 aria-disabled:cursor-default aria-disabled:opacity-50";
@@ -88,8 +85,6 @@ interface Status {
   dismissLabel?: string;
   /** It may take two lines, its action said after it, so nothing it names is cut off. */
   wraps?: boolean;
-  /** What is sent, as the row's popover says it: opened on hover, a click or the keyboard. */
-  sends?: string;
   /** A failed model download's Details (./DownloadSources): their toggle in the line, their panel under it. */
   details?: { toggle: ReactNode; panel: ReactNode };
 }
@@ -144,13 +139,13 @@ const isProblem = (status: Status) => status.tone === "error" || status.dismiss 
 
 function StatusRow({ status, children }: { status: Status; children?: ReactNode }) {
   const t = useT();
-  const { tone, short, figure, full, action, dismiss, details, sends } = status;
+  const { tone, short, figure, full, action, dismiss, details } = status;
   const wraps = status.wraps === true || details !== undefined;
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
       data-testid={status.testId}
-      title={sends === undefined ? full : undefined}
+      title={full}
       className={`flex shrink-0 gap-2 pr-1 pl-2 text-ui leading-5 text-ink-meta ${
         wraps ? "min-h-7 items-start py-1" : "h-7 items-center"
       }`}
@@ -164,13 +159,9 @@ function StatusRow({ status, children }: { status: Status; children?: ReactNode 
       </span>
       {wraps ? (
         <span className="min-w-0 flex-1">
-          {sends === undefined ? (
-            <span aria-hidden="true" data-testid="status-label">
-              {short}
-            </span>
-          ) : (
-            <StatusSends short={short} sends={sends} wraps />
-          )}
+          <span aria-hidden="true" data-testid="status-label">
+            {short}
+          </span>
           {action && (
             <span className="whitespace-nowrap">
               <span aria-hidden="true"> · </span>
@@ -196,17 +187,10 @@ function StatusRow({ status, children }: { status: Status; children?: ReactNode 
           {details?.panel}
         </span>
       ) : (
-        <span
-          aria-hidden={sends === undefined ? true : undefined}
-          className="flex min-w-0 flex-1 items-center gap-1"
-        >
-          {sends === undefined ? (
-            <span data-testid="status-label" className="min-w-0 truncate">
-              {figure ? `${short} ·` : short}
-            </span>
-          ) : (
-            <StatusSends short={figure ? `${short} ·` : short} sends={sends} />
-          )}
+        <span aria-hidden="true" className="flex min-w-0 flex-1 items-center gap-1">
+          <span data-testid="status-label" className="min-w-0 truncate">
+            {figure ? `${short} ·` : short}
+          </span>
           {figure && (
             <span data-testid="status-figure" className="shrink-0 tabular-nums">
               {figure}
@@ -214,7 +198,7 @@ function StatusRow({ status, children }: { status: Status; children?: ReactNode 
           )}
         </span>
       )}
-      {sends === undefined && <span className="sr-only">{full}</span>}
+      <span className="sr-only">{full}</span>
       {children}
       {action && !wraps && (
         <>
@@ -246,82 +230,6 @@ function StatusRow({ status, children }: { status: Status; children?: ReactNode 
         </button>
       )}
     </div>
-  );
-}
-
-/**
- * The row's short text, which opens what is sent: on hover, a click, or the
- * keyboard. The tip waits while the pointer is over it, so its sentence can be
- * read, and a click holds it until Esc or a press elsewhere.
- */
-function StatusSends({
-  short,
-  sends,
-  wraps = false,
-}: {
-  short: string;
-  sends: string;
-  /** Its words wrap at a word, as the row they are in does, rather than being cut. */
-  wraps?: boolean;
-}) {
-  const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const pinned = useRef(false);
-  const tip = useTip(button, () => pinned.current);
-  const dismiss = () => {
-    pinned.current = false;
-    tip.close();
-  };
-  return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        data-testid="status-label"
-        aria-describedby={id}
-        onFocus={tip.show}
-        onBlur={() => (pinned.current ? dismiss() : tip.blur())}
-        onClick={() => {
-          if (pinned.current) dismiss();
-          else {
-            pinned.current = true;
-            tip.show();
-          }
-        }}
-        onPointerMove={tip.point}
-        onPointerLeave={tip.leave}
-        className={`${wraps ? "" : "min-w-0 truncate "}rounded-sm text-left focus-visible:outline-2 focus-visible:outline-accent`}
-      >
-        {short}
-      </button>
-      {!tip.shown && (
-        <span id={id} role="tooltip" hidden>
-          {sends}
-        </span>
-      )}
-      {tip.shown &&
-        button.current &&
-        createPortal(
-          <Popover
-            anchor={button.current}
-            role="tooltip"
-            id={id}
-            placement="top-start"
-            onDismiss={dismiss}
-            onPointerMove={tip.point}
-            onPointerLeave={tip.leave}
-          >
-            <div
-              data-testid="status-sends"
-              className="w-max max-w-[min(20rem,calc(100vw-32px))] rounded-md bg-sheet px-3 py-2 text-small leading-5 text-ink shadow-popover"
-            >
-              {sends}
-            </div>
-          </Popover>,
-          // Inside the +N list when the row is there, so opening the tip doesn't light-dismiss it.
-          button.current.closest('[data-testid="status-others"]') ?? document.body,
-        )}
-    </>
   );
 }
 

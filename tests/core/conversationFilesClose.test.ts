@@ -539,6 +539,23 @@ describe("the start sweep and a folder named as no conversation is (#1741)", () 
   }
 });
 
+it("a Clear that comes while the start sweep removes the same folder leaves nothing of ours, and doesn't fail (#1741)", async () => {
+  // How far the sweep is when the Clear comes, in turns of the event loop.
+  for (let turns = 0; turns < 24; turns++) {
+    const files = await conversationsRoot();
+    await laidOut(files, ["conversation-1"]);
+    const moved = join(files.root, "conversation-1 (moved)");
+    await rename(join(files.root, "conversation-1"), moved);
+    await rm(files.stateFile);
+    const store = nextStart(files);
+    const sweeping = store.evict?.({ nowMs: Date.now(), idleMs: TWO_HOURS_MS });
+    for (let turn = 0; turn < turns; turn++) await new Promise((next) => setImmediate(next));
+    await store.clearAll?.();
+    await sweeping;
+    expect(existsSync(moved) ? readdirSync(moved) : [], `after ${turns} turns`).toEqual([]);
+  }
+});
+
 describe("a conversation's folder looked up as the store closes (#1741)", () => {
   it("gives no folder once closed, after any of the lookup's steps", async () => {
     const files = await conversationsRoot();

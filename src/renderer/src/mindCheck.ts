@@ -23,10 +23,11 @@ import type {
   RunEstimate,
   TextStretch,
 } from "../../core/api";
+import { analysisCaptionTitle } from "../../shared/analysisCaption";
 import { contradictionWatchOf } from "../../shared/contradictionWatch";
 import { mailThreadChecked } from "../../shared/mailThread";
 import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
-import { isClaim } from "../../shared/sentences";
+import { hasWords } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
 import { askToCheck } from "./askToCheck";
 import {
@@ -45,6 +46,7 @@ import {
   withCheckAll,
 } from "./checks";
 import { clientId } from "./clientId";
+import { useVersionView } from "./components/versions/useVersions";
 import { checkContradictionsNow, dismissContradictions, watchSentencesNow } from "./contradictions";
 import { core } from "./core";
 import { estimateLine } from "./cost";
@@ -53,6 +55,7 @@ import { type SentencePlace, sentencesToCheck } from "./editor/healthCounts";
 import { mindEditor, whenMindEditor } from "./editor/openEditors";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { editorDoc } from "./editor/proposalReview";
+import { logCaught } from "./errorLog";
 import { languageNow, translateNow } from "./i18n";
 import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
@@ -151,7 +154,7 @@ async function releaseHold(requestId: string): Promise<void> {
   try {
     await core.cancelCheck(requestId);
   } catch (error) {
-    console.warn(`Couldn't free the Note a Check kept while it was planned (${requestId}).`, error);
+    logCaught(error);
   }
 }
 
@@ -305,15 +308,18 @@ async function readSentencesToCheck(mindId: string): Promise<SentencesToCheck | 
   const editor = mindEditor(mindId) ?? (await whenMindEditor(mindId, OPEN_WAIT_MS));
   const doc = editor && editorDoc(editor);
   if (!editor || editor.isDestroyed || !doc) return null;
-  const skipped = new Set(mindCheckOf(doc)?.skipped ?? []);
+  const check = mindCheckOf(doc);
+  const skipped = new Set(check?.skipped ?? []);
   const sentences = sentencesToCheck(
     editor.state,
     skipped,
     undefined,
     opinionSentenceRanges(editor.state.doc, doc),
     mailThreadChecked(doc),
+    (attrs) => analysisCaptionTitle(doc, attrs),
+    check?.reads,
   );
-  const cited = sentences.filter((place) => place.citations.length > 0 && isClaim(place.text));
+  const cited = sentences.filter((place) => place.citations.length > 0 && hasWords(place.text));
   return {
     sentences,
     count: cited.length,
@@ -389,6 +395,11 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
       error,
       retry: () => void start(mindId, planned),
     });
+    showCheckCard(mindId);
+    const viewingOldVersion = Object.values(useVersionView.getState().byTab).some(
+      (view) => view.target.kind === "mind" && view.target.id === mindId,
+    );
+    if (!mindEditor(mindId) || viewingOldVersion) useAppStore.getState().reportError(error);
     return { kind: "threw", error };
   } finally {
     // The User's own AI says how its check goes once asked, and a run took the running state over.
@@ -673,8 +684,6 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
       }
     }
     return result;
-  } catch (error) {
-    throw error;
   } finally {
     if (started) setCheckRunning(mindId, null);
     await releaseHold(requestId);
@@ -727,7 +736,7 @@ async function askOrCheck(
   if (!plan.model && noModelSetUp(readiness)) {
     clearAsk(mindId);
     dismissCheckProblem(mindId);
-    if (!(await askToCheck(mindId, run.mode, run.allDocuments))) {
+    if (!(await askToCheck(mindId, run.mode, run.allDocuments, run.figureIds))) {
       setCheckProblem(mindId, { kind: "not-ready", readiness });
       showCheckCard(mindId);
     }

@@ -72,10 +72,10 @@ import {
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
 import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
-import { textIn } from "./docx";
+import { gridCount } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
-import { holdsUnfilled, isUnfilled, rowsOf } from "./docxControls";
+import { controlInfo, holdsUnfilled, legacyBoxIn, rowsOf, symbolBoxOf } from "./docxControls";
 import {
   type ImportListInfo,
   ImportListTracker,
@@ -93,12 +93,15 @@ import {
   WordRefusedError,
   type WordReview,
 } from "./docxPackage";
+import { runText, textIn } from "./docxRuns";
 import { paragraphHeadingLevel } from "./docxStyles";
 import { dataUrlOf, imageTypeOf } from "./images";
+import { mathText } from "./mathText";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
-import { type KeptWhole, opensControl } from "./wordControls";
+import { HIDDEN_KEPT, type KeptWhole, opensControl } from "./wordControls";
+import { holdsOnlyWords } from "./wordHidden";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -283,7 +286,7 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
   }
 }
 
-/** `closed`: the content controls and tables to keep as one Block each, as the Note read for has them (`keptWholeIn`). */
+/** `closed`: the content controls, tables and hidden runs to keep as is, as the Note read for has them (`keptWholeIn`). */
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
@@ -291,7 +294,7 @@ export async function readWordDocument(
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
-    reader.keptWhole = closed;
+    reader.keepWhole(closed);
     return reader.readDocument();
   } catch (error) {
     throw refusalOf(error);
@@ -334,17 +337,6 @@ function blockText(container: XmlElement): string {
   return lines.filter(Boolean).join("\n");
 }
 
-/** The text of an equation, as its runs spell it, without what a tracked change deleted. */
-function mathText(node: XmlElement): string {
-  let text = "";
-  for (const element of walk(node, (each) => each.name !== "w:del")) {
-    if (element.name === "m:t") {
-      text += element.children.filter((part) => typeof part === "string").join("");
-    }
-  }
-  return text;
-}
-
 /** What a run of someone's change may hold for it to be accepted or rejected here: text, tabs, line breaks. */
 const CHANGE_TEXT = new Set([
   "w:rPr",
@@ -378,6 +370,11 @@ function readableChange(element: XmlElement): boolean {
     )
   );
 }
+
+const withHidden = (info: WordAtomInfo | undefined, hidden: readonly string[]) => {
+  const words = hidden.join("").trim();
+  return words ? { info: { ...info, hidden: words } } : info ? { info } : {};
+};
 
 /** A change's text as a Proposal's target reads it: a line break as `NODE_CHARACTER`. */
 function changeText(element: XmlElement): string {
@@ -520,6 +517,8 @@ interface OpenField {
   instruction: string;
   result: string;
   separated: boolean;
+  /** Hidden words its result leaves out. */
+  hidden: string[];
 }
 
 type ListInfo = ImportListInfo;
@@ -937,6 +936,11 @@ class Reader {
     return placeHash(this.placeFile, source);
   }
 
+  keepWhole(closed: KeptWhole): void {
+    this.keptWhole = closed;
+    for (const notes of Object.values(this.noteParts)) notes?.reader.keepWhole(closed);
+  }
+
   readDocument(): WordDocument {
     const structure = this.read();
     const notes = (kind: NoteKind): WordNotesPart | null => {
@@ -1241,10 +1245,11 @@ class Reader {
     const toc = gallery === "Table of Contents";
     const text = blockText(content);
     const looks = toc ? this.lineLooks(content, text) : null;
+    const info = controlInfo(sdt);
     return this.blockAtom("control", this.place(sdt), {
       text,
       ...(toc && { info: { field: "TOC", ...(looks && { looks }) } }),
-      ...(isUnfilled(sdt) && { info: { prompt: true } }),
+      ...(info && { info }),
     });
   }
 
@@ -1315,8 +1320,13 @@ class Reader {
     const styleId = (pPr && child(pPr, "w:pStyle")?.attrs["w:val"]) ?? this.styles.defaultId;
     const level = this.headingLevel(styleId, pPr);
     const list = this.listOf(styleId, pPr, level !== null);
+    this.paragraphLook = this.look.paragraph(p, this.tableLook);
     const displayLatex =
-      level === null && list === null && this.pending.length === 0 && this.openComments.size === 0
+      level === null &&
+      list === null &&
+      this.pending.length === 0 &&
+      this.openComments.size === 0 &&
+      !(this.keptWhole === HIDDEN_KEPT && this.hidesInMath(p).length > 0)
         ? standaloneOmml(p, pPr)
         : null;
     if (displayLatex !== null && this.acceptEquationForm("display", displayLatex, p)) {
@@ -1328,7 +1338,6 @@ class Reader {
         list: null,
       };
     }
-    this.paragraphLook = this.look.paragraph(p, this.tableLook);
     const node =
       level === null
         ? paragraphNode("paragraph", {})
@@ -1398,10 +1407,10 @@ class Reader {
     }
     const placed: Placed[][] = rows.map((row) => {
       const trPr = child(row.element, "w:trPr");
-      let column = Number(trPr && child(trPr, "w:gridBefore")?.attrs["w:val"]) || 0;
+      let column = gridCount(trPr && child(trPr, "w:gridBefore"), 0);
       return row.cells.map((cell) => {
         const tcPr = child(cell, "w:tcPr");
-        const span = Math.max(1, Number(tcPr && child(tcPr, "w:gridSpan")?.attrs["w:val"]) || 1);
+        const span = Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
         const vMerge = tcPr && child(tcPr, "w:vMerge");
         const merge = vMerge
           ? vMerge.attrs["w:val"] === "restart"
@@ -1552,7 +1561,11 @@ class Reader {
         this.inField(element, out);
         continue;
       }
-      if ((element.name === "w:ins" || element.name === "w:del") && readableChange(element)) {
+      if (
+        (element.name === "w:ins" || element.name === "w:del") &&
+        readableChange(element) &&
+        !this.keepsHiddenIn(element)
+      ) {
         const author = element.attrs["w:author"]?.trim() || null;
         const joined = element.name === "w:ins" && deleted?.author === author ? deleted.ref : null;
         const ref = this.trackedChange(element, this.withComments(marks), out, joined);
@@ -1587,8 +1600,7 @@ class Reader {
           const instruction = element.attrs["w:instr"] ?? "";
           out.push(
             this.atom("field", this.place(element), {
-              label: textIn(element),
-              info: { field: fieldType(instruction) },
+              ...this.shownIn(element, { field: fieldType(instruction) }),
             }),
           );
           break;
@@ -1610,17 +1622,23 @@ class Reader {
           break;
         case "m:oMath":
         case "m:oMathPara": {
-          const latex = this.inNote || this.keepMathAsAtom ? null : ommlToLatex(element, false);
+          const hidden = this.keptWhole === HIDDEN_KEPT ? this.hidesInMath(element) : [];
+          const latex =
+            this.inNote || this.keepMathAsAtom || hidden.length > 0
+              ? null
+              : ommlToLatex(element, false);
           if (latex !== null && this.acceptEquationForm("inline", latex, element)) {
             const mathNode: NodeJSON = { type: "inlineMath", attrs: { latex } };
             this.origins.set(mathNode, element);
             out.push(mathNode);
           } else {
+            const label = mathText(
+              element,
+              this.keptWhole === HIDDEN_KEPT ? { hides: this.hides } : undefined,
+            );
+            const info = element.name === "m:oMathPara" ? { display: true } : undefined;
             out.push(
-              this.atom("equation", this.place(element), {
-                label: mathText(element),
-                ...(element.name === "m:oMathPara" && { info: { display: true } }),
-              }),
+              this.atom("equation", this.place(element), { label, ...withHidden(info, hidden) }),
             );
           }
           break;
@@ -1670,24 +1688,27 @@ class Reader {
     else if (element.name !== "w:moveTo") this.keep("content");
     const author = element.attrs["w:author"]?.trim();
     const date = element.attrs["w:date"];
-    return this.atom(kind, this.place(element), {
-      // A move's old place keeps its text in w:t, a deletion in w:delText.
-      label:
-        kind === "deletion" && element.name === "w:del" ? deletedText(element) : textIn(element),
-      info: {
-        ...(author && { author }),
-        ...(date && { date }),
-        ...(kind === "insertion" && holdsUnfilled(element) && { prompt: true }),
-      },
-    });
+    const info = {
+      ...(author && { author }),
+      ...(date && { date }),
+      ...(kind === "insertion" && holdsUnfilled(element) && { prompt: true }),
+    };
+    // A move's old place keeps its text in w:t, a deletion in w:delText.
+    const words =
+      kind === "deletion"
+        ? { label: element.name === "w:del" ? deletedText(element) : textIn(element), info }
+        : this.shownIn(element, info);
+    return this.atom(kind, this.place(element), words);
   }
 
   private control(element: XmlElement, content: XmlElement): NodeJSON {
-    const prompt = this.promptRuns.has(element) || holdsUnfilled(element);
-    return this.atom("control", this.place(element), {
-      label: textIn(content),
-      ...(prompt && { info: { prompt } }),
-    });
+    const info = controlInfo(element, this.promptRuns.has(element) || holdsUnfilled(element));
+    const box = symbolBoxOf(element);
+    const words =
+      box === undefined
+        ? this.shownIn(content, info ?? undefined)
+        : { label: box, ...(info && { info }) };
+    return this.atom("control", this.place(element), words);
   }
 
   /** The run look most of the paragraph's text has, of those a paragraph can draw; its mark's when empty. */
@@ -1743,7 +1764,53 @@ class Reader {
     ];
   }
 
+  private readonly hides = (rPr: XmlElement | undefined): boolean =>
+    this.look.run(rPr, this.paragraphLook, 0).look.hidden === true;
+
+  private hidesInMath(element: XmlElement): string[] {
+    const hidden: string[] = [];
+    mathText(element, { hides: this.hides, hidden });
+    return hidden;
+  }
+
+  /** Whether a run is hidden text to keep as is. */
+  private keepsHidden(run: XmlElement): boolean {
+    return (
+      holdsOnlyWords(run) && this.keptWhole.has(this.place(run)) && this.hides(child(run, "w:rPr"))
+    );
+  }
+
+  /** Whether someone's insertion is kept as is for the hidden text in it. */
+  private keepsHiddenIn(change: XmlElement): boolean {
+    return (
+      change.name === "w:ins" &&
+      this.keptWhole.has(this.place(change)) &&
+      elements(change).some((run) => holdsOnlyWords(run) && this.hides(child(run, "w:rPr")))
+    );
+  }
+
+  /** What an atom holding `element` shows: in the check of a file without its hidden words (#5198). */
+  private shownIn(
+    element: XmlElement,
+    info?: WordAtomInfo,
+  ): { label: string; info?: WordAtomInfo } {
+    const hidden: string[] = [];
+    const hides = this.keptWhole === HIDDEN_KEPT ? { hides: this.hides, hidden } : {};
+    const label = runText(element, { references: [], starts: [], ...hides });
+    return { label, ...withHidden(info, hidden) };
+  }
+
   private run(run: XmlElement, marks: MarkJSON[], out: NodeJSON[]): void {
+    if (this.keepsHidden(run)) {
+      if (this.field && this.keptWhole === HIDDEN_KEPT) {
+        if (this.field.separated) this.field.hidden.push(textIn(run));
+        return;
+      }
+      if (!this.field) {
+        out.push(this.atom("hidden", this.place(run), { text: textIn(run) }));
+        return;
+      }
+    }
     const own = [...marks, ...this.marksOfRun(run)];
     this.currentRun = run;
     for (const element of elements(run)) {
@@ -1970,7 +2037,8 @@ class Reader {
     const type = element.attrs["w:fldCharType"];
     if (type === "begin") {
       if (this.fieldDepth === 0) {
-        this.field = { start: run, instruction: "", result: "", separated: false };
+        const result = legacyBoxIn(element) ?? "";
+        this.field = { start: run, instruction: "", result, separated: false, hidden: [] };
       }
       this.fieldDepth++;
     } else if (type === "separate") {
@@ -1983,7 +2051,7 @@ class Reader {
         out.push(
           this.atom("field", `${this.place(field.start)}..${this.place(run)}`, {
             label: field.result,
-            info: { field: fieldType(field.instruction) },
+            ...withHidden({ field: fieldType(field.instruction) }, field.hidden),
           }),
         );
       }

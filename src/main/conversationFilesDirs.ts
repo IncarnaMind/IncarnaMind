@@ -46,6 +46,7 @@ import {
   removeVerifiedSubfolder,
   verifyManifestOwnsDirWithIds,
 } from "./conversationFilesVerifiedRemove";
+import { canonicalFolderKey, type KeyedQueue } from "./conversationFilesVerify";
 
 export {
   canSafelyClearDir,
@@ -144,6 +145,18 @@ export async function removeMirroredFolder(
   );
   if (outcome === "removed") await removeLeftoverTemps(join(folder, MANIFEST_FILE), options?.log);
   return outcome;
+}
+
+/**
+ * `removeMirroredFolder` in the folder's turn: of two removals at once, the second could write our
+ * list of the copies back after the first had removed it (#1741).
+ */
+export async function removeMirroredFolderInTurn(
+  enqueueFolder: KeyedQueue,
+  ...removal: Parameters<typeof removeMirroredFolder>
+): Promise<MirrorRemovalResult> {
+  const folderKey = await canonicalFolderKey(removal[0]);
+  return enqueueFolder(folderKey, () => removeMirroredFolder(...removal));
 }
 
 /** Runs every item in batches, continuing after failures and returning all rejection reasons (#4392). */

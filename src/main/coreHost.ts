@@ -1,4 +1,4 @@
-import { app, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain } from "electron";
 import { type Core, resolveLanguage, type Settings } from "../core";
 import type { Language } from "../core/language";
 import { EVENT_CHANNEL, FILES_CHANNELS } from "../shared/bridge";
@@ -6,7 +6,7 @@ import type { AppEnd, unexpectedEnds } from "./appEnd";
 import { followAppearance } from "./appearance";
 import { serveBackground } from "./backgroundHost";
 import { serveCanvasAsks } from "./canvasAsks";
-import { allowCanvases, serveCanvases } from "./canvases";
+import { allowCanvases, type CanvasOptions, serveCanvases } from "./canvases";
 import { startMainCore, testCanvasMemory } from "./coreHostSetup";
 import { runReadyUpdates } from "./coreHostUpdates";
 import { serveFileActions } from "./files";
@@ -17,11 +17,14 @@ import { serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { serveNoteTurnStream } from "./noteTurnStream";
+import { openLink } from "./openLink";
 import { whenPageLoaded } from "./pageLoaded";
-import { refreshLoginShellEnvironments, systemBrowser } from "./platform";
+import { refreshLoginShellEnvironments } from "./platform";
 import type { createQuitWait } from "./quitWait";
+import { serveProblemReport } from "./saveProblemReport";
 import type { Instance } from "./singleInstance";
-import { relaunchOptions } from "./startDuringQuit";
+import { serveDictionary } from "./spelling";
+import { RESTORE_LIBRARY, relaunchOptions } from "./startDuringQuit";
 import { guardQuit } from "./unsavedChanges";
 import { serveUpdateOffers } from "./updateOffer";
 import { canReopenAfterUpdate, registerUpdateCheck } from "./updater";
@@ -54,8 +57,10 @@ export interface CoreHostParams {
   systemLoginItems: boolean;
   initialKeepsRunning: () => boolean;
   closingForUpdate: () => boolean;
+  quitting: () => boolean;
   setClosingForUpdate(): void;
   isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean;
+  canvasDrawing: CanvasOptions["drawing"];
   appWindows(): BrowserWindow[];
   listeningWindows(): BrowserWindow[];
   windowIdOf(window: BrowserWindow): string;
@@ -141,7 +146,9 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     log: logger,
     trusted: params.isFromOurRenderer,
     ...testCanvasMemory(),
+    drawing: params.canvasDrawing,
   });
+  serveDictionary(params.isFromOurRenderer);
   serveCanvasAsks(core, { log: logger, trusted: params.isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);
 
@@ -176,38 +183,43 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     takeUnexpectedEnd: params.endsToTell.take,
     openNewWindow: () => void params.openNewWindow(),
   });
+  serveProblemReport(core, app.getPath("userData"), params.isFromOurRenderer);
   serveMeetingPanel(core, {
     rendererUrl: params.rendererUrl,
     appWindows: params.appWindows,
     trusted: params.isFromOurRenderer,
+    quitting: params.quitting,
     mac: process.platform === "darwin",
     log: logger,
     testHooks: params.testHooks,
     noFocus: params.testNoFocus,
   });
-  let restartingForPermission = false;
-  const restartForPermission = () => {
-    if (restartingForPermission) return;
-    restartingForPermission = true;
+  let restarting = false;
+  const restart = (by: "permissionRestart" | "restoreRestart", args?: string[]) => {
+    if (restarting) return;
+    restarting = true;
     void settleQuit()
       .then((ok) => {
         if (!ok) {
-          restartingForPermission = false;
+          restarting = false;
           return;
         }
-        app.relaunch(relaunchOptions());
-        appEnd?.quit("permissionRestart");
+        app.relaunch(relaunchOptions(args));
+        appEnd?.quit(by);
       })
       .catch((error: unknown) => {
-        restartingForPermission = false;
-        logger.exception("app.permissionRestartFailed", error);
+        restarting = false;
+        logger.exception("app.restartFailed", error, { by });
       });
   };
+  ipcMain.on(FILES_CHANNELS.restartToRestore, (event) => {
+    if (params.isFromOurRenderer(event)) restart("restoreRestart", [RESTORE_LIBRARY]);
+  });
   servePermissionGuide({
     rendererUrl: params.rendererUrl,
     appWindows: params.appWindows,
     trusted: params.isFromOurRenderer,
-    restart: restartForPermission,
+    restart: () => restart("permissionRestart"),
     testHooks: params.testHooks,
   });
   const background = serveBackground({
@@ -234,7 +246,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     canReopenAfterUpdate,
     holdQuitForWatchWorker: (event) => holdQuitForWatchWorker(event, logger),
     refreshLoginShellEnvironments,
-    openExternal: (url) => systemBrowser.open(url),
+    openExternal: (url) => openLink(url),
     keepsRunning: background.keepsRunning,
     onReadyToUse: () =>
       runReadyUpdates({

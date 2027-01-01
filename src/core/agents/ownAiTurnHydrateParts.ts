@@ -27,10 +27,10 @@ export function hydrateClosedQuestions(
     our_tool: string | null;
   }>(
     `SELECT q.turn_id, q.kind, q.value, q.server, q.our_tool FROM own_ai_questions q
-     WHERE q.turn_id IN (${turnIds.map(() => "?").join(", ")})
+     WHERE q.turn_id IN (SELECT value FROM json_each(?))
        AND q.answer = 'closed' AND q.deleted_at IS NULL
      ORDER BY q.created_at, q.rowid`,
-    turnIds,
+    [JSON.stringify(turnIds)],
   )) {
     const turnRow = rowByTurnId.get(each.turn_id);
     const turnPairingId = turnRow

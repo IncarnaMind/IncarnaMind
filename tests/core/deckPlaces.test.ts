@@ -287,4 +287,36 @@ describe("The kept decks' sweep", () => {
     expect((await readdir(live)).sort()).toEqual(["being-kept.pptx", "coarse.pptx"]);
     expect(await readdir(elsewhere)).toEqual(["keep-me.pptx"]);
   });
+
+  // protects=a half-written file a stop left beside a deck of the User's goes at the next start, and nothing else there (#5195); fails_when=it stays until the deck is edited again, or a file not named as the app names its own goes; no_claim=when the sweep runs.
+  it("takes out what a stop left half written beside a deck, and nothing of the User's", async () => {
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, "test.db"));
+    migrate(db);
+    const kept = createKeptDecks({ db, dataDir, now: () => new Date().toISOString() });
+    const [edited, untouched] = [await createSourceFolder(), await createSourceFolder()];
+    const left = `.${randomUUID()}.partial`;
+    const before = new Date(Date.now() - 3_600_000);
+    for (const [id, folder] of [
+      ["edited", edited],
+      ["untouched", untouched],
+    ] as const) {
+      const at = before.toISOString();
+      db.run(
+        `INSERT INTO documents (id, name, path, kind, status, content_hash, size, created_at, updated_at)
+         VALUES (?, 'Plan.pptx', ?, 'pptx', 'ready', 'hash', 1, ?, ?)`,
+        [id, join(folder, "Plan.pptx"), at, at],
+      );
+      for (const name of ["Plan.pptx", "notes.partial", left]) {
+        await writeFile(join(folder, name), "words");
+        await utimes(join(folder, name), before, before);
+      }
+    }
+    const file = kept.fileFor("edited", "state");
+    kept.add("edited", { id: "state", file, contentHash: "hash", size: 1 });
+    await kept.clearUnfinished();
+    db.close();
+    expect((await readdir(edited)).sort()).toEqual(["Plan.pptx", "notes.partial"]);
+    expect(await readdir(untouched)).toContain(left);
+  });
 });

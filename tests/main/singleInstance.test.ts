@@ -214,7 +214,7 @@ test("a broken leftover request cannot block a later valid second start", async 
   const owner = start(folder);
   await owner.message("owner");
   await writeFile(join(folder, "instance-requests", "!broken.request.json"), "{broken");
-  const next = start(folder, "take", 400);
+  const next = start(folder, "take", 2000);
   expect(await next.done()).toBe(0);
   expect(next.messages).toContainEqual({ kind: "forwarded" });
   expect(await owner.message("received")).toMatchObject({

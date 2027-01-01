@@ -5,10 +5,12 @@ import {
   type OAuthAccountRecord,
   parseAccountRecord,
   type RefreshLock,
-  SignInRecordUnreadableError,
-  SignInStoreUnreadableError,
 } from "../../src/core/oauthAccount";
 import type { Secrets } from "../../src/core/secrets";
+import {
+  SignInRecordUnreadableError,
+  SignInStoreUnreadableError,
+} from "../../src/core/signInUnreadable";
 
 type Account = OAuthAccountRecord & { profile: string };
 
@@ -136,6 +138,22 @@ describe("A kept sign-in's record", () => {
     await expect(account.credentials.access()).rejects.toBeInstanceOf(SignInStoreUnreadableError);
     expect(await account.loadOrNull()).toBeNull();
     expect(await account.signOut()).toEqual({ revoked: true });
+    expect(store.written()).toBeNull();
+  });
+
+  // protects=a sign-in whose file another program has open for a moment is said to be in use, and signing out then isn't said to have worked (#5195); fails_when=the User is told the file is damaged, or that they are signed out while the sign-in is still kept
+  test("a store another program holds is in use, and signing out waits for it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
+    const store = secretStore(async () => {
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    });
+    const account = accountStoredIn(store.secrets);
+
+    const inUse = { wording: { key: "error.signIn.storeHeld", values: { provider: "ChatGPT" } } };
+    await expect(account.load()).rejects.toMatchObject(inUse);
+    expect(await account.loadOrNull()).toBeNull();
+    await expect(account.signOut()).rejects.toMatchObject(inUse);
     expect(store.written()).toBeNull();
   });
 

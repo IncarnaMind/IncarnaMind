@@ -11,9 +11,9 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { SKILL_MARKDOWN } from "../../src/core/agents/skill";
 import type { Document } from "../../src/core/api";
-import { WORD_LOOK_VERSION } from "../../src/core/documents/formats/docxLook";
 import { forceQuit, launchApp } from "../app";
 import { appendFileCheckMark, askedInNote, openNote, standIns } from "./agents";
+import { citationsMissing, differences, redrawnManifest } from "./compare";
 import {
   countUnfinishedTaskRuns,
   killDuringMigration,
@@ -35,6 +35,7 @@ import {
   viaCore,
 } from "./layout";
 import { attachCheckpoints, countsOf, type Manifest, takeManifest } from "./manifest";
+import { pendingMigrations, pendingRereads } from "./pendingWork";
 import { copyTree, restore as restoreTo } from "./restore";
 import { migrationKillMoments, needsSeededMigrationWork, seedPendingTaskRuns } from "./walInspect";
 
@@ -74,181 +75,6 @@ async function readReportEntry(scenario: string): Promise<Record<string, unknown
   >;
   const entry = kept[`${process.platform}:${scenario}`];
   return entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
-}
-
-function noteReadDifferences(
-  label: string,
-  before: Manifest["notes"][number]["read"],
-  after: Manifest["notes"][number]["read"],
-  out: string[],
-): void {
-  if (after.text !== before.text) out.push(`${label}: text changed`);
-  for (const key of ["pictures", "citations", "marks", "comments", "others"] as const) {
-    if (JSON.stringify(after[key]) !== JSON.stringify(before[key])) {
-      out.push(
-        `${label}: ${key} changed (${JSON.stringify(before[key]).length} → ${JSON.stringify(after[key]).length} chars)`,
-      );
-    }
-  }
-}
-
-/** What differs between the earlier version's record and what this version shows, in words. */
-function differences(
-  before: Manifest,
-  after: Manifest,
-  options: { allowedExtraDocumentIds?: ReadonlySet<string> } = {},
-): string[] {
-  const out: string[] = [];
-  const byId = <T extends { id: string }>(items: T[]) =>
-    new Map(items.map((item) => [item.id, item]));
-
-  const beforeDocumentIds = new Set(before.documents.map((document) => document.id));
-  const afterDocuments = byId(after.documents);
-  for (const document of before.documents) {
-    const now = afterDocuments.get(document.id);
-    if (!now) {
-      out.push(`Document gone: ${document.name}`);
-      continue;
-    }
-    for (const key of [
-      "name",
-      "kind",
-      "contentHash",
-      "fileStatus",
-      "linked",
-      "folderId",
-    ] as const) {
-      if (now[key] !== document[key])
-        out.push(`Document ${document.name}: ${key} ${document[key]} → ${now[key]}`);
-    }
-    if (JSON.stringify(now.tags) !== JSON.stringify(document.tags))
-      out.push(`Document ${document.name}: tags changed`);
-    if (now.status !== document.status)
-      out.push(`Document ${document.name}: status ${document.status} → ${now.status}`);
-    if (now.failureReason !== document.failureReason)
-      out.push(
-        `Document ${document.name}: failureReason ${document.failureReason} → ${now.failureReason}`,
-      );
-  }
-  for (const document of after.documents) {
-    if (beforeDocumentIds.has(document.id)) continue;
-    if (options.allowedExtraDocumentIds?.has(document.id)) continue;
-    out.push(`Extra Document: ${document.name} (${document.id})`);
-  }
-
-  const beforeNoteIds = new Set(before.notes.map((note) => note.id));
-  const afterNotes = byId(after.notes);
-  for (const note of before.notes) {
-    const now = afterNotes.get(note.id);
-    if (!now) {
-      out.push(`Note gone: ${note.title}`);
-      continue;
-    }
-    if (now.title !== note.title) out.push(`Note ${note.title}: title → ${now.title}`);
-    if (now.folderId !== note.folderId)
-      out.push(`Note ${note.title}: folderId ${note.folderId} → ${now.folderId}`);
-    noteReadDifferences(`Note ${note.title}`, note.read, now.read, out);
-
-    const afterCheckpoints = byId(now.checkpoints);
-    const beforeCheckpointIds = new Set(note.checkpoints.map((cp) => cp.id));
-    for (const cp of note.checkpoints) {
-      const cpNow = afterCheckpoints.get(cp.id);
-      if (!cpNow) {
-        out.push(`Note ${note.title}: History checkpoint gone (${cp.id}, ${cp.reason})`);
-        continue;
-      }
-      if (cpNow.reason !== cp.reason) {
-        out.push(`Note ${note.title}: History ${cp.id} reason ${cp.reason} → ${cpNow.reason}`);
-      }
-      if (cpNow.current !== cp.current) {
-        out.push(`Note ${note.title}: History ${cp.id} current ${cp.current} → ${cpNow.current}`);
-      }
-      if (!cp.read || !cpNow.read) {
-        out.push(`Note ${note.title}: History ${cp.id} content missing from database`);
-      } else {
-        noteReadDifferences(`Note ${note.title} History ${cp.id}`, cp.read, cpNow.read, out);
-      }
-    }
-    for (const cp of now.checkpoints) {
-      if (!beforeCheckpointIds.has(cp.id)) {
-        out.push(`Note ${note.title}: extra History checkpoint (${cp.id}, ${cp.reason})`);
-      }
-    }
-  }
-  for (const note of after.notes) {
-    if (!beforeNoteIds.has(note.id)) out.push(`Extra Note: ${note.title} (${note.id})`);
-  }
-
-  const beforeFileChecks = new Map(before.fileChecks.map((check) => [check.documentId, check]));
-  const afterFileChecks = new Map(after.fileChecks.map((check) => [check.documentId, check]));
-  for (const check of before.fileChecks) {
-    const now = afterFileChecks.get(check.documentId);
-    if (!now) {
-      out.push(`File check gone: ${check.documentId} (${check.targetId})`);
-      continue;
-    }
-    if (now.contentHash !== check.contentHash) {
-      out.push(
-        `File check ${check.documentId}: contentHash ${check.contentHash} → ${now.contentHash}`,
-      );
-    }
-    if (now.targetId !== check.targetId) {
-      out.push(`File check ${check.documentId}: targetId ${check.targetId} → ${now.targetId}`);
-    }
-    noteReadDifferences(`File check ${check.documentId}`, check.read, now.read, out);
-  }
-  for (const check of after.fileChecks) {
-    if (!beforeFileChecks.has(check.documentId)) {
-      out.push(`Extra file check: ${check.documentId} (${check.targetId})`);
-    }
-  }
-
-  for (const key of [
-    "tags",
-    "folders",
-    "deleted",
-    "linkedFolders",
-    "settings",
-    "meetings",
-    "conversations",
-    "skills",
-    "canvases",
-    "annotations",
-  ] as const) {
-    if (JSON.stringify(after[key]) !== JSON.stringify(before[key]))
-      out.push(`${key}: ${JSON.stringify(before[key])} → ${JSON.stringify(after[key])}`);
-  }
-  return out;
-}
-
-/** Every Citation's quote, on the pages it names in the Document version it names. */
-async function citationsMissing(window: Page, manifest: Manifest): Promise<string[]> {
-  const citations = manifest.notes.flatMap((note) => note.read.citations);
-  return viaCore(
-    window,
-    async (core, given) => {
-      const texts = new Map<string, Awaited<ReturnType<typeof core.readDocumentText>> | null>();
-      const flat = (text: string) => text.replace(/\s+/g, " ").trim();
-      const missing: string[] = [];
-      for (const citation of given) {
-        const id = String(citation.documentId);
-        if (!texts.has(id)) texts.set(id, await core.readDocumentText(id).catch(() => null));
-        const text = texts.get(id);
-        if (!text) {
-          missing.push(`${id}: Document can't be read`);
-          continue;
-        }
-        if (text.contentHash !== citation.contentHash) missing.push(`${id}: another version`);
-        const from = (citation.pageFrom as number | null) ?? -Infinity;
-        const to = (citation.pageTo as number | null) ?? Infinity;
-        const pages = text.pages.filter((page) => page.page >= from && page.page <= to);
-        if (!flat(pages.map((page) => page.text).join(" ")).includes(flat(String(citation.quote))))
-          missing.push(`${id}: quote not on page ${from}–${to}: ${String(citation.quote)}`);
-      }
-      return missing;
-    },
-    citations,
-  );
 }
 
 /** Opens Citations of the longest Note as a person does, and sees each quote in its Document. */
@@ -371,8 +197,12 @@ async function openAndSettle(data: string, home: string, scenario: string): Prom
     await expect
       .poll(
         async () => {
+          // Folders first: one done being compared may have added Documents still to read.
+          const folders = await viaCore(window, (core) => core.listLinkedFolders(), null);
           const documents: Document[] = await viaCore(window, (core) => core.listDocuments(), null);
-          const reading = documents.filter((document) => !SETTLED.includes(document.status)).length;
+          const reading =
+            documents.filter((document) => !SETTLED.includes(document.status)).length +
+            folders.filter((folder) => folder.status === "scanning").length;
           statuses.push({ ms: Date.now() - started, reading });
           if (reading > 0 && !shotDuring) {
             shotDuring = true;
@@ -401,20 +231,6 @@ async function standInEnv(): Promise<Record<string, string>> {
     ...(agents.launch.ownCodex ? { INCARNAMIND_TEST_OWN_CODEX: agents.launch.ownCodex } : {}),
     ...agents.launch.extraEnv,
   };
-}
-
-/** What the profile holds once the Notes made from Word files have this version's look. */
-async function redrawnManifest(window: Page): Promise<Manifest> {
-  await expect
-    .poll(
-      async () =>
-        (await takeManifest(window)).notes
-          .map((note) => note.read.wordLook)
-          .filter((version) => version !== null && version !== WORD_LOOK_VERSION),
-      { timeout: 5 * 60_000, intervals: [1_000] },
-    )
-    .toEqual([]);
-  return takeManifest(window);
 }
 
 const restore = (snapshot: string, to: string) => restoreTo(join(SNAPSHOTS, snapshot), to);
@@ -574,8 +390,8 @@ test("after the earlier version was killed while reading", async () => {
   const added = now.documents.filter((d) => allowedExtraDocumentIds.has(d.id));
   const addedByKind: Record<string, number> = {};
   for (const doc of added) addedByKind[doc.kind] = (addedByKind[doc.kind] ?? 0) + 1;
-  // A Document actively extracting at SIGKILL is intentionally marked `app-stopped` on the next
-  // start so a poison file cannot crash-loop the app (`src/core/documents/index.ts`).
+  // A Document extracting at SIGKILL is read again by itself (#5195); only one stopped a second time
+  // says `app-stopped`, so a poison file can't crash-loop the app (`src/core/documents/index.ts`).
   const appStopped = added
     .filter((d) => d.status === "failed" && d.failureReason === "app-stopped")
     .map((d) => d.name);
@@ -659,6 +475,17 @@ test("killed while bringing the data up to date, then opened again", async () =>
 
   try {
     await restore("clean-en", migrationBase);
+    const pending = await pendingMigrations(join(migrationBase, "data"));
+    if (!pending.due) {
+      await report("killed-migration", {
+        skipped: true,
+        reason: `no schema migration due (snapshot at ${pending.appliedMax}, build at ${pending.targetMax})`,
+        schemaBefore: pending.appliedMax,
+        targetSchemaVersion: pending.targetMax,
+        pendingMigrations: pending.pending,
+      });
+      return;
+    }
     if (needsSeededMigrationWork(cleanPreCommit, cleanPeakUncommitted)) {
       const seeded = seedPendingTaskRuns(join(migrationBase, "data"), targetSchemaVersion);
       if (seeded !== null) {
@@ -767,6 +594,18 @@ test("killed while reading Documents again, then opened again", async () => {
   const base = join(WORK, "en");
   await restore("clean-en", base);
   const dirs = profileDirs(WORK, "en");
+  const reread = await pendingRereads(dirs.data);
+  if (!reread.due) {
+    await report("killed-reread", {
+      skipped: true,
+      reason: `no Documents due for re-read (snapshot processing versions ${reread.snapshotMinProcessingVersion}..${reread.snapshotMaxProcessingVersion}, target ${reread.targetProcessingVersion})`,
+      dueCount: reread.count,
+      targetProcessingVersion: reread.targetProcessingVersion,
+      snapshotMinProcessingVersion: reread.snapshotMinProcessingVersion,
+      snapshotMaxProcessingVersion: reread.snapshotMaxProcessingVersion,
+    });
+    return;
+  }
   const manifest = JSON.parse(await readFile(manifestPath("clean-en"), "utf8")) as Manifest;
   const versionsBefore = await readVersions(dirs.data);
   const extraEnv = await standInEnv();

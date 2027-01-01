@@ -3,7 +3,7 @@
  * Runs sandboxed with context isolation: the renderer gets these functions and
  * nothing else from Node or Electron.
  */
-import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import {
   type CoreApi,
   type CoreBridge,
@@ -102,6 +102,14 @@ const bridge: CoreBridge = {
 
 contextBridge.exposeInMainWorld(BRIDGE_KEY, bridge);
 
+const menuListeners = new Set<(command: MenuCommand) => void>();
+// A window made for a command, as for Settings with none open, is sent it before it listens (#5185).
+let earlyMenuCommand: MenuCommand | null = null;
+ipcRenderer.on(FILES_CHANNELS.menuCommand, (_event, command: MenuCommand) => {
+  if (menuListeners.size === 0) earlyMenuCommand = command;
+  for (const listener of menuListeners) listener(command);
+});
+
 // A sandboxed renderer can't see where a dropped or picked file lives; Electron's preload can.
 const files: FilesBridge = {
   reportSummarySaveState: (state) => ipcRenderer.send(FILES_CHANNELS.summarySaveState, state),
@@ -127,6 +135,7 @@ const files: FilesBridge = {
     invoke(FILES_CHANNELS.saveMeetingRecording, meetingId, name),
   openDataFolder: () => invoke(FILES_CHANNELS.openDataFolder),
   openLogsFolder: () => invoke(FILES_CHANNELS.openLogsFolder),
+  saveProblemReport: () => invoke(FILES_CHANNELS.saveProblemReport),
   pickSkill: (kind) => invoke(FILES_CHANNELS.pickSkill, kind),
   openDocumentExternally: (documentId) => invoke(FILES_CHANNELS.openDocumentExternally, documentId),
   showDocumentInFolder: (documentId) => invoke(FILES_CHANNELS.showDocumentInFolder, documentId),
@@ -141,10 +150,12 @@ const files: FilesBridge = {
   takeUnexpectedEnd: () => invoke(FILES_CHANNELS.takeUnexpectedEnd),
   logError: (report) => send(FILES_CHANNELS.logError, report),
   onMenuCommand: (listener) => {
-    const receive = (_event: unknown, command: MenuCommand) => listener(command);
-    ipcRenderer.on(FILES_CHANNELS.menuCommand, receive);
+    menuListeners.add(listener);
+    const early = earlyMenuCommand;
+    earlyMenuCommand = null;
+    if (early) listener(early);
     return () => {
-      ipcRenderer.removeListener(FILES_CHANNELS.menuCommand, receive);
+      menuListeners.delete(listener);
     };
   },
   openNewWindow: () => invoke(FILES_CHANNELS.openNewWindow),
@@ -152,6 +163,9 @@ const files: FilesBridge = {
   setPictureViewer: (open) => send(FILES_CHANNELS.pictureViewer, open),
   setEditMenu: (state) => send(FILES_CHANNELS.editMenu, state),
   paste: () => send(FILES_CHANNELS.paste),
+  spellingOf: (word) =>
+    webFrame.isWordMisspelled(word) ? webFrame.getWordSuggestions(word) : null,
+  addToDictionary: (word) => send(FILES_CHANNELS.addToDictionary, word),
   setExportMenu: (mindName) => send(FILES_CHANNELS.exportMenu, mindName),
   setExamplesRemoved: (removed) => send(FILES_CHANNELS.examplesRemoved, removed),
   titleBar: titleBarOf(process.platform),
@@ -179,7 +193,10 @@ const files: FilesBridge = {
     listen<ConversationAt>(FILES_CHANNELS.openConversation, listener),
   showPermissionGuide: (source) => invoke(FILES_CHANNELS.showPermissionGuide, source),
   closePermissionGuide: () => send(FILES_CHANNELS.closePermissionGuide),
+  stoppedItems: () => invoke(FILES_CHANNELS.stoppedItems),
+  drawing: (item) => send(FILES_CHANNELS.drawing, item),
   restartForPermission: () => send(FILES_CHANNELS.restartForPermission),
+  restartToRestore: () => send(FILES_CHANNELS.restartToRestore),
   onPermissionGuide: (listener) => {
     const stop = listen<PermissionGuideState | null>(FILES_CHANNELS.permissionGuide, listener);
     send(FILES_CHANNELS.permissionGuideWanted);

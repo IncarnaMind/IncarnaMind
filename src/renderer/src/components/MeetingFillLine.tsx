@@ -1,7 +1,13 @@
-import type { Meeting, MeetingFillProblem, ProviderErrorKind } from "../../../core/api";
+import { Editor } from "@tiptap/core";
+import { useRef } from "react";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type Meeting,
+  type MeetingFillProblem,
+  type ProviderErrorKind,
+} from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { isPartialMeetingFill } from "../../../shared/meetingFill";
-import { useAnswers } from "../answers";
 import { useNoModel } from "../askYourAi";
 import { core } from "../core";
 import { fixAction } from "../fixAction";
@@ -15,6 +21,7 @@ import { showMeetingNoteView } from "../meetingViews";
 import { useModelNames, useServiceName } from "../modelNames";
 import { useNoAiForNote, useNoteReadSinceStop } from "../ownAiPanel";
 import { answerProblem } from "../problems";
+import { useProviderById } from "../providerLookup";
 import { speechModelDownload } from "../speechModelDownload";
 import { useAppStore } from "../store";
 import { CheckLineIcon } from "./icons";
@@ -55,9 +62,7 @@ function useProviderProblem(
   const providerId = problem?.model?.providerId ?? null;
   const service = useServiceName(providerId);
   const names = useModelNames();
-  const provider = useAnswers(
-    (state) => state.models?.find((group) => group.provider.id === providerId)?.provider,
-  );
+  const provider = useProviderById(providerId);
   if (problem?.kind !== "model" || !problem.error || !PROVIDER_REASONS.has(problem.error)) {
     return null;
   }
@@ -118,6 +123,24 @@ const WORDS = {
  * its Transcript went in as it is, and why. `editor`: the one it shows in, whose own Undo may
  * hold the fill. What the User asked of it and couldn't be done says so in its place.
  */
+function editorHasAddedBlock(
+  editor: object | undefined,
+  ids: readonly string[] | undefined,
+): boolean {
+  if (!ids?.length || !(editor instanceof Editor) || editor.isDestroyed) return false;
+  const wanted = new Set(ids);
+  let found = false;
+  editor.state.doc.descendants((node) => {
+    if (found) return false;
+    if (node.isBlock && wanted.has(node.attrs[BLOCK_ID_ATTRIBUTE])) {
+      found = true;
+      return false;
+    }
+    return node.isBlock;
+  });
+  return found;
+}
+
 export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?: object }) {
   const t = useT();
   const names = useModelNames();
@@ -133,10 +156,27 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
     meeting.kind === "memo" && meeting.fill?.state === "own-ai",
   );
   const notesAgentId = useNotesAgentId(meeting);
+  // Keep showing the filling line if `meetings.changed` ("filled") arrives a frame before the Yjs
+  // update registers the Undo step, so the slot never collapses and pushes the new blocks (#5269).
+  const wasFilling = useRef(false);
+  const rawState = meeting.fill?.state;
+  const awaitingBlocks =
+    meeting.kind === "meeting" &&
+    rawState === "filled" &&
+    wasFilling.current &&
+    step === null &&
+    (meeting.fill?.addedBlockIds?.length ?? 0) > 0 &&
+    !editorHasAddedBlock(editor, meeting.fill?.addedBlockIds);
+  if (rawState === "waiting" || rawState === "filling") {
+    wasFilling.current = true;
+  } else if (!awaitingBlocks) {
+    wasFilling.current = false;
+  }
   if (!meeting.fill) return null;
   // The editor holding the fill on its own Undo is ahead of the core, which follows it.
-  const fill =
-    step === "undone" && meeting.fill.state === "filled"
+  const fill = awaitingBlocks
+    ? { ...meeting.fill, state: "filling" as const }
+    : step === "undone" && meeting.fill.state === "filled"
       ? { ...meeting.fill, state: "undone" as const }
       : step === "top" && meeting.fill.state === "undone"
         ? { ...meeting.fill, state: "filled" as const }
@@ -223,7 +263,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
             : again(t(fill.state === "undone" ? words.again : "meetings.fill.tryAgain"))
         }
       >
-        {problem}
+        {problem(t)}
       </ProblemLine>
     );
   }

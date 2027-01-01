@@ -66,7 +66,7 @@ const WORDS = {
     show: /^Show the Transcript \(.+\)$/,
     hide: /^Hide the Transcript \(.+\)$/,
     tell: "Tell everyone you’re recording.",
-    besideTip: "Open the Transcript in a split on the right",
+    besideTip: "Open the Transcript in a split on the left",
     soon: "The transcript appears with its first line",
     showNotes: "Show notes",
     showTranscript: "Show the Transcript",
@@ -91,7 +91,7 @@ const WORDS = {
     show: /^显示转写稿（.+）$/,
     hide: /^隐藏转写稿（.+）$/,
     tell: "告诉所有人你正在录制。",
-    besideTip: "在右侧一栏中打开转写稿",
+    besideTip: "在左侧一栏中打开转写稿",
     soon: "第一句话转写后即可显示转写稿",
     showNotes: "显示笔记",
     showTranscript: "显示转写稿",
@@ -485,9 +485,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(partialText).toHaveCSS("font-style", "italic");
     await expect(partialText).toHaveCSS("color", metaColor);
     expect(metaColor).not.toBe(bodyColor);
-    expect(await partialText.evaluate((el) => getComputedStyle(el, "::after").content)).toContain(
-      "…",
-    );
+    expect(
+      await partialText.evaluate((el) => {
+        const marker = el.querySelector(".transcript-ellipsis") ?? el;
+        return getComputedStyle(marker, "::after").content;
+      }),
+    ).toContain("…");
     for (const said of await partials.locator(".transcript-text").allInnerTexts()) {
       expect(
         [...FAKE_LINES, ...FAKE_THEIR_LINES].some((line) => line.startsWith(said.trim())),

@@ -18,6 +18,7 @@ import type { AgentLaunch } from "../../src/core/api";
 import { resetProcesses } from "../../src/main/agentCommand";
 import { createOwnAi } from "../../src/main/ownAi";
 import type { LoginShellProcesses } from "../../src/main/processes";
+import { programsSeen } from "../../src/main/programsSeen";
 
 const FAKE_OPENCODE = join(__dirname, "../../e2e/fixtures/fakeOpenCode.mjs");
 const DUMMY_SERVER: AgentLaunch = {
@@ -590,6 +591,8 @@ process.exit(res.status ?? 1);
     expect(await own.preflightFresh?.("claude-code")).toBe(false);
     await expect(own.installed("claude-code")).resolves.toBe(false);
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "missing" });
+    // A problem report says it as it is now, not as it was last ready (#5142).
+    expect(programsSeen.get("claude-code")).toMatchObject({ state: "missing", version: null });
     expect(await readSpawns()).toEqual([]);
   });
 

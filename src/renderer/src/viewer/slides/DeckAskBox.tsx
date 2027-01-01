@@ -248,34 +248,39 @@ export function DeckAskBox({
 
   const isBusy = sending || working !== null;
 
+  const workingLine = working && (
+    <div
+      className="viewer-deck-working"
+      data-testid="viewer-deck-ask-status"
+      role="status"
+      aria-live="polite"
+    >
+      <span className="viewer-deck-working-text">
+        {working.mode === "copy"
+          ? t("viewer.deck.ask.copied", { agent: working.agentName })
+          : t("viewer.deck.ask.working", { agent: working.agentName })}
+      </span>
+      <button
+        type="button"
+        className="viewer-deck-proposal-link"
+        data-testid="viewer-deck-ask-stop"
+        onClick={() => setWorking(null)}
+      >
+        {t("viewer.deck.ask.stopWaiting")}
+      </button>
+    </div>
+  );
+
   const topLine = (() => {
     if (activeProposal) {
-      return <DeckProposalTop state={proposalsState} onAskShorten={onAskShorten} />;
-    }
-    if (working) {
       return (
-        <div
-          className="viewer-deck-working"
-          data-testid="viewer-deck-ask-status"
-          role="status"
-          aria-live="polite"
-        >
-          <span className="viewer-deck-working-text">
-            {working.mode === "copy"
-              ? t("viewer.deck.ask.copied", { agent: working.agentName })
-              : t("viewer.deck.ask.working", { agent: working.agentName })}
-          </span>
-          <button
-            type="button"
-            className="viewer-deck-proposal-link"
-            data-testid="viewer-deck-ask-stop"
-            onClick={() => setWorking(null)}
-          >
-            {t("viewer.deck.ask.stopWaiting")}
-          </button>
-        </div>
+        <>
+          <DeckProposalTop state={proposalsState} onAskShorten={onAskShorten} />
+          {workingLine}
+        </>
       );
     }
+    if (workingLine) return workingLine;
     if (receipt) {
       return (
         <div className="viewer-deck-receipt" data-testid="viewer-deck-receipt" role="status">

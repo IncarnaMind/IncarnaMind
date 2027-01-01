@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { NoteTurnEvent, OwnAiCheckEnd, ReplyCheckEnd } from "../../src/core/api";
+import * as agentCommand from "../../src/main/agentCommand";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { createOwnAi } from "../../src/main/ownAi";
 import { ownCheckProblemKey } from "../../src/renderer/src/components/agents/agentWords";
@@ -121,12 +122,12 @@ afterEach(async () => {
   await rm(bin, { recursive: true, force: true });
 });
 
-async function setupCore(client: "opencode" | "codex") {
+async function setupCore(client: "opencode" | "codex", both = false) {
   const conversations = join(bin, "conversations");
   const realOwnAi = createOwnAi({
     command: null,
-    codexCommand: client === "codex" ? "codex" : null,
-    opencodeCommand: client === "opencode" ? "opencode" : null,
+    codexCommand: client === "codex" || both ? "codex" : null,
+    opencodeCommand: client === "opencode" || both ? "opencode" : null,
     conversations,
   });
   const ownAi: OwnAiRunner = {
@@ -200,6 +201,45 @@ async function setupCore(client: "opencode" | "codex") {
 }
 
 describe("public-interface Check on OpenCode and Codex", () => {
+  it("checks with OpenCode when Codex hangs before starting", async () => {
+    await writeFile(codexModeFile, "slow-preflight");
+    await writeFile(ocModeFile, "check-ok");
+    const originalShort = agentCommand.short;
+    const shortened = vi
+      .spyOn(agentCommand, "short")
+      .mockImplementation((path, args, options) =>
+        originalShort(
+          path,
+          args,
+          args[1] === "prompt-input" ? { ...options, timeoutMs: 500 } : options,
+        ),
+      );
+    const ctx = await setupCore("opencode", true);
+    try {
+      await ctx.core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [ctx.folder.id],
+        propose: false,
+      });
+      await ctx.core.setOwnAiProgram("opencode", true);
+      await ctx.core.setOwnAiProgram("codex", true);
+      expect(await ctx.core.checkWithOwnAi(ctx.mindId)).toMatchObject({
+        kind: "started",
+        pairing: { id: ctx.pairing.id },
+      });
+      await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 30_000 });
+      expect(ctx.noteEnds[0]).toMatchObject({ outcome: "landed", pairingId: ctx.pairing.id });
+      const codex = capturedSpawns.filter(
+        (each) => each.command.endsWith("codex") || each.command.endsWith("codex.cmd"),
+      );
+      expect(codex.filter((each) => each.args[1] === "prompt-input")).toHaveLength(1);
+      expect(codex.some((each) => each.args[0] === "exec")).toBe(false);
+    } finally {
+      shortened.mockRestore();
+      await ctx.core.close();
+    }
+  }, 60_000);
   it.each([
     [
       "en",

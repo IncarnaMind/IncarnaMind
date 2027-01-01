@@ -1,5 +1,5 @@
 export const messages = {
-  "error.restore.deletedPermanently": "“{name}” was deleted permanently, so it can’t be restored.",
+  "error.restore.deletedPermanently": "It was deleted permanently, so it can’t be restored.",
   "error.restore.documentBack": "“{name}” is in the Library again, so it can’t be restored.",
   "error.restore.documentGone": "That Document was deleted. Restore it first.",
   "error.restore.expired":

@@ -144,6 +144,24 @@ export function fitMenuHeight(menu: HTMLElement): void {
   if (menu.offsetHeight > room) menu.style.maxHeight = `${Math.max(0, room)}px`;
 }
 
+/** Places a submenu synchronously beside its row: right-start, flipped left near the right edge, clamped in view. */
+export function placeSubmenu(anchor: HTMLElement | null, submenu: HTMLElement | null): void {
+  if (!anchor || !submenu) return;
+  const hidden = !submenu.matches(":popover-open");
+  if (hidden) submenu.style.display = "block";
+  const width = submenu.offsetWidth;
+  const height = submenu.offsetHeight;
+  if (hidden) submenu.style.removeProperty("display");
+  const box = anchor.getBoundingClientRect();
+  const rightX = box.right + GAP_PX;
+  const leftX = box.left - GAP_PX - width;
+  const rawX = rightX + width <= window.innerWidth - EDGE_PX || leftX < EDGE_PX ? rightX : leftX;
+  const x = Math.max(EDGE_PX, Math.min(rawX, window.innerWidth - EDGE_PX - width));
+  const y = Math.max(EDGE_PX, Math.min(box.top - GAP_PX, window.innerHeight - EDGE_PX - height));
+  submenu.style.left = `${x}px`;
+  submenu.style.top = `${y}px`;
+}
+
 /**
  * Opens a menu from its ⋯ button for a right-click, so the right-click menu
  * and the ⋯ menu are one. With `at` it opens at once at that point, and, if it doesn't fit below,

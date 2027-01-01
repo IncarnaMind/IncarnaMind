@@ -13,7 +13,7 @@ import { describe, expect, test } from "vitest";
 import type { PageLook } from "../../src/core";
 import { licenceOf } from "../../src/core/sources/licences";
 import { createPace } from "../../src/core/sources/pace";
-import { queryDatabase } from "../helpers/core";
+import { manualClock, queryDatabase, startCore } from "../helpers/core";
 import {
   add,
   answerConsent,
@@ -27,6 +27,14 @@ import {
 } from "../helpers/findSourcesTesting";
 
 describe("Find sources: searching", () => {
+  test("an exact paper title comes before looser matches", async () => {
+    const { core } = await setUp();
+    answerConsent(core);
+    const title = "Off-target effects in CRISPR/Cas9 gene editing";
+    const result = found(await core.findSources({ query: title }));
+    expect(result.works[0]?.fields.title).toBe(title);
+  });
+
   test("a search returns ranked results from OpenAlex, arXiv and PubMed, sending only the words and the filters", async () => {
     const { core, services } = await setUp();
     answerConsent(core);
@@ -327,6 +335,29 @@ describe("Find sources: consent and local mode", () => {
 });
 
 describe("Find sources: adding", () => {
+  test("found copies deleted for 31 days are removed on the first start", async () => {
+    const clock = manualClock();
+    const { core, dataDir } = await setUp({ now: clock.now });
+    answerConsent(core);
+    const result = found(await core.findSources({ query: "CRISPR off-target detection" }));
+    const { document } = await add(core, work(result.works, /^Improving the sensitivity/).key);
+    if (!document) throw new Error("No Document was added.");
+    const { document: page } = await add(core, work(result.works, /^CHOPOFF/).key);
+    if (!page) throw new Error("No web page was added.");
+    expect(await readdir(join(dataDir, "Sources"))).toHaveLength(1);
+    expect(await readdir(join(dataDir, "Web pages"))).toHaveLength(1);
+    await core.deleteDocuments([document.id, page.id]);
+    await core.close();
+    clock.advance(31 * 24 * 60 * 60 * 1_000);
+    const reopened = startCore(dataDir, { now: clock.now });
+    expect(await reopened.listDeleted()).toEqual([]);
+    await reopened.close();
+    expect({
+      sources: await readdir(join(dataDir, "Sources")),
+      pages: await readdir(join(dataDir, "Web pages")),
+    }).toEqual({ sources: [], pages: [] });
+  });
+
   test("an open-access paper is downloaded and added as a Document in the Folder, with its reference record and where it came from", async () => {
     const { core, services, dataDir } = await setUp();
     answerConsent(core);

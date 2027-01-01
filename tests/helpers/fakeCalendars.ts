@@ -90,6 +90,12 @@ export interface FakeService {
   pageSize: number;
 }
 
+export interface FakeCalendarTokens {
+  google: string[];
+  microsoft: string[];
+  refresh: [string, ServiceName][];
+}
+
 export interface FakeCalendarsServer {
   origin: string;
   google: FakeService;
@@ -98,6 +104,10 @@ export interface FakeCalendarsServer {
   offline: boolean;
   /** Where the service's page sends the browser back once the User approves, or declines. */
   redirectFor(authorizeUrl: string, decision?: "approve" | "decline"): URL;
+  /** Snapshot of issued access and refresh tokens so a later stand-in can accept them. */
+  exportTokens(): FakeCalendarTokens;
+  /** Loads tokens issued by an earlier stand-in without clearing existing ones. */
+  importTokens(saved: FakeCalendarTokens): void;
   close(): Promise<void>;
 }
 
@@ -443,6 +453,26 @@ export async function createFakeCalendars(
     return params.toString();
   };
 
+  const redirectFor: FakeCalendarsServer["redirectFor"] = (authorizeUrl, decision = "approve") => {
+    const url = new URL(authorizeUrl);
+    const name: ServiceName = url.pathname.startsWith("/google/") ? "google" : "microsoft";
+    const redirectUri = url.searchParams.get("redirect_uri") ?? "";
+    const back = new URL(redirectUri);
+    back.searchParams.set("state", url.searchParams.get("state") ?? "");
+    if (decision === "decline") {
+      back.searchParams.set("error", "access_denied");
+      return back;
+    }
+    const code = token(`${name}-code`);
+    grants.set(code, {
+      service: name,
+      challenge: url.searchParams.get("code_challenge") ?? "",
+      redirectUri,
+    });
+    back.searchParams.set("code", code);
+    return back;
+  };
+
   let offline = false;
   const server = createServer((request, response) => {
     if (offline) {
@@ -465,6 +495,14 @@ export async function createFakeCalendars(
       tokenEndpoint(name, request, response).catch((error: unknown) => {
         send(response, 500, { error: String(error) });
       });
+      return;
+    }
+    if (rest === "/authorize") {
+      response.writeHead(302, {
+        location: redirectFor(url.href).href,
+        connection: "close",
+      });
+      response.end();
       return;
     }
     if (rest === "/revoke" && request.method === "POST") {
@@ -509,24 +547,16 @@ export async function createFakeCalendars(
     set offline(value) {
       offline = value;
     },
-    redirectFor(authorizeUrl, decision = "approve") {
-      const url = new URL(authorizeUrl);
-      const name: ServiceName = url.pathname.startsWith("/google/") ? "google" : "microsoft";
-      const redirectUri = url.searchParams.get("redirect_uri") ?? "";
-      const back = new URL(redirectUri);
-      back.searchParams.set("state", url.searchParams.get("state") ?? "");
-      if (decision === "decline") {
-        back.searchParams.set("error", "access_denied");
-        return back;
-      }
-      const code = token(`${name}-code`);
-      grants.set(code, {
-        service: name,
-        challenge: url.searchParams.get("code_challenge") ?? "",
-        redirectUri,
-      });
-      back.searchParams.set("code", code);
-      return back;
+    redirectFor,
+    exportTokens: () => ({
+      google: [...google.valid],
+      microsoft: [...microsoft.valid],
+      refresh: [...refreshTokens.entries()],
+    }),
+    importTokens: (saved) => {
+      for (const access of saved.google) google.valid.add(access);
+      for (const access of saved.microsoft) microsoft.valid.add(access);
+      for (const [refresh, service] of saved.refresh) refreshTokens.set(refresh, service);
     },
     close: () =>
       new Promise<void>((resolve) => {

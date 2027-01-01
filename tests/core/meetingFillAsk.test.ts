@@ -264,7 +264,16 @@ async function onAnthropic(core: Core, cloud: string) {
 async function recordedFill(
   language: Language,
   scripted: { model: MockLanguageModelV4 },
-  { cloud, modelFacts }: { cloud?: string; modelFacts?: CoreAdapters["modelFacts"] } = {},
+  {
+    cloud,
+    modelFacts,
+    leftOut = [],
+  }: {
+    cloud?: string;
+    modelFacts?: CoreAdapters["modelFacts"];
+    /** Blocks under the User's own lines. */
+    leftOut?: ReturnType<typeof note>[];
+  } = {},
 ) {
   const words = WORDS[language];
   const { createChatModel, asks, small } = hearingModels(scripted.model);
@@ -288,7 +297,7 @@ async function recordedFill(
   if (cloud) await onAnthropic(core, cloud);
   const meeting = await core.createMeeting();
   const client = await connectToMind(core, meeting.mindId);
-  writeMind(client, [heading(1, words.heading), note(words.line)]);
+  writeMind(client, [heading(1, words.heading), note(words.line), ...leftOut]);
   await client.settled();
   const before = exactly(client);
   await core.startMeeting({ meetingId: meeting.id, systemAudio: false });
@@ -351,6 +360,27 @@ describe.each(["en", "zh-CN"] as const)(
           expect(beside.length, `paragraphs holding [^${marker}]'s fact`).toBe(1);
           expect(beside[0]).toEqual([{ check: "found", quote: text }]);
         }
+      } finally {
+        core.close();
+      }
+    });
+
+    // protects=ADR-0022: a line of the User's own notes they left out of what an AI is given isn't given with them, and stays as it is; fails_when=a request holds its words, or the fill changes or moves it
+    test("leaves out a line the User left out of what an AI is given", async () => {
+      const words = WORDS[language];
+      const scripted = fillModel({ reply: ledger(words), ask: recordsFor(quotesOf(words)) });
+      const kept = note("Zephyr", { off: true });
+      const { core, client, fill } = await recordedFill(language, scripted, { leftOut: [kept] });
+      try {
+        expect(fill.state).toBe("filled");
+        const sent = JSON.stringify(scripted.model.doStreamCalls);
+        expect(sent).toContain(words.line);
+        expect(sent).not.toContain("Zephyr");
+        const own: string[] = [];
+        readMind(client).forEach((block) => {
+          if ([words.line, "Zephyr"].includes(block.textContent)) own.push(block.textContent);
+        });
+        expect(own).toEqual([words.line, "Zephyr"]);
       } finally {
         core.close();
       }

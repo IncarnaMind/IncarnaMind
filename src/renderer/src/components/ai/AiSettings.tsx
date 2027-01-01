@@ -11,6 +11,7 @@ import { useAnswers } from "../../answers";
 import { useCheckDecision } from "../../checkDecision";
 import { core } from "../../core";
 import { useDecisionHosts } from "../../decisionHosts";
+import { logCaught } from "../../errorLog";
 import { useLanguage, useT } from "../../i18n";
 import { useKeyRefusals } from "../../keyRefusals";
 import { clearModelFailure } from "../../modelHealth";
@@ -45,7 +46,7 @@ import { useSpendingCapShown } from "../SpendingCapSettings";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { UndoLineAt } from "../UndoLine";
 import { noticeClass } from "../ui";
-import { AccountsSection } from "./AccountsSection";
+import { AccountsSection, searchKeyKind } from "./AccountsSection";
 import { AddSheet, useEntryName, usePlansOffered } from "./AddSheet";
 import { JobsSection } from "./JobsSection";
 import { hostKept, jevKept } from "./keptFromSorting";
@@ -77,6 +78,7 @@ export function AiSettings() {
   const language = useLanguage();
   const readiness = useAppStore((state) => state.chatReadiness);
   const groups = useAnswers((state) => state.models);
+  const modelsLoaded = useAnswers((state) => state.modelsLoaded);
   const loadModels = useAnswers((state) => state.loadModels);
   const [providers, setProviders] = useState<ChatProvider[] | null>(null);
   const [view, setView] = useState<View>({ page: "list" });
@@ -94,19 +96,21 @@ export function AiSettings() {
   const checkDecision = useCheckDecision();
   // Read with the rest, so Your AI, at the top, lays out with them.
   const agents = useAgentsRead();
-  // One read for the page: the Meeting transcription row and the transcription keys. The page
-  // waits for its first answer only: a Try again after a failure keeps the page on screen.
+  // One read for the page: waits for every section's first answer, then stays mounted across
+  // refreshes (such as a Copilot sign-in or transcription Try again) so controls keep their focus.
   const services = useTranscriptionServicesRead();
-  const [servicesAnswered, setServicesAnswered] = useState(false);
-  if (!servicesAnswered && services.state !== "loading") setServicesAnswered(true);
-  const laidOut =
+  const [mountedOnce, setMountedOnce] = useState(false);
+  const readyNow =
     providers !== null &&
     hosts !== null &&
     rerankAnswered &&
     checkDecision !== undefined &&
+    (!readiness || noModelSetUp(readiness) || modelsLoaded || Boolean(groups?.length)) &&
     (agents.settings !== null || agents.failed) &&
     agents.clients !== null &&
-    (servicesAnswered || services.state !== "loading");
+    services.state !== "loading";
+  if (!mountedOnce && readyNow) setMountedOnce(true);
+  const laidOut = mountedOnce || readyNow;
 
   const refresh = useCallback(() => {
     core.listChatProviders().then(setProviders, (failure: unknown) => {
@@ -124,9 +128,7 @@ export function AiSettings() {
   const embedding = useAppStore((state) => state.embedding);
   const [olderKeys, setOlderKeys] = useState<OlderKeyJob[]>([]);
   const readOlderKeys = useCallback(() => {
-    core.getOlderKeys().then(setOlderKeys, (failure: unknown) => {
-      console.error("Couldn't read which jobs use an older key:", failure);
-    });
+    core.getOlderKeys().then(setOlderKeys, logCaught);
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again whenever a key may have changed.
   useEffect(readOlderKeys, [readOlderKeys, providers, embedding?.provider, rerank]);
@@ -197,6 +199,8 @@ export function AiSettings() {
   // A key kept for one job (transcription, search), or kept from sorting, is listed with no
   // model set up too.
   const keysKept =
+    providers.length > 0 ||
+    searchKeyKind(embedding) !== null ||
     hosts.some((each) => each.ready || hostKept(each)) ||
     jevKept(jev) ||
     rerank?.hasApiKey === true ||

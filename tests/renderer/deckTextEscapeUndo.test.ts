@@ -496,7 +496,7 @@ describe("deck text editing and the undo line (#3813)", () => {
     expect(undoLineText()).toContain("Changed the text on slide 1");
   });
 
-  // protects=type, undo, and redo transition the undo line cleanly from shown to empty to shown again; fails_when=typing loses its undo line or redo does not restore it; no_claim=file bytes on disk.
+  // protects=type, undo, and redo transition the undo line cleanly from the change to Undid and back; fails_when=typing loses its undo line or redo does not restore it; no_claim=file bytes on disk.
   test("type, undo, redo updates the undo line at each step", async () => {
     const { useUndo } = await mountHarness();
     const box = await openFirstShapeTextAndAppend(" Rising");
@@ -505,17 +505,20 @@ describe("deck text editing and the undo line (#3813)", () => {
     });
     await flushBeforeMacrotask();
     await flushMacrotasks();
-    expect(undoLineText()).toContain("Changed the text on slide 1");
+    const firstLine = undoLineText();
+    expect(firstLine).toBe("Changed the text on slide 1 · saved in “Harbour plan.pptx” · Undo");
 
     await act(async () => {
       await useUndo.getState().undo();
     });
-    expect(undoLineText()).toBe("");
+    expect(undoLineText()).toBe(
+      "Undid: Changed the text on slide 1 · saved in “Harbour plan.pptx” · Redo",
+    );
 
     await act(async () => {
       await useUndo.getState().redo();
     });
-    expect(undoLineText()).toContain("Changed the text on slide 1");
+    expect(undoLineText()).toBe(firstLine);
   });
 
   // protects=two quick text edits in a row both land in order and leave the second edit's undo line shown; fails_when=either Esc wipes the undo line or drops the second step; no_claim=slide redraw timing.

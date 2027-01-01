@@ -23,6 +23,7 @@ import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { claimCheckShown } from "../../src/shared/claimChecks";
+import { keepCheckAsView } from "../../src/shared/claimParts";
 import { contradictionWatchOf } from "../../src/shared/contradictionWatch";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { setMindModel } from "../../src/shared/mindModel";
@@ -35,6 +36,7 @@ import {
   sentenceOf,
 } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
+import { rewriteChecks } from "../helpers/claimMarks";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -358,6 +360,29 @@ describe("Check for contradictions", () => {
     expect((await shownChecks(core, client, folder.id)).map((each) => each.shown)).toEqual([
       { state: "not-checked", reason: "no-evidence" },
     ]);
+  });
+
+  // protects=#5185: a contradiction the User keeps as their view stays kept when the Folder is watched again, and Check again on it shows what it finds; fails_when=a watch of the Folder takes the keep off, or Check again leaves the sentence kept
+  test("a kept contradiction stays kept through a watch, and not through Check again", async () => {
+    const { core, tides, folder } = await setUp();
+    const { mind, client } = await mindCiting(core, tides, folder.id);
+    const shown = async () =>
+      (await shownChecks(core, client, folder.id)).map((each) => each.shown.state);
+    await core.checkContradictions({ requestId: "r1", mindId: mind.id });
+    rewriteChecks(client, (check) => keepCheckAsView(check));
+    await client.settled();
+    expect(await shown()).toEqual(["kept"]);
+    await core.checkContradictions({ requestId: "r2", mindId: mind.id });
+    expect(await shown()).toEqual(["kept"]);
+
+    await core.checkSentences({
+      requestId: "again",
+      mindId: mind.id,
+      action: "contradiction-watch",
+      from: { blockId: "cited", offset: 0 },
+      to: { blockId: "cited", offset: 1 },
+    });
+    expect(await shown()).toEqual(["contradicted"]);
   });
 
   test("one Check may hand it several sentences: each is checked, and only the contradictions are marked", async () => {

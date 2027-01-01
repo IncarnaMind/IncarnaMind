@@ -15,7 +15,9 @@ import { ExtractionError } from "./errors";
 import { readHtml } from "./html";
 import { extractPptx } from "./pptx";
 import { rtfMarkdown } from "./rtf";
+import { pageReader } from "./savedPageMark";
 import { lineUnits, markdownUnits } from "./text";
+import type { TextTable } from "./unitTables";
 import { readVtt, transcriptUnits } from "./vtt";
 import { webUnits } from "./web";
 import { extractXlsx } from "./xlsx";
@@ -43,7 +45,8 @@ export async function readUnits(
     case "markdown":
     case "rtf":
     case "html": {
-      const read = kind === "rtf" || kind === "html" ? convertedText(kind, bytes) : readText(bytes);
+      const read =
+        kind === "rtf" || kind === "html" ? await convertedText(kind, bytes) : readText(bytes);
       if (read === null) {
         throw new ExtractionError("binary", "The file holds binary data, not text.");
       }
@@ -52,7 +55,10 @@ export async function readUnits(
       const units =
         kind === "text"
           ? lineUnits(read.text)
-          : markdownUnits(read.text, { literal: kind === "rtf" || kind === "html" });
+          : markdownUnits(read.text, {
+              literal: kind === "rtf" || kind === "html",
+              ...("tables" in read && { tables: read.tables }),
+            });
       const damaged =
         "damaged" in read ? read.damaged : read.unsure && read.text.includes("\ufffd");
       return {
@@ -110,12 +116,23 @@ export async function readUnits(
 }
 
 /** An RTF or HTML file's text as Markdown. */
-function convertedText(
+async function convertedText(
   kind: "rtf" | "html",
   bytes: Uint8Array,
-): { text: string; unsure: boolean; damaged: boolean; encoding: string | null } {
+): Promise<{
+  text: string;
+  tables?: TextTable[];
+  unsure: boolean;
+  damaged: boolean;
+  encoding: string | null;
+}> {
   if (kind === "rtf")
     return { text: rtfMarkdown(bytes), unsure: false, damaged: false, encoding: null };
-  const { markdown, unsure, damaged, encoding } = readHtml(bytes);
-  return { text: markdown, unsure, damaged, encoding };
+  const { markdown, tables, unsure, damaged, encoding } = readHtml(
+    bytes,
+    undefined,
+    undefined,
+    await pageReader(bytes),
+  );
+  return { text: markdown, tables, unsure, damaged, encoding };
 }

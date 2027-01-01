@@ -8,7 +8,9 @@
 
 import { markdownToBlocks, parseTableRow } from "../../../core/answers/markdown";
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
+import { LIST_ITEMS, LISTS } from "../../../shared/emptiedLists";
 import { hasTablePipe, type TableAlign, tableStart } from "../../../shared/markdownTables";
+import { draftListItem } from "./draftListItem";
 import { holdTrailingPartialCitation, stripStreamedCitations } from "./streamedDraftCitations";
 import { WORD_LOOK_DOM_ATTRIBUTE } from "./wordSchema";
 
@@ -135,28 +137,23 @@ export function renderNodeJson(node: NodeJSON, doc: Document, wordLookKey: strin
     }
     return el;
   }
-  if (node.type === "bulletList" || node.type === "orderedList") {
+  if (LISTS.has(node.type)) {
     const el = doc.createElement(node.type === "orderedList" ? "ol" : "ul");
     // Mirrors `.mind-editor ul[data-id]` / `ol[data-id]` hanging-indent and marker styling.
     el.setAttribute("data-id", "draft");
-    if (
-      node.type === "orderedList" &&
-      typeof node.attrs?.start === "number" &&
-      node.attrs.start !== 1
-    ) {
-      el.setAttribute("start", String(node.attrs.start));
-    }
+    const start = node.attrs?.start;
+    if (typeof start === "number" && start !== 1) el.setAttribute("start", String(start));
     for (const child of node.content ?? []) {
       el.appendChild(renderNodeJson(child, doc, wordLookKey));
     }
     return el;
   }
-  if (node.type === "listItem") {
-    const li = doc.createElement("li");
+  if (LIST_ITEMS.has(node.type)) {
+    const { item, holder } = draftListItem(node, doc);
     for (const child of node.content ?? []) {
-      li.appendChild(renderNodeJson(child, doc, wordLookKey));
+      holder.appendChild(renderNodeJson(child, doc, wordLookKey));
     }
-    return li;
+    return item;
   }
   if (node.type === "blockquote") {
     const bq = doc.createElement("blockquote");

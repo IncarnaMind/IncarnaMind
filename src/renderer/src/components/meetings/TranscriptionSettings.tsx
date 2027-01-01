@@ -18,6 +18,7 @@ export function TranscriptionRouteLine({ id, read }: { id?: string; read: Servic
   const language = useLanguage();
   const route = useAppStore((state) => state.settings?.device.transcriptionRoute) ?? "local";
   const localMode = useAppStore((state) => state.embedding?.localOnly === true);
+  if (read.state === "loading" && route !== "local" && !localMode) return null;
   // A list that couldn't be read says nothing of where the audio goes: the saved route stands.
   if (read.state === "failed") {
     return (

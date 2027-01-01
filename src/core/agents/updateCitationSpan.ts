@@ -1,3 +1,4 @@
+import { plainSpaces } from "../../shared/plainSpaces";
 import { isRecord } from "../../shared/record";
 import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
 import { unescapeNames, unescapeOpening } from "../edits/prompt";
@@ -88,22 +89,49 @@ function plainOf(words: string): string {
  * marks, or `null` unless they stand exactly once and `holdsTarget` says they hold the Citation's
  * place; then the app's own sentence applies.
  */
-function namedAffixes(
+function namedAffixCandidates(
   prose: string,
   replaces: string,
   holdsTarget: (start: number, end: number) => boolean,
-): { before: string; after: string } | null {
-  if (replaces.length > MAX_REPLACES_CHARS) return null;
+  shown = prose,
+  proseOffsets?: readonly number[],
+): { before: string; after: string }[] {
+  if (replaces.length > MAX_REPLACES_CHARS) return [];
   const given = stripBracketJoiners(stripNoteHandles(replaces));
   const unescaped = unescapeOpening(unescapeNames(given));
-  for (const words of new Set([given, plainOf(given), withoutMarks(unescaped)])) {
-    if (words.trim() === "") continue;
-    const start = prose.indexOf(words);
-    if (start === -1 || prose.indexOf(words, start + 1) !== -1) continue;
-    const end = start + words.length;
-    if (holdsTarget(start, end)) return { before: prose.slice(0, start), after: prose.slice(end) };
+  const candidates = [
+    ...new Set([given, plainOf(given), withoutMarks(unescaped)].map(plainSpaces)),
+  ];
+  const matchIn = (
+    haystack: string,
+    toProse: (index: number) => number,
+  ): { before: string; after: string } | null => {
+    const plain = plainSpaces(haystack);
+    for (const words of candidates) {
+      if (words.trim() === "") continue;
+      const start = plain.indexOf(words);
+      if (start === -1 || plain.indexOf(words, start + 1) !== -1) continue;
+      const pStart = toProse(start);
+      const pEnd = toProse(start + words.length);
+      if (holdsTarget(pStart, pEnd)) {
+        return { before: prose.slice(0, pStart), after: prose.slice(pEnd) };
+      }
+    }
+    return null;
+  };
+  const out: { before: string; after: string }[] = [];
+  if (shown !== prose && proseOffsets) {
+    const matched = matchIn(shown, (idx) => proseOffsets[idx] ?? prose.length);
+    if (matched) out.push(matched);
   }
-  return null;
+  const proseMatch = matchIn(prose, (idx) => idx);
+  if (
+    proseMatch &&
+    !out.some((each) => each.before === proseMatch.before && each.after === proseMatch.after)
+  ) {
+    out.push(proseMatch);
+  }
+  return out;
 }
 
 export const hasAffixes = (prose: string, before: string, after: string): boolean =>
@@ -182,14 +210,26 @@ export function sentenceAffixes(
   };
 }
 
+/** Candidate prose affixes for the words the program said its Update replaces (displayed first, then prose). */
+export function namedWordsCandidates(
+  state: BlockRead,
+  target: UpdateCitationTarget,
+): { before: string; after: string }[] {
+  return target.replaces === undefined
+    ? []
+    : namedAffixCandidates(
+        state.prose,
+        target.replaces,
+        (start, end) => holdsTarget(state, target, start, end),
+        state.shown,
+        state.proseOffsets,
+      );
+}
+
 /** The cited Block's prose before and after the words the program said its Update replaces. */
 export function namedWordsAffixes(
   state: BlockRead,
   target: UpdateCitationTarget,
 ): { before: string; after: string } | null {
-  return target.replaces === undefined
-    ? null
-    : namedAffixes(state.prose, target.replaces, (start, end) =>
-        holdsTarget(state, target, start, end),
-      );
+  return namedWordsCandidates(state, target)[0] ?? null;
 }

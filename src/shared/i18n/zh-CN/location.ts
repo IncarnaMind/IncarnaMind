@@ -3,6 +3,8 @@ import type { messages as english } from "../en/location";
 export const messages = {
   "location.comment": "{author} 的批注",
   "location.comment.anonymous": "批注",
+  "location.comment.cell": "{author} 在 {cell} 的批注",
+  "location.comment.cell.anonymous": "{cell} 的批注",
   "location.figure": "图 {number}",
   "location.lines.one": "第 {range} 行",
   "location.lines.other": "第 {range} 行",
@@ -21,6 +23,8 @@ export const messages = {
   "location.section": "§ {heading}",
   "location.section.comment": "{section}，{author} 的批注",
   "location.section.comment.anonymous": "{section}，批注",
+  "location.section.comment.cell": "{section}，{author} 在 {cell} 的批注",
+  "location.section.comment.cell.anonymous": "{section}，{cell} 的批注",
   "location.section.figure": "{section}，图 {number}",
   "location.section.notes": "§ 注释",
   "location.section.paragraph.one": "{section}，第 {range} 段",

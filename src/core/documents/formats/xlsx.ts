@@ -24,13 +24,8 @@ import { putWorkedValues } from "../../workbooks/worked";
 import { ExtractionError } from "./errors";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Sheet, type Workbook } from "./grid";
 import { displayNumber, displayText } from "./numberDisplay";
-import {
-  builtInFormat,
-  formatNumber,
-  generalNumber,
-  isDateFormat,
-  isoDateToSerial,
-} from "./numbers";
+import { builtInFormat, generalNumber, isDateFormat, isoDateToSerial } from "./numbers";
+import { formatNumber } from "./numberText";
 import { mainRootOf, OfficePackage, partOfType, relationshipOfType } from "./officePackage";
 import {
   cellIndex,
@@ -42,6 +37,7 @@ import {
   widthToPixels,
 } from "./sheetLayout";
 import { type ImageBudget, MAX_WORKBOOK_IMAGE_BYTES, readSheetExtras } from "./xlsxDrawings";
+import { definedNames } from "./xlsxNames";
 import {
   brokenPart,
   cutRows,
@@ -50,6 +46,7 @@ import {
   watchedChunks,
   wordsKept,
 } from "./xlsxRows";
+import { finishWorkbookExtras, readExtrasForSheets } from "./xlsxSheetExtras";
 import { readFont, readStyles, struckStyles, type WorkbookStyles } from "./xlsxStyles";
 import {
   child,
@@ -64,16 +61,23 @@ import {
 import { openPackage } from "./zip";
 
 /** The largest a sheet or the shared strings may inflate to while being read. */
-const MAX_STREAMED_BYTES = 256 * 1024 * 1024;
+export const MAX_STREAMED_BYTES = 256 * 1024 * 1024;
 
 /** The furthest column the preview's layout follows formatting to. */
 const MAX_LAYOUT_COLUMNS = 512;
+
+/** A character XML can't hold as itself, or a line break some programs write: "_x000D_" (ECMA-376 22.9.2.19). */
+const unescaped = (text: string) =>
+  text.replace(/_x([0-9A-Fa-f]{4})_/g, (_, code: string) => {
+    const character = String.fromCharCode(Number.parseInt(code, 16));
+    return character < " " && !/\s/.test(character) ? "" : character;
+  });
 
 /** A rich-text string item's text: plain <t>, or runs <r><t>; phonetic hints (<rPh>) aren't text. */
 const stringItem = (si: XmlElement) =>
   elements(si)
     .filter((each) => is(each, "t") || is(each, "r"))
-    .map((each) => (is(each, "t") ? textOf(each) : textOf(child(each, "t") ?? each)))
+    .map((each) => unescaped(textOf(is(each, "t") ? each : (child(each, "t") ?? each))))
     .join("");
 
 /** A string item's runs, when they have fonts of their own; undefined for plain text. */
@@ -82,7 +86,7 @@ function stringRuns(si: XmlElement, styles: WorkbookStyles): TextRun[] | undefin
   if (!runs.some((run) => child(run, "rPr"))) return undefined;
   return runs.map((run) => {
     const properties = child(run, "rPr");
-    const text = textOf(child(run, "t") ?? run);
+    const text = unescaped(textOf(child(run, "t") ?? run));
     return properties ? { text, font: readFont(properties, styles.color) } : { text };
   });
 }
@@ -129,13 +133,14 @@ export async function workbookSheets(
  * hidden ones too. With `layout`, it also reads how they look, for the sheet
  * preview (see the file's comment). Hidden sheets are read after the visible
  * ones, under a budget of their own, so the Units a Citation already points at
- * keep their numbers (#740).
+ * keep their numbers (#740). `only`: the sheets to read, by their names in capitals.
  */
 export async function readWorkbook(
   bytes: Uint8Array,
   limits: Limits = { rows: MAX_ROWS, cells: MAX_CELLS },
   layout?: LayoutOptions,
   readHidden = false,
+  only?: ReadonlySet<string>,
 ): Promise<Workbook> {
   const zip = openPackage(bytes);
   const pkg = new OfficePackage(zip);
@@ -219,6 +224,7 @@ export async function readWorkbook(
     const isChartSheet =
       rel?.type.endsWith("/chartsheet") === true || (part?.includes("chartsheets/") ?? false);
     const name = entry.attrs.name ?? `Sheet${(positions.get(entry) ?? 0) + 1}`;
+    if (only && !only.has(name.toUpperCase())) continue;
     const hidden = isHiddenSheet(entry);
     if (!readHidden && hidden) {
       hiddenSheets.push(name);
@@ -394,13 +400,18 @@ export async function readWorkbook(
   };
   const names = definedNames(workbook, entries);
   if (names.length > 0) facts.names = names;
-  const read = {
+  const extraParts =
+    !looks && !only
+      ? await readExtrasForSheets(pkg, sheets, parts, drawingIds, chartSheetFlags, sheetsNotRead)
+      : {};
+  const read: Workbook = {
     sheets,
     truncated: visibleTruncated || truncated,
     hiddenSheets,
     rowsCut,
     sheetsNotRead,
     damagedSheets: [...damaged.keys()],
+    ...extraParts,
     facts,
     unreadable: pkg.unreadable,
     ...(stringsCut && { stringsCut: true as const }),
@@ -581,12 +592,11 @@ function readCell(
       const format = formats[Number(c.attrs.s ?? 0)];
       value = format ? formatNumber(parsed, format, date1904) : generalNumber(parsed);
       const isDate = format !== undefined && isDateFormat(format);
-      numeric = !isDate;
+      numeric = true;
       if (isDate) date = true;
       // Excel computes with the stored number; a date stays its ISO text.
       if (!isDate && value.trim() !== generalNumber(parsed)) stored = parsed;
     }
-    numeric = numeric || /^\d{4}-\d\d-\d\d/.test(value);
   } else if (type === "d") {
     value = raw;
     const serial = isoDateToSerial(raw, date1904);
@@ -594,7 +604,7 @@ function readCell(
       number = serial;
       date = true;
     }
-  } else value = raw; // str (a formula's text), e (an error)
+  } else value = unescaped(raw); // str (a formula's text), e (an error)
   value = value.trim();
   if (value === "") return null;
   return {
@@ -628,6 +638,7 @@ export async function extractXlsx(
     throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
   const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
   await putWorkedValues(units, workbook, () => readWorkbook(bytes, limits, undefined, true));
+  finishWorkbookExtras(units, workbook);
   return { units, workbook };
 }
 
@@ -737,19 +748,4 @@ class SheetFormulas {
     }
     return text === "" ? null : text;
   }
-}
-
-/** A workbook's defined names, but Excel's own (print areas, filters: "_xlnm."). */
-function definedNames(
-  workbook: XmlElement,
-  sheets: readonly XmlElement[],
-): NonNullable<WorkbookFacts["names"]> {
-  return descendants(workbook, "definedName").flatMap((each) => {
-    const name = each.attrs.name ?? "";
-    const refersTo = textOf(each).trim();
-    if (name === "" || refersTo === "" || /^_xlnm\./i.test(name)) return [];
-    const local = each.attrs.localSheetId;
-    const sheet = local === undefined ? null : (sheets[Number(local)]?.attrs.name ?? null);
-    return [{ name, sheet, refersTo }];
-  });
 }

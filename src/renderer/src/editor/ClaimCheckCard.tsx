@@ -17,12 +17,10 @@ import type * as Y from "yjs";
 import type {
   AgentPairing,
   CitationAttributes,
-  ClaimChange,
   ClaimCheckPart,
   ClaimPartSpan,
   QuotedWords,
 } from "../../../core/api";
-import { changeView } from "../../../shared/checkChange";
 import {
   citedSpeakers,
   type QuotedWordsOnPage,
@@ -48,12 +46,12 @@ import {
   openKind,
   type Translate,
 } from "../../../shared/locations";
+import { onlyOwnWorkings } from "../../../shared/ownWorkings";
 import { stoppedAtBudget } from "../../../shared/readBudget";
 import { comparableSentence } from "../../../shared/sentences";
 import { checkedByMe } from "../../../shared/signOffs";
 import { unreadFiguresOf } from "../../../shared/unreadFigures";
 import { verificationOf } from "../../../shared/verification";
-import { savedPageSource } from "../../../shared/webSource";
 import { useAddedDocuments } from "../addedDocuments";
 import { askToFix, searchWebWithOwnAi, useFixingSentence } from "../askAboutNote";
 import { askedAbout, useAgentRequests, useAgentsToAsk, useNoModel } from "../askYourAi";
@@ -95,11 +93,12 @@ import {
 } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
 import { useObjectMenu } from "../components/ObjectMenu";
-import { LineAction } from "../components/ProblemLine";
+import { LineAction, ProblemLine } from "../components/ProblemLine";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
 import { offersCut, offersCutSentence } from "../cutPart";
 import { useEdits } from "../editWithAi";
+import { errorMessage } from "../errors";
 import { openFigureSchedule } from "../figures";
 import { useFindSources } from "../findSources";
 import { fixSentence, offersFixSentence } from "../fixSentence";
@@ -135,12 +134,7 @@ import {
   sentenceOf,
 } from "../unsupportedFixes";
 import { recordUsage } from "../usage";
-import {
-  type CitationDecision,
-  citationDecision,
-  citationsOf,
-  quotedWordsAsks,
-} from "./alreadyCited";
+import { type CitationDecision, citationDecision, quotedWordsAsks } from "./alreadyCited";
 import { CardKeyHint } from "./CardKeyHint";
 import { ChangedCitations } from "./ChangedSourceNotice";
 import { CheckChangeView } from "./CheckChangeView";
@@ -149,6 +143,7 @@ import { FoldedQuotes, QuoteGroupView, setQuotesFolded, useQuotesFolded } from "
 import { CheckWorkingView } from "./CheckWorkingView";
 import { ChooseCitationAction } from "./ChooseCitationAction";
 import { CardButtons, CardMenu } from "./ClaimCardActions";
+import { ClaimKeptCitations } from "./ClaimKeptCitations";
 import { ClaimLeftUnread, ClaimNotSearched } from "./ClaimLeftUnread";
 import { ClaimOutline } from "./ClaimOutline";
 import { ClaimOwnAiStatus, useClaimCardBox, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
@@ -173,9 +168,10 @@ import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanE
 import { matchesPage, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
 import { ClaimSums } from "./ClaimSums";
+import { ClaimWebPages } from "./ClaimWebPages";
 import { Working } from "./ClaimWorking";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
-import { CountableLeftOutLine } from "./CountableLeftOutLine";
+import { CountableLeftOutLine, excludedCopyWords } from "./CountableLeftOutLine";
 import { type CardAction, splitActions } from "./cardActions";
 import {
   cameBack,
@@ -185,7 +181,7 @@ import {
   keepFocusInside,
   returnAtEnds,
 } from "./cardFocus";
-import { placeChange } from "./changePlacement";
+import type { PlacedChange } from "./changePlacement";
 import { useRecordCheckMarkDwell } from "./checkMarkDwell";
 import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
@@ -213,6 +209,12 @@ import {
 } from "./fileCardContext";
 import { openFootnote } from "./footnoteSchema";
 import { LibrarySource } from "./LibrarySource";
+import {
+  claimAtLivePlace,
+  type OpenClaimLive,
+  readOpenClaimLive,
+  sameOpenClaimLive,
+} from "./liveClaim";
 import { decideAndGoOn, useLooksBeside } from "./lookWalk";
 import {
   ConversationIdContext,
@@ -233,7 +235,7 @@ import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
-import { checkedRowWords, rowAt } from "./rowResults";
+import { changeOnCard, checkedRowWords, rowAt } from "./rowResults";
 import { signOffWords } from "./SignOff";
 import { saidOf } from "./saidWords";
 import {
@@ -260,6 +262,7 @@ const TONE: Record<ClaimMarkState, string> = {
   unsupported: "unsupported",
   contradicted: "contradicted",
   "own-view": "own-view",
+  "works-out": "own-view",
   "not-checked": "cant-check",
   "needs-recheck": "checking",
 };
@@ -454,8 +457,29 @@ function sameOpenPopoverProps(a: OpenClaimPopoverProps, b: OpenClaimPopoverProps
  * The open check card, outline, and all card-only store subscriptions: mounted only while a mark's
  * card is pinned or peeking so hundreds of closed marks stay lightweight (#3943).
  */
-export const OpenClaimPopover = memo(function OpenClaimPopover({
-  given,
+export const OpenClaimPopover = memo(function OpenClaimPopover(props: OpenClaimPopoverProps) {
+  const { given, markKey, editor, readOnly } = props;
+  const seenKeyRef = useRef<string | null>(null);
+  if (seenKeyRef.current !== markKey && claimNow(editor.state, markKey) !== null) {
+    seenKeyRef.current = markKey;
+  }
+  // Follow only changes to this sentence, its Citations, or editability so typing elsewhere in a
+  // long Note does not re-render the open card on every keystroke (#3943).
+  const live = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      if (seenKeyRef.current !== markKey && claimNow(current.state, markKey) !== null) {
+        seenKeyRef.current = markKey;
+      }
+      return readOpenClaimLive(current, markKey, given, readOnly, seenKeyRef.current === markKey);
+    },
+    equalityFn: sameOpenClaimLive,
+  });
+  if (!live) return null;
+  return <OpenClaimPopoverBody {...props} live={live} />;
+}, sameOpenPopoverProps);
+
+function OpenClaimPopoverBody({
   markKey,
   editor,
   mindId,
@@ -474,53 +498,13 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   dismiss,
   sourcePickerChanged,
   returnToNote,
-}: OpenClaimPopoverProps) {
-  // Follow only changes to this sentence, its Citations, or editability so typing elsewhere in a
-  // long Note does not re-render the open card on every keystroke (#3943).
-  const live = useEditorState({
-    editor,
-    selector: ({ editor: current }) => {
-      const found = claimNow(current.state, markKey, given);
-      const cited = citationsOf(current.state, found);
-      const changeKey = readOnly
-        ? ""
-        : (() => {
-            const placed = placeChange(current.state, found);
-            return placed.ok
-              ? `ok:${placed.edits.map((e) => `${e.from - found.sentence.from}:${e.to - found.sentence.from}:${e.text}`).join(",")}`
-              : placed.why;
-          })();
-      const correctionsKey = readOnly
-        ? ""
-        : correctionsFor(current, found)
-            .map((c) => `${c.span?.start ?? ""}:${c.span?.end ?? ""}:${c.correction.from}`)
-            .join("|");
-      return {
-        claim: found,
-        cited,
-        editable: current.isEditable,
-        rowText: rowAt(current, found.sentence.from),
-        changeKey,
-        correctionsKey,
-        citedKey: cited
-          .map(
-            (each) =>
-              `${each.number}:${each.attributes.documentId ?? ""}:${each.attributes.contentHash ?? ""}:${each.attributes.passageId ?? ""}:${each.attributes.pageFrom ?? ""}:${each.attributes.pageTo ?? ""}:${each.attributes.location ?? ""}:${each.attributes.check ?? ""}:${each.attributes.quote ?? ""}:${each.attributes.quotedWords ?? ""}`,
-          )
-          .join("|"),
-      };
-    },
-    equalityFn: (a, b) =>
-      b !== null &&
-      a.editable === b.editable &&
-      a.rowText === b.rowText &&
-      a.changeKey === b.changeKey &&
-      a.correctionsKey === b.correctionsKey &&
-      a.citedKey === b.citedKey &&
-      readsTheSame(a.claim, b.claim),
-  });
+  live,
+}: OpenClaimPopoverProps & { live: OpenClaimLive }) {
   const claim = live.claim;
-  const currentClaim = () => claimNow(editor.state, markKey, claim);
+  const withCurrent = (act: (now: ShownClaim) => void) => {
+    const now = claimNow(editor.state, markKey);
+    if (now) act(now);
+  };
   const state = claim.shown.state;
   const awaiting = foundElsewhere(claim);
   const running = useChecks((store) => store.running[mindId] !== undefined);
@@ -557,8 +541,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   const corrections =
     readOnly || running || editing || fixable || fileOnly ? [] : correctionsFor(editor, claim);
   // The one test ⌘K and Accept ask too, so Accept is offered only where it works (#3715).
-  const placed = readOnly ? { ok: false as const } : changeToMake(editor, mindId, claim);
-  const ownChange = placed.ok ? placed.change : null;
+  const placed = readOnly ? null : changeToMake(editor, mindId, claim);
   const agents = useAgentsToAsk(mindId);
   // With the Note's own input, its fix goes into the Note's conversation, on the AI that runs it (#3896).
   const noteAgent = useBackgroundAgent(mindId);
@@ -631,12 +614,13 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   };
 
   /** What settles the sentence: the card of the next place opens where one goes through them. */
-  const decided = (decide: () => void, inNote = false) => {
-    if (!decideAndGoOn(note, currentClaim(), decide, dismiss)) done(inNote);
-  };
+  const decided = (decide: (now: ShownClaim) => void, inNote = false) =>
+    withCurrent((now) => {
+      if (!decideAndGoOn(note, now, () => decide(now), dismiss)) done(inNote);
+    });
 
-  const shiftedPart = <T extends { citation: NumberedCitation }>(part: T): T => {
-    const delta = currentClaim().sentence.from - claim.sentence.from;
+  const shiftedPart = <T extends { citation: NumberedCitation }>(now: ShownClaim, part: T): T => {
+    const delta = now.sentence.from - claim.sentence.from;
     return delta === 0
       ? part
       : { ...part, citation: { ...part.citation, pos: part.citation.pos + delta } };
@@ -730,120 +714,141 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             editor={editor}
             decision={decision}
             added={added}
-            onAdd={() => {
-              if (addAsCitation(editor, currentClaim(), onPage)) {
-                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
-              }
-              done(true);
-            }}
-            onWiden={() => {
-              const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
-              if (nowDecision.kind === "widen" && widenCitation(editor, nowDecision)) {
-                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
-              }
-              done(true);
-            }}
-            onReplace={() => {
-              const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
-              if (nowDecision.kind === "replace" && replaceCitation(editor, nowDecision, onPage)) {
-                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
-              }
-              done(true);
-            }}
+            onAdd={() =>
+              withCurrent((now) => {
+                if (addAsCitation(editor, now, onPage)) {
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                }
+                done(true);
+              })
+            }
+            onWiden={() =>
+              withCurrent((now) => {
+                const nowDecision = citationDecision(editor.state, now, onPage);
+                if (nowDecision.kind === "widen" && widenCitation(editor, nowDecision)) {
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                }
+                done(true);
+              })
+            }
+            onReplace={() =>
+              withCurrent((now) => {
+                const nowDecision = citationDecision(editor.state, now, onPage);
+                if (
+                  nowDecision.kind === "replace" &&
+                  replaceCitation(editor, nowDecision, onPage)
+                ) {
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                }
+                done(true);
+              })
+            }
             partCitations={{
               claim,
               onPage,
-              onAdd: (parts) => {
-                const outcome = addPartCitations(editor, currentClaim(), parts, onPage);
-                if (outcome === "changed")
-                  useNotices
-                    .getState()
-                    .showError(new Error(translateNow("error.check.partChanged")));
-                else if (outcome === "added")
-                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
-                done(true);
-              },
-              onWiden: (part) => {
-                if (widenCitation(editor, shiftedPart(part))) {
-                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
-                }
-                done(true);
-              },
-              onReplace: (part) => {
-                if (replaceCitation(editor, shiftedPart(part), onPage)) {
-                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
-                }
-                done(true);
-              },
+              onAdd: (parts) =>
+                withCurrent((now) => {
+                  const outcome = addPartCitations(editor, now, parts, onPage);
+                  if (outcome === "changed")
+                    useNotices
+                      .getState()
+                      .showError(new Error(translateNow("error.check.partChanged")));
+                  else if (outcome === "added")
+                    recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                  done(true);
+                }),
+              onWiden: (part) =>
+                withCurrent((now) => {
+                  if (widenCitation(editor, shiftedPart(now, part))) {
+                    recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                  }
+                  done(true);
+                }),
+              onReplace: (part) =>
+                withCurrent((now) => {
+                  if (replaceCitation(editor, shiftedPart(now, part), onPage)) {
+                    recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                  }
+                  done(true);
+                }),
             }}
-            onCheckAgain={(allDocuments) => {
-              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments, place);
-            }}
+            onCheckAgain={(allDocuments) =>
+              withCurrent((now) => {
+                void checkAgain(editor, mindId, doc, now, allDocuments, place);
+              })
+            }
             onUseWording={
               holdsWordValue(editor.state.doc, claim.sentence)
                 ? undefined
-                : (part) => decided(() => applyDocumentWording(editor, currentClaim(), part), true)
+                : (part) => decided((now) => applyDocumentWording(editor, now, part), true)
             }
-            onCheckPart={(span) => {
-              const now = currentClaim();
-              const opinion = opinionChecks(editor, doc).find(
-                (each) =>
-                  each.id === now.check.id &&
-                  each.span.start === span.start &&
-                  each.span.end === span.end,
-              );
-              if (opinion) checkOpinion(editor, mindId, doc, opinion, place);
-            }}
+            onCheckPart={(span) =>
+              withCurrent((now) => {
+                const opinion = opinionChecks(editor, doc).find(
+                  (each) =>
+                    each.id === now.check.id &&
+                    each.span.start === span.start &&
+                    each.span.end === span.end,
+                );
+                if (opinion) checkOpinion(editor, mindId, doc, opinion, place);
+              })
+            }
             onOpen={done}
             fixable={fixable}
-            onFix={() => {
-              const now = currentClaim();
-              if (fixable) {
-                void fixSentence(editor, mindId, doc, now);
-                done(true);
-                return;
-              }
-              if (now.footnote) {
-                const id: unknown = editor.state.doc.nodeAt(now.footnote.from)?.attrs.id;
-                if (typeof id === "string") openFootnote(editor, id);
+            onFix={() =>
+              withCurrent((now) => {
+                if (fixable) {
+                  void fixSentence(editor, mindId, doc, now);
+                  done(true);
+                  return;
+                }
+                if (now.footnote) {
+                  const id: unknown = editor.state.doc.nodeAt(now.footnote.from)?.attrs.id;
+                  if (typeof id === "string") openFootnote(editor, id);
+                  done();
+                  return;
+                }
+                // No model to rewrite it: the sentence is selected for the User's own words.
+                editor
+                  .chain()
+                  .focus()
+                  .setTextSelection({ from: now.sentence.from, to: now.sentence.to })
+                  .run();
                 done();
-                return;
-              }
-              // No model to rewrite it: the sentence is selected for the User's own words.
-              editor
-                .chain()
-                .focus()
-                .setTextSelection({ from: now.sentence.from, to: now.sentence.to })
-                .run();
-              done();
-            }}
-            onFindSources={() => {
-              useFindSources.getState().show({ query: sentenceOf(editor, currentClaim()) });
-              done();
-            }}
-            onSearchWeb={() => {
-              const sentence = sentenceOf(editor, currentClaim());
-              void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
-              done();
-            }}
-            onRemove={() => decided(() => removeClaimMark(editor, currentClaim()))}
-            onMatchesPage={matchesPage(editor, mindId, markKey, readOnly)}
-            onCut={() => {
-              void cutUnsupported(editor, mindId, doc, currentClaim());
-              done();
-            }}
-            onCutSentence={() => decided(() => cutSentence(editor, currentClaim()))}
-            onKeep={() => decided(() => keepAsView(editor, currentClaim()))}
-            onCorrect={(span) =>
-              decided(() => applyCorrection(editor, mindId, doc, currentClaim(), span), true)
+              })
             }
-            change={ownChange}
+            onFindSources={() =>
+              withCurrent((now) => {
+                useFindSources.getState().show({ query: sentenceOf(editor, now) });
+                done();
+              })
+            }
+            onSearchWeb={async () => {
+              const now = claimNow(editor.state, markKey);
+              if (!now) return;
+              await searchWebWithOwnAi(mindId, sentenceOf(editor, now));
+              done();
+            }}
+            onRemove={() => decided((now) => removeClaimMark(editor, now))}
+            onMatchesPage={matchesPage(editor, mindId, markKey, readOnly)}
+            onCut={() =>
+              withCurrent((now) => {
+                void cutUnsupported(editor, mindId, doc, now);
+                done();
+              })
+            }
+            onCutSentence={() => decided((now) => cutSentence(editor, now))}
+            onKeep={() => decided((now) => keepAsView(editor, now))}
+            onCorrect={(span) =>
+              decided((now) => applyCorrection(editor, mindId, doc, now, span), true)
+            }
+            placed={placed}
             beside={beside}
             onAccept={() =>
-              decided(() => acceptChange(editor, mindId, doc, currentClaim(), !noModel), true)
+              decided((now) => acceptChange(editor, mindId, doc, now, !noModel), true)
             }
             use={!readOnly && !fileOnly && offersUseFigure(editor, claim)}
-            onUse={() => decided(() => applyFigure(editor, mindId, doc, currentClaim()), true)}
+            onUse={() => decided((now) => applyFigure(editor, mindId, doc, now), true)}
             ask={readOnly || askVerdictOf(editor, claim) === null || fixingBy ? [] : askable}
             askFirst={noModel || fileOnly}
             fileOnly={fileOnly}
@@ -853,18 +858,20 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
                 : asked &&
                   t(asked.read ? "agents.ask.read" : "agents.ask.waiting", { agent: asked.agent })
             }
-            onAsk={(agent) => {
-              const sentence = askedSentenceOf(editor, currentClaim());
-              if (sentence) void askToFix(agent, mindId, editor.state, [sentence]);
-              done();
-            }}
+            onAsk={(agent) =>
+              withCurrent((now) => {
+                const sentence = askedSentenceOf(editor, now);
+                if (sentence) void askToFix(agent, mindId, editor.state, [sentence]);
+                done();
+              })
+            }
           />
         </Popover>,
         document.body,
       )}
     </>
   );
-}, sameOpenPopoverProps);
+}
 
 export interface MarginClaimButtonProps {
   claim: ShownClaim;
@@ -929,8 +936,8 @@ export const MarginClaimButton = memo(function MarginClaimButton({
   selected,
   quotedOnPage,
 }: MarginClaimButtonProps) {
-  const now = claimNow(editor.state, markKey, given);
-  const claim = readsTheSame(now, given) ? now : given;
+  const claim = claimAtLivePlace(editor.state, markKey, given);
+  if (!claim) return null;
   const mark = markOf(claim);
   const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(claim.reads);
   const awaiting = foundElsewhere(claim);
@@ -1002,18 +1009,24 @@ export const MarginClaimMark = memo(function MarginClaimMark({
 }: MarginClaimMarkProps) {
   // Where the sentence is now: a mark isn't drawn again for an edit that only moved it. A result
   // that came since waits for the margin, which decides whether it shows and plays its entrance.
-  const now = claimNow(editor.state, markKey, given);
-  const claim = readsTheSame(now, given) ? now : given;
-  const state = claim.shown.state;
-  const mark = markOf(claim);
+  const seenKeyRef = useRef<string | null>(null);
+  const liveClaim = claimAtLivePlace(editor.state, markKey, given);
+  if (liveClaim !== null) seenKeyRef.current = markKey;
+  const missingAfterSeen = liveClaim === null && seenKeyRef.current === markKey;
+  const claim =
+    liveClaim ??
+    (!missingAfterSeen && given.sentence.to <= editor.state.doc.content.size ? given : null);
+  const effective = claim ?? given;
+  const state = effective.shown.state;
+  const mark = markOf(effective);
   // Supported by the User's own notes alone: a box, so shape says it as well as colour (#335).
-  const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(claim.reads);
-  const awaiting = foundElsewhere(claim);
+  const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(effective.reads);
+  const awaiting = foundElsewhere(effective);
   // What a decision model's first reading leans to, while no verdict stands behind it (#3118).
-  const leaning = firstReadingShown(claim);
+  const leaning = firstReadingShown(effective);
   // The card opens by its mark, as two sentences can hold one check.
   const id = markKey;
-  const open = claim.kind !== "chart" && (pinned || peeking);
+  const open = claim !== null && claim.kind !== "chart" && (pinned || peeking);
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -1048,7 +1061,12 @@ export const MarginClaimMark = memo(function MarginClaimMark({
   }, []);
 
   const [quotedOnPage, setQuotedOnPage] = useState<QuotedWordsOnPage | undefined>(undefined);
-  const { plus, quotedAsks, headingKey } = markDisplayInfo(editor, claim, readOnly, quotedOnPage);
+  const info = claim ? markDisplayInfo(editor, claim, readOnly, quotedOnPage) : null;
+  const { plus, quotedAsks, headingKey } = info ?? {
+    plus: false,
+    quotedAsks: NO_QUOTED_ASKS,
+    headingKey: "claim.state.notChecked" as MessageKey,
+  };
   const heading = t(headingKey);
   const label = fixingBy
     ? t("claim.fixing", { agent: fixingBy })
@@ -1171,6 +1189,8 @@ export const MarginClaimMark = memo(function MarginClaimMark({
     if (state === "contradicted")
       useAppStore.getState().updateGettingStarted({ mistakeSeen: true });
   };
+
+  if (!claim) return null;
 
   return (
     <>
@@ -1472,7 +1492,7 @@ export function ClaimCard({
   onCutSentence,
   onKeep,
   onCorrect,
-  change = null,
+  placed = null,
   beside = null,
   onAccept,
   use,
@@ -1516,16 +1536,16 @@ export function ClaimCard({
   fixable: boolean;
   onFix(): void;
   onFindSources(): void;
-  onSearchWeb(): void;
+  onSearchWeb(): Promise<void> | void;
   onRemove(): void;
   /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
-  onMatchesPage: ((quote: CitationAttributes) => void) | null;
+  onMatchesPage: ((quote: CitationAttributes) => Promise<void> | void) | null;
   onCut(): void;
   onCutSentence(): void;
   onKeep(): void;
   onCorrect(span: ClaimPartSpan | null): void;
-  /** The change the User's own AI gave with the check, where it can be made now (#3715). */
-  change?: ClaimChange | null;
+  /** The change the User's own AI gave with the check, or why it can't be made now (#3715). */
+  placed?: PlacedChange | null;
   /** The places needing a look before and after it, on a Note; a file's come with its actions. */
   beside?: PlacesBeside | null;
   /** Makes it. */
@@ -1567,8 +1587,8 @@ export function ClaimCard({
   const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(check);
   // A checked file's table row is checked whole, on its first cell (#3412): the card says the whole
   // row, its figures with it, not the first cell alone (#3493).
-  const row =
-    verified !== null ? rowAt(editor, claim.sentence.from) : checkedRowWords(editor, claim);
+  const ofRow = verified !== null || checkedRowWords(editor, claim) !== null;
+  const row = ofRow ? rowAt(editor, claim.sentence.from) : null;
   const sentence = comparableSentence(row || saidOf(claim));
   const decided = state === "supported" || state === "contradicted";
   const calculation = decided ? check.calculation : null;
@@ -1582,6 +1602,7 @@ export function ClaimCard({
     (state === "contradicted" || state === "unsupported");
   // The writer's own view gives what the Documents hold on it as its part's row (#3322).
   const ownView = state === "own-view";
+  const isQuiet = ownView || state === "works-out";
   const partRows = ownView && check.parts?.length ? check.parts : claimPartRows(check);
   const solePart = partRows ? undefined : check.parts?.[0];
   const soleWorking = solePart ? workedOutOf(solePart) : null;
@@ -1597,8 +1618,7 @@ export function ClaimCard({
     (partRows
       ? unsupportedParts.length > 0 && unsupportedParts.every((part) => part.citedCaseUnchecked)
       : check.citedCaseUnchecked);
-  const ownWorkings =
-    state === "unsupported" && check.excluded.some((left) => left.reason === "own-workings");
+  const ownWorkings = onlyOwnWorkings(shown, check);
   const covers =
     state === "unsupported" && !differs && !fixes && !decisionMissing && !ownWorkings
       ? coveredPart(check.unsupported)
@@ -1677,21 +1697,11 @@ export function ClaimCard({
       ]
     : [];
   const wholeRead = readDocumentsText(check.readDocuments ?? [], documents, t, language);
-  const evidenceDocument = evidence
-    ? documents.find((each) => each.id === evidence.documentId)
-    : undefined;
-  const savedPage = evidenceDocument?.web;
-  const savedFrom = savedPage && {
-    address: savedPage.address,
-    savedAt:
-      savedPage.versions.find((each) => each.contentHash === evidence?.contentHash)?.fetchedAt ??
-      savedPage.fetchedAt,
-  };
   const nothingFound = saysNotFound(shown, check, cited.length);
   const pickRead = check.action === "check-against-document" ? check.read : null;
   const findSourcesOffered = offersFindSources(editor, claim);
   const objectMenu = useObjectMenu({ kind: "check", id: check.id });
-  const checkedIn = decided || awaiting || ownView || state === "unsupported";
+  const checkedIn = decided || awaiting || isQuiet || state === "unsupported";
   const cuttable = fixes && offersCut(editor, claim);
   const pastCap = shown.state === "not-checked" && shown.reason === "too-many";
   // Review… is the Check, which asks the User to allow what checks send now (#2525); allowed
@@ -1862,9 +1872,17 @@ export function ClaimCard({
   const fileCard = useContext(FileCardContext);
   const filePlace = fileCard?.placeOf(check.id) ?? null;
   const fileChange = fileCard && fileCardChange(fileCard, claim);
+  const change = placed?.change ?? null;
   const given = change ?? fileChange;
-  const changeShown = given && !checking ? changeView(saidOf(claim), given) : null;
-  const accept = change && changeShown ? onAccept : null;
+  const changeShown = given && !checking ? changeOnCard(editor.state.doc, claim, given) : null;
+  const accept = placed?.ok && changeShown ? onAccept : null;
+  const chosenFrom: MessageKey | null = !changeShown
+    ? null
+    : placed?.ok === false && placed.why === "choice"
+      ? "claim.change.dropDown"
+      : fileChange && fileCard?.isOffList(check.id, saidOf(claim), fileChange)
+        ? "claim.change.offList"
+        : null;
 
   // One "Checked by me" for every Citation of the sentence the card shows (#2869).
   const signable = [
@@ -1944,6 +1962,16 @@ export function ClaimCard({
   // Its Answer's judgement read only its Citations: a check in the Note searches for the rest
   // first, before its words are changed to what a Citation says (#2809).
   const searchFirst = canEdit && state === "unsupported" && check.citedOnly === true && fixes;
+  const [failedAction, setFailedAction] = useState<{ checkId: string; error: unknown } | null>(
+    null,
+  );
+  const actionProblem = failedAction?.checkId === claim.check.id ? failedAction.error : null;
+  const runCardAction = (action: () => Promise<void> | void) => {
+    setFailedAction(null);
+    void Promise.resolve()
+      .then(action)
+      .catch((error: unknown) => setFailedAction({ checkId: claim.check.id, error }));
+  };
   const actions = (
     [
       canEdit &&
@@ -2081,7 +2109,7 @@ export function ClaimCard({
           testId: "claim-search-web",
           icon: FindSourcesLineIcon,
           label: t("claim.searchWeb"),
-          onClick: onSearchWeb,
+          onClick: () => runCardAction(onSearchWeb),
         },
       canEdit &&
         state === "unsupported" &&
@@ -2100,7 +2128,7 @@ export function ClaimCard({
           icon: CheckLineIcon,
           label: t("citation.pageChecked"),
           primary: true,
-          onClick: () => onMatchesPage(toConfirm),
+          onClick: () => runCardAction(() => onMatchesPage(toConfirm)),
         },
       // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
@@ -2123,7 +2151,7 @@ export function ClaimCard({
           onClick: () => onCheckAgain(),
         },
       canEdit &&
-        ownView && {
+        isQuiet && {
           key: "check-again",
           testId: "claim-check-again",
           icon: RetryLineIcon,
@@ -2170,7 +2198,7 @@ export function ClaimCard({
       state === "supported" ||
       state === "unsupported" ||
       state === "contradicted" ||
-      ownView ||
+      isQuiet ||
       state === "needs-recheck") &&
     checkedWith(awaiting ? claim.check : check) !== null;
   const about = [
@@ -2351,7 +2379,7 @@ export function ClaimCard({
 
   const hasQuote = citedQuote?.quote || resting || property || library || scanCantCheck !== null;
   const groups = soleRow
-    ? quoteGroups(check, state, soleQuotes)
+    ? quoteGroups(check, state, soleQuotes, workedOutOf(soleRow.part) !== null)
     : quoteGroups(check, state, hasQuote && evidence ? [evidence] : []);
   const named = groups.flatMap((group) =>
     group.role ? [{ role: group.role, count: group.quotes.length }] : [],
@@ -2559,14 +2587,7 @@ export function ClaimCard({
       if (left.documentId === verified) return null;
       return (
         <p key={left.documentId} data-testid="claim-left-out" className="citation-card-note">
-          {t(
-            left.reason === "same-text"
-              ? "evidence.excluded.sameText"
-              : "evidence.excluded.checked",
-            {
-              name,
-            },
-          )}
+          {excludedCopyWords(left.reason, left.documentId, name, doc, Boolean(fileCard), t)}
         </p>
       );
     }
@@ -2707,7 +2728,7 @@ export function ClaimCard({
         )}
       </div>
       <div className="claim-card-scroll" ref={scrollRef} data-scrolls={scrolls || undefined}>
-        {!stale && <ClaimSums check={check} />}
+        {!stale && <ClaimSums check={check} onWrongRow={claim.onWrongRow === true} />}
         {partsShown ? (
           <>
             {/* A screen reader hears every part, its verdict and why, in the sentence's order. */}
@@ -2780,6 +2801,12 @@ export function ClaimCard({
             {!ownView && openRows.some((row) => partFoundNothing(row.part)) && (
               <ClaimLeftUnread doc={doc} check={check} />
             )}
+            <ClaimWebPages
+              editor={editor}
+              mindId={mindId}
+              sentence={claim.sentence}
+              evidence={null}
+            />
           </>
         ) : (
           <>
@@ -2835,15 +2862,12 @@ export function ClaimCard({
                 <CitationChip citation={decision.citation} testId="claim-replace-chip" />
               </p>
             )}
-            {savedFrom && (
-              <p
-                data-testid="claim-web-source"
-                className="citation-card-source whitespace-normal"
-                title={savedPageSource(savedFrom, language, t, { compact: false })}
-              >
-                {savedPageSource(savedFrom, language, t, { compact: true })}
-              </p>
-            )}
+            <ClaimWebPages
+              editor={editor}
+              mindId={mindId}
+              sentence={claim.sentence}
+              evidence={evidence}
+            />
             <ChangedCitations cited={cited} />
             {calculation && <Working calculation={calculation} onOpen={onOpen} />}
             {soleRow?.part.calculation && (
@@ -2876,6 +2900,9 @@ export function ClaimCard({
           </>
         )}
         {excludedLines}
+        {(decided || state === "unsupported") && (
+          <ClaimKeptCitations cited={cited} documents={documents} />
+        )}
         {mindId && (
           <RecordCiteResults
             mindId={mindId}
@@ -2888,6 +2915,11 @@ export function ClaimCard({
       </div>
       <div className="claim-card-end">
         {changeShown && <CheckChangeView view={changeShown} titled={!foldedLine} />}
+        {chosenFrom && (
+          <p className="citation-card-note" data-testid="claim-change-choice">
+            {t(chosenFrom)}
+          </p>
+        )}
         {added > 0 && (
           <div className="citation-card-note">
             <MetaLine
@@ -2916,6 +2948,11 @@ export function ClaimCard({
           </p>
         )}
         {!fileCard && actionRow}
+        {actionProblem !== null && (
+          <ProblemLine testId="claim-action-problem" className="citation-card-note">
+            {errorMessage(actionProblem, t)}
+          </ProblemLine>
+        )}
       </div>
       {walkRow && <div className="claim-card-walk">{walkRow}</div>}
       <div className="claim-card-end">

@@ -220,9 +220,10 @@ export function createEmbeddingQueue(options: EmbeddingQueueOptions): EmbeddingQ
         return batch.flatMap((passage, index) => {
           const vector = embedded[index] as Float32Array;
           const row = db.get<{ seq: number }>(
-            `UPDATE passages SET ${cols.embedding} = ? WHERE seq = ? AND deleted_at IS NULL
+            `UPDATE passages SET ${cols.embedding} = ?
+             WHERE seq = ? AND text = ? AND deleted_at IS NULL
              RETURNING seq`,
-            [encodeVector(vector), BigInt(passage.seq)],
+            [encodeVector(vector), BigInt(passage.seq), passage.text],
           );
           return row ? [{ seq: row.seq, vector }] : [];
         });

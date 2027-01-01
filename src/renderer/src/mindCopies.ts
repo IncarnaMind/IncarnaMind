@@ -12,8 +12,10 @@ import * as Y from "yjs";
 import type { EditCause, MindAccess } from "../../core/api";
 import { agentOwnChangeRequestId } from "../../shared/agentOwnChanges";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { describeError } from "./errors";
 import { applyKeepingTyping } from "./keptTyping";
+import { createMindSaveRetry, hasBehindCopy } from "./mindSaveRetry";
 
 /** Marks changes that came from the core, so they aren't sent back to it. */
 export const FROM_CORE = Symbol("from the core");
@@ -105,7 +107,7 @@ export async function flushMindUpdates(mindId: string): Promise<boolean> {
   for (;;) {
     const waiting = sent.get(mindId);
     const pending = waiting ? [...waiting].filter((each) => !seen.has(each)) : [];
-    if (pending.length === 0) return ok;
+    if (pending.length === 0) return ok && !hasBehindCopy(mindId);
     for (const each of pending) seen.add(each);
     const results = await Promise.all(pending.map((each) => each.promise));
     if (results.some((each) => !each)) ok = false;
@@ -137,6 +139,11 @@ export interface OpenedCopy {
   doc: Y.Doc | null;
 }
 
+export interface OpenMindCopyOptions {
+  /** Called once a failed save later lands, so any shown save problem can clear. */
+  onRecovered?(): void;
+}
+
 /**
  * Opens a copy of the Mind: `opened` hears it once its state has arrived,
  * `failed` why it couldn't be opened. Returns what closes it.
@@ -145,6 +152,7 @@ export function openMindCopy(
   mindId: string,
   opened: (copy: OpenedCopy) => void,
   failed: (error: unknown) => void,
+  options?: OpenMindCopyOptions,
 ): () => void {
   const local = new Y.Doc();
   let active = true;
@@ -216,27 +224,44 @@ export function openMindCopy(
     applyOne(update, cause);
     if (active && deferred.length > 0) drainDeferred();
   });
-  // A change that built on one the core never got goes again inside the whole copy (#1119).
-  const store = (update: Uint8Array, again: boolean): Promise<boolean> => {
-    const entry: SentUpdate = {
-      promise: core.applyMindUpdate(mindId, update).then(
-        () => true,
-        (error: unknown) => {
-          const missed = describeError(error).wording?.key === "error.mind.missedChange";
-          if (missed && again && active) return store(Y.encodeStateAsUpdate(local), false);
-          failed(error);
-          return false;
-        },
-      ),
-    };
+  const trackSend = (promise: Promise<boolean>): Promise<boolean> => {
+    const entry: SentUpdate = { promise };
     const waiting = sent.get(mindId) ?? new Set<SentUpdate>();
     waiting.add(entry);
     sent.set(mindId, waiting);
-    void entry.promise.finally(() => {
+    void promise.finally(() => {
       waiting.delete(entry);
       if (waiting.size === 0 && sent.get(mindId) === waiting) sent.delete(mindId);
     });
-    return entry.promise;
+    return promise;
+  };
+  const retry = createMindSaveRetry(mindId, {
+    canRetry: () => active && editable,
+    retry: () => void store(Y.encodeStateAsUpdate(local), false, true),
+    failed,
+    onRecovered: options?.onRecovered,
+  });
+  // A change that built on one the core never got goes again inside the whole copy (#1119);
+  // after any failed send the copy stays behind and resends whole until one lands.
+  const store = (update: Uint8Array, again: boolean, fromRetry = false): Promise<boolean> => {
+    retry.clearTimer();
+    const attempt = retry.beginSend();
+    const payload = attempt.full ? Y.encodeStateAsUpdate(local) : update;
+    return trackSend(
+      core.applyMindUpdate(mindId, payload).then(
+        () => {
+          retry.onLanded(attempt);
+          return true;
+        },
+        (error: unknown) => {
+          const missed = describeError(error).wording?.key === "error.mind.missedChange";
+          if (missed && again && active)
+            return store(Y.encodeStateAsUpdate(local), false, fromRetry);
+          retry.onFailed(error, fromRetry);
+          return false;
+        },
+      ),
+    );
   };
   const send = (update: Uint8Array, origin: unknown) => {
     if (origin === FROM_CORE || origin === EDIT_FROM_CORE || !editable) return;
@@ -277,8 +302,31 @@ export function openMindCopy(
     stopListening();
     if (sending) local.off("update", send);
     senders.delete(local);
-    core.closeMind(mindId).catch((error: unknown) => {
-      console.warn("The Mind's copy couldn't be closed.", error);
-    });
+    const shouldFlush = retry.isBehind && editable;
+    retry.dispose();
+    const closeCore = () => {
+      core.closeMind(mindId).catch((error: unknown) => {
+        logCaught(error);
+      });
+    };
+    if (shouldFlush) {
+      void trackSend(
+        core
+          .applyMindUpdate(mindId, Y.encodeStateAsUpdate(local))
+          .then(
+            () => {
+              options?.onRecovered?.();
+              return true;
+            },
+            (error: unknown) => {
+              retry.onCloseFailed(error);
+              return false;
+            },
+          )
+          .finally(closeCore),
+      );
+    } else {
+      closeCore();
+    }
   };
 }

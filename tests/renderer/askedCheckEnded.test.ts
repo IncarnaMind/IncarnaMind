@@ -89,7 +89,11 @@ vi.stubGlobal("navigator", {
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useAppStore } = await import("../../src/renderer/src/store");
-const { rememberAsked, useAgentAsked } = await import("../../src/renderer/src/askedAgent");
+const { heardOwnAiStart, rememberAsked, useAgentAsked } = await import(
+  "../../src/renderer/src/askedAgent"
+);
+const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
+const { setCheckProblem } = await import("../../src/renderer/src/checks");
 const { setMotionPreference } = await import("../../src/renderer/src/motion");
 setMotionPreference("off");
 
@@ -321,6 +325,122 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     }
     if (real) await real.close();
     real = null;
+  });
+
+  // protects=an AI that can no longer read the Note isn't offered to go on with its check (#5175); fails_when=its line still asks it again, which the core refuses
+  test("says that the AI asked can't read the Note once its Folders changed", async () => {
+    const { core, pairing, mind, host } = await setup();
+    const elsewhere = await core.createLibraryGroup({ name: "Elsewhere", description: "" });
+    await askCheck(core, pairing, mind.id);
+    expect(host.querySelector('[data-testid="checks-asked-line-others"]')).not.toBeNull();
+
+    await act(async () => {
+      await core.updateAgent(pairing.id, { folderIds: [elsewhere.id] });
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked-cant-read"]')?.textContent).toContain(
+        "Claude Desktop can’t read this note",
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-line"]')).toBeNull();
+  });
+
+  // protects=an AI that can no longer read the Note isn't asked again while another can (#5175); fails_when=its card still offers Ask again for it
+  test("offers another AI, not the one asked, once the one asked can't read the Note", async () => {
+    const { core, pairing, mind, host } = await setup();
+    const elsewhere = await core.createLibraryGroup({ name: "Elsewhere", description: "" });
+    await core.connectAgent({ name: "Cursor", client: "cursor", folderIds: [ALL_SHARED_ID] });
+    await askCheck(core, pairing, mind.id);
+
+    await act(async () => {
+      await core.updateAgent(pairing.id, { folderIds: [elsewhere.id] });
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked-line-ask"]')?.textContent).toBe(
+        translate("en", "agents.ask.action", { agent: "Cursor" }),
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-cant-read"]')).toBeNull();
+    expect(host.querySelector('[data-testid="checks-asked-line-others"]')).toBeNull();
+  });
+
+  // protects=an AI the User disconnected isn't asked to go on with its check (#5175); fails_when=its card still offers Ask again for it, which the core refuses, or leaves the User no way on
+  test("says how to connect an AI, not to ask again, once the one asked is disconnected", async () => {
+    const { core, pairing, mind, host } = await setup();
+    await askCheck(core, pairing, mind.id);
+    expect(host.querySelector('[data-testid="checks-asked-line-ask"]')).not.toBeNull();
+
+    await act(async () => {
+      await core.disconnectAgent(pairing.id);
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-connect-ai"]')).not.toBeNull(),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-line-ask"]')).toBeNull();
+
+    // A Check pressed now says so in the card itself: never twice.
+    await act(async () =>
+      setCheckProblem(mind.id, {
+        kind: "not-ready",
+        readiness: { ready: false, reason: "no-provider" },
+      }),
+    );
+    expect(host.querySelector('[data-testid="checks-connect-ai"]')).toBeNull();
+  });
+
+  // protects=a check whose program is gone from the computer says so on the Note's card and leads to Settings while that AI is connected, and once it isn't, how to connect one (#5185); fails_when=the card takes a program that is gone for an AI the User disconnected, or the other way round
+  test("says the program of the AI asked is gone, until that AI is disconnected", async () => {
+    const { core, mind, host } = await setup();
+    vi.spyOn(core, "listAgentsToAsk").mockResolvedValue([]);
+    vi.spyOn(core, "listNoteAgents").mockResolvedValue([]);
+    const { pairing } = await act(() =>
+      core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+      }),
+    );
+    await vi.waitFor(() => expect(useAskable.getState().connectedByMind[mind.id]).toEqual([]));
+    await act(async () => {
+      heardOwnAiStart(mind.id, { kind: "problem", pairing, problem: "missing" });
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked"]')?.textContent).toBe(
+        translate("en", "noteAsk.problem.missing", { agent: "Claude Code" }),
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-open-settings"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="checks-connect-ai"]')).toBeNull();
+
+    await act(async () => {
+      await core.disconnectAgent(pairing.id);
+    });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-connect-ai"]')).not.toBeNull(),
+    );
+    expect(host.querySelector('[data-testid="checks-asked"]')).toBeNull();
+  });
+
+  // protects=another AI goes on with the check of one the User disconnected (#5175); fails_when=the card still asks the disconnected one, or offers none
+  test("offers another AI once the one asked is disconnected", async () => {
+    const { core, pairing, mind, host } = await setup();
+    await core.connectAgent({ name: "Cursor", client: "cursor", folderIds: [ALL_SHARED_ID] });
+    await askCheck(core, pairing, mind.id);
+
+    await act(async () => {
+      await core.disconnectAgent(pairing.id);
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked-line-ask"]')?.textContent).toBe(
+        translate("en", "agents.ask.action", { agent: "Cursor" }),
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-line-others"]')).toBeNull();
   });
 
   // protects=#3961 item 5: when the core ends an asked-in-chat check after a repeated refusal, the asked line immediately stops saying working and shows the plain problem message with Try again; fails_when=the line stays in state="working" after the ask ends

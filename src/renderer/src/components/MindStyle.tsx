@@ -1,13 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import {
-  cssString,
   FONT_PRESETS,
   type FontPreset,
   familyOf,
   fontFamilyList,
   type LineSpacing,
   lineSpacingOf,
-  sameFont,
   TEXT_SIZES,
 } from "../../../shared/mindStyle";
 import { CustomSpacing } from "../editor/FormatMenu";
@@ -18,17 +16,18 @@ import {
   chooseFont,
   chooseLineSpacing,
   chooseSize,
-  installedFamilies,
   lineSpacingLabel,
   SIZE_LABELS,
   useFontInstalled,
   useMindStyle,
 } from "../mindStyles";
 import { CheckLineIcon } from "./icons";
+import { FontPicker, InstalledFontPicker } from "./MindFontPicker";
 import { MindStyleFoot } from "./MindStyleFoot";
-import { SearchPicker } from "./SearchPicker";
-import { menuClass, menuItemClass, menuRuleClass, menuTitleClass, tallMenuItemClass } from "./ui";
+import { menuClass, menuItemClass, menuRuleClass, menuTitleClass } from "./ui";
 import { usePopoverMenu } from "./usePopoverMenu";
+
+export { InstalledFontPicker };
 
 const PRESET_LABELS = {
   default: "mindStyle.font.default",
@@ -144,11 +143,13 @@ export function useStyleValue(mindId: string): string {
  */
 export function MindStyleChoices({
   mindId,
+  open = true,
   close,
   onOtherFonts,
   onCustomLineSpacing,
 }: {
   mindId: string;
+  open?: boolean;
   close(): void;
   onOtherFonts(): void;
   onCustomLineSpacing(): void;
@@ -161,7 +162,7 @@ export function MindStyleChoices({
       <div className={menuRuleClass} />
       <LineSpacingChoice mindId={mindId} onCustom={onCustomLineSpacing} />
       <div className={menuRuleClass} />
-      <MindStyleFoot mindId={mindId} close={close} />
+      <MindStyleFoot mindId={mindId} open={open} close={close} />
     </>
   );
 }
@@ -209,7 +210,7 @@ function FontChoices({ mindId, onOtherFonts }: { mindId: string; onOtherFonts():
           aria-checked="true"
           data-testid="mind-style-font-other-chosen"
           data-installed={installed}
-          className={`${tallMenuItemClass} mt-1 pl-2`}
+          className={`${menuItemClass} mt-1 pl-2`}
         >
           <span className="flex size-4 shrink-0 items-center justify-center">
             <CheckLineIcon />
@@ -358,82 +359,6 @@ function CustomLineSpacing({
         onClose();
         if (anchor.isConnected) anchor.focus();
       }}
-    />
-  );
-}
-
-function FontPicker({
-  mindId,
-  anchor,
-  onClose,
-}: {
-  mindId: string;
-  anchor: HTMLButtonElement;
-  onClose(): void;
-}) {
-  const t = useT();
-  const { font } = useMindStyle(mindId);
-  return (
-    <InstalledFontPicker
-      anchor={anchor}
-      current={familyOf(font)}
-      currentLabel={t("mindStyle.font.current")}
-      onChoose={(family) => {
-        if (!sameFont(font, { family })) void chooseFont(mindId, { family });
-      }}
-      onClose={onClose}
-      testId="mind-style-font"
-    />
-  );
-}
-
-/** The fonts installed on this computer, each name in its own face, found by typing. */
-export function InstalledFontPicker({
-  anchor,
-  current,
-  currentLabel,
-  onChoose,
-  onClose,
-  testId,
-}: {
-  anchor: HTMLElement;
-  current: string | null;
-  currentLabel: string;
-  onChoose(family: string): void;
-  onClose(): void;
-  testId: string;
-}) {
-  const t = useT();
-  const [families, setFamilies] = useState<readonly string[] | null>(null);
-  useEffect(() => {
-    void installedFamilies().then(setFamilies);
-  }, []);
-
-  const options = (families ?? []).map((family) => ({
-    id: family,
-    label: family,
-    labelStyle: { fontFamily: `${cssString(family)}, var(--font-system)` },
-    data: { "data-font": family },
-  }));
-  return (
-    <SearchPicker<string>
-      anchor={anchor}
-      title={t("mindStyle.font.pickerTitle")}
-      searchLabel={t("mindStyle.font.search")}
-      noMatch={(query) =>
-        families === null
-          ? t("mindStyle.font.loading")
-          : families.length === 0
-            ? t("mindStyle.font.none")
-            : t("mindStyle.font.noMatch", { query })
-      }
-      options={options}
-      current={current ?? undefined}
-      currentLabel={currentLabel}
-      onChoose={onChoose}
-      onClose={onClose}
-      testId={testId}
-      className="w-72"
     />
   );
 }

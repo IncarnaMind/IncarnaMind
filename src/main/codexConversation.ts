@@ -45,6 +45,7 @@ import {
 } from "./codexAsks";
 import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
+import { codexFailureOf, codexFailureSaid, codexRefused, codexTries } from "./codexSaid";
 import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
 import { canonicalFolder } from "./conversationsFolder";
@@ -61,6 +62,7 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
+import { followTries } from "./serviceTries";
 import { onHardStop } from "./stopGrace";
 import { createStreamedPart } from "./streamedPartText";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
@@ -85,24 +87,10 @@ const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
  */
 const STEP_MS = 10 * 60_000;
-const HEARD_EVERY_MS = 1_000;
 /** Items whose start IncarnaMind keeps nothing of: a request's echo, its thinking, a compaction. */
 const STARTS_KEPT_NOT = new Set(["userMessage", "reasoning", "contextCompaction"]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
-
-/** Why Codex says a request failed, as IncarnaMind words it; null for a reason it doesn't. */
-function failureOf(error: unknown): OwnAiFailure | null {
-  const info = object(error).codexErrorInfo;
-  if (info === "unauthorized") return "signed-out";
-  if (info === "usageLimitExceeded" || info === "sessionBudgetExceeded") return "plan-limit";
-  if (info === "contextWindowExceeded") return "too-long";
-  // Codex retried and never reached its service: no status means no answer came back at all.
-  const failed = object(info);
-  const connection = failed.httpConnectionFailed ?? failed.responseStreamConnectionFailed;
-  if (connection !== undefined && object(connection).httpStatusCode == null) return "offline";
-  return null;
-}
 
 export interface CodexConversation {
   /** Where Codex is, as `findCodex` found it. */
@@ -273,9 +261,13 @@ export async function runCodexConversation(
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, ReturnType<typeof createStreamedPart>>();
+  const whole = new Set<string>();
   const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
-  let toldHeard = Number.NEGATIVE_INFINITY;
+  const forgetWritten = () => {
+    for (const id of written.keys()) kept.hold(wordsOf(id), 0);
+    written.clear();
+  };
   const previews = createCodexStepPreviews(progress);
 
   const config = {
@@ -321,9 +313,8 @@ export async function runCodexConversation(
       },
       (message) => {
         const started = object(object(message.result).turn);
-        if (message.error !== undefined || typeof started.id !== "string") {
-          throw new Error("Codex didn't start its turn.");
-        }
+        if (message.error !== undefined || typeof started.id !== "string")
+          return codexRefused(message.error, "Codex didn't start its turn.");
         turnId = started.id;
         flush();
         return undefined;
@@ -366,7 +357,7 @@ export async function runCodexConversation(
   const unopened = (error: unknown): OwnAiEnd => {
     if (missingThread(error, run.thread)) return { kind: "failed", reason: "lost-conversation" };
     run.trace?.current()?.record("error", error);
-    return { kind: "failed", reason: "service" };
+    return codexFailureSaid(object(error).message) ?? { kind: "failed", reason: "service" };
   };
 
   const deliveredPrompt = (): string =>
@@ -377,7 +368,7 @@ export async function runCodexConversation(
     const id = object(result.thread).id;
     if (message.error !== undefined || typeof id !== "string" || id === "") {
       if (run.thread !== null) return unopened(message.error);
-      throw new Error("Codex didn't start a thread.");
+      return codexRefused(message.error, "Codex didn't start a thread.");
     }
     threadId = id;
     const sandbox = object(result.sandbox).type;
@@ -388,7 +379,7 @@ export async function runCodexConversation(
     if (model !== "") progress?.({ kind: "model", model });
     rpc?.request("thread/memoryMode/set", { threadId: id, mode: "disabled" }, (set) => {
       if (set.error !== undefined)
-        throw new Error("Codex didn't keep the thread out of its memories.");
+        return codexRefused(set.error, "Codex didn't keep the thread out of its memories.");
       warm?.openThreads.set(id, {
         cwd: run.cwd,
         model: model || (run.model ?? ""),
@@ -634,10 +625,11 @@ export async function runCodexConversation(
     const wasStarted = key !== "" && startedItems.delete(key);
     if (item.type === "userMessage") return;
     if (item.type === "agentMessage") {
-      written.delete(id);
-      kept.hold(wordsOf(id), 0);
       const said = text(item.text);
       if (said.trim() === "") return;
+      // Any before it that never came whole is behind it now.
+      forgetWritten();
+      if (id !== "") whole.add(id);
       reply = said;
       progress?.({ kind: "said", text: said, ...(id !== "" && { partId: id }) });
       return;
@@ -782,8 +774,16 @@ export async function runCodexConversation(
       if (warm && !hadBackground && cleanStatus) warm.lastTurnGracefulStop = true;
       return { kind: "failed", reason: "other" };
     }
+    // The words the User watched come stay the answer where their whole message never came (#5179).
+    const unfinished = [...written.values()].at(-1)?.text() ?? "";
+    if (unfinished.trim() !== "") reply = unfinished;
+    forgetWritten();
+    whole.clear();
     const failedReason =
-      failureOf(turn.error) ?? failure ?? (turn.status === "failed" ? "service" : "other");
+      codexFailureOf(turn.error) ??
+      failure ??
+      tries.why() ??
+      (turn.status === "failed" ? "service" : "other");
     const failedLimit =
       failedReason === "plan-limit"
         ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([turn.error]))
@@ -803,6 +803,7 @@ export async function runCodexConversation(
               ...(failedLimit && { limit: failedLimit }),
             };
     failure = null;
+    tries.answered();
     limitInfo = undefined;
     cancelled = false;
     // Steered in as the turn ended, and never taken: it goes as the next turn.
@@ -817,6 +818,7 @@ export async function runCodexConversation(
     return undefined;
   };
 
+  const tries = followTries(progress, codexTries);
   const turnHandlers = {
     signal: warm ? hardStop.signal : run.signal,
     kept,
@@ -845,6 +847,8 @@ export async function runCodexConversation(
       return item.type === "userMessage" && claimBytesReset(text(item.clientId));
     },
     stallMs: run.stallMs,
+    progressed: tries.progressed,
+    stuck: () => failure ?? tries.stuck(),
     // A question waits on the User for as long as they take; a command of its own, as a long
     // build, runs as long as Codex's own limit for it lets it.
     busy: () => {
@@ -884,7 +888,8 @@ export async function runCodexConversation(
         afterInit();
       } else {
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
-          if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
+          if (message.error !== undefined)
+            return codexRefused(message.error, "Codex didn't take the handshake.");
           writer.notify("initialized");
           if (warm) warm.initialized = true;
           afterInit();
@@ -896,10 +901,6 @@ export async function runCodexConversation(
     onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
       const clientId = text(object(object(message.params).item).clientId);
       program?.receive(message, knownSent.has(clientId) ? clientId : undefined);
-      if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
-        toldHeard = performance.now();
-        progress?.({ kind: "heard" });
-      }
       const method = text(message.method);
       if (method !== "" && "id" in message) {
         ask(message.id, method, object(message.params));
@@ -936,6 +937,7 @@ export async function runCodexConversation(
       else if (method === "item/completed") itemCompleted(object(params.item));
       else if (method === "item/agentMessage/delta") {
         const id = text(params.itemId);
+        if (whole.has(id)) return undefined;
         const part = written.get(id) ?? createStreamedPart(id !== "" ? id : undefined);
         if (!written.has(id)) written.set(id, part);
         const step = part.append(text(params.delta));
@@ -961,8 +963,8 @@ export async function runCodexConversation(
         questions.get(id)?.abort();
         questions.delete(id);
       } else if (method === "error") {
-        const nextFailure = failureOf(params.error);
-        failure = nextFailure ?? failure;
+        const nextFailure = codexFailureOf(params.error);
+        if (params.willRetry !== true) failure = nextFailure ?? failure;
         if (nextFailure === "plan-limit" || failure === "plan-limit") {
           limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([params.error, params]));
         }

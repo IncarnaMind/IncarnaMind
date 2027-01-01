@@ -208,7 +208,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const title =
       language === "en"
         ? "2 sentences not checked yet · 1 needs a look"
-        : "2 句未核对 · 需要留意 1 处";
+        : "2 句未核对 · 1 处需要留意";
     await expect(button).toHaveAttribute("data-state", "check", { timeout: 60_000 });
     await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button).toHaveAttribute("title", title, { timeout: 60_000 });

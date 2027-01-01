@@ -48,6 +48,42 @@ export function fileNameOf(path: string): string {
 }
 
 /**
+ * Search aliases for a Document beside its shown name: any Obsidian aliases plus its file's name
+ * with extension on disk (and its shown name with that extension when renamed or titled), so
+ * typing or pasting `"Harbour Report.pdf"` finds the file in ⌘K, the Library/Sidebar and the
+ * scope picker.
+ */
+export function documentAliases(document: {
+  name: string;
+  title?: string | null;
+  path?: string | null;
+  web?: { address: string } | null;
+  aliases?: readonly string[];
+}): string[] | undefined {
+  const names: string[] = [...(document.aliases ?? [])];
+  const push = (candidate: string) => {
+    if (candidate && !names.includes(candidate)) names.push(candidate);
+  };
+  if (!document.web && document.path) {
+    const file = fileNameOf(document.path);
+    const ext = file.match(/\.[^./\\]+$/)?.[0] ?? "";
+    if (ext) {
+      push(file);
+      const shown = displayName(document);
+      push(shown.toLowerCase().endsWith(ext.toLowerCase()) ? shown : `${shown}${ext}`);
+      if (document.name !== shown) {
+        push(
+          document.name.toLowerCase().endsWith(ext.toLowerCase())
+            ? document.name
+            : `${document.name}${ext}`,
+        );
+      }
+    }
+  }
+  return names.length > 0 ? names : undefined;
+}
+
+/**
  * The name to show for a Document: its own name, unless that looks
  * machine-made and the Document has a title of its own, which then stands
  * in. A name the User set by renaming is not machine-made, so it stays.
@@ -109,7 +145,9 @@ export interface NamedDocument {
 }
 
 const foldersOf = (path: string) => path.split(/[\\/]/).filter(Boolean).slice(0, -1);
-const sameName = (name: string) => name.normalize("NFC").toLocaleLowerCase();
+/** What two Documents of one shown name have in common, whatever its case. */
+export const shownNameKey = (document: Pick<NamedDocument, "name" | "title">): string =>
+  displayName(document).normalize("NFC").toLocaleLowerCase();
 
 /**
  * Where each Document stands among those it shares its shown name with (#1507), by id: the
@@ -124,7 +162,7 @@ export function whereShown(
 ): Map<string, string> {
   const byName = new Map<string, NamedDocument[]>();
   for (const document of documents) {
-    const key = sameName(displayName(document));
+    const key = shownNameKey(document);
     const group = byName.get(key);
     if (group) group.push(document);
     else byName.set(key, [document]);
@@ -164,3 +202,14 @@ export function whereShown(
   }
   return where;
 }
+
+const LINE_CONTROLS = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
+const DIRECTION_OVERRIDES = /[\u202d\u202e]/gu;
+
+/**
+ * A name from the disk as one line, in the order it is written: macOS and Linux allow a line break
+ * in a file's name, which would start a line of its own in the list of files an AI reads, and an
+ * override turns the words after it round.
+ */
+export const nameOnOneLine = (name: string): string =>
+  name.replace(LINE_CONTROLS, " ").replace(DIRECTION_OVERRIDES, "");

@@ -5,6 +5,7 @@
  * styles or fonts) and pictures are data URIs; the page's policy refuses everything else.
  */
 
+import { markCjkPunctuationInHtml } from "../../shared/cjkPunctuation";
 import { cssString } from "../../shared/mindStyle";
 import { lineHeightCss } from "../../shared/paragraphFormat";
 import type { Language } from "../language";
@@ -16,8 +17,10 @@ const escapeText = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export const HTML_STYLES = `
-:root{--ink:#17191c;--ink-answer:#3b4048;--ink-meta:#656b74;--rule:#e3e5e9;--rule-strong:#d5d8dd;--frame:#f4f5f7;--warning:#9a4a06;--serif:Charter,"Iowan Old Style","Source Serif 4","Songti SC","Noto Serif CJK SC","Source Han Serif SC",SimSun,ui-serif,Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace}
-body{margin:0;background:#fff;color:var(--ink);font-family:var(--serif);font-size:1.0625rem;line-height:1.6;overflow-wrap:break-word}
+:root{--ink:#17191c;--ink-answer:#3b4048;--ink-meta:#656b74;--rule:#e3e5e9;--rule-strong:#d5d8dd;--frame:#f4f5f7;--warning:#9a4a06;--serif:Charter,"Iowan Old Style","Source Serif 4",ui-serif,Georgia,"Liberation Serif","DejaVu Serif","Songti SC","Noto Serif CJK SC","Source Han Serif SC",SimSun,serif;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans","Liberation Sans",system-ui,"Noto Sans CJK SC",sans-serif;--cjk-serif:"Songti SC","STSong","SimSun","Noto Serif CJK SC","Source Han Serif SC",serif;--cjk-sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace}
+body{margin:0;background:#fff;color:var(--ink);font-family:var(--serif);--cjk-font:var(--cjk-serif);font-size:1.0625rem;line-height:1.6;overflow-wrap:break-word}
+.cjk-punct{font-family:var(--cjk-font)}
+.question,sup.note-ref,sup.endnote-ref,.caption,th,.notes h2,.endnotes-title{--cjk-font:var(--cjk-sans)}
 main,.notes{max-width:42rem;margin:0 auto;padding:0 1.25rem}
 main{padding-top:3rem}
 .notes{padding-bottom:4rem}
@@ -132,7 +135,7 @@ export function htmlFile({
     `<style>${styles}</style>`,
     "</head>",
     "<body>",
-    body,
+    markCjkPunctuationInHtml(body),
     "</body>",
     "</html>",
     "",

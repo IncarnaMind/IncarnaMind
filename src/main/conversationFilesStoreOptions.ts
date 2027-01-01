@@ -1,6 +1,7 @@
 import type { Logger } from "../core/adapters";
 import type { ConversationFilesBounds } from "../core/agents/conversationFilesAdapter";
 import type { ConversationFilesState } from "./conversationFilesState";
+import type { KeyedQueue } from "./conversationFilesVerify";
 
 export interface ConversationFilesStoreOptions {
   /** Resolves the conversation's working folder path on disk, or null if unavailable. */
@@ -24,6 +25,8 @@ export interface ClearOneDeps {
   readonly knownFolders: Map<string, string>;
   folderOf(key: string): Promise<string | null> | string | null;
   currentRoot(): Promise<string | null>;
+  /** The turns the work on one folder takes, whichever conversation it is for (#1741). */
+  readonly enqueueFolder: KeyedQueue;
   readonly loggedUnverifiedFolders?: Set<string>;
   readonly logAmbiguousOrphans?: boolean;
   readonly log?: Logger;

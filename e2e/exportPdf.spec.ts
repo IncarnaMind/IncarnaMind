@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type * as Y from "yjs";
@@ -463,6 +463,22 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
     (await realpath(out)).split(/[\\/]/).at(-1) ?? "",
   );
   await screenshot(window, "export-options-en-wide");
+  // Change picks another folder for new files, here as in Settings, and back.
+  const saveTo = sheet.getByTestId("export-save-to");
+  const elsewhere = join(out, "Elsewhere");
+  await mkdir(elsewhere);
+  const usual = (await saveTo.textContent()) ?? "";
+  await interceptOpenDialog(app, elsewhere);
+  await pointAndClick(window, sheet.getByTestId("export-save-to-change"));
+  await expect(saveTo).toHaveText("Elsewhere");
+  await interceptOpenDialog(app, out);
+  await pointAndClick(window, sheet.getByTestId("export-save-to-change"));
+  await expect(saveTo).toHaveText(usual);
+  await rmdir(elsewhere);
+  // AI text left as it is, for this sheet until Save keeps it.
+  const leave = sheet.getByTestId("export-mark-ai-text-leave");
+  await pointAndClick(window, leave.locator(".."));
+  await expect(leave).toBeChecked();
   await format.selectOption("pdf");
   await expect(sheet.getByTestId("export-format-note")).toHaveText(
     "Citations become footnotes with the Document and Location.",
@@ -472,6 +488,13 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
   await expect(sheet).toBeHidden();
   await openOptions(window, "Export options");
   await expect(format).toHaveValue("docx");
+  await expect(sheet.getByTestId("export-mark-ai-text-mark")).toBeChecked();
+  await pointAndClick(window, leave.locator(".."));
+  await pointAndClick(window, sheet.getByTestId("export-save"));
+  await expect(sheet).toBeHidden();
+  await openOptions(window, "Export options");
+  await expect(leave).toBeChecked();
+  await pointAndClick(window, sheet.getByTestId("export-mark-ai-text-mark").locator(".."));
 
   // PDF, with Sources list chosen and Include questions hidden (the Note holds no Question blocks),
   // saved: Export and ⇧⌘E make a PDF now, and the sheet remembers.

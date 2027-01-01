@@ -42,6 +42,9 @@ const STEPS: Readonly<Record<string, Step>> = {
   ".caj": { convert: null, message: "skipped.next.caj" },
   ".eml": { convert: null, message: "skipped.next.mail" },
   ".msg": { convert: null, message: "skipped.next.mail" },
+  ".mhtml": { convert: null, message: "skipped.next.savedPage" },
+  ".mht": { convert: null, message: "skipped.next.savedPage" },
+  ".webarchive": { convert: null, message: "skipped.next.savedPage" },
 };
 
 const RECORDINGS: ReadonlySet<string> = new Set(

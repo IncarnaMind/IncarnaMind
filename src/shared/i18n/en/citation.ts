@@ -95,6 +95,8 @@ export const messages = {
   "citation.reason.document-removed": "The Document has been deleted.",
   "citation.reason.hidden-sheet":
     "The cited sheet is hidden in the workbook, and hidden sheets aren’t read.",
+  "citation.reason.hidden-text":
+    "The cited words are hidden in the file, and hidden text isn’t read.",
   "citation.reason.in-several-places":
     "The words are in several places, and nothing around them tells which.",
   "citation.reason.kept-inside": "Kept inside {folder}",
@@ -118,7 +120,6 @@ export const messages = {
   "citation.reason.source-removed": "The source was removed.",
   "citation.reason.too-many-pages": "A Citation can cite one place, or two in a row.",
   "citation.recheck": "Check against the current version",
-  "citation.regenerate": "Regenerate the Answer",
   "citation.remove": "Remove the Citation",
   "citation.run.count": "{at} of {total}",
   "citation.run.next": "Next Citation",

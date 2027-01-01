@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { CLAIM_CHECK_MARK, type ClaimCheckAttributes } from "../../src/core/api";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { checkedRowWords } from "../../src/renderer/src/editor/rowResults";
+import { checkedRowWords, rowAt } from "../../src/renderer/src/editor/rowResults";
 
 const schema = getSchema(noteExtensions());
 
@@ -44,7 +44,7 @@ const paragraph = (content: JSONContent | null): JSONContent => ({
 });
 const plain = (text: string): JSONContent => ({ type: "text", text });
 
-// protects=a table row a file's check found wrong is named whole in the request to fix it and on its card, not by its first cell alone, while a cell a Note's own check judged and a sentence in a box keep their own words (#4956, #4967); fails_when=the User's AI is asked to correct "Spring", a Note's cell is named by its row, a sentence by all the text of its box, or a row ends in the bars of its empty cells
+// protects=a table row a file's check found wrong is named whole in the request to fix it and on its card, not by its first cell alone, while a cell a Note's own check judged and a sentence in a box keep their own words (#4956, #4967); fails_when=the User's AI is asked to correct "Spring", a Note's cell is named by its row, a sentence by all the text of its box, a row ends in the bars of its empty cells, or a card shows the bars of those between
 test("a row a file's check judged is named whole, any other result by its own words", () => {
   const file = { file: "f1" } as NonNullable<ClaimCheckAttributes["judgedWith"]>;
   const doc = schema.nodeFromJSON({
@@ -55,6 +55,7 @@ test("a row a file's check judged is named whole, any other result by its own wo
         type: "table",
         content: [
           [checked("Spring", file), plain("120"), null, null],
+          [checked("Subtotal", file), null, null, plain("215")],
           [plain("Autumn"), checked("95")],
           [plain("Winter"), checked("80", file)],
         ].map((cells) => ({
@@ -88,8 +89,11 @@ test("a row a file's check judged is named whole, any other result by its own wo
   expect(claims.map((claim) => checkedRowWords(editor, claim))).toEqual([
     null,
     "Spring | 120",
+    "Subtotal |  |  | 215",
     null,
     null,
     null,
   ]);
+  const subtotal = claims[2]?.sentence.from ?? 0;
+  expect(rowAt(editor, subtotal)).toBe("Subtotal | 215");
 });

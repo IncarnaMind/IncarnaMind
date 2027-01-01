@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { create } from "zustand";
 import type { ItemVersion, ItemVersionList, VersionTarget } from "../../../../core/api";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 import { languageNow } from "../../i18n";
 import { useAppStore } from "../../store";
 import { makeInTurn, UndoRefused, useUndo } from "../../undo";
@@ -77,41 +78,74 @@ export const useVersionView = create<VersionViewStore>()((set) => ({
     }),
 }));
 
+const versionListCache = new Map<string, ItemVersionList>();
+
+function versionKey(kind: VersionTarget["kind"], id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** Preloads an item's version list so `VersionChip` renders on first paint without shifting controls (#5269). */
+export async function preloadItemVersions(target: VersionTarget): Promise<void> {
+  try {
+    const loaded = await core.listVersions(target);
+    versionListCache.set(versionKey(target.kind, target.id), loaded);
+  } catch (error) {
+    logCaught(error);
+  }
+}
+
 /** Loads and stays subscribed to the unified version list for a Note, Canvas, or Document. */
 export function useItemVersions(target: VersionTarget | null): {
   list: ItemVersionList | null;
   loading: boolean;
-  reload(): void;
+  problem: unknown | null;
+  reload(userAsked?: boolean): void;
 } {
-  const [list, setList] = useState<ItemVersionList | null>(null);
-  const [loading, setLoading] = useState(false);
   const kind = target?.kind ?? null;
   const id = target?.id ?? null;
+  const key = kind && id ? versionKey(kind, id) : null;
+  const [list, setList] = useState<ItemVersionList | null>(() =>
+    key ? (versionListCache.get(key) ?? null) : null,
+  );
+  const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState<unknown | null>(null);
 
-  const load = useCallback(() => {
-    if (!kind || !id) {
-      setList(null);
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    core
-      .listVersions({ kind, id })
-      .then(
-        (loaded) => {
-          if (active) setList(loaded);
-        },
-        () => {
-          // Item may have been deleted concurrently.
-        },
-      )
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [kind, id]);
+  const load = useCallback(
+    (userAsked = false) => {
+      if (!kind || !id) {
+        setList(null);
+        setProblem(null);
+        return;
+      }
+      const cached = versionListCache.get(versionKey(kind, id));
+      if (cached) setList(cached);
+      let active = true;
+      setLoading(true);
+      if (userAsked) setProblem(null);
+      core
+        .listVersions({ kind, id })
+        .then(
+          (loaded) => {
+            versionListCache.set(versionKey(kind, id), loaded);
+            if (active) {
+              setList(loaded);
+              setProblem(null);
+            }
+          },
+          (error: unknown) => {
+            logCaught(error);
+            if (active && userAsked) setProblem(error);
+          },
+        )
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    },
+    [kind, id],
+  );
 
   useEffect(() => {
     const cancel = load();
@@ -145,7 +179,7 @@ export function useItemVersions(target: VersionTarget | null): {
     };
   }, [kind, id, load]);
 
-  return { list, loading, reload: load };
+  return { list, loading, problem, reload: load };
 }
 
 /**
@@ -224,7 +258,7 @@ export function renameItemVersion(
   target: VersionTarget,
   versionId: string,
   name: string | null,
-): Promise<void> {
+): Promise<boolean> {
   return makeInTurn(async () => {
     try {
       const {
@@ -232,7 +266,7 @@ export function renameItemVersion(
         name: saved,
         was,
       } = await core.renameVersion(target, versionId, name);
-      if (saved === was) return;
+      if (saved === was) return true;
       useUndo.getState().push({
         said: (t) =>
           saved !== null ? t("versions.name.saved", { name: saved }) : t("versions.name.cleared"),
@@ -243,8 +277,10 @@ export function renameItemVersion(
           await core.renameVersion(target, resolvedId, saved);
         },
       });
+      return true;
     } catch (error) {
       useAppStore.getState().reportError(error);
+      return false;
     }
   });
 }

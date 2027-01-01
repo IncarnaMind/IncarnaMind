@@ -19,4 +19,5 @@ export const messages = {
   "export.leftFigures.table": "a table inside a table",
   "export.leftFigures.textBox": "a text box",
   "export.leftFigures.title": "the title in the file’s properties",
+  "export.leftFigures.total": "a table’s total",
 } as const satisfies Record<string, string>;

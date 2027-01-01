@@ -5,6 +5,7 @@ import { markNow, noteOf } from "../editor/meetingNotes";
 import { translateNow } from "../i18n";
 import { currentMindIdOf, currentTabOf } from "../layoutSlice";
 import { saveRecording } from "../meetingAudio";
+import { detailsInView, toggleDetails } from "../meetingDetails";
 import { helpKeysLabel } from "../meetingHelp";
 import { canRecordMeetings, isLive, useMeetings } from "../meetings";
 import {
@@ -41,6 +42,8 @@ function liveMeeting(): Meeting | undefined {
 
 const meetingsOn = () => canRecordMeetings(useAppStore.getState().settings);
 
+const callCommandsOn = () => meetingsOn() && liveMeeting()?.kind !== "memo";
+
 const whileLive = () => (liveMeeting() ? true : { reason: "meetings.command.noneLive" as const });
 
 const whileRecording = () => {
@@ -61,7 +64,8 @@ async function leaveMark(): Promise<void> {
   const current = useMeetings.getState().meetings.find((each) => each.id === meeting.id);
   const ms = writingTime(current, Date.now());
   if (!note || ms === null || !markNow(note, ms)) {
-    throw new Error(translateNow("meetings.mark.noNote"));
+    useAppStore.getState().reportError(new Error(translateNow("meetings.mark.noNote")));
+    return;
   }
 }
 
@@ -204,7 +208,7 @@ export const meetingCommands: readonly Command[] = [
     group: "main",
     // Pressed again, it undoes itself.
     reversible: true,
-    when: meetingsOn,
+    when: callCommandsOn,
     enabled: whileLive,
     globalKeys: () => helpKeysLabel("mic", useAppStore.getState().settings),
     run() {
@@ -222,7 +226,7 @@ export const meetingCommands: readonly Command[] = [
     group: "main",
     // A line in the notes: ⌘Z there takes it back.
     reversible: true,
-    when: meetingsOn,
+    when: callCommandsOn,
     enabled: whileRecording,
     run: leaveMark,
   },
@@ -337,7 +341,7 @@ export const meetingCommands: readonly Command[] = [
   {
     id: "meeting.transcriptBeside",
     label: "meetings.views.besideCommand",
-    keywords: ["meetings.views.transcript", "command.openBeside"],
+    keywords: ["meetings.views.transcript", "command.openBesideLeft"],
     group: "main",
     // Its tab closes again.
     reversible: true,
@@ -368,8 +372,7 @@ export const meetingCommands: readonly Command[] = [
     id: "meeting.details",
     label: (_ctx, t) => {
       const meeting = startedMeetingInView();
-      const shown = meeting && useMeetings.getState().detailsShown[meeting.id];
-      return t(shown ? "meetings.health.hide" : "meetings.health.show");
+      return t(meeting && detailsInView(meeting) ? "meetings.health.hide" : "meetings.health.show");
     },
     group: "main",
     // Pressed again, it undoes itself.
@@ -378,7 +381,7 @@ export const meetingCommands: readonly Command[] = [
     enabled: () => (startedMeetingInView() ? true : { reason: "meetings.health.none" }),
     run() {
       const meeting = startedMeetingInView();
-      if (meeting) useMeetings.getState().showDetails(meeting.id);
+      if (meeting) toggleDetails(meeting);
     },
   },
   {

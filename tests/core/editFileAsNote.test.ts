@@ -16,11 +16,13 @@ import { readMindCheck, writeMindCheck } from "../../src/shared/mindCheck";
 import { isRowSkipKey, rowSkipKey } from "../../src/shared/rowResults";
 import { unreadPlacesIn } from "../../src/shared/unreadPlaces";
 import { readVerification, writeVerification } from "../../src/shared/verification";
-import { buildAgentShim } from "../helpers/agents";
+import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
-import { createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { checkingModel } from "../helpers/checks";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { readMind } from "../helpers/minds";
 import { NUMBERING, note, noteMark, paragraph, run, table, wordFile } from "../helpers/word";
 
 const TRIPS = "The ferry carried 412,000 passengers in 2025.";
@@ -495,6 +497,30 @@ describe("Edit as a note", () => {
     expect(await count()).toBe(0);
   });
 
+  // protects=a sentence that names a clause keeps, in the Note made from its file, what the clause said when it was judged, so another wording there asks for a check (#5150); fails_when=it stays checked on a clause that now says something else, or asks for a check as soon as the Note opens
+  test.each([
+    ["5. Fees are due within 30 days.", "Clause 5 applies to every ferry."],
+    ["第五条 费用应在30天内支付。", "第五条适用于所有渡轮。"],
+  ])("a clause a sentence names is followed in the Note: %s", async (clause, naming) => {
+    const { core, files, coast, checked } = await checkedFilesCore(SOURCE, () => "supported");
+    const { document } = await checked(
+      await writeSourceFile(
+        files,
+        "Agreement.docx",
+        wordFile({ body: [clause, naming].map((line) => paragraph(line)).join("") }),
+      ),
+    );
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    const count = async () =>
+      (await countsOf(core, client, made.mind.id, coast.id)).health.toCheck.length;
+    expect(await count()).toBe(0);
+    replaceIn(client, "30", "90");
+    expect(await count()).toBe(2);
+    await core.close();
+  });
+
   // protects=a table row kept as the User's own view speaks for its other cells as any checked row does, until one of them is edited: then they ask for a check, with Check too (#4956); fails_when=keeping a row turns its other cells into sentences not checked, or an edit beside a kept result is never checked
   test("a row kept as the User's view covers its cells until one is edited", async () => {
     const { core, files, coast, checked, press, asked } = await checkedFilesCore(
@@ -548,7 +574,7 @@ describe("Edit as a note", () => {
     expect(await core.editFileAsNote(item)).toEqual(made);
   });
 
-  // protects=a Word file with tables, lists, notes, equations, tracked changes, comments or Chinese opens as a Note with no result lost and the file's own counts (#4956); fails_when=the check's Blocks and the Note's are paired wrongly, or a row, heading or left-out line counts otherwise in the Note
+  // protects=each result from a Word file survives in its Note, with the same counts except that the Note doesn't offer its headings for Citation (#4956); fails_when=results move or other counts change
   test("real Word files keep every result", async () => {
     const { core, checked } = await checkedFilesCore(
       SOURCE,
@@ -569,11 +595,52 @@ describe("Edit as a note", () => {
       expect(made.unplaced, path).toBe(0);
       const client = await connectToMind(core, made.mind.id);
       expect(resultsIn(client), path).toEqual(resultsIn(check));
-      expect(await countsOf(core, client, made.mind.id, folderId), path).toEqual(
-        await countsOf(core, check, check.targetId, folderId),
-      );
+      const file = await countsOf(core, check, check.targetId, folderId);
+      const fileDoc = readMind(check);
+      const outsideHeading = (at: number) => fileDoc.resolve(at).parent.type.name !== "heading";
+      const citable = file.health.citable.filter(outsideHeading);
+      expect(await countsOf(core, client, made.mind.id, folderId), path).toEqual({
+        ...file,
+        state: file.state && {
+          ...file.state,
+          canBeCited: file.state.canBeCited - file.health.citable.length + citable.length,
+        },
+        health: {
+          ...file.health,
+          noCitation: file.health.noCitation.filter(outsideHeading),
+          citable,
+        },
+      });
       results += resultsIn(check).length;
     }
     expect(results).toBeGreaterThan(100);
   }, 60_000);
+
+  // protects=#1930: checking the same Word file twice without a connected AI reuses its check target and creates no Note, and opening it as a Note twice opens the first Note; fails_when=a second check or a second Edit as a note makes a second Note
+  test("a file checked twice without an own AI makes no extra Note", async () => {
+    const { core } = await startAgentsCore(
+      checkingModel({ [TRIPS]: { verdict: "supported", quote: TRIPS } }, []),
+    );
+    const files = await createSourceFolder();
+    const [source, report] = await addAndProcess(core, [
+      await writeSourceFile(files, "Facts.md", SOURCE),
+      await writeSourceFile(files, "Report.docx", wordFile({ body: paragraph(TRIPS) })),
+    ]);
+    if (!source || !report) throw new Error("Files weren't added.");
+    const item = { kind: "file", documentId: report.id } as const;
+
+    const first = await core.checkItem({ item });
+    const second = await core.checkItem({ item, again: true });
+    expect(first.kind).toBe("app");
+    expect(second.kind).toBe("app");
+    if (first.kind !== "app" || second.kind !== "app") throw new Error("Expected app checks.");
+    expect(second.targetId).toBe(first.targetId);
+    expect(await core.listMinds()).toHaveLength(0);
+
+    const made = await core.editFileAsNote(item);
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const again = await core.editFileAsNote(item);
+    expect(again).toMatchObject({ kind: "opened", mind: { id: made.mind.id } });
+    expect(await core.listMinds()).toHaveLength(1);
+  });
 });

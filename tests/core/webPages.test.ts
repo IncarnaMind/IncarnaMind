@@ -50,8 +50,8 @@ async function startSite() {
       case "/private":
         response.writeHead(403);
         return response.end("Forbidden");
-      case "/paper.pdf":
-        return html(response, Buffer.from("%PDF-1.7\n"), "application/pdf");
+      case "/files.zip":
+        return html(response, Buffer.from("PK"), "application/zip");
       case "/slow":
         return; // never answers
       case "/huge":
@@ -209,7 +209,7 @@ describe("Saving a web page", { timeout: 30_000 }, () => {
       ["missing", site.url("/missing")],
       ["slow", site.url("/slow")],
       ["huge", site.url("/huge")],
-      ["pdf", site.url("/paper.pdf")],
+      ["file", site.url("/files.zip")],
       ["video", site.url("/video")],
       ["app", site.url("/app")],
       ["closed", "http://127.0.0.1:1/tea"],
@@ -226,7 +226,7 @@ describe("Saving a web page", { timeout: 30_000 }, () => {
       missing: "not-found",
       slow: "timed-out",
       huge: "too-large",
-      pdf: "not-a-page",
+      file: "not-a-page",
       video: "video",
       app: "not-text",
       closed: "unreachable",

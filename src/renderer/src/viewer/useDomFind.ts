@@ -9,11 +9,10 @@ import {
 } from "react";
 import { type DrawnText, drawnText, rangesOf } from "./drawnText";
 import { clearFindHighlights, showFindHighlights } from "./findHighlights";
+import { BAR_CLEARANCE, firstInView } from "./firstInView";
 import { stepMatch, useFindBar } from "./useFindBar";
 import { bringIntoView } from "./viewScroll";
 
-/** Room the bar takes over the top of the view: a match under it is out of view. */
-const BAR_CLEARANCE = 56;
 /** How long the words drawn must stay still before Find reads them again. */
 const SETTLE_MS = 150;
 /**
@@ -51,23 +50,6 @@ function nearView(ranges: readonly Range[], scroller: HTMLElement): readonly Ran
   const from = firstPast(ranges, (rect) => rect.bottom >= view.top - WASH_MARGIN);
   const to = firstPast(ranges, (rect) => rect.top > view.bottom + WASH_MARGIN);
   return ranges.slice(from, Math.max(from, to));
-}
-
-/** The first range at or below the top of the view, else the first; -1 when there are none. */
-function firstInView(ranges: readonly Range[], scroller: HTMLElement | null): number {
-  if (ranges.length === 0) return -1;
-  if (!scroller) return 0;
-  const top = scroller.getBoundingClientRect().top + BAR_CLEARANCE;
-  let low = 0;
-  let high = ranges.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    const rect = ranges[middle]?.getBoundingClientRect();
-    // A match not laid out, as in a slide's folded notes, is where its fold opens: not above.
-    if (rect && rect.height > 0 && rect.bottom < top) low = middle + 1;
-    else high = middle;
-  }
-  return low < ranges.length ? low : 0;
 }
 
 /** Opens a folded part holding the match, as a slide's speaker notes, so it can be seen. */

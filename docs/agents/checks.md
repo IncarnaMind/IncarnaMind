@@ -14,6 +14,8 @@ The machinery behind [`testing.md`](testing.md). Read the section you need when 
 | Every commit is signed off (DCO) | Its own workflow, `dco.yml`, on every pull request: a `Signed-off-by:` line on each commit (`git commit -s`). No author, committer or sign-off at anthropic.com, and no `Co-Authored-By:` trailer naming Claude or an anthropic.com address: a commit carries its contributor's own name |
 
 - Both test jobs are split into shards balanced by how long each file takes. Refresh `tests/durations.json` with `node scripts/unitDurations.ts <run id>` from a green nightly run, and `e2e/durations.json` from a green run's log, when files are added or slow down. A unit test file the table doesn't know yet counts by its size.
+- A failed smoke spec whose machine stood still says so: `e2e/stoodStill.ts` watches from two processes that only tick, and when neither ticked for a second or more while the failed test ran, the run carries the warning "The machine stood still" with the time and the test. An app that holds itself up holds up neither, so it gets no such line. The test stays red either way, and without the line no such stop was seen
+- On Linux the smoke specs, in CI, at night and by name, also fail when a program looks up a host that neither `docs/privacy.md` nor the provider catalog names: `scripts/namesLookedUp.ts` listens for the lookups while they run and names each such host in an error. No provider answers there: `launchApp` keeps their hosts from being found (`e2e/noProviders.cjs`), so a spec that needs a reply brings its own stand-in. A new host the app needs gets its words in `docs/privacy.md` first; one only the runner needs goes in the script's own list. On every system, `e2e/startsOffline.spec.ts` checks that a start and typing in a Note reach nothing
 - CI runs the smoke specs with two workers, each on its own virtual display, because windows on one display take the keyboard focus from each other and share a clipboard. Locally and on macOS a run has one worker: keep `--workers=1` when you run a spec by hand.
 - The file length baseline sets ceilings for files already over the standard limit. CI checks it against the pull request's base. A file can shrink without a baseline edit. Run `npm run lint:update-file-length-baseline` separately to lower ceilings and remove entries for deleted files or files back within the standard limit.
 
@@ -29,13 +31,15 @@ Every push to `main` runs typecheck, lint and all eight unit test shards. A fail
 |---|---|
 | Packaged app (macOS) | Ad-hoc signed: every engine module loads the way the app runs it (#1239), the real OCR reads upright and rotated scans (#1819), the real speech engine and model transcribe a meeting, and every other packaged spec below runs. In the same job (even when an earlier packaged step fails), **The sweep and the OS sandbox (macOS)** runs the tests of the sweep and the Seatbelt profile, which run only on macOS (`INCARNAMIND_TEST_ATTACH_VOLUME=1` lets the sandbox test attach a disk image; it is off by default, so a local run never mounts anything) |
 | Packaged app (Windows) | `npm run check:package`; the engines load; speech runs on the app's own ONNX Runtime library (#2152); an outside agent connects; secrets are kept; the first start adds the app to the login items (#3758); a new User's first hour in English and Chinese (`firstHourJourney.packaged.ts`: first run, files, an Answer, Check, export, a meeting, quit, start again); and, before packaging, the unit tests of how a write to Claude Code's own settings is known as Windows spells it (8.3 names, dots at a name's end, streams), which the Linux shards can't try (#3653) |
-| Smoke specs (Windows) | A new User's way to a checked Word file, about 30 minutes: the first run, adding files, linking a folder, a Note, Check, a file's check, export to Word, a failed save, an outside AI's edit and Settings › AI. The specs are listed in `nightly.yml`; the rest of the suite runs there before a release ([the Windows sweep](#the-windows-sweep-before-a-release)) |
+| Smoke specs (Windows) | A new User's way to a checked Word file, about 30 minutes: the first run, adding files, linking a folder, a Note, Check, a file's check, export to Word, a failed save, an outside AI's edit and Settings › AI. The specs are listed in `nightly.yml`; the rest of the suite runs there before a release ([the smoke sweep](#the-smoke-sweep-before-a-release)) |
 | Packaged app (Linux) | The engines load, an outside agent connects, and the first start adds the app to the login items (#3758) |
 | Packaged startup, quit and updates (Windows) | One instance, startup, quitting and the update between two packaged versions (below) |
-| OS sandbox and bundled Python (Linux) | The OS sandbox's tests, with the sandbox required to start (the unit shards' newer image can't start it, so they skip them); and the Python and pandas the app bundles |
+| OS sandbox and bundled Python (Linux) | The OS sandbox's tests, with the sandbox required to start (the unit shards' newer image can't start it, so they skip them); the Python and pandas the app bundles; and a longer round of a User's AI program that misbehaves at points picked by a new seed each night (`programMisbehaves.test.ts`, #5179; a failure names its seed: `STRAY_SEED=<seed> STRAY_CASES=60` runs it again); and the core stopped at moments picked by another seed each night, then opened again and compared with what it said was kept (`stoppedApp.test.ts`, #5195; `STOP_SEED=<seed> STOP_DAYS=24 STOP_CASES=12` runs it again) |
+| Files corrected and sent (N/4, Linux) | New Word, PowerPoint, Markdown and Excel files each night, made by seed and corrected in random order as a User does (`tests/core/sentFiles.test.ts`, #5189), with one in ten opened in LibreOffice. A failure names its seeds: `SENT_FILES="<seed>:1" npx vitest run tests/core/sentFiles.test.ts` runs one again |
+| Files read whole (N/2, Linux) | New Excel, CSV, Word, PowerPoint, web page, Markdown and text files each night, made by seed, half of them in Chinese: every word and figure is read once, whole, under its own labels, and a Citation of it opens its place (`tests/core/givenFiles.test.ts`, #5198). One in ten of the Word files and workbooks is printed to PDF by LibreOffice first; there a label set on another line than its figures, and Chinese lines run together (#3702), are known and don't fail it. A failure names its seeds: `GIVEN_FILES="<seed>:1" npx vitest run tests/core/givenFiles.test.ts` runs one again, and with `GIVEN_FILES_OFFICE=1` in front, where LibreOffice and Poppler are installed, prints it too |
 | A red night shows itself | Keeps the "Nightly is red" issue true (below) |
 
-No check runs the smoke specs on macOS, nor more than that small set on Windows: run the ones a change needs there with [Run named specs](#run-named-specs).
+Nothing runs the smoke specs on macOS by itself, nor more than that small set on Windows: run the ones a change needs there with [Run named specs](#run-named-specs), and every one before a release with [the smoke sweep](#the-smoke-sweep-before-a-release).
 
 **Packaged startup, quit and updates** packages one built main twice, at the old and updated versions in `tests/fixtures/lifecycle-versions.json`, and checks both hold the same main before it runs the specs. Only these test packages start through `e2e/lifecycleMain.cjs`, which loads the test fixtures before the unchanged main; release builds keep `out/main/index.js`. Every launch gets temporary home and app-data folders, and cleanup touches only processes with the run's own tag. Installers and native dialogs are still fixtures.
 
@@ -67,6 +71,8 @@ The Windows mapped-SHM probe (`e2e/singleInstance.spec.ts`) proves that opening 
 - **What hosted CI judges vs records:** the scheduled run judges every functional, memory, layout-animation, reduced-motion, idle-CPU and scroll long-task check, and only records `rAF` frame-clock counts (`p95`, frames >32 ms) in metrics and the job summary because the hosted VM's virtual display steps at 30 Hz even with zero animations; strict display frame bounds stay enforced off CI on a real Mac display.
 - **Speech models and caches:** all jobs cache npm and the Electron binary; the two meetings jobs also share Nightly's `incarnamind-packaged-models` cache (populated via `scripts/ensureSpeechModels.ts` on a cold cache) and cache synthesized meeting audio keyed on `e2e/stress/meetings/audio.ts`.
 - **Summary and failures:** `Summarize stress suites` (`scripts/stressSummary.ts`) lists every suite's outcome and passed/failed/skipped counts in the run summary, failed jobs upload Playwright traces and metrics for 7 days, and a red scheduled run on `main` updates the shared "Nightly is red" issue under `Stress` or `Stress (weekly)`.
+- **A random User, by hand:** suite `walk` (`e2e/stress/walk.stress.ts`, #5175) presses, types and quits its way through the app from a seed, and looks for what is wrong after each step: `gh workflow run stress.yml --ref <branch> -f suite=walk -f seed=1 -f seeds=40 -f steps=300`. Even seeds walk on Linux and odd ones on Windows, at most eight jobs at a time. A fault gives its seed, its last 30 steps, the shortest way to it that was found and a picture (the run's `stress-walk-…` artifacts); the same seed and steps walk it again.
+- **Made calls:** each call's every word, side and moment is known, and what is kept is compared with it (#5203). A few run in the unit tests (`tests/core/keptCalls.test.ts`) and more in the Nightly, with a clock of their own, so hours take seconds. By hand: `-f suite=calls -f seed=1 -f seeds=32 -f steps=130`, with `-f minutes=180` for long ones. Suite `call-window` (`e2e/stress/meetings/captureWindow.stress.ts`) records in the real capture window from made devices that come, go and change, in real time: odd seeds on Windows and even ones on macOS.
 - **By hand on any branch:** Actions › Stress › Run workflow (choose `nightly`, `all`, or a single suite), or `gh workflow run stress.yml --ref <branch> -f suite=nightly` (use `-f suite=all` to include `stress:meetings:duration`, or a single suite name such as `window` or `meetings`).
 
 ## Run named specs
@@ -128,16 +134,25 @@ To try one real engine by hand, name it: `launchApp(dataDir, { real: ["ocr"] })`
 
 ## The feel check
 
-The feel check (`e2e/feel.ts`, and the specs `e2e/feel*.spec.ts`) holds the main flows to DESIGN.md › Feel. It runs each flow step by step in the built app and measures, in the window, what the User would feel. It fails a step on:
+The feel check (`e2e/feel.ts`, and the specs `e2e/feel*.spec.ts`) holds the main flows to DESIGN.md › Feel. It runs each flow step by step in the built app and measures, in the window, what the User would feel. It covers:
 
-- **Shift:** layout shifts that no recent input caused sum to more than 0.001. The table names what moved.
-- **Focus:** after a close, a create or a delete, focus isn't on the target the step names (the opener, the new thing's name, the next item).
-- **Time:** input to next paint over 500 ms, or a long task over 1 s. The target is 100 ms on a laptop; CI's runners are two to five times slower, so these ceilings fail only a real freeze. Only CI fails on time, since a busy laptop varies too much: a local table marks a slow step "fails on CI".
+- **First run** (`e2e/feelFirstRun.spec.ts`): a newcomer's first screens with nothing skipped, connecting the stand-in AI, adding and checking a file, and opening its first result.
+- **Notes, Questions, Citations and Check** (`e2e/feelMinds.spec.ts`): first open, asking a Question, opening and closing a Citation, checking a Note through ⌘K (including focus back in the Note when ⌘K closes), typing and deleting in a long Note with its count shown, and the User's own AI writing into a Note and Undo.
+- **Settings** (`e2e/feelSettings.spec.ts`): opening Settings, visiting every page (General, AI, Meetings, Privacy), changing the interface language and the model, opening the provider account page, and closing Settings with focus back on its opener.
+- **Meetings** (`e2e/feelMeetings.spec.ts`): starting a recording, watching the live transcript grow, closing the sheet with focus back on its button, typing during the call, and stopping until the notes are written.
+- **Chinese and input methods** (`e2e/feelChinese.spec.ts`): the interface in Simplified Chinese, composing Chinese text through an input method (`Input.imeSetComposition`) in a Note and in All's search, Undo, and opening and closing Settings.
+- **Tabs, All, Library and Export** (`e2e/feelLayout.spec.ts`, `e2e/feelSidebar.spec.ts`, `e2e/feelLibrary.spec.ts`): switching tabs by click and keyboard while keeping scroll position, All's rename/menu/move/delete/Undo/new flows, scrolling 2,000 Documents, and Word export.
+- **Self-tests** (`e2e/feelSelfTest.spec.ts`, `e2e/feelNamesInput.spec.ts`): a planted shift, a typing-time shift outside the acted-on editor, focus left on `body`, click timing, and naming slow input targets.
 
-What it can't see (#1331 adds what it can):
+It fails a step on:
 
-- **Shifts in the 500 ms after an input.** Chromium counts those as the User's own, so a shift the User's action set off elsewhere, or a jump while typing, goes unseen. A green check doesn't mean nothing moved: watch the video too.
-- **A flash or a lost scroll position,** since nothing moves. The videos show both.
+- **Shift:** layout shifts that no recent input caused sum to more than 0.001, and on typing steps (`actedOn`), shifts within 500 ms of input whose moved elements fall outside the acted-on element. The table names what moved.
+- **Focus:** after a close, a create or a delete, focus isn't on the target the step names (the opener, the new thing's name, the next item, the Note).
+- **Time:** input to next paint over 500 ms, or a long task over 1 s. The target is 100 ms on a laptop; CI's runners are two to five times slower, so these ceilings fail only a real freeze. Only CI fails on time, since a busy laptop varies too much: a local table marks a slow step "fails on CI". Each input breakdown records queue delay, JS processing (and the whole interaction's JS processing), paint wait, and overlapping renderer long tasks. A runner virtual-display paint wait (app time `delay + max(processing, interaction)` <= 100 ms, no overlapping long task > 250 ms, and >= 85% of total duration in paint wait) is recorded in the table as `paint wait (runner)` without failing or loosening the 500 ms ceiling for app time.
+
+What still needs the video:
+
+- **A momentary flash with no layout shift.** The videos show it.
 - Times on CI read a little high, because the check films every frame while it measures. On a Mac's first launch the filming also waits while the GPU compiles its first shaders. So the first-open flow run alone on a fresh macOS runner can read close to a second for the first Question, which the unfilmed app doesn't show. Run with the other feel specs, it comes after earlier launches and reads true (#3723).
 
 To run it on what you touch, build once, then run each matching spec on its own:
@@ -172,17 +187,21 @@ A new kind of object needs a menu (`registerMenu`) and a stage in the e2e (how t
 
 ## Before a release, by hand
 
-**Before a release,** try each first-class provider (ADR-0019) by hand once, with the cheapest model that answers: the ChatGPT plan (through the ChatGPT test profile below), Anthropic, OpenAI, Google, OpenRouter, Ollama (a local model and a cloud model), and, for mainland China, DeepSeek, Qwen (Alibaba Cloud Model Studio) and SiliconFlow. The `support` field in `src/core/providers/catalog/providers.ts` says which are first-class. Best-effort providers (Mistral, xAI, Kimi, GLM and an OpenAI-compatible server) have no release check. Models differ in how they follow instructions, cite and format, so this pass is where a problem with one provider shows up; file each as an issue.
+**Before a release,** try each first-class provider (ADR-0019) by hand once, with the cheapest model that answers: the ChatGPT plan (below), Anthropic, OpenAI, Google, OpenRouter, Ollama (a local model and a cloud model), and, for mainland China, DeepSeek, Qwen (Alibaba Cloud Model Studio) and SiliconFlow. The `support` field in `src/core/providers/catalog/providers.ts` says which are first-class. Best-effort providers (Mistral, xAI, Kimi, GLM and an OpenAI-compatible server) have no release check. Models differ in how they follow instructions, cite and format, so this pass is where a problem with one provider shows up; file each as an issue.
 
 Before each release tag, also try the Copilot plan's sign-in through IncarnaMind's own GitHub app (#876), with a real GitHub account that has a Copilot plan, in a temporary home and data folder: sign in with the device code, see the models the plan lists, ask a Question and check the Answer cites, and watch the sign-in renew. A plan holder told "no Copilot plan" (GitHub answering `no_copilot_access`) means the check failed. #876 stays open until this check has run once.
 
-### The Windows sweep before a release
+### The smoke sweep before a release
 
-`gh workflow run windows-sweep.yml --ref main` runs every smoke spec once on Windows, in 20 batches of about 25 minutes, six at a time. Run it before the release tag. Each batch's traces and videos are in its `specs-windows-sweep-<batch>-<run id>` artifact for 7 days. A few tests fail now and then on these slow machines (#1741): run a red one again with `node scripts/run-specs.mjs --os windows --repeat 3 e2e/<name>.spec.ts:<line>` before you call it a fault. What the first sweep found is in #4983.
+`gh workflow run smoke-sweep.yml --ref main -f os=windows` runs every smoke spec once on Windows, in 20 batches of about 25 minutes, six at a time; `-f os=macos` does the same on macOS, three at a time. Run both before the release tag. macOS runners are few and the Nightly needs them, so start the macOS one between 05:00 and 22:00 UTC. Each batch's traces and videos are in its `specs-<system>-sweep-<batch>-<run id>` artifact for 7 days, and its results alone, with the reason of each skipped test, in `specs-report-<system>-sweep-<batch>-<run id>`. A few tests fail now and then on these slow machines (#1741): run a red one again with `node scripts/run-specs.mjs --os <system> --repeat 3 e2e/<name>.spec.ts:<line>` before you call it a fault. What the first Windows sweep found is in #4983, and the first macOS one in #5185.
 
 ### The upgrade pass before a release
 
 `.github/workflows/upgrade.yml` checks that a person on the last release can open the new build: `gh workflow run upgrade.yml --ref <branch> -f from=<last release tag> -f os=macos` (then once with `-f os=windows`). The earlier release, built from its tag, fills an English and a Chinese profile through its window (`e2e/upgrade/seed.upgrade.ts`); this build opens copies after a clean quit, a crash while reading, kills during the storage migration, a kill while reading Documents again and, on macOS, a nearly full disk (target 8 MB free, failing as not exercised above 12 MB or if the filler fails), and compares every item by script (`open.upgrade.ts`). Two more profiles hold checked files with results in every state, and what the window says of each before and after is compared (`checked.seed.upgrade.ts`, `checked.open.upgrade.ts`): a result that goes, changes or asks for a new check by itself fails. The earlier release must then refuse what this build left (`refuse.upgrade.ts`). The refusal check proves the final state after refusal (no user data file differs and the write-ahead file ends at 0 bytes), not that nothing was written in between. By default it runs at `small` size (a tenth of a month of use, covering every kind of item and upgrade path); `-f size=full` runs the full month-of-use size (300 Documents, 60 Notes, 900 Citations). The run's summary and `upgrade-report.json` give the times to a usable window and to every Document read, the migration-kill table, the Documents read again by kind, the sizes on disk before and after, and every difference found.
+
+### Beside the last release
+
+`gh workflow run versions.yml --ref <branch> -f from=<last release tag>` says whether this build is slower or heavier than an earlier release. On one Linux and one Windows machine, both run in turns on copies of one Library the earlier release made: starting, a long checked Note, 50 files, a check with the scripted program, and memory and processor use, at work and left alone. The run's summary has each middle value and its spread, and the installers' sizes. A difference smaller than the spread is no difference. Five rounds with ten idle minutes take about two and a half hours; `-f rounds=1 -f idle=0` is enough to try a change to it.
 
 ### Outside agents before a release
 
@@ -206,37 +225,17 @@ A deck edited by hand is the User's own file, written itself. Before a release a
 3. In IncarnaMind, type in a slide's text box with a Chinese input method, on macOS and on Windows: the words land once, at the caret, in the run's formatting.
 4. Send back the table in `CHECK.md`, and file each failure as an issue.
 
-### The ChatGPT test profile
+### Checking the ChatGPT plan by hand
 
-The owner signs in with ChatGPT once, in a test profile. Agents then use that sign-in for checks by hand on the owner's ChatGPT plan, without signing in themselves and without ever seeing a token.
-
-- **What it is:** a folder outside every checkout and data folder, `~/.incarnamind-chatgpt-profile`. A development build (`npm run dev`) or a test build started with `INCARNAMIND_CHATGPT_PROFILE` set to it keeps the ChatGPT sign-in there instead of in its data folder, encrypted by the system's keychain like every secret, in a file only the owner's account can read. Everything else (Notes, Documents, settings) stays in the run's own temporary data folder. Release builds ignore the variable, and the smoke tests clear it.
-- **Several agents at once:** the tokens rotate when they are refreshed, so a lock file in the folder makes processes take turns.
-
-**The owner's one-time sign-in** (and again if it ever ends, for example after 30 days without use):
+The owner checks the ChatGPT plan by hand before a release, in a development build with a temporary home and data folder and Chromium's mock keychain, signed in by the owner alone:
 
 ```sh
-export INCARNAMIND_CHATGPT_PROFILE="$HOME/.incarnamind-chatgpt-profile"
-export INCARNAMIND_DATA_DIR="$(mktemp -d)"
-npm run dev
-```
-
-No temporary HOME here: on macOS the app finds the login keychain, which encrypts the sign-in, through HOME (`~/Library/Keychains`); with an empty HOME, the app can't store the sign-in. `INCARNAMIND_DATA_DIR` already keeps this run out of the owner's data folder. In the app, choose **ChatGPT plan** in the first window (or Settings → Models), then **Continue with ChatGPT**. Sign in with the ChatGPT Plus account in the browser, approve IncarnaMind and allow it to use the plan, then quit. In ChatGPT → Settings → Usage, the owner can cap IncarnaMind's weekly share of the plan.
-
-**Using it as an agent** (on macOS):
-
-```sh
-export INCARNAMIND_CHATGPT_PROFILE="$HOME/.incarnamind-chatgpt-profile"
+unset INCARNAMIND_CHATGPT_PROFILE
 export INCARNAMIND_DATA_DIR="$(mktemp -d)"
 TEMP_HOME="$(mktemp -d)"
-mkdir -p "$TEMP_HOME/Library" && ln -s "$HOME/Library/Keychains" "$TEMP_HOME/Library/Keychains"
-HOME="$TEMP_HOME" npm run dev
+HOME="$TEMP_HOME" npm run dev -- -- --use-mock-keychain
 ```
 
-- **Why the link:** HOME stays temporary, so nothing the app writes there is the owner's. Only the keychains folder is linked, so the app reaches the login keychain, where macOS still decides what it may read. Don't link anything else.
-- **No keychain prompt per worktree:** macOS knows the development app by its code signature, which is the same for every worktree on the same Electron version. After an Electron upgrade, macOS asks once to allow the new one; the owner answers that, not you.
-- It starts signed in. GPT-6 Luna is the plan model to try first: choose it in the composer's model chip, or under Settings → Models (**Use for Questions** in the ChatGPT plan card, then the model under **Defaults › Answers**).
-- Never read, copy, print or log anything in the profile folder, and never read another app's credentials (`~/.codex/auth.json` and the like). The app reads the profile; you don't.
-- Never sign out in the profile: signing out ends the owner's session at OpenAI. The unit tests' fake OpenAI covers sign-out.
-- Keep checks small: they use the owner's plan, whose limits are shared with the owner's own ChatGPT.
-- If the app says you're signed out of ChatGPT or can't store the sign-in, or macOS asks to allow access to the keychain, stop and ask the owner. Don't sign in or answer the prompt yourself.
+Sign in with the ChatGPT plan in Settings → AI only when the mock keychain holds the sign-in without a real system keychain prompt; if it cannot, stay on API keys instead. After a small check against a test Note, quit and remove `$INCARNAMIND_DATA_DIR` and `$TEMP_HOME`.
+
+Agents never use a person's sign-in, never link a keychain, never touch a profile under the real home folder, and never read, type or handle a sign-in code or token. A test run by an agent uses the scripted model and local fake endpoints.

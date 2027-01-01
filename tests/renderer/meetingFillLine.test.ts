@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Meeting, MeetingFill } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
+import type { Words } from "../../src/renderer/src/lineNames";
 import type { Undoable } from "../../src/renderer/src/undo";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
@@ -16,7 +17,7 @@ const actions = vi.hoisted(() => {
     language,
     place,
     noAi,
-    problems: {} as Record<string, string>,
+    problems: {} as Record<string, Words>,
     fillNotes: vi.fn(),
     stopNotes: vi.fn(),
     undoFill: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock("../../src/renderer/src/i18n", () => ({
 }));
 vi.mock("../../src/renderer/src/meetings", () => ({
   useMeetings: Object.assign(
-    (select: (state: { problems: Record<string, string> }) => unknown) =>
+    (select: (state: { problems: Record<string, Words> }) => unknown) =>
       select({ problems: actions.problems }),
     { getState: () => actions },
   ),
@@ -894,7 +895,7 @@ describe.each(["en", "zh-CN"] as const)("existing fill behavior in %s", (languag
 
   test("what couldn't be done to the fill says so in its line, which keeps its action", async () => {
     const problem = translate(language, "error.meeting.fillUndo");
-    actions.problems = { "meeting-with-partial-notes": problem };
+    actions.problems = { "meeting-with-partial-notes": () => problem };
     const line = await show(meetingOf(fillOf({ state: "undone" })));
     expect(line?.getAttribute("role")).toBe("alert");
     expect(line?.textContent).toBe(

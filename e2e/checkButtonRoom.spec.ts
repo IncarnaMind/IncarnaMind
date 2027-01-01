@@ -421,7 +421,8 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(hi, "the row turns tight as room is taken").toBeLessThan(2000);
         [lo, hi] = [hi, hi + 40];
       }
-      while (hi - lo > 4) {
+      // To the pixel: a run one pixel wider than the room kept for it shows only here (#5185).
+      while (hi - lo > 1) {
         const middle = Math.round((lo + hi) / 2);
         if (await tightAt(middle)) hi = middle;
         else lo = middle;

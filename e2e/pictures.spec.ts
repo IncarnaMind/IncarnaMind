@@ -11,6 +11,7 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
+  runCommand,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -167,6 +168,14 @@ test("typing after a picture inserted above another keeps both pictures", async 
     await window.keyboard.type("Between pictures.");
     await expect(editor.getByTestId("mind-picture")).toHaveCount(2);
     await expect(editor.locator("p", { hasText: "Between pictures." })).toHaveCount(1);
+
+    const again = window.waitForEvent("filechooser", { timeout: 20000 });
+    await runCommand(window, "picture.insert", "Insert a picture…");
+    await (await again).setFiles(png);
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(3);
+    await pointAndClick(window, editor.locator("p", { hasText: "Between pictures." }));
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(2);
     const order = await editor.evaluate((element) =>
       [...element.children].map((child) =>
         child.getAttribute("data-testid") === "mind-picture" ||

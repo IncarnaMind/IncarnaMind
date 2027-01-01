@@ -2,7 +2,7 @@ import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { RetainedFigureAnalysis, UncitedCheck } from "../../../core/api";
-import type { NodeJSON } from "../../../shared/blockJson";
+import { type NodeJSON, withoutScanBrackets } from "../../../shared/blockJson";
 import { installFigureRuns, readFigureRunClosure } from "../../../shared/figureRuns";
 import { useTableFades } from "../components/useTableFades";
 import { useT } from "../i18n";
@@ -14,13 +14,9 @@ import { checklistLabel } from "./checklistLabel";
 import { CitationGlue, withCitationGlue } from "./citationGlue";
 import { CitationNumbers } from "./citationNumbers";
 import { CopyCitations } from "./copyCitations";
+import { useFastEditorUnmount } from "./fastEditorUnmount";
 import { MissingNumberView, missingNumberWordsNow } from "./MissingNumberView";
-import {
-  type JudgedAnswer,
-  JudgedAnswerContext,
-  PictureSurfaceContext,
-  RegenerateAnswerContext,
-} from "./mindContext";
+import { type JudgedAnswer, JudgedAnswerContext, PictureSurfaceContext } from "./mindContext";
 import { noteExtensions } from "./noteSchema";
 import { OpenAsTable } from "./OpenAsTable";
 import { PictureView } from "./PictureView";
@@ -41,7 +37,7 @@ const NONE: readonly UncitedCheck[] = [];
 
 const docOf = (blocks: readonly NodeJSON[]) => ({
   type: "doc",
-  content: withCitationGlue(blocks),
+  content: withCitationGlue(withoutScanBrackets(blocks)),
 });
 
 const editorPropsFor = (label: string) => ({
@@ -65,7 +61,6 @@ export function AnswerText({
   figureRuns = [],
   label,
   streaming,
-  regenerate = null,
   judged = null,
   onOpenTable = null,
   uncited = NONE,
@@ -74,8 +69,6 @@ export function AnswerText({
   figureRuns?: readonly RetainedFigureAnalysis[];
   label: string;
   streaming: boolean;
-  /** Writes the Answer again; null in a read-only view. */
-  regenerate?: (() => void) | null;
   /** The Answer itself, whose sentences are judged and can be checked again; null in a read-only view. */
   judged?: JudgedAnswer | null;
   onOpenTable?: ((table: NodeJSON) => void) | null;
@@ -134,6 +127,7 @@ export function AnswerText({
     },
     [],
   );
+  useFastEditorUnmount(editor);
 
   const frame = useRef<HTMLDivElement>(null);
   useTableFades(frame, t("answer.table.label"));
@@ -157,23 +151,15 @@ export function AnswerText({
   }, [editor, label]);
 
   return (
-    // A quote not found offers to write the Answer again, from its Citation's card.
-    <RegenerateAnswerContext.Provider value={regenerate}>
-      <JudgedAnswerContext.Provider value={judged}>
-        <PictureSurfaceContext.Provider value="answer">
-          <div ref={frame} className="assistant-answer-frame">
-            <EditorContent editor={editor} />
-            {onOpenTable && (
-              <OpenAsTable
-                frame={frame}
-                editor={editor}
-                streaming={streaming}
-                onOpen={onOpenTable}
-              />
-            )}
-          </div>
-        </PictureSurfaceContext.Provider>
-      </JudgedAnswerContext.Provider>
-    </RegenerateAnswerContext.Provider>
+    <JudgedAnswerContext.Provider value={judged}>
+      <PictureSurfaceContext.Provider value="answer">
+        <div ref={frame} className="assistant-answer-frame">
+          <EditorContent editor={editor} />
+          {onOpenTable && (
+            <OpenAsTable frame={frame} editor={editor} streaming={streaming} onOpen={onOpenTable} />
+          )}
+        </div>
+      </PictureSurfaceContext.Provider>
+    </JudgedAnswerContext.Provider>
   );
 }

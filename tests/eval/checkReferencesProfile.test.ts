@@ -52,7 +52,7 @@ describe("check-references", () => {
     "checks every file in both languages on %s and leaves the reference lists out",
     async (program) => {
       const { runs } = await dryRun(program);
-      expect(runs.map((run) => run.errors)).toEqual(Array(8).fill([]));
+      expect(runs.map((run) => run.errors)).toEqual(Array(10).fill([]));
       for (const lang of ["en", "zh"]) {
         const of = (file: string) => runs.find((run) => run.lang === lang && run.file === file);
         expect(of("no-references")).toMatchObject({ entriesLeftOut: 0, sentencesLeftOut: 0 });

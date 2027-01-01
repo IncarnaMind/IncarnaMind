@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import { sharesWithLeast } from "../../groupWidths";
 
 /**
  * The window's one column for a Note's conversation, the tab area's full height left of every tab
@@ -100,28 +101,24 @@ export function sharesBeside(
   room: number,
   scrollbar = 0,
 ): number[] {
-  const total = shares.reduce((sum, share) => sum + share, 0);
+  if (at < 0) return [...shares];
   const least = shares.map((_, index) => (index === at ? NOTE_PANE + scrollbar : OTHER_PANE));
-  if (at < 0 || total <= 0 || least.reduce((sum, each) => sum + each, 0) > room) {
-    return [...shares];
+  return sharesWithLeast(shares, least, room);
+}
+
+/** Shares the measured classic scrollbar gutter with CSS so `.note-ask-foot` matches `.mind-scroller` from frame 0. */
+export function publishScrollbarRoom(room: number): void {
+  const next = `${room}px`;
+  const style = document.documentElement.style;
+  if (style.getPropertyValue("--scrollbar-room") !== next) {
+    style.setProperty("--scrollbar-room", next);
   }
-  const widths = shares.map((share) => (share / total) * room);
-  const short = widths.reduce(
-    (sum, width, index) => sum + Math.max(0, (least[index] ?? 0) - width),
-    0,
-  );
-  if (short <= 0) return [...shares];
-  const spare = widths.map((width, index) => Math.max(0, width - (least[index] ?? 0)));
-  const all = spare.reduce((sum, each) => sum + each, 0);
-  return widths.map(
-    (width, index) =>
-      (Math.max(width, least[index] ?? 0) - (short * (spare[index] ?? 0)) / all) / room,
-  );
 }
 
 /**
  * The room a scrollbar takes beside a scrolling pane, where scrollbars take room rather than
- * overlay the text (Windows, most Linux desktops): 0 where they overlay (macOS by default).
+ * overlay the text (Windows, most Linux desktops, and macOS with scroll bars always shown):
+ * 0 where they overlay.
  */
 export function scrollbarRoom(): number {
   const probe = document.createElement("div");
@@ -129,5 +126,6 @@ export function scrollbarRoom(): number {
   document.body.append(probe);
   const room = probe.offsetWidth - probe.clientWidth;
   probe.remove();
+  publishScrollbarRoom(room);
   return room;
 }

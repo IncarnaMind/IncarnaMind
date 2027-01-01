@@ -49,6 +49,8 @@ export interface CheckItemInput {
   pairingId?: string;
   /** Check every sentence again, even those that already hold a result. */
   again?: boolean;
+  /** For a Note: the figures the User asked to check again, which they keep as their view no more. */
+  figureIds?: string[];
   /**
    * For a file or a Canvas: besides what is out of date or was never checked, check again the
    * results a Document added or changed since could change (`documentsAddedSinceChecks`).
@@ -154,7 +156,7 @@ export interface ConversationChecks {
     before: OwnAiCheckStart,
     allDocuments?: boolean,
   ): Promise<OwnAiCheckStart | null>;
-  stopWhole(mindId: string): void;
+  stopWhole(mindId: string, options?: { keepQueued?: boolean }): void;
   runningWhole(): readonly { mindId: string; progress?: RunProgress }[];
   /** The Note's check that starts, waits its turn or runs there. */
   wholeInProgress(mindId: string): CheckGoingOn | undefined;

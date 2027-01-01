@@ -1,6 +1,6 @@
 import { isEarlierCheckComment } from "../../../shared/checkComments";
-import { textIn } from "./docx";
 import { readWordComments } from "./docxComments";
+import { textIn } from "./docxRuns";
 import { OfficePackage, relationshipOfType } from "./officePackage";
 import { walk } from "./xml";
 import { openPackage } from "./zip";

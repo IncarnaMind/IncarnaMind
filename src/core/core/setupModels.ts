@@ -268,7 +268,10 @@ export function setupModels(ctx: Stage2) {
       events.emit("checkpoints.changed", { mindId });
       events.emit("versions.changed", { target: { kind: "mind", id: mindId } });
     },
-    settleAnswers: (mindId) => late.answers.settleOrphans(mindId),
+    settleAnswers: (mindId) => {
+      late.answers.settleOrphans(mindId);
+      late.checks.settleStale(mindId);
+    },
     reportError: (error) => console.error(error),
     log: adapters.log ?? silentLogger,
     personId: () => settings.get().user.personId ?? null,

@@ -12,10 +12,13 @@ import {
   type CaptureWindowState,
   createMicrophoneRelay,
 } from "../../shared/capture";
-import type { CaptureWindows } from "./captureWindow";
+import type { CaptureWindows, CaptureWindowUse } from "./captureWindow";
 
 /** How long stopping waits for the window to send its last samples. */
 const STOP_TIMEOUT_MS = 3000;
+/** How long after its page's process died the window is opened again, and how many times in one recording. */
+const OPEN_AGAIN_MS = 1000;
+const OPENED_AGAIN_AT_MOST = 5;
 
 /** Where each platform keeps the switch that lets an app record a source. */
 const SETTINGS: Partial<Record<NodeJS.Platform, Record<AudioSource, string>>> = {
@@ -55,22 +58,28 @@ async function microphoneAllowed(): Promise<boolean> {
 }
 
 export function createElectronAudioCapture(windows: CaptureWindows, log: Logger): AudioCapture {
+  let stoppingBefore: Promise<void> | null = null;
+
   return {
     // Linux: the microphone only, for now (ADR-0015).
     systemAudio: process.platform === "darwin" || process.platform === "win32",
+    elapsed: () => performance.now(),
 
     start(request, sink: AudioSink): CaptureSession {
-      const use = windows.use();
-      const contents = use.contents;
-      const fromWindow = (event: IpcMainEvent) => event.sender === contents;
-      const microphoneRelay = createMicrophoneRelay({
-        start: (request) => contents.send(CAPTURE_CHANNELS.start, request),
-        microphone: (on) => {
-          if (!contents.isDestroyed()) contents.send(CAPTURE_CHANNELS.microphone, on);
-        },
-      });
+      const wait = stoppingBefore;
+      let use: CaptureWindowUse | null = null;
+      let microphoneOn = true;
+      const fromWindow = (event: IpcMainEvent) => use !== null && event.sender === use.contents;
+      const relayTo = ({ contents }: CaptureWindowUse) =>
+        createMicrophoneRelay({
+          start: (request) => contents.send(CAPTURE_CHANNELS.start, request),
+          microphone: (on) => {
+            if (!contents.isDestroyed()) contents.send(CAPTURE_CHANNELS.microphone, on);
+          },
+        });
+      let microphoneRelay: ReturnType<typeof createMicrophoneRelay> | null = null;
       let stopped = () => {};
-      const whenStopped = new Promise<void>((resolve) => {
+      let whenStopped = new Promise<void>((resolve) => {
         stopped = resolve;
       });
 
@@ -94,25 +103,52 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
       const onStopped = (event: IpcMainEvent) => {
         if (fromWindow(event)) stopped();
       };
-      ipcMain.on(CAPTURE_CHANNELS.audio, onAudio);
-      ipcMain.on(CAPTURE_CHANNELS.state, onState);
-      ipcMain.on(CAPTURE_CHANNELS.stopped, onStopped);
+      let listening = false;
+      const attach = () => {
+        if (listening) return;
+        listening = true;
+        ipcMain.on(CAPTURE_CHANNELS.audio, onAudio);
+        ipcMain.on(CAPTURE_CHANNELS.state, onState);
+        ipcMain.on(CAPTURE_CHANNELS.stopped, onStopped);
+      };
       const detach = () => {
+        if (!listening) return;
+        listening = false;
         ipcMain.off(CAPTURE_CHANNELS.audio, onAudio);
         ipcMain.off(CAPTURE_CHANNELS.state, onState);
         ipcMain.off(CAPTURE_CHANNELS.stopped, onStopped);
       };
-      use.onGone(() => {
+      let openAgain: ReturnType<typeof setTimeout> | undefined;
+      let openedAgain = 0;
+      const onGone = () => {
         sink.state("microphone", "ended");
         if (request.systemAudio) sink.state("system", "ended");
         stopped();
-      });
+        if (stopping || openedAgain >= OPENED_AGAIN_AT_MOST) return;
+        openAgain = setTimeout(() => {
+          openedAgain++;
+          use?.release();
+          use = windows.use();
+          use.onGone(onGone);
+          microphoneRelay = relayTo(use);
+          microphoneRelay.set(microphoneOn);
+          whenStopped = new Promise<void>((resolve) => {
+            stopped = resolve;
+          });
+          started = false;
+          open();
+        }, OPEN_AGAIN_MS);
+      };
 
       // Stopped before its start was sent, it sends nothing: the window may already serve the next
       // recording, which a late start and stop would take over (#1741).
       let stopping = false;
       let started = false;
+      let stopDone: Promise<void> | null = null;
       const begin = async () => {
+        const active = use;
+        if (!active) return;
+        const { contents, loaded } = active;
         // While the system's prompt is open nothing is captured, so the Meeting says it waits.
         if (
           process.platform === "darwin" &&
@@ -122,36 +158,80 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
         }
         const microphone = await microphoneAllowed();
         if (!microphone) sink.state("microphone", "denied");
-        await use.loaded;
-        if (stopping || contents.isDestroyed()) return;
-        microphoneRelay.start({ microphone, systemAudio: request.systemAudio });
+        await loaded;
+        if (stopping || contents !== use?.contents || contents.isDestroyed()) return;
+        microphoneRelay?.start({ microphone, systemAudio: request.systemAudio });
         started = true;
       };
-      void begin().catch((error: unknown) => {
+      const reportFailure = (error: unknown) => {
         log.error("meeting.captureFailed", {
           message: error instanceof Error ? error.message : String(error),
         });
         sink.state("microphone", "ended");
         if (request.systemAudio) sink.state("system", "ended");
-      });
+      };
+      const open = () => {
+        begin().catch(reportFailure);
+      };
+      const activate = () => {
+        if (stopping) return;
+        use = windows.use();
+        microphoneRelay = relayTo(use);
+        microphoneRelay.set(microphoneOn);
+        attach();
+        use.onGone(onGone);
+        open();
+      };
+      if (wait) {
+        void wait.then(() => {
+          try {
+            activate();
+          } catch (error) {
+            detach();
+            use?.release();
+            use = null;
+            microphoneRelay = null;
+            reportFailure(error);
+          }
+        });
+      } else {
+        activate();
+      }
 
       return {
-        setMicrophone: (on) => microphoneRelay.set(on),
-        async stop() {
+        setMicrophone(on) {
+          microphoneOn = on;
+          microphoneRelay?.set(on);
+        },
+        stop() {
+          if (stopDone) return stopDone;
           stopping = true;
-          if (started && !contents.isDestroyed()) {
-            contents.send(CAPTURE_CHANNELS.stop);
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            await Promise.race([
-              whenStopped,
-              new Promise<void>((resolve) => {
-                timer = setTimeout(resolve, STOP_TIMEOUT_MS);
-              }),
-            ]);
-            clearTimeout(timer);
+          clearTimeout(openAgain);
+          const finish = () => {
+            detach();
+            use?.release();
+            use = null;
+          };
+          if (!started || !use || use.contents.isDestroyed()) {
+            finish();
+            stopDone = Promise.resolve();
+            return stopDone;
           }
-          detach();
-          use.release();
+          use.contents.send(CAPTURE_CHANNELS.stop);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const done = Promise.race([
+            whenStopped,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, STOP_TIMEOUT_MS);
+            }),
+          ]).finally(() => {
+            clearTimeout(timer);
+            finish();
+            if (stoppingBefore === done) stoppingBefore = null;
+          });
+          stoppingBefore = done;
+          stopDone = done;
+          return done;
         },
       };
     },

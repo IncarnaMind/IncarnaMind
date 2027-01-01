@@ -1750,12 +1750,17 @@ export function checkWithParts(
   });
 }
 
+/** Judged with none of its figures apart: each of them shows the sentence's own result. */
+export const judgedWhole = (check: ClaimCheckAttributes): boolean =>
+  !check.figures?.length && (check.parts !== undefined || check.state !== "not-checked");
+
+/** Kept as the User's view: the figures named, or the whole sentence when none have a result apart. */
 export function keepCheckAsView(
   check: ClaimCheckAttributes,
   ids?: ReadonlySet<string>,
 ): ClaimCheckAttributes {
   if (!check.parts)
-    return ids
+    return ids && !judgedWhole(check)
       ? {
           ...check,
           ...(check.figures && {
@@ -1765,7 +1770,7 @@ export function keepCheckAsView(
           }),
         }
       : { ...check, kept: true };
-  const whole = ids === undefined || check.kept === true;
+  const whole = ids === undefined || check.kept === true || judgedWhole(check);
   const parts = check.parts.map((part) => ({
     ...part,
     ...(whole && part.verdict !== null && { kept: true as const }),

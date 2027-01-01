@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page } from "@playwright/test";
-import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
+import { type Citation, NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import { openFromAll, searchAll } from "../all";
 import { askInNote, pointAndClick, recordMeeting, stopMeeting } from "../app";
 import { callTool, citeFound, publishCanvas } from "../canvases";
@@ -174,68 +174,110 @@ export async function waitingChangeAndCanvas(window: Page, quote: string): Promi
   return mindId;
 }
 
-/** Saves a real file check with marks on `checkedDocumentId` using an MCP agent. */
+/** Adds a file that says `line`, a line of another Document, and three lines of its own. */
+async function addedSummary(window: Page, folder: string, line: string): Promise<string> {
+  const path = join(folder, "Harbour summary.md");
+  const own = [
+    "The summary was written for the harbour board.",
+    "The board reads it before the autumn meeting.",
+    "Its members ask for the winter figures next.",
+  ];
+  await writeFile(path, `# Harbour summary\n\n${[line, ...own].join("\n\n")}\n`);
+  const documentId = await viaCore(
+    window,
+    async (core, given) => (await core.addDocuments([given])).documents[0]?.id ?? "",
+    path,
+  );
+  await expect
+    .poll(
+      () =>
+        viaCore(
+          window,
+          async (core, id) => (await core.listDocuments()).find((each) => each.id === id)?.status,
+          documentId,
+        ),
+      { timeout: 60_000 },
+    )
+    .toBe("ready");
+  return documentId;
+}
+
+/** Saves a check of a file that repeats `citation`'s quote, its mark holding that Citation. */
 export async function seedSavedFileCheck(
   window: Page,
-  checkedDocumentId: string,
-  quote: string,
+  folder: string,
+  { documentId: sourceId, quote }: Pick<Citation, "documentId" | "quote">,
 ): Promise<string> {
-  const { targetId, pairingId, launch } = await viaCore(
+  const { pairingId, launch } = await viaCore(
     window,
-    async (core, documentId) => {
+    async (core) => {
       const connected = await core.connectAgent({
         name: "Upgrade check seeder",
         folderIds: ["all"],
         propose: false,
       });
-      const started = await core.checkItem({
-        item: { kind: "file", documentId },
-        pairingId: connected.pairing.id,
-      });
-      if (started.kind === "refused") {
-        throw new Error(`File check refused: ${JSON.stringify(started)}`);
-      }
-      await core.askAgent({
-        pairingId: connected.pairing.id,
-        mindId: started.targetId,
-        ask: { kind: "check" },
-      });
-      return {
-        targetId: started.targetId,
-        pairingId: connected.pairing.id,
-        launch: connected.launch,
-      };
+      return { pairingId: connected.pairing.id, launch: connected.launch };
     },
-    checkedDocumentId,
+    null,
   );
   const agent = new Client({ name: "upgrade-check-seeder", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
   try {
+    // Cited before the file that repeats the quote is there to be found instead.
     const cite = await citeFound(agent, quote, quote);
     expect(cite).not.toBe("");
+    const checkedId = await addedSummary(window, folder, quote);
+    const targetId = await viaCore(
+      window,
+      async (core, [documentId, pairing]) => {
+        const started = await core.checkItem({
+          item: { kind: "file", documentId },
+          pairingId: pairing,
+        });
+        if (started.kind === "refused") {
+          throw new Error(`File check refused: ${JSON.stringify(started)}`);
+        }
+        await core.askAgent({
+          pairingId: pairing,
+          mindId: started.targetId,
+          ask: { kind: "check" },
+        });
+        return started.targetId;
+      },
+      [checkedId, pairingId] as const,
+    );
     const drawn = await callTool<{
       task?: string;
       sentences?: { n: number; text: string }[];
     }>(agent, "check_mind_yourself", { mindId: targetId });
     const sentences = drawn.sentences ?? [];
-    const [first, second] = sentences;
-    if (!drawn.task || !first || !second || sentences.length < 3) {
+    const repeated = sentences.find(({ text }) => text.trim() === quote);
+    const other = sentences.find((each) => each !== repeated);
+    if (!drawn.task || !repeated || !other || sentences.length < 3) {
       throw new Error(`Expected >= 3 sentences in file check, got ${JSON.stringify(drawn)}`);
     }
     const reported = await callTool<{ marked?: number }>(agent, "report_check", {
       mindId: targetId,
       task: drawn.task,
       results: [
-        { n: first.n, verdict: "supported", cites: [cite] },
-        { n: second.n, verdict: "not found" },
+        { n: repeated.n, verdict: "supported", cites: [cite] },
+        { n: other.n, verdict: "not found" },
       ],
     });
     expect(reported.marked).toBe(2);
+    const state = await viaCore(
+      window,
+      async (core, documentId) =>
+        Array.from((await core.readCheckDoc({ kind: "file", documentId }))?.state ?? []),
+      checkedId,
+    );
+    const evidence = readNote(new Uint8Array(state)).marks.flatMap((mark) => mark.evidence ?? []);
+    expect(evidence).toMatchObject([{ documentId: sourceId, quote }]);
+    return targetId;
   } finally {
     await agent.close();
     await viaCore(window, (core, id) => core.disconnectAgent(id), pairingId).catch(() => undefined);
   }
-  return targetId;
 }
 
 /** Appends one new mark onto an existing saved file check after upgrade and verifies all marks remain. */

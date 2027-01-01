@@ -53,7 +53,6 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { promisify } from "node:util";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import type { ExecRequest, Executor, Logger, ProcessLauncher } from "../core";
-import type { SandboxProblem } from "../core/api";
 import { engineModule } from "../core/engineModules";
 import { type Confinement, createLocalExecutor, folderPath } from "../core/execution";
 import { messageOf } from "../shared/errorMessage";
@@ -111,8 +110,14 @@ export interface OsExecutorOptions {
 }
 
 /**
+ * Why the OS sandbox can't start on Linux (ADR-0025): "missing", the packages it needs that
+ * aren't installed; "start", they are, but the system doesn't let an app start one.
+ */
+export type SandboxProblem = { kind: "missing"; packages: string[] } | { kind: "start" };
+
+/**
  * Whether the OS sandbox can start here; if it can, how to make its Executors. Where it can't
- * on Linux, `problem` says what the User can do about it (ADR-0025).
+ * on Linux, `problem` says what is missing or blocked (ADR-0025).
  */
 export type OsSandbox =
   | { available: true; createExecutor(options: OsExecutorOptions): Executor }

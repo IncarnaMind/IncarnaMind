@@ -16,10 +16,15 @@ import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
 import { canUndoAppliedRecord } from "../appliedChangePersist";
 import { actOnAppliedEdit, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { ChevronLeftLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../components/icons";
-import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
-import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
+import {
+  drawnNoteAskBox,
+  noteFootTop,
+  watchDrawnNoteAskBox,
+} from "../components/noteAsk/noteAskBox";
+import { resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { afterMotion } from "../motion";
+import { repeatedClick } from "../repeatedClick";
 import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
@@ -32,12 +37,19 @@ import {
   setSteppedCardIds,
   shortcutProposalIdsIn,
 } from "./changeCardDecorations";
-import { type ChangeCardGroup, describeAppliedChange } from "./changeCards";
+import { describeAppliedChange } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
+import {
+  type FootBarSnapshot,
+  liveCardOf,
+  liveFootCards,
+  sameFootBarSnapshot,
+} from "./changeCardsMargin";
 import {
   type CardSnapshot,
   clearResolvedAdvanceTarget,
   focusProposal,
+  focusRestoredProposal,
   resolveCardsAndAdvance,
   resolvedAdvanceTargetOf,
   resolveSteppedCard,
@@ -49,7 +61,6 @@ export { focusProposal };
 
 import {
   clearHovered,
-  editorDoc,
   outsideAgentOf,
   type PendingProposal,
   pendingAtSelection,
@@ -80,7 +91,7 @@ export function ProposalBars({
     const buttonOf = (event: Event) =>
       event.target instanceof Element
         ? event.target.closest<HTMLElement>(
-            "[data-proposal-regenerate], [data-proposal-reject], [data-applied-action], [data-change-original]",
+            "[data-proposal-reject], [data-applied-action], [data-change-original]",
           )
         : null;
     const press = (event: MouseEvent) => {
@@ -88,7 +99,7 @@ export function ProposalBars({
     };
     const click = (event: MouseEvent) => {
       const button = buttonOf(event);
-      if (!button || repeated(event)) return;
+      if (!button || repeatedClick(event)) return;
       event.preventDefault();
       const original = button.dataset.changeOriginal;
       if (original) {
@@ -105,13 +116,7 @@ export function ProposalBars({
       if (rejected) {
         resolveProposalsIn(editor, mindId, [rejected], "reject");
         if (!editor.isDestroyed) editor.commands.focus();
-        return;
       }
-      const proposal = pendingIn(editor.state).find(
-        (each) => each.id === button.dataset.proposalRegenerate,
-      );
-      const yDoc = editorDoc(editor);
-      if (proposal && yDoc) void regenerateChange(editor, mindId, yDoc, proposal);
     };
     dom.addEventListener("mousedown", press);
     dom.addEventListener("click", click);
@@ -148,8 +153,6 @@ export function ProposalControls({
     </>
   );
 }
-
-const repeated = (event: MouseEvent) => event.detail > 1;
 
 interface Theirs {
   count: number;
@@ -190,7 +193,7 @@ function InlineAppliedPart({
       canUndoAppliedRecord(doc, record, hasLiveUndoForRecord(current, record.id)),
   });
   const onUndo = async (event: ReactMouseEvent) => {
-    if (repeated(event.nativeEvent) || undoing) return;
+    if (repeatedClick(event.nativeEvent) || undoing) return;
     setUndoing(true);
     try {
       await undoAppliedChange(editor, mindId, doc);
@@ -306,7 +309,7 @@ function TheirChangesLine({
         data-testid="their-changes-review"
         aria-label={t("review.title")}
         onClick={(event) => {
-          if (!repeated(event.nativeEvent)) useReviewPanes.getState().open(mindId);
+          if (!repeatedClick(event.nativeEvent)) useReviewPanes.getState().open(mindId);
         }}
         className="proposal-action"
       >
@@ -337,22 +340,15 @@ function useFootBarPlace(
     const place = () => {
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
-      const page = pageOf?.getBoundingClientRect();
-      if (!page) return;
-      // Where the input can't show, the foot holds the pill or a line in its place: the bar stands
-      // above all of it.
-      const footAsk = pageOf
-        ?.querySelector(".note-ask-foot > .note-foot-ask")
-        ?.getBoundingClientRect();
-      const bottom =
-        footAsk && footAsk.height > 0 ? Math.min(page.bottom, footAsk.top) : page.bottom;
-      const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
+      if (!pageOf) return;
+      const pageBox = boxOf(pageOf.getBoundingClientRect());
+      const inputRect = drawnNoteAskBox(pageOf)?.getBoundingClientRect();
       const inputBox: ChangeBarBox | null = inputRect ? boxOf(inputRect) : null;
+      const bottom = noteFootTop(pageOf);
       const columnRect = pageOf
-        ?.querySelector(".note-ask-foot > .mind-measure")
+        .querySelector(".note-ask-foot > .mind-measure")
         ?.getBoundingClientRect();
       const columnBox = columnRect && columnRect.width > 0 ? boxOf(columnRect) : null;
-      const pageBox = boxOf(page);
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
       const placed = footBarPlace(pageBox, columnBox, inputBox, size, bottom);
@@ -365,7 +361,8 @@ function useFootBarPlace(
       Object.assign(element.style, {
         left: `${finalPlace.x}px`,
         top: `${finalPlace.y}px`,
-        visibility: "visible",
+        visibility: finalPlace.fits ? "visible" : "hidden",
+        pointerEvents: finalPlace.fits ? "" : "none",
       });
       // While the text column glides beside the cards it moves by transform, and a transformed
       // ancestor places a fixed element from its own corner: put the bar back where it was meant
@@ -393,15 +390,6 @@ function useFootBarPlace(
 
 function boxOf(rect: DOMRect): ChangeBarBox {
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-}
-
-interface FootState {
-  waiting: PendingProposal[];
-  cards: ChangeCardGroup[];
-  activeId: string | null;
-  agents: string[];
-  stale: boolean;
-  hasAppliedLine: boolean;
 }
 
 function WaitingChangesFootBar({
@@ -469,7 +457,7 @@ function WaitingChangesFootBar({
 
   const state = useEditorState({
     editor,
-    selector: ({ editor: current }): FootState => {
+    selector: ({ editor: current }): FootBarSnapshot<PendingProposal> => {
       const all = pendingIn(current.state);
       const waiting: PendingProposal[] = [];
       const agentNames: string[] = [];
@@ -502,10 +490,13 @@ function WaitingChangesFootBar({
         hasAppliedLine: appliedLineIn(current.state)?.kind === "applied",
       };
     },
+    equalityFn: sameFootBarSnapshot,
   });
 
+  const { waiting, cards } = liveFootCards(editor, state);
+
   const stepped = resolveSteppedCard({
-    cards: state.cards,
+    cards,
     prevCards: prevCards.current,
     seenIds: seenIds.current,
     steppedId,
@@ -516,22 +507,23 @@ function WaitingChangesFootBar({
   });
   const clickedIndex =
     stepped.restoredCard && userSelectionAfterDoc.current && state.activeId !== null
-      ? state.cards.findIndex((card) => card.id === state.activeId)
+      ? cards.findIndex((card) => card.id === state.activeId)
       : -1;
   const resolvedCurrentId =
-    clickedIndex >= 0 ? (state.cards[clickedIndex]?.id ?? stepped.currentId) : stepped.currentId;
+    clickedIndex >= 0 ? (cards[clickedIndex]?.id ?? stepped.currentId) : stepped.currentId;
   const activeIndex = clickedIndex >= 0 ? clickedIndex : stepped.activeIndex;
   const restoredCard = clickedIndex >= 0 ? null : stepped.restoredCard;
 
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
   // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
-  const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
+  const visible = cards.length >= 3 || (!beside && cards.length >= 2);
   const narrow = !beside;
 
   useLayoutEffect(() => {
+    const wasUndoPopped = undoPopped.current;
     prevSelectedId.current = state.activeId;
-    prevCards.current = state.cards.map((card) => ({ id: card.id, ids: card.ids }));
-    for (const card of state.cards) {
+    prevCards.current = cards.map((card) => ({ id: card.id, ids: card.ids }));
+    for (const card of cards) {
       for (const id of card.ids) seenIds.current.add(id);
     }
     undoPopped.current = false;
@@ -547,13 +539,10 @@ function WaitingChangesFootBar({
       (!editor.isDestroyed && !editor.state.selection.empty);
     userSelectionAfterDoc.current = false;
     if (restoredCard && !editor.isDestroyed && !keepUserSelection) {
-      clearHovered(editor);
-      focusProposal(editor, restoredCard);
-      setShortcutTargetIds(editor, restoredCard.ids);
-      if (!narrow) setSelectedCardIds(editor, restoredCard.ids);
+      focusRestoredProposal(editor, restoredCard, wasUndoPopped, narrow);
     }
-  }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
-  const steppedIdsKey = visible ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
+  }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, cards, steppedId]);
+  const steppedIdsKey = visible ? (cards[activeIndex]?.ids.join("\0") ?? "") : "";
   useLayoutEffect(() => {
     setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
     return () => setSteppedCardIds(editor, []);
@@ -567,25 +556,25 @@ function WaitingChangesFootBar({
 
   if (!visible) return null;
 
-  const count = state.cards.length;
+  const count = cards.length;
 
   const step = (delta: -1 | 1) => {
     const nextIndex = (activeIndex + delta + count) % count;
-    const target = state.cards[nextIndex];
+    const target = cards[nextIndex];
     if (!target) return;
     setSteppedId(target.id);
     clearHovered(editor);
-    focusProposal(editor, target);
+    focusProposal(editor, liveCardOf(editor, target));
     setShortcutTargetIds(editor, target.ids);
     setSteppedCardIds(editor, target.ids);
     if (!narrow) setSelectedCardIds(editor, target.ids);
   };
 
   const resolveCurrent = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
-    if (repeated(event.nativeEvent)) return;
-    const target = state.cards[activeIndex];
+    if (repeatedClick(event.nativeEvent)) return;
+    const target = cards[activeIndex];
     if (!target) return;
-    const waitingIds = new Set(state.waiting.map((each) => each.id));
+    const waitingIds = new Set(waiting.map((each) => each.id));
     const rangeIds = !editor.state.selection.empty
       ? shortcutProposalIdsIn(editor.state).filter((id) => waitingIds.has(id))
       : [];
@@ -599,11 +588,11 @@ function WaitingChangesFootBar({
   };
 
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
-    if (repeated(event.nativeEvent)) return;
+    if (repeatedClick(event.nativeEvent)) return;
     resolveProposalsIn(
       editor,
       mindId,
-      state.waiting.map((each) => each.id),
+      waiting.map((each) => each.id),
       outcome,
     );
     if (!editor.isDestroyed) editor.commands.focus();
@@ -613,8 +602,8 @@ function WaitingChangesFootBar({
     if (event.nativeEvent.isComposing || event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    const target = state.cards[activeIndex] ?? state.cards[0];
-    if (target) focusProposal(editor, target);
+    const target = cards[activeIndex] ?? cards[0];
+    if (target) focusProposal(editor, liveCardOf(editor, target));
   };
 
   const fromLabel =

@@ -14,6 +14,9 @@ export interface CellRange {
   end: number;
 }
 
+/** A table ends once its rows leave out more cells than this: each is made, so a small file could ask for billions. */
+export const MOST_MISSING_CELLS = 10_000;
+
 const DELIMITER_CELL = /^:?-+:?$/;
 
 /** Whether `char` is a table pipe: ASCII "|" or full-width "｜" used in Chinese text (#4033). */
@@ -159,10 +162,13 @@ export function readTableBlock(
   if (head.length !== align.length) return null;
   const rows: (CellRange | undefined)[][] = [];
   let index = start + 2;
+  let missing = 0;
   while (index < lines.length) {
     const row = lines[index] as { start: number; text: string };
     if (isBlank(row.text) || !hasTablePipe(row.text) || interrupts(row.text)) break;
     const cells = cellsOf(row);
+    missing += Math.max(0, align.length - cells.length);
+    if (missing > MOST_MISSING_CELLS) break;
     rows.push(align.map((_, col) => cells[col]));
     index++;
   }

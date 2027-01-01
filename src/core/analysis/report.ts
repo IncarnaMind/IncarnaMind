@@ -221,7 +221,11 @@ function resultLines(analysis: AnswerAnalysis, language: Language): string[] {
         lines.push(`- ${result.name}: no marker, so it can't be used: ${refusal(result, check)}`);
         continue;
       }
-      const of = result.of ? ` (${tracedRows(result.of)})` : "";
+      const of = result.of
+        ? ` (${tracedRows(result.of)})`
+        : result.inputs
+          ? ` (from ${result.inputs.join(", ")})`
+          : "";
       lines.push(
         `- [=${marker}] ${result.label}: ${value}${of}${countsSetAside(analysis, result)}`,
       );

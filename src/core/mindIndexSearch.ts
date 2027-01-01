@@ -5,7 +5,7 @@
 import { countMatchedTerms, isKeywordHitClose } from "./documents/closestSearch";
 import { keywordQueryFromTerms, keywordTerms } from "./documents/keywords";
 import type { Database } from "./storage";
-import { phraseTerm, termQuery } from "./wordSearch";
+import { holdsNumbers, phraseTerm, termQuery } from "./wordSearch";
 
 const IN = "IN (SELECT value FROM json_each(?))";
 
@@ -89,9 +89,10 @@ export function mindBlocksWith(
 ): { row: MindBlockRow; words: string[][] }[] {
   const found: { row: MindBlockRow; words: string[][] }[] = [];
   const held = new Set<string>();
-  const add = (rows: readonly MindBlockRow[], words: string[][]) => {
+  const add = (rows: readonly MindBlockRow[], words: string[][], whole = true) => {
     for (const row of rows) {
       if (found.length === limit || held.has(row.mind_id)) continue;
+      if (whole && !holdsNumbers(row.text, words)) continue;
       held.add(row.mind_id);
       found.push({ row, words });
     }
@@ -105,7 +106,7 @@ export function mindBlocksWith(
     const others = mindsWithEveryTerm(db, terms).filter((id) => !held.has(id));
     if (others.length > 0) {
       const any = terms.map(termQuery).join(" OR ");
-      add(bestMindBlocks(db, any, others, limit - found.length), terms);
+      add(bestMindBlocks(db, any, others, limit - found.length), terms, false);
     }
   }
   return found;

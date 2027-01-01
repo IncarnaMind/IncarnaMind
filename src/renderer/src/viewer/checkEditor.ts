@@ -15,6 +15,7 @@ import {
   setClaimEveryResult,
   setClaimInline,
 } from "../editor/claimChecks";
+import { useFastEditorUnmount } from "../editor/fastEditorUnmount";
 import { noteExtensions } from "../editor/noteSchema";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import type { FileCheckView } from "../fileCheck";
@@ -70,10 +71,14 @@ export function useCheckEditor(file: FileCheckView | null, place: CheckPlace, ed
       editable,
       shouldRerenderOnTransaction: false,
       content: { type: "doc", content: [{ type: "paragraph" }] },
-      extensions: [...noteExtensions({ citationView, checklistLabel }), ClaimChecks],
+      extensions: [
+        ...noteExtensions({ citationView, checklistLabel, uniqueIds: false }),
+        ClaimChecks,
+      ],
     },
     [],
   );
+  useFastEditorUnmount(editor);
 
   // Before the marks are placed, which read the checks from it.
   useLayoutEffect(() => {

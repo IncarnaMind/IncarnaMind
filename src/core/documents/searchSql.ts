@@ -1,4 +1,5 @@
 import type { Database } from "../storage";
+import { bestInOrder } from "./documentOrder";
 import { indexedTextSql } from "./indexedText";
 import { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 import type { RankedPage } from "./search";
@@ -214,6 +215,9 @@ export function ownWordCounts(
       );
 }
 
+/** Looked at beyond a page's end for what is ranked alike there: past it, the search runs again. */
+const ROOM_FOR_ALIKE = 3000;
+
 /** Exact SQL implementation of `rankedPage`, also called directly by parity tests (#3989). */
 export function rankedPageSql(
   db: Database,
@@ -228,51 +232,68 @@ export function rankedPageSql(
     skip?: readonly (string | number)[];
   },
 ): RankedPage {
-  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
+  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the page's end,
+  // ?6 how many to look at beyond it, ?7 own-index version.
   const scoped = (column: string) =>
     documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
   const textsCte = rankedTextsSql(legacy, scoped);
   const bestAndResults = rankedResultsSql(options.byDocument === true);
-  const params = [
-    match,
-    nameWeight,
-    JSON.stringify(documentIds ?? []),
-    JSON.stringify(options.skip ?? []),
-    options.offset,
-    options.count,
-    ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
-  ];
-  const rows = db.all<{
-    passages: number | null;
-    documents: number;
-    results: number;
-    seq: number | null;
-    documentId: string | null;
-    matched: number | null;
-  }>(
-    `WITH
+  const end = options.offset + options.count;
+  const best = (room: number) =>
+    db.all<{
+      passages: number | null;
+      documents: number;
+      results: number;
+      seq: number | null;
+      documentId: string | null;
+      matched: number | null;
+      score: number;
+      position: number;
+    }>(
+      `WITH
      names AS MATERIALIZED (
        SELECT document_id, ?2 * bm25(document_names_fts) AS score
        FROM document_names_fts WHERE document_names_fts MATCH ?1 ${scoped("document_id")}
      ),
      ${textsCte},
      ${bestAndResults},
+     ranked AS MATERIALIZED (
+       SELECT seq, document_id, matched, score, position FROM results
+       ORDER BY score, position LIMIT ?5 + ?6
+     ),
+     edge AS MATERIALIZED (
+       SELECT score AS worst, position AS last FROM ranked
+       ORDER BY score, position LIMIT 1 OFFSET min(?5, (SELECT count(*) FROM ranked)) - 1
+     ),
      page AS (
-       SELECT seq, document_id, matched FROM results
-       ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
+       SELECT ranked.* FROM edge CROSS JOIN ranked
+       WHERE score < worst OR (score = worst AND position <= last)
      )
      SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
-       page.seq, page.document_id AS documentId, page.matched
+       page.seq, page.document_id AS documentId, page.matched, page.score, page.position
      FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
      LEFT JOIN page ON 1`,
-    params,
+      [
+        match,
+        nameWeight,
+        JSON.stringify(documentIds ?? []),
+        JSON.stringify(options.skip ?? []),
+        BigInt(end),
+        BigInt(room),
+        ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
+      ],
+    );
+  let rows = best(ROOM_FOR_ALIKE);
+  if (rows.length === end + ROOM_FOR_ALIKE) rows = best(rows[0]?.results ?? 0);
+  const ranked = rows.flatMap(({ seq, documentId, matched, score, position }) =>
+    seq === null || documentId === null
+      ? []
+      : [{ seq, documentId, matched: matched ?? 0, score, position }],
   );
   return {
-    hits: rows.flatMap((row) =>
-      row.seq === null || row.documentId === null
-        ? []
-        : [{ seq: row.seq, documentId: row.documentId, matched: row.matched ?? 0 }],
-    ),
+    hits: bestInOrder(db, ranked, end, (a, b) => a.score - b.score || a.position - b.position)
+      .slice(options.offset)
+      .map(({ seq, documentId, matched }) => ({ seq, documentId, matched })),
     results: rows[0]?.results ?? 0,
     passages: rows[0]?.passages ?? 0,
     documents: rows[0]?.documents ?? 0,

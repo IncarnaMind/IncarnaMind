@@ -12,14 +12,14 @@ export function useMenuKeys(onClose: (refocus: boolean) => void, submenu: boolea
   const menu = useRef<HTMLDivElement>(null);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (isComposing(event)) return;
+    // What is open below this menu, a submenu or a popover, handles its keys first.
+    if (event.defaultPrevented) return;
     if (event.key === "Escape" || (submenu && event.key === "ArrowLeft")) {
       event.preventDefault();
       event.stopPropagation();
       onClose(true);
       return;
     }
-    // A submenu below this menu handles its keys first; this menu must not move again.
-    if (event.defaultPrevented) return;
     const all = itemsOf(menu.current);
     const active = document.activeElement;
     const index = active instanceof HTMLElement ? all.indexOf(active) : -1;

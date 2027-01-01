@@ -8,6 +8,7 @@ import { useAppStore } from "../store";
 import { HeldText } from "./HeldText";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 import { viewerOpenLimitMs } from "./openLimit";
+import { useSaysNotDrawn } from "./opensInPlace";
 import { ViewerFrameContext } from "./ViewerHeader";
 
 /**
@@ -106,6 +107,27 @@ export function OpeningDocument({
         <span title={external.problem.fullMessage}>{external.problem.message}</span>
       ) : (
         t(kind === "pdf" ? "viewer.notOpened.pdf" : "viewer.notOpened")
+      )}
+    </ViewerMessage>
+  );
+}
+
+/** Said in place of a file whose pages aren't drawn: there is too much of it for the window. */
+export function TooLargeToDraw() {
+  const t = useT();
+  const { document, tabId } = useContext(ViewerFrameContext);
+  useSaysNotDrawn(tabId);
+  const external = useOpenExternally(document);
+  const open: ProblemAction | undefined =
+    document && canOpenExternally(document)
+      ? { label: t("library.fix.open"), testId: "viewer-fix-open", onClick: external.open }
+      : undefined;
+  return (
+    <ViewerMessage tone="error" testId="viewer-too-large" action={open}>
+      {external.problem ? (
+        <span title={external.problem.fullMessage}>{external.problem.message}</span>
+      ) : (
+        t("library.fix.tooLarge")
       )}
     </ViewerMessage>
   );

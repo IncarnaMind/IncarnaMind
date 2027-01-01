@@ -406,6 +406,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(editForm).toHaveCount(0);
       await expectItem(row, invitationsQuote, words.status.cancelled);
       await expect(edit).toBeFocused();
+      await pointAndClick(window, edit);
+      await text.fill(words.discarded);
+      await pointAndClick(window, editForm.getByTestId("meeting-summary-item-cancel"));
+      await expect(editForm).toHaveCount(0);
+      await expectItem(row, invitationsQuote, words.status.cancelled);
 
       await pointAndClick(window, edit);
       await text.fill(words.corrected);

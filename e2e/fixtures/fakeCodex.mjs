@@ -25,13 +25,17 @@
 // for ever, "check-bare-no-id" too in items with no id, "check-bare-between" calls it so and then
 // check_mind_yourself right, for ever, and "check-call:<name>" calls <name> and waits;
 // "check-bare-ran" shows a call by the bare name that ran, as no Codex of today does, and waits.
+// "rules-unread" doesn't read the settings of its working folder.
+//
+// Each run writes the instructions it was given beside the mode file, as "<mode file>.instructions".
 //
 // Like Codex 0.170.0, it refuses a feature it doesn't know.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { LIMIT_WORDS } from "./codexLimitWords.mjs";
+import { whileHeld } from "./whileHeld.mjs";
 
 const args = process.argv.slice(2);
 /** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
@@ -140,6 +144,20 @@ for (let at = 0; at < args.length; at++) {
   }
   settings.set(key, value);
 }
+// Like Codex, the settings in the working folder's `.codex`, below `-c`, once that folder is trusted.
+const folderConfig = join(process.cwd(), ".codex", "config.toml");
+const trusted = /="?trusted"?}/.test(String(settings.get("projects") ?? ""));
+if (trusted && mode !== "rules-unread" && existsSync(folderConfig)) {
+  const said = /^developer_instructions = (.*)$/m.exec(readFileSync(folderConfig, "utf8"));
+  if (said && !settings.has("developer_instructions")) {
+    settings.set("developer_instructions", JSON.parse(said[1]));
+  }
+}
+const developer = {
+  type: "message",
+  role: "developer",
+  content: [{ type: "input_text", text: settings.get("developer_instructions") ?? "" }],
+};
 const activeModelProvider = settings.get("model_provider");
 if (
   typeof activeModelProvider === "string" &&
@@ -249,7 +267,7 @@ if (args[0] === "debug" && args[1] === "prompt-input") {
   const started = await server();
   say(
     entry?.use_responses_lite === false
-      ? [{ type: "message", role: "user", content: [] }]
+      ? [developer, { type: "message", role: "user", content: [] }]
       : [
           {
             type: "additional_tools",
@@ -263,6 +281,7 @@ if (args[0] === "debug" && args[1] === "prompt-input") {
               },
             ],
           },
+          developer,
           { type: "message", role: "user", content: [] },
         ],
   );
@@ -271,6 +290,9 @@ if (args[0] === "debug" && args[1] === "prompt-input") {
 }
 
 if (args[0] !== "exec") process.exit(2);
+if (modeFile !== "") {
+  publish(`${basename(modeFile)}.instructions`, settings.get("developer_instructions") ?? "");
+}
 let prompt = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) prompt += chunk;
@@ -494,7 +516,12 @@ if (mode.startsWith("check-call:")) {
   const given = await use("check_mind_yourself", { mindId });
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
-  if (mode === "check-bare") refused("report_check");
+  if (mode === "check-bare") {
+    refused("report_check");
+    // The app hears of the refusal on this program's output and of the report over MCP.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  await whileHeld(modeFile);
   if (mode === "check-bare-loop") {
     await new Promise(() => setInterval(() => refused("report_check"), 20));
   }

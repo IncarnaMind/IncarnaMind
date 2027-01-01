@@ -20,7 +20,7 @@ import type { Database } from "./storage";
 import type { createWordImports } from "./wordImports";
 
 /** Which check a Note was made from, in its settings: the check's target. */
-const MADE_FROM_KEY = "madeFromCheck";
+export const MADE_FROM_KEY = "madeFromCheck";
 
 export interface FileNotesOptions {
   db: Database;

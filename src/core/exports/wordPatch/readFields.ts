@@ -4,6 +4,8 @@ import { parentsOf, startOf } from "../packagePatch/text";
 export interface Field {
   /** Its instruction's first word, in capitals: "REF", "NOTEREF". */
   type: string;
+  /** All of it: " =SUM(ABOVE) ". */
+  instruction: string;
   /** The bookmark it names, for a REF, PAGEREF or NOTEREF. */
   bookmark: string | null;
   switches: Set<string>;
@@ -46,7 +48,17 @@ function fieldOf(read: Read): Field | null {
   const bookmark = type === "TOC" ? null : words[1] && !words[1].startsWith("\\") ? words[1] : null;
   const lock = begin.attrs["w:fldLock"];
   const locked = lock !== undefined && !["false", "0", "off"].includes(lock);
-  return { type, bookmark, switches, begin, end, locked, result, nested };
+  return {
+    type,
+    instruction: read.instruction,
+    bookmark,
+    switches,
+    begin,
+    end,
+    locked,
+    result,
+    nested,
+  };
 }
 
 /**

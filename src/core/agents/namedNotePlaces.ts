@@ -1,5 +1,6 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { type KeptParagraph, movedNames, type NamedChange, type NamedNote } from "./proposals";
+import { movedNames } from "./movedNames";
+import type { KeptParagraph, NamedChange, NamedNote } from "./proposals";
 import { AgentRefusedError } from "./refusals";
 
 type Say = (key: MessageKey, params?: MessageParams) => string;
@@ -376,8 +377,8 @@ export interface NamedUnit {
 
 export function namedNumbersIn(slice: string): number[] {
   const out: number[] = [];
-  for (const match of slice.matchAll(/(?:^|\|[ \t]*)¶(\d+)/gm)) {
-    if (match[1] !== undefined) out.push(Number(match[1]));
+  for (const [, from, to] of slice.matchAll(/(?:^|\|[ \t]*)¶(\d+)(?:–¶(\d+))?/gm)) {
+    for (let n = Number(from); n <= Number(to ?? from); n += 1) out.push(n);
   }
   return out;
 }
@@ -490,13 +491,13 @@ export function namedUnitsOf(
         }
       }
     } else {
-      const found = /^¶(\d+)/.exec(markdown.slice(pos, blockEnd));
-      const n = found?.[1] === undefined ? null : Number(found[1]);
+      const found = /^¶(\d+)(?:–¶(\d+))?/.exec(markdown.slice(pos, blockEnd));
+      const n = found ? Number(found[1]) : null;
       units.push({
         start: pos,
         end: blockEnd,
         minN: n,
-        maxN: n,
+        maxN: found ? Number(found[2] ?? found[1]) : null,
         firstName: n === null ? null : `¶${n}`,
         tableHeader: null,
         tableName: null,

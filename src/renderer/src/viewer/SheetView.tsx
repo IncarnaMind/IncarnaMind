@@ -13,11 +13,12 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import { type Cell, headerRow, MAX_ROWS, type Sheet } from "../../../core/documents/formats/grid";
+import { type Cell, MAX_ROWS, type Sheet } from "../../../core/documents/formats/grid";
 import type {
   ChartReadResult,
   ChartSourceRange,
 } from "../../../core/documents/formats/officeChart";
+import { type SheetTable, sheetNames } from "../../../core/documents/formats/sheetHeadings";
 import { cellIndex, type WorkbookLayout } from "../../../core/documents/formats/sheetLayout";
 import type { CellStyle } from "../../../core/documents/formats/xlsxStyles";
 import type { PageArea } from "../../../shared/citedPage";
@@ -34,6 +35,7 @@ import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { DamagedSheetsNotice } from "./DamagedSheetsNotice";
 import { FileStates } from "./FileStates";
+import { PlaceMemoryContext } from "./place";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
 import {
   CURRENT_QUOTE,
@@ -104,7 +106,14 @@ import {
   styleIndexAt,
 } from "./sheetModel";
 import { cellsOn, withRowNames } from "./sheetRowNames";
-import { isInRange, rangeBetween, rangeParts, rangeSize, rangeTable } from "./sheetSelection";
+import {
+  headerRowOver,
+  isInRange,
+  rangeBetween,
+  rangeParts,
+  rangeSize,
+  rangeTable,
+} from "./sheetSelection";
 import { useDocumentFile } from "./useDocumentFile";
 import { useSheetCharts, workedCellMapOf } from "./useSheetCharts";
 import { ViewerHeader } from "./ViewerHeader";
@@ -112,6 +121,7 @@ import "./officeFonts.css";
 import { useWorkedValues, WorkedValuesNotice } from "./WorkedValues";
 
 /** The header row's height and the row numbers' width, in CSS pixels; rows and columns drawn past the view. */
+const NO_TABLES: readonly SheetTable[] = [];
 const HEADER_HEIGHT = SHEET_HEADER_HEIGHT;
 const ROW_HEADER_WIDTH = SHEET_ROW_HEADER_WIDTH;
 const OVERSCAN = 12;
@@ -246,15 +256,22 @@ function Sheets({
   const captureSheet = capture?.area.kind === "rows" ? capture.area.sheet : null;
   const citedSheet =
     found?.sheet ?? locationSheet ?? captureSheet ?? citedUnit?.label?.sheet ?? null;
+  const places = useContext(PlaceMemoryContext);
+  const [recalled] = useState(() => {
+    const at = places.recall()?.sheet;
+    return at === undefined || !sheets[at] ? null : at;
+  });
   const [active, setActive] = useState(() =>
-    citedSheet === null
-      ? (workbook.layout?.activeSheet ?? 0)
-      : Math.max(
-          0,
-          sheets.findIndex((sheet) => sheet.name === citedSheet),
-        ),
+    recalled !== null
+      ? recalled
+      : citedSheet === null
+        ? (workbook.layout?.activeSheet ?? 0)
+        : Math.max(
+            0,
+            sheets.findIndex((sheet) => sheet.name === citedSheet),
+          ),
   );
-  const appliedRequest = useRef<number | null>(null);
+  const appliedRequest = useRef<number | null>(recalled !== null ? target.request : null);
   const [scrollTo, setScrollTo] = useState<ScrollRequest | null>(null);
 
   // Each open request shows the cited sheet and its rows.
@@ -291,6 +308,10 @@ function Sheets({
   ]);
 
   const sheet = sheets[active];
+  useEffect(() => {
+    if (sheet && places.recall()?.sheet !== active)
+      places.remember({ sheet: active, scroll: { top: 0, left: 0 } });
+  }, [places, sheet, active]);
   const workedAll = useMemo(() => workedCellMapOf(worked), [worked]);
   const charts = useSheetCharts(
     loaded.bytes,
@@ -313,9 +334,9 @@ function Sheets({
     },
     [sheets],
   );
-  // A sheet's own header row, among its first ten: the range's chip and table bring it along (#118).
-  const headerRows = useMemo(() => {
-    const rows = new Map<string, number | null>();
+  // The header row of each table of a sheet: the range's chip and table bring it along (#118).
+  const tables = useMemo(() => {
+    const rows = new Map<string, SheetTable[]>();
     for (const each of sheets) {
       const byRow = new Map<number, Cell[]>();
       for (const cell of each.cells) {
@@ -323,14 +344,11 @@ function Sheets({
         list.push(cell);
         byRow.set(cell.row, list);
       }
-      // A CSV's first row is its header; a workbook sheet's is found among its first ten rows.
-      let header: number | null = null;
-      if (document.kind === "csv") {
-        for (const row of byRow.keys()) if (header === null || row < header) header = row;
-      } else {
-        header = headerRow(byRow);
-      }
-      rows.set(each.name, header);
+      const found = sheetNames(byRow, each.merges, document.kind === "csv").tables;
+      // A CSV's first row is its header.
+      const first = found[0];
+      if (document.kind === "csv" && first) first.headings = [first.from];
+      rows.set(each.name, found);
     }
     return rows;
   }, [document.kind, sheets]);
@@ -416,7 +434,7 @@ function Sheets({
     },
     [sheets],
   );
-  const find = useSheetFind({ sheets, active, box, show: showMatch });
+  const find = useSheetFind({ sheets, active, box, show: showMatch, worked: workedAll });
   const check = useSheetCheck(document, bytesHash);
   const showCell = useCallback(
     ({ sheet: name, row, column }: CellPlace) => {
@@ -464,7 +482,7 @@ function Sheets({
             doc={document}
             book={workbook.layout ?? null}
             units={units}
-            headerRow={headerRows.get(sheet.name) ?? null}
+            tables={tables.get(sheet.name) ?? NO_TABLES}
             highlighted={found?.sheet === sheet.name ? found.cells : null}
             quoteOf={found?.quoteOf ?? null}
             mark={found?.sheet === sheet.name ? mark : null}
@@ -513,7 +531,7 @@ function Grid({
   doc,
   book,
   units,
-  headerRow: sheetHeaderRow,
+  tables,
   highlighted,
   quoteOf,
   mark,
@@ -527,7 +545,7 @@ function Grid({
   doc: Document;
   book: WorkbookLayout | null;
   units: readonly TextUnit[];
-  headerRow: number | null;
+  tables: readonly SheetTable[];
   highlighted: ReadonlySet<string> | null;
   /** Which of the quotes opened together each highlighted cell is of (`useQuoteSteps`). */
   quoteOf: ReadonlyMap<string, readonly number[]> | null;
@@ -546,6 +564,9 @@ function Grid({
   const scroller = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const [view, setView] = useState({ top: 0, height: 600, left: 0, width: 600 });
+  // Its scrollbars counted in: rows and columns added to fill what the bars leave would take the
+  // bars away, and the room they gave back would bring them again, without end (#5185).
+  const [outer, setOuter] = useState({ width: 600, height: 600 });
   const [place, setPlace] = useState<MarkPlace | null>(null);
   const [pick, setPick] = useState<{
     anchor: { row: number; column: number };
@@ -579,9 +600,8 @@ function Grid({
     [model, worked],
   );
   const activeRange = useMemo(
-    () =>
-      pick ? rangeBetween(pick.anchor, pick.focus, csv ? null : sheet.name, sheetHeaderRow) : null,
-    [pick, csv, sheet.name, sheetHeaderRow],
+    () => (pick ? rangeBetween(pick.anchor, pick.focus, csv ? null : sheet.name, tables) : null),
+    [pick, csv, sheet.name, tables],
   );
   const activeTable = useMemo(() => {
     if (!activeRange) return null;
@@ -632,7 +652,7 @@ function Grid({
   // sheet gets room past its last column for a Citation's mark beside it.
   const columns = useMemo(() => {
     const used = new Axis(0, model.usedColumns, model.defaultColumn, model.columnSizes);
-    const room = view.width - ROW_HEADER_WIDTH - used.total;
+    const room = outer.width - ROW_HEADER_WIDTH - used.total;
     const more = Math.max(
       Math.ceil(gutter / model.defaultColumn),
       room > 0 ? Math.ceil(room / model.defaultColumn) : 0,
@@ -643,15 +663,15 @@ function Grid({
       model.defaultColumn,
       model.columnSizes,
     );
-  }, [model, view.width, gutter]);
+  }, [model, outer.width, gutter]);
   const rows = useMemo(() => {
     const used = new Axis(1, model.usedRows, model.defaultRow, model.rowSizes);
     // A long sheet gets rows past its last too, so a Citation to its last rows scrolls them a
     // third of the way down, not to the bottom edge under the scrollbar (#974).
-    const body = view.height - HEADER_HEIGHT;
+    const body = outer.height - HEADER_HEIGHT;
     const more = Math.ceil(Math.max(body - used.total, (body * 2) / 3) / model.defaultRow);
     return new Axis(1, model.usedRows + more, model.defaultRow, model.rowSizes);
-  }, [model, view.height]);
+  }, [model, outer.height]);
   // Columns are drawn as rows are: those in view and a few past it, after the frozen ones and any
   // merge that runs on from them, which stay drawn. A Citation's cells stay drawn while their mark
   // beside them is in view.
@@ -698,6 +718,10 @@ function Grid({
   const updateView = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    const { offsetWidth: width, offsetHeight: height } = element;
+    setOuter((previous) =>
+      previous.width === width && previous.height === height ? previous : { width, height },
+    );
     setView((previous) =>
       previous.top === element.scrollTop &&
       previous.height === element.clientHeight &&
@@ -874,8 +898,11 @@ function Grid({
       closeCellCard(check);
       const base = pick?.focus ?? { row: Math.max(1, rows.indexAt(view.top)), column: 0 };
       const next = {
-        row: Math.min(Math.max(1, base.row + step[0]), model.usedRows),
-        column: Math.min(Math.max(0, base.column + step[1]), Math.max(0, model.usedColumns - 1)),
+        row: Math.min(Math.max(1, base.row + step[0]), Math.max(base.row, model.usedRows)),
+        column: Math.min(
+          Math.max(0, base.column + step[1]),
+          Math.max(base.column, model.usedColumns - 1),
+        ),
       };
       pickedWithKeys.current = true;
       setPick((before) => ({
@@ -1116,7 +1143,7 @@ function Grid({
       columns,
       rows,
       frozen: model.frozen,
-      headerRow: sheetHeaderRow,
+      headerRow: headerRowOver(tables, citedRows.from),
       citedRows,
       ...spills,
     });

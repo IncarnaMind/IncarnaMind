@@ -824,6 +824,45 @@ test("the shared hover hook holds across marker-to-card focus and clears pending
   expect(container.textContent).toBe("false");
 });
 
+// protects=a menu opened by a right-click keeps its presses while the pointer still rests on the marker (#5185); fails_when=the hover card shows over the open menu
+test("the hover card doesn't show over a menu that opened first, and one already shown stays", async () => {
+  vi.useFakeTimers();
+  let hold: ReturnType<typeof useCitationPeek>["hold"] = () => {};
+  function Probe() {
+    const peek = useCitationPeek();
+    hold = peek.hold;
+    return reactElement("span", null, String(peek.peeking));
+  }
+  root = createRoot(container);
+  await act(() => root?.render(reactElement(Probe)));
+  const point = (on: boolean) =>
+    act(() => {
+      hold("marker", on);
+      vi.advanceTimersByTime(200);
+    });
+  const menuButton = document.createElement("button");
+  menuButton.setAttribute("aria-haspopup", "menu");
+  document.body.append(menuButton);
+  const menuOpen = (open: boolean) => menuButton.setAttribute("aria-expanded", String(open));
+  try {
+    menuOpen(true);
+    await point(true);
+    expect(container.textContent).toBe("false");
+    await point(false);
+    menuOpen(false);
+    await point(true);
+    expect(container.textContent).toBe("true");
+    menuOpen(true);
+    await act(() => {
+      hold("card", true);
+      vi.advanceTimersByTime(200);
+    });
+    expect(container.textContent).toBe("true");
+  } finally {
+    menuButton.remove();
+  }
+});
+
 const growth: FigureInput = {
   ...input,
   name: "Assumptions_B4",

@@ -45,7 +45,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 1",
-          "text": "#18726d37e338a59e (1428)"
+          "text": "#f8d885dc1ec9d8ce (1437)"
         },
         {
           "ref": "<ref2>",
@@ -53,11 +53,11 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 29",
-          "text": "#3f31bae8dd2550ed (1444)"
+          "text": "#1628d8417bb0be23 (1453)"
         }
       ],
       "left": 12,
-      "how": "#fb6e26cf260925c7 (17793)",
+      "how": "#baf0eef4617a1d55 (18153)",
       "textEnds": {
         "begins": "Harbour notes\nThe keeper rang the bell when the tide turned at noon.\nThe first ferry leaves at half past nine.\nThe last ferry leaves at half past two.\nA ticket costs twelve dollars.\nA breakwater shelters the inner harbour.\nPilots meet ships at the outside buoy.\nThe north pier gauge records the sea level every…",
         "ends": "…1953 flood.\nWhales visit the harbour every spring.\n大潮每月出现两次。\n小潮的潮差约为一米。\n潮位站建于1953年。\n潮汐由月球和太阳的引力形成。"
@@ -75,17 +75,18 @@
       "unreported": [],
       "next": "#0c5b67fdb434297d (718)",
       "task": "<task2>",
-      "how": "#0a955ba25222e279 (17872)",
+      "how": "#06183a3f87ded21a (18232)",
       "sentences": [
         {
           "n": 4,
           "text": "A ticket costs twelve dollars.",
+          "before": "The last ferry leaves at half past two.",
           "passages": [
             "P1",
             "P2"
           ],
           "cited": [
-            "<cite57>"
+            "<cite59>"
           ]
         },
         {
@@ -96,7 +97,7 @@
             "P3"
           ],
           "cited": [
-            "<cite58>"
+            "<cite60>"
           ]
         },
         {
@@ -107,7 +108,7 @@
             "P2"
           ],
           "cited": [
-            "<cite59>"
+            "<cite61>"
           ]
         },
         {
@@ -118,7 +119,7 @@
             "P3"
           ],
           "cited": [
-            "<cite60>"
+            "<cite62>"
           ]
         },
         {
@@ -129,7 +130,7 @@
             "P2"
           ],
           "cited": [
-            "<cite61>"
+            "<cite63>"
           ]
         },
         {
@@ -140,7 +141,7 @@
             "P2"
           ],
           "cited": [
-            "<cite62>"
+            "<cite64>"
           ]
         },
         {
@@ -153,7 +154,7 @@
             "P1"
           ],
           "cited": [
-            "<cite63>"
+            "<cite65>"
           ]
         },
         {
@@ -171,7 +172,7 @@
             "P4"
           ],
           "cited": [
-            "<cite64>"
+            "<cite66>"
           ]
         },
         {
@@ -181,7 +182,7 @@
             "P4"
           ],
           "cited": [
-            "<cite65>"
+            "<cite67>"
           ]
         }
       ],
@@ -192,7 +193,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 3",
-          "text": "#18726d37e338a59e (1428)"
+          "text": "#f8d885dc1ec9d8ce (1437)"
         },
         {
           "ref": "<ref2>",
@@ -200,7 +201,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 29",
-          "text": "#3f31bae8dd2550ed (1444)"
+          "text": "#1628d8417bb0be23 (1453)"
         },
         {
           "ref": "<ref3>",
@@ -208,7 +209,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 50",
-          "text": "#7ea0d7f243cd7cef (1444)"
+          "text": "#5297acb023d1e224 (1444)"
         },
         {
           "ref": "<ref4>",
@@ -216,7 +217,7 @@
           "documentId": "<id4>",
           "document": "潮汐",
           "location": "line 3",
-          "text": "<cite67> 大潮每月出现两次，在新月和满月的时候。\n<cite68> 小潮的潮差最小，约为一米。\n<cite69> 港口的潮位站建于1953年。\n<cite70> 潮汐是由月球和太阳的引力\n<cite71> 共同作用形成的。"
+          "text": "<cite68> 大潮每月出现两次，在新月和满月的时候。\n<cite69> 小潮的潮差最小，约为一米。\n<cite70> 港口的潮位站建于1953年。\n<cite71> 潮汐是由月球和太阳的引力\n<cite72> 共同作用形成的。"
         }
       ],
       "left": 2,
@@ -278,6 +279,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -401,6 +403,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -502,6 +505,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -597,7 +601,7 @@
         "14xyodr",
         "ibf0ae"
       ],
-      "reads": 1
+      "reads": 2
     }
   },
   {
@@ -611,18 +615,19 @@
       "unreported": [],
       "next": "#9e9b93436a428ab4 (741)",
       "task": "<task3>",
-      "how": "#0a955ba25222e279 (17872)",
+      "how": "#06183a3f87ded21a (18232)",
       "sentences": [
         {
           "n": 14,
           "text": "潮位站建于1953年。",
+          "before": "小潮的潮差约为一米。",
           "passages": [
             "P1",
             "P2",
             "P3"
           ],
           "cited": [
-            "<cite72>"
+            "<cite73>"
           ]
         },
         {
@@ -632,7 +637,7 @@
             "P1"
           ],
           "cited": [
-            "<cite73>"
+            "<cite74>"
           ]
         }
       ],
@@ -643,7 +648,7 @@
           "documentId": "<id4>",
           "document": "潮汐",
           "location": "line 3",
-          "text": "<cite67> 大潮每月出现两次，在新月和满月的时候。\n<cite68> 小潮的潮差最小，约为一米。\n<cite69> 港口的潮位站建于1953年。\n<cite70> 潮汐是由月球和太阳的引力\n<cite71> 共同作用形成的。"
+          "text": "<cite68> 大潮每月出现两次，在新月和满月的时候。\n<cite69> 小潮的潮差最小，约为一米。\n<cite70> 港口的潮位站建于1953年。\n<cite71> 潮汐是由月球和太阳的引力\n<cite72> 共同作用形成的。"
         },
         {
           "ref": "<ref2>",
@@ -651,7 +656,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 50",
-          "text": "#7ea0d7f243cd7cef (1444)"
+          "text": "#5297acb023d1e224 (1444)"
         },
         {
           "ref": "<ref3>",
@@ -659,7 +664,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 1",
-          "text": "#18726d37e338a59e (1428)"
+          "text": "#f8d885dc1ec9d8ce (1437)"
         }
       ],
       "left": 0,
@@ -721,6 +726,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -844,6 +850,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -945,6 +952,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1068,6 +1076,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1191,6 +1200,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1314,6 +1324,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1437,6 +1448,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1560,6 +1572,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1683,6 +1696,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1789,6 +1803,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1912,6 +1927,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2013,6 +2029,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2136,6 +2153,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2221,7 +2240,7 @@
         "14xyodr",
         "ibf0ae"
       ],
-      "reads": 1
+      "reads": 2
     }
   },
   {
@@ -2288,6 +2307,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2411,6 +2431,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2512,6 +2533,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2635,6 +2657,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2758,6 +2781,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -2881,6 +2905,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3004,6 +3029,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3127,6 +3153,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3250,6 +3277,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3356,6 +3384,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3479,6 +3508,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3580,6 +3610,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3703,6 +3734,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3826,6 +3859,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -3949,6 +3983,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -4030,7 +4065,7 @@
       "stop": null,
       "skipped": [],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     }
   },
   {
@@ -4115,7 +4150,7 @@
           "passageId": "<passageId1>",
           "quote": "Tickets cost １２ dollars (cash only).",
           "check": "found",
-          "cite": "<cite57>",
+          "cite": "<cite59>",
           "document": "Harbour",
           "location": "line 3",
           "text": null
@@ -4135,7 +4170,7 @@
           "passageId": "<passageId1>",
           "quote": "The breakwater shelters the inner harbour from storms.",
           "check": "found",
-          "cite": "<cite58>",
+          "cite": "<cite60>",
           "document": "Harbour",
           "location": "line 4",
           "text": null
@@ -4144,7 +4179,7 @@
           "passageId": "<passageId2>",
           "quote": "The breakwater shelters the inner harbour from storms.",
           "check": "found",
-          "cite": "<cite74>",
+          "cite": "<cite75>",
           "document": "Harbour",
           "location": "line 4",
           "text": null
@@ -4164,7 +4199,7 @@
           "passageId": "<passageId1>",
           "quote": "The pilots meet every ship at the outside buoy before dawn.",
           "check": "found",
-          "cite": "<cite59>",
+          "cite": "<cite61>",
           "document": "Harbour",
           "location": "lines 5–6",
           "text": null
@@ -4184,7 +4219,7 @@
           "passageId": "<passageId1>",
           "quote": "The tide gauge at the north pier records the sea level every six minutes.",
           "check": "found",
-          "cite": "<cite60>",
+          "cite": "<cite62>",
           "document": "Harbour",
           "location": "lines 7–8",
           "text": null
@@ -4193,7 +4228,7 @@
           "passageId": "<passageId2>",
           "quote": "The tide gauge at the north pier records the sea level every six minutes.",
           "check": "found",
-          "cite": "<cite75>",
+          "cite": "<cite76>",
           "document": "Harbour",
           "location": "lines 7–8",
           "text": null
@@ -4213,7 +4248,7 @@
           "passageId": "<passageId1>",
           "quote": "The harbour has an international crew in summer.",
           "check": "found",
-          "cite": "<cite61>",
+          "cite": "<cite63>",
           "document": "Harbour",
           "location": "lines 10–11",
           "text": null
@@ -4233,7 +4268,7 @@
           "passageId": "<passageId1>",
           "quote": "Gulls follow the fishing boats home.",
           "check": "found",
-          "cite": "<cite62>",
+          "cite": "<cite64>",
           "document": "Harbour",
           "location": "line 9",
           "text": null
@@ -4253,7 +4288,7 @@
           "passageId": "<passageId2>",
           "quote": "The harbour wall was raised in 1953 after the great North Sea flood.",
           "check": "found",
-          "cite": "<cite63>",
+          "cite": "<cite65>",
           "document": "Harbour",
           "location": "lines 50–51",
           "text": null
@@ -4302,7 +4337,7 @@
           "passageId": "<passageId3>",
           "quote": "大潮每月出現兩次，在新月和滿月的時候。",
           "check": "found",
-          "cite": "<cite64>",
+          "cite": "<cite66>",
           "document": "潮汐",
           "location": "line 1",
           "text": null
@@ -4322,7 +4357,7 @@
           "passageId": "<passageId3>",
           "quote": "小潮的潮差最小, 约为一米。",
           "check": "found",
-          "cite": "<cite65>",
+          "cite": "<cite67>",
           "document": "潮汐",
           "location": "line 2",
           "text": null
@@ -4342,7 +4377,7 @@
           "passageId": "<passageId3>",
           "quote": "港口的潮位站建于１９５３年。",
           "check": "found",
-          "cite": "<cite72>",
+          "cite": "<cite73>",
           "document": "潮汐",
           "location": "line 3",
           "text": null
@@ -4371,7 +4406,7 @@
           "passageId": "<passageId3>",
           "quote": "潮汐是由月球和太阳的引力共同作用形成的。",
           "check": "found",
-          "cite": "<cite73>",
+          "cite": "<cite74>",
           "document": "潮汐",
           "location": "lines 4–5",
           "text": null

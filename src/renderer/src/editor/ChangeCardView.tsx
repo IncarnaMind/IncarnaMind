@@ -12,9 +12,10 @@ import {
   useRef,
 } from "react";
 import type { HeldReason } from "../appliedEdits";
-import { CheckLineIcon, CloseLineIcon, RegenerateSmallIcon } from "../components/icons";
-import { regenerateChange, resolveProposalsIn } from "../editWithAi";
+import { CheckLineIcon, CloseLineIcon } from "../components/icons";
+import { resolveProposalsIn } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
+import { repeatedClick } from "../repeatedClick";
 import { ChangeCardFollowUp } from "./CardFollowUpRow";
 import { takesOutMost } from "./cardTakesOut";
 import { useCanFollowUpCard, useCardFollowUpState } from "./changeCardFollowUp";
@@ -24,13 +25,11 @@ import {
   describeChangeCard,
   removesWithoutReplacing,
 } from "./changeCards";
+import { liveCardOf } from "./changeCardsMargin";
 import { resolveCardsAndAdvance } from "./changeStepper";
-import { editorDoc } from "./proposalReview";
 import { madeByLine } from "./theirChanges";
-import type { SentenceRange } from "./uncitedSentences";
+import { type SentenceRange, uncitedSentences } from "./uncitedSentences";
 import { withKeys } from "./withShortcut";
-
-const repeated = (event: MouseEvent) => event.detail > 1;
 
 export interface ChangeCardProps {
   editor: Editor;
@@ -91,7 +90,7 @@ export function ChangeCardView({
 
   const resolve = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
     event.stopPropagation();
-    if (repeated(event.nativeEvent)) return;
+    if (repeatedClick(event.nativeEvent)) return;
     if (card.theirs) {
       resolveProposalsIn(editor, mindId, card.ids, outcome);
       if (!editor.isDestroyed) editor.commands.focus();
@@ -100,20 +99,16 @@ export function ChangeCardView({
     resolveCardsAndAdvance(editor, mindId, card.ids, outcome);
   };
 
-  const regenerate = (event: ReactMouseEvent) => {
-    event.stopPropagation();
-    if (repeated(event.nativeEvent)) return;
-    const doc = editorDoc(editor);
-    const first = card.proposals[0];
-    if (first && doc) void regenerateChange(editor, mindId, doc, first);
-  };
-
   const selectNextUncited = (event: ReactMouseEvent) => {
     event.stopPropagation();
     if (editor.isDestroyed || uncited.length === 0) return;
+    const live = liveCardOf(editor, card).proposals.flatMap((each) =>
+      uncitedSentences(editor.state.doc, each),
+    );
+    const list = live.length > 0 ? live : uncited;
     const { from, to } = editor.state.selection;
-    const at = uncited.findIndex((each) => each.from === from && each.to === to);
-    const sentence = uncited[(at + 1) % uncited.length];
+    const at = list.findIndex((each) => each.from === from && each.to === to);
+    const sentence = list[(at + 1) % list.length];
     if (!sentence) return;
     editor.chain().setTextSelection(sentence).scrollIntoView().run();
     editor.view.focus();
@@ -286,18 +281,6 @@ export function ChangeCardView({
                 <CloseLineIcon className="change-bar-icon" />
                 <span>{t("proposal.reject")}</span>
               </button>
-              {meta.canRegenerate && (
-                <button
-                  type="button"
-                  data-testid="change-regenerate"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={regenerate}
-                  className={primaryButtonClass}
-                >
-                  <RegenerateSmallIcon className="change-bar-icon" />
-                  <span>{t("proposal.regenerate")}</span>
-                </button>
-              )}
             </span>
           </>
         ) : (

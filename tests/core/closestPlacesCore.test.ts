@@ -754,7 +754,13 @@ describe("closest-places end-to-end through core (#4854)", () => {
     ) as (keyof typeof enConsent)[];
     expect(noteReqKeys.length).toBe(9);
     for (const key of noteReqKeys) {
+      expect(enConsent[key], key).toContain("The note’s title");
+      expect(enConsent[key], key).toContain("up to 80 characters");
+      expect(enConsent[key], key).toContain("records or is paused");
       expect(enConsent[key], key).toContain("up to 5 closest places");
+      expect(zhConsent[key], key).toContain("笔记标题");
+      expect(zhConsent[key], key).toContain("最多 80 个字符");
+      expect(zhConsent[key], key).toContain("正在录制或已暂停");
       expect(zhConsent[key], key).toContain("最多 5 处最相关位置");
     }
   });
@@ -1324,7 +1330,7 @@ describe("closest-places end-to-end through core (#4854)", () => {
         ["b-bullet", "- Bullet item on bismuth bearings."],
         ["b-ordered", "1. Numbered step for tantalum smelting."],
         ["b-nested", "- Outer antimony item"],
-        ["b-checked", "- [x] Verify scandium customs clearance."],
+        ["b-checked", "+ [x] Verify scandium customs clearance."],
         ["b-quote", "> Quoted remark on hafnium cladding."],
         ["b-code", "```ts"],
         ["b-math", "$$"],

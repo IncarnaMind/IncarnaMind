@@ -195,10 +195,7 @@ export function setupExports(ctx: Stage12) {
       checkpoints.sent(mindId, name, read);
       return true;
     } catch (error) {
-      console.error(
-        `export: History couldn't keep Mind ${mindId} as it was sent as ${name}`,
-        error,
-      );
+      console.error(`export: History couldn't keep Mind ${mindId} as it was sent`, error);
       return false;
     }
   };

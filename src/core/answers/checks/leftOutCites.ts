@@ -77,7 +77,10 @@ export const withoutLeftOutRun = (
 
 /** Why a sentence whose results were refused ends Not checked, and the left-out Documents it cited. */
 export interface EndedUnkept {
-  readonly reason: Extract<ClaimCheckFailure, "evidence-unkept" | "cites-itself">;
+  readonly reason: Extract<
+    ClaimCheckFailure,
+    "evidence-unkept" | "cites-itself" | "number-not-worked-out"
+  >;
   readonly cited: readonly LeftOutDocument[];
 }
 
@@ -85,6 +88,14 @@ export const endedUnkeptFor = (cited: readonly LeftOutDocument[]): EndedUnkept =
   reason: cited.length === 0 ? "evidence-unkept" : "cites-itself",
   cited,
 });
+
+/** How a sentence ends whose quote gives another amount, however often it was called supported (#5125). */
+export const OTHER_AMOUNT = {
+  kind: "unkept",
+  cite: { document: "", pageFrom: null, pageTo: null },
+  reason: "number-not-worked-out",
+  why: { reason: "number-not-worked-out", cited: [] },
+} as const;
 
 /** Its card names what the User may take for a source; the item itself needs no naming there. */
 const NAMED: ReadonlySet<EvidenceExclusion> = new Set(["same-text", "shared-text", "own-file"]);

@@ -3,7 +3,6 @@ import { foundElsewhere } from "../../shared/claimChecks";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindScopeOf } from "../../shared/mindScope";
 import { isOutOfDate, outOfDateLook } from "../../shared/outOfDate";
-import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { verificationOf } from "../../shared/verification";
 import type { HandedMarks } from "../agentFiles/handOver";
 import { placeWords } from "../agents/askWhere";
@@ -20,6 +19,8 @@ import { BLOCK_ID_ATTRIBUTE } from "../api";
 import { markReadSet } from "../checkRecord/markReadSet";
 import { NO_READING_REASONS } from "../checkRecord/wallGate";
 import { kindOf } from "../documents/files";
+import { isKnownKind } from "../mindAccess";
+import { mindUpdatesHolding } from "../storage/yjsUpdates";
 import type { Stage29 } from "./setupDeckProposals";
 
 export function setupAgentPrep(ctx: Stage29) {
@@ -28,15 +29,21 @@ export function setupAgentPrep(ctx: Stage29) {
     bind,
     checkTargets,
     citing,
+    content,
+    db,
     documentVersions,
     documents,
     folderOfNote,
+    gatedAutoTitle,
     handedFiles,
     home,
     lifetime,
+    listedMinds,
+    mayLeaveOut,
     now,
     settings,
     versionsFor,
+    wall,
   } = ctx;
   /** The words of a Block, as its text reads without marks. */
   const textOfBlock = (element: Y.XmlElement): string =>
@@ -118,7 +125,7 @@ export function setupAgentPrep(ctx: Stage29) {
       const needLook: (FoundClaim & { checkId: string })[] = [];
       for (const marked of checkedSentences(fragment)) {
         const { element, sentence } = marked;
-        const check = withPageConfirmed(marked.check);
+        const check = reading.asNow(marked.check);
         const shown = reading.ofMarked(marked, check);
         if (shown.state === "checking") {
           checking++;
@@ -129,8 +136,8 @@ export function setupAgentPrep(ctx: Stage29) {
         if (shown.state === "needs-recheck") stale.push(check.id);
         if (isOutOfDate(shown)) outdated.all++;
         if (outOfDateLook(shown, check)) outdated.look++;
-        // The writer's own view, and what the User keeps as theirs: the check doesn't rule on it.
-        if (shown.state === "own-view" || shown.state === "kept") continue;
+        // The writer's own view, a figure that adds up, and what the User keeps as theirs: the check doesn't rule on it.
+        if (["own-view", "works-out", "kept"].includes(shown.state)) continue;
         if (shown.state === "supported" || foundElsewhere({ shown, check })) {
           supportedIds.push(check.id);
           continue;
@@ -213,7 +220,20 @@ export function setupAgentPrep(ctx: Stage29) {
     say: (key, params) => translate(settings.get().language, key, params),
   });
   adapters.ownAi?.setCustomAcpCommand?.(readCustomAcpCommand(settings));
-  return { fileCiting, handedMarks, skillFiles };
+  const agentMinds = () => {
+    const walled = wall.hasAnyWall();
+    return listedMinds().flatMap((mind) => {
+      if (!isKnownKind(mind.kind)) return [];
+      const gated = mind.title === "" && mind.autoTitle !== "" && (walled || mayLeaveOut(mind.id));
+      return [gated ? { ...mind, autoTitle: gatedAutoTitle(mind) } : mind];
+    });
+  };
+  const mindsHolding = (text: string) => {
+    const ids = mindUpdatesHolding(db, text);
+    for (const mind of listedMinds()) if (content.isLoaded(mind.id)) ids.add(mind.id);
+    return ids;
+  };
+  return { agentMinds, fileCiting, handedMarks, mindsHolding, skillFiles };
 }
 
 export type Stage30 = Stage29 & ReturnType<typeof setupAgentPrep>;

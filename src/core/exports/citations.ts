@@ -8,6 +8,7 @@ import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import { footnoteSubjectKey } from "../../shared/citations";
 import type { MarkRun } from "../../shared/footnoteNumbers";
+import { writesEachCitationInFull } from "../../shared/noteCitationStyle";
 import {
   type SourceContext,
   sourceEntry,
@@ -16,8 +17,11 @@ import {
   sourcesOf,
 } from "../../shared/sources";
 import type { CitationFormatRequest, CitedWork, FormattedCitations, StyledRun } from "../api";
-import { type Block, type Inline, NO_MARKS, type Pendings, trimTrailingSpace } from "../mindText";
+import { type Block, type Inline, type Pendings, trimTrailingSpace } from "../mindText";
 import { formatChartsApart } from "./chartClusters";
+
+export { withholdWalledTextFigures } from "./chartWall";
+
 import {
   type FigureInline,
   type FigureWriting,
@@ -149,23 +153,30 @@ export async function styleCitations(
   style: ResolvedCitationStyle,
   format: (request: CitationFormatRequest) => Promise<FormattedCitations>,
   figures: FigureWriting,
+  otherNotes?: boolean,
 ): Promise<Block[]> {
   const works: CitedWork[][] = [];
   const charted = new Set<number>();
   const checkedOf = new Map<string, Set<string>>();
   const walk = style.format === "numeric" ? mapProse : mapInlines;
+  let hasOtherNotes = otherNotes ?? false;
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
-  walk(blocks, (content, inChart) => {
+  walk(blocks, (content, inChart, inNote) => {
+    if (inNote) hasOtherNotes = true;
     for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
           lostFigure = true;
+          if (!isWorkbookTextFigure(cited.figure.figure)) hasOtherNotes = true;
           continue;
         }
         const sources = figureSourcesOf(cited.figure).map((source) => source.work);
         if (sources.length > 0) works.push(sources);
-        else lostFigure = true;
+        else {
+          lostFigure = true;
+          hasOtherNotes = true;
+        }
         continue;
       }
       if (inChart) charted.add(works.length);
@@ -183,7 +194,13 @@ export async function styleCitations(
 
   const formatted =
     works.length > 0
-      ? await formatChartsApart(format, style.id, works, charted)
+      ? await formatChartsApart(
+          format,
+          style.id,
+          works,
+          charted,
+          writesEachCitationInFull(style.form, hasOtherNotes),
+        )
       : {
           style: style.id,
           form: style.form,
@@ -192,7 +209,7 @@ export async function styleCitations(
           hangingIndent: false,
         };
   let next = 0;
-  const styled = walk(blocks, (content) => {
+  const styled = walk(blocks, (content, _inChart, inNote) => {
     const clusters = citedIn(content, figures);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];
@@ -211,8 +228,9 @@ export async function styleCitations(
         at = cluster.end;
         continue;
       }
-      // A note's number, or a raised number, goes right after the word, as in print.
-      if (note || runs[0]?.script === "sup") trimTrailingSpace(out);
+      // A note's number, or a raised number, goes right after the word, as in print; inside a
+      // footnote, a note-style citation renders inline in parentheses so keep its preceding space.
+      if ((note && !inNote) || runs[0]?.script === "sup") trimTrailingSpace(out);
       const [first] = cluster.citations;
       const failed = cluster.citations.flatMap((citation) =>
         citation.footnote.failed ? [citation.footnote] : [],
@@ -275,33 +293,6 @@ export function withFigureNotes(blocks: readonly Block[], figures: FigureWriting
       inline.kind === "figure" ? figureWithNote(inline, figures) : [inline],
     ),
   );
-}
-
-/** Replaces walled workbook text figures (or all walled figures when `allFigures` is set) with their withheld Folder label (#4059, #4915). */
-export function withholdWalledTextFigures(
-  blocks: readonly Block[],
-  writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
-  allFigures = false,
-): Block[] {
-  if (!writing.gate || writing.gate.seesAllDocuments || !writing.withheldLabel) return [...blocks];
-  const rewriteInline = (inline: Inline): Inline => {
-    if (inline.kind === "figure" && (allFigures || isWorkbookTextFigure(inline.figure))) {
-      const withheld = figureWithheldText(inline, writing);
-      if (withheld !== null) {
-        return {
-          kind: "text",
-          text: withheld,
-          marks: NO_MARKS,
-          ...(inline.inserted && { inserted: inline.inserted }),
-          ...(inline.deleted && { deleted: inline.deleted }),
-        };
-      }
-    }
-    return inline.kind === "footnote"
-      ? { ...inline, content: inline.content.map(rewriteInline) }
-      : inline;
-  };
-  return mapInlines(blocks, (content) => content.map(rewriteInline));
 }
 
 /**

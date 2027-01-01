@@ -135,6 +135,18 @@ test("Another program… in Settings › AI probes, shows plain problems, saves,
   await window.waitForTimeout(250);
   await shot(window, "custom-acp-zh-light");
 
+  // Change opens the command to edit; Cancel leaves the program as it was.
+  const command = customRow.getByTestId("custom-acp-command-shown");
+  await customRow.getByTestId("custom-acp-edit").click();
+  await expect(input).toHaveValue("mytool acp");
+  await input.fill("another-tool acp");
+  await customRow.getByTestId("custom-acp-cancel").click();
+  await expect(customRow.getByTestId("custom-acp-form")).toBeHidden();
+  await expect(command).toHaveText("mytool acp");
+  await customRow.getByTestId("custom-acp-edit").click();
+  await expect(input).toHaveValue("mytool acp");
+  await customRow.getByTestId("custom-acp-cancel").click();
+
   // Remove clears the custom program.
   await customRow.getByTestId("custom-acp-remove").click();
   await expect(customRow).toHaveAttribute("data-configured", "false");

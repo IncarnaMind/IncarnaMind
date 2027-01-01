@@ -374,6 +374,143 @@ test("clicking into selected words right after focus returns keeps the caret thr
   expect(shown.focusOffset).toBe(caret);
 });
 
+test.each(["event", "view.focus"] as const)(
+  "End pressed after a focus dispatch slower than 1 ms stays at the end through ProseMirror's 20 ms focus check (%s)",
+  async (how) => {
+    vi.useFakeTimers();
+    const element = document.body.appendChild(document.createElement("div"));
+    const editor = new Editor({
+      element,
+      extensions: [...editorExtensions(), PageCaret],
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: LINE }] }],
+      },
+    });
+    editors.push(editor);
+    const userBlocking: (() => void)[] = [];
+    vi.stubGlobal("scheduler", {
+      postTask: (callback: () => void) => {
+        userBlocking.push(callback);
+        return Promise.resolve();
+      },
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      element.remove();
+    });
+    const text = editor.view.dom.querySelector("p")?.firstChild ?? null;
+    const clickAt = LINE.indexOf("harbour");
+    const shown = {
+      anchorNode: text,
+      anchorOffset: clickAt,
+      focusNode: text,
+      focusOffset: clickAt,
+    };
+    Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
+      configurable: true,
+      value: () => ({
+        ...shown,
+        get isCollapsed() {
+          return shown.anchorNode === shown.focusNode && shown.anchorOffset === shown.focusOffset;
+        },
+        rangeCount: 1,
+        collapse(node: Node, offset: number) {
+          Object.assign(shown, { anchorNode: node, anchorOffset: offset });
+          Object.assign(shown, { focusNode: node, focusOffset: offset });
+        },
+        extend(node: Node, offset: number) {
+          Object.assign(shown, { focusNode: node, focusOffset: offset });
+        },
+        addRange() {},
+        removeAllRanges() {},
+      }),
+    });
+    Object.assign(page.defaultView as object, { Selection: class {} });
+    Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + clickAt)),
+    );
+    vi.runAllTimers();
+
+    // Tiptap's focus transaction runs between PageCaret's focus handler and ProseMirror's own:
+    // taking more than 1 ms here must not let PageCaret's clearing timer beat ProseMirror's 20 ms check.
+    editor.on("transaction", ({ transaction }) => {
+      if (transaction.getMeta("focus")) vi.advanceTimersByTime(5);
+    });
+    const EventCtor = page.defaultView as typeof globalThis;
+    if (how === "view.focus") {
+      Object.defineProperty(editor.view.dom, "focus", {
+        configurable: true,
+        value: () => editor.view.dom.dispatchEvent(new EventCtor.Event("focus")),
+      });
+      editor.view.focus();
+    } else {
+      editor.view.dom.dispatchEvent(new EventCtor.Event("focus"));
+    }
+    await Promise.resolve();
+    // 21 ms since PageCaret's focus handler ran, 16 ms since ProseMirror set its 20 ms check.
+    vi.advanceTimersByTime(16);
+    press(editor, "End");
+    shown.anchorOffset = LINE.length;
+    shown.focusOffset = LINE.length;
+    for (const task of userBlocking.splice(0)) task();
+    // ProseMirror's 20 ms focus check now runs: it must see the End caret, not snap back to clickAt.
+    vi.advanceTimersByTime(4);
+    expect(editor.state.selection.from).toBe(1 + LINE.length);
+    expect(shown.anchorOffset).toBe(LINE.length);
+    expect(shown.focusOffset).toBe(LINE.length);
+    // 1 ms later PageCaret's window ends, so later keys do not schedule extra flushes.
+    vi.advanceTimersByTime(1);
+    press(editor, "ArrowLeft");
+    expect(userBlocking).toHaveLength(0);
+  },
+);
+
+test("a second focus clears the first clearing timer, and destroying the editor cancels a pending one", async () => {
+  vi.useFakeTimers();
+  const element = document.body.appendChild(document.createElement("div"));
+  const editor = new Editor({
+    element,
+    extensions: [...editorExtensions(), PageCaret],
+    content: {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: LINE }] }],
+    },
+  });
+  editors.push(editor);
+  const userBlocking: (() => void)[] = [];
+  vi.stubGlobal("scheduler", {
+    postTask: (callback: () => void) => {
+      userBlocking.push(callback);
+      return Promise.resolve();
+    },
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    element.remove();
+  });
+  const EventCtor = page.defaultView as typeof globalThis;
+  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+  vi.runAllTimers();
+
+  editor.view.dom.dispatchEvent(new EventCtor.Event("focus"));
+  await Promise.resolve();
+  vi.advanceTimersByTime(15);
+  editor.view.dom.dispatchEvent(new EventCtor.Event("blur"));
+  editor.view.dom.dispatchEvent(new EventCtor.Event("focus"));
+  await Promise.resolve();
+  // Past the first focus's 21 ms timer, still inside the second focus's 21 ms window.
+  vi.advanceTimersByTime(10);
+  press(editor, "End");
+  expect(userBlocking.splice(0)).toHaveLength(1);
+  // Destroying while a clearing timer is still pending cancels it cleanly.
+  editor.destroy();
+  vi.advanceTimersByTime(30);
+});
+
 test.each([
   ["Linux x86_64", "End", "Home", { ctrlKey: true }],
   ["MacIntel", "ArrowDown", "ArrowUp", { metaKey: true }],

@@ -37,6 +37,7 @@ export const messages = {
   "undo.name.fileAsFolder.off": "Stop filing as one Folder",
   "undo.name.fileAsFolder.on": "File as one Folder",
   "undo.name.linkFolder": "Link “{name}”",
+  "undo.name.unlinkFolder": "Unlink “{name}”",
   "undo.name.move": "Move “{name}”",
   "undo.name.move.conversations": "Move {count} conversations",
   "undo.name.move.documents": "Move {count} Documents",
@@ -73,5 +74,6 @@ export const messages = {
   "undo.tabNeighboursClosed": "the tabs either side of it have closed",
   "undo.tabPinnedSince": "the pinned tabs have changed since",
   "undo.title": "Undo ({shortcut})",
+  "undo.undid": "Undid: {action}",
   "undo.tryAgain": "Try again",
 } as const satisfies Record<string, string>;

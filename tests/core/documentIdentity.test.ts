@@ -207,6 +207,57 @@ describe("A Linked folder found somewhere else keeps its Documents", { timeout: 
       join(elsewhere, "wanted.md"),
     ]);
   });
+
+  // protects=racing locateLinkedFolder with addLinkedFolder or removeLinkedFolder never leaves two live Linked folders at one path or mutates an unlinked folder; fails_when=locate checks overlaps or liveness only before its awaits
+  test("racing locateLinkedFolder with addLinkedFolder or removeLinkedFolder stays consistent", async () => {
+    const parent = await createSourceFolder();
+    const oldDir = join(parent, "Old");
+    const newDir = join(parent, "New");
+    await mkdir(oldDir);
+    await writeSourceFile(oldDir, "a.md", `# A\n\n${SPRING}\n`);
+    const core = startCore(await createTempDataFolder());
+    await linkAndProcess(core, oldDir);
+    const linked = await linkedFolderOf(core);
+    await rename(oldDir, newDir);
+    await core.reconcileDocuments();
+
+    const outcomes = await Promise.allSettled([
+      core.locateLinkedFolder(linked.id, newDir),
+      core.addLinkedFolder(newDir),
+    ]);
+    const live = await core.listLinkedFolders();
+    expect(outcomes.some((each) => each.status === "fulfilled")).toBe(true);
+    expect(live.filter((each) => each.path === newDir)).toHaveLength(1);
+    await core.close();
+
+    // Race locateLinkedFolder against removeLinkedFolder on a separate data folder.
+    const data2 = await createTempDataFolder();
+    const parent2 = await createSourceFolder();
+    const from2 = join(parent2, "From");
+    const to2 = join(parent2, "To");
+    await mkdir(from2);
+    await writeSourceFile(from2, "a.md", `# A\n\n${SPRING}\n`);
+    const core2 = startCore(data2);
+    await linkAndProcess(core2, from2);
+    const linked2 = await linkedFolderOf(core2);
+    await rename(from2, to2);
+    await core2.reconcileDocuments();
+
+    const raced = await Promise.allSettled([
+      core2.locateLinkedFolder(linked2.id, to2),
+      core2.removeLinkedFolder(linked2.id),
+    ]);
+    expect(raced[1]?.status).toBe("fulfilled");
+    expect(await core2.listLinkedFolders()).toEqual([]);
+    const stored = queryDatabase<{ path: string; deleted_at: string | null }>(
+      data2,
+      `SELECT path, deleted_at FROM linked_folders WHERE id = '${linked2.id}'`,
+    )[0];
+    expect(stored?.deleted_at).not.toBeNull();
+    // If locate lost the race to remove, it must not have overwritten the deleted folder's path.
+    if (raced[0]?.status === "rejected") expect(stored?.path).toBe(from2);
+    await core2.close();
+  });
 });
 
 describe("The files IncarnaMind keeps are in the data folder, wherever it is", {

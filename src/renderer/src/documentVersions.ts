@@ -5,7 +5,10 @@ import { useAppStore } from "./store";
 export function useDocumentVersions(): string {
   const documents = useAppStore((state) => state.documents);
   return useMemo(
-    () => documents.map(({ id, contentHash }) => `${id}:${contentHash ?? ""}`).join("|"),
+    () =>
+      documents
+        .map(({ id, contentHash, notCited }) => `${id}:${contentHash ?? ""}:${notCited ? 1 : 0}`)
+        .join("|"),
     [documents],
   );
 }

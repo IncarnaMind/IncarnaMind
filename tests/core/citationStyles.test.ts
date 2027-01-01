@@ -727,10 +727,10 @@ describe("the User's footnotes beside a citation style", () => {
     expect(paragraphsOf(part(files, "word/document.xml"))[0]?.text).toBe(
       "Losses loom larger (Kahneman & Tversky, 1979, p. 265) than gains[1]. Systems are open (钱学森 et al., 1990)[2].",
     );
-    // A Citation inside a footnote is written into its text as its source, as in Numbered.
+    // A Citation inside a footnote matches the style's body-text form.
     expect(Object.values(footnotesOf(part(files, "word/footnotes.xml")))).toEqual([
       "A note of my own.",
-      "Compare prospect, p. 270.",
+      "Compare (Kahneman & Tversky, 1979, p. 270).",
     ]);
   });
 
@@ -744,7 +744,9 @@ describe("the User's footnotes beside a citation style", () => {
     expect(notes[0]).toMatch(/^Daniel Kahneman and Amos Tversky, “Prospect Theory/);
     expect(notes[1]).toBe("A note of my own.");
     expect(notes[2]).toMatch(/^钱学森 et al\./);
-    expect(notes[3]).toBe("Compare prospect, p. 270.");
+    expect(notes[3]).toBe(
+      "Compare (Daniel Kahneman and Amos Tversky, “Prospect Theory: An Analysis of Decision under Risk,” Econometrica 47, no. 2 (1979): 270, https://doi.org/10.2307/1914185).",
+    );
 
     const markdown = new TextDecoder().decode(
       (await core.exportMind(mind.id, { format: "markdown" })).data,

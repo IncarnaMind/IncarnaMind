@@ -5,6 +5,7 @@
  * stay out of the Note; its text keeps the Answer's checked Citations.
  */
 import type { NodeJSON } from "../../shared/blockJson";
+import { LISTS } from "../../shared/emptiedLists";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import {
   numberedVoice,
@@ -295,7 +296,7 @@ const hasCitation = (node: NodeJSON): boolean =>
 /** What of a reply goes into the notes: only what cites the Transcript, never a line uncited. */
 export function citedOnly(blocks: readonly NodeJSON[]): NodeJSON[] {
   return blocks.flatMap((block) => {
-    if (block.type === "bulletList" || block.type === "orderedList") {
+    if (LISTS.has(block.type)) {
       const items = (block.content ?? []).filter(hasCitation);
       return items.length > 0 ? [{ ...block, content: items }] : [];
     }
@@ -307,7 +308,7 @@ export function citedOnly(blocks: readonly NodeJSON[]): NodeJSON[] {
 export function claimsIn(blocks: readonly NodeJSON[]): { text: string; block: NodeJSON }[] {
   const items: { text: string; block: NodeJSON }[] = [];
   for (const block of blocks) {
-    if (block.type === "bulletList" || block.type === "orderedList") {
+    if (LISTS.has(block.type)) {
       for (const item of block.content ?? [])
         items.push({ text: textOf(item).trim(), block: item });
     } else items.push({ text: textOf(block).trim(), block });

@@ -14,16 +14,13 @@ import {
   endedSignOf,
   scrollTopForRow,
 } from "../conversationRows";
-import { core } from "../core";
 import { useT } from "../i18n";
 import {
-  openColumnAt,
   refreshNoteConversations,
   renameNoteConversation,
-  selectConversation,
-  setSelectedPairingForMind,
   useNoteConversations,
 } from "../noteConversations";
+import { openNoteConversation } from "../openNoteConversation";
 import { isGoing, listen as listenToNoteAsks, useNoteAsks } from "../ownAiInNote";
 import { useRequests } from "../requests";
 import { useAppStore } from "../store";
@@ -44,20 +41,6 @@ import { usePopoverMenu } from "./usePopoverMenu";
 
 export interface ConversationsNav {
   handleKey(event: KeyboardEvent<HTMLElement>, container: HTMLElement): boolean;
-}
-
-function open(conversation: NoteConversationSummary, mindId: string): void {
-  // The row may be named by a Note its request made: opening it shows what this conversation
-  // ended with, and nothing of the asking Note's other conversations (#4603).
-  if (conversation.endedIn && conversation.endedIn !== mindId) {
-    void core
-      .markNoteTurnsSeen({ conversationId: conversation.id })
-      .catch(useAppStore.getState().reportError);
-  }
-  setSelectedPairingForMind(mindId, conversation.pairingId);
-  selectConversation(conversation.pairingId, conversation.id);
-  useAppStore.getState().openMind(mindId);
-  openColumnAt(null);
 }
 
 function ConversationRow({
@@ -101,7 +84,7 @@ function ConversationRow({
           data-testid="sidebar-conversation-open"
           data-conversation-index={index}
           title={name}
-          onClick={() => open(conversation, mindId)}
+          onClick={() => openNoteConversation(conversation, mindId)}
           onKeyDown={(event) => {
             rename.nameProps.onKeyDown(event);
             if (!event.defaultPrevented && isTreeDeleteKey(event)) {

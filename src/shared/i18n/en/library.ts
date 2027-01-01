@@ -9,6 +9,10 @@ export const messages = {
     "Counted in every Folder: Settings › General doesn’t leave them out.",
   "library.countsOwnFiles.hint":
     "Files IncarnaMind wrote in other Folders stay out of checks’ evidence.",
+  "library.damage.copy": "The file that holds your notes is damaged. There is a copy of {when}.",
+  "library.damage.noCopy":
+    "The file that holds your notes is damaged. Export the notes that still open, then tell us.",
+  "library.damage.restart": "Restart to restore",
   "library.description": "Description",
   "library.descriptionHint": "What belongs in this Folder?",
   "library.drop.formats": "PDF, Word, PowerPoint, Excel, Markdown, text",
@@ -23,7 +27,7 @@ export const messages = {
   "library.fix.damaged.pdf": "Damaged file: save a copy from your PDF app, then add it",
   "library.fix.empty": "This file is empty",
   "library.fix.diskFull": "The disk is full. Free up space, and this file is read by itself",
-  "library.fix.emptyPictures": "No text in it; text inside pictures isn’t read",
+  "library.fix.emptyPictures": "No text in it; pictures alone aren’t read",
   "library.fix.emptySheets": "Its sheets have no cells with anything in them",
   "library.fix.encoding":
     "Read as {encoding}. If the letters look wrong, save it as UTF-8 and add it again.",
@@ -45,6 +49,7 @@ export const messages = {
   "library.fix.tooLarge": "This file is too large to open: split it into smaller files",
   "library.fix.tooLargeLimit":
     "This file is too large to open (limit {limit}): split it into smaller files",
+  "library.fix.unreadable": "This file can’t be read",
   "library.format.csv": "CSV",
   "library.format.docx": "Word",
   "library.format.folder": "Folder",

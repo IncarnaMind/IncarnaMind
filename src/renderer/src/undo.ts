@@ -2,8 +2,8 @@ import { create } from "zustand";
 import type { CommandId } from "../../shared/commands";
 import { translate } from "../../shared/i18n";
 import type { BroughtIn } from "./addedDraft";
-import { describeError } from "./errors";
-import type { Words, WordsInLine } from "./lineNames";
+import { errorMessage } from "./errors";
+import { undid, type Words, type WordsInLine } from "./lineNames";
 
 /**
  * Undo instead of asking (docs/agents/interaction.md, rule 4): a change the User
@@ -61,7 +61,7 @@ export interface LineAction {
 }
 
 /** A line that isn't a change: news, with an action when there is one to take. */
-export interface ToldLine {
+export interface ToldLine extends Pick<Undoable, "shownAt"> {
   says: WordsInLine;
   action?: LineAction;
 }
@@ -125,7 +125,7 @@ export type UndoLineState =
       told: ToldLine;
       /** The change its Redo does again, when it says what an Undo took away. */
       redoes?: Undoable;
-      shownAt?: undefined;
+      shownAt?: string;
       change?: undefined;
       problem?: undefined;
       note?: undefined;
@@ -216,13 +216,13 @@ export const nextToRedo = ({
 
 /**
  * Where the line shows: the place its change showed its line (`Undoable.shownAt`), or null for the
- * sidebar's foot. A problem or a note whose place no `UndoLineAt` shows goes to the sidebar's foot,
+ * sidebar's foot. A problem, a note or news whose place no `UndoLineAt` shows goes to the sidebar's foot,
  * so what happened is never out of sight: an Answer has no place for them, and a setup card or a
  * Settings page may have closed.
  */
 export function lineShownAt({ line, places }: Pick<UndoState, "line" | "places">): string | null {
   const place = line?.change?.shownAt ?? line?.shownAt ?? null;
-  return (line?.problem || line?.note) && place !== null && !places.includes(place) ? null : place;
+  return !line?.change && place !== null && !places.includes(place) ? null : place;
 }
 
 /** How long the line shows before it goes by itself. */
@@ -237,6 +237,7 @@ const lineOf = (change: Undoable): UndoLineState => ({ id: ++lines, change });
 const takenBackLine = (change: Undoable, says: WordsInLine): UndoLineState => ({
   id: ++lines,
   redoes: change,
+  shownAt: change.shownAt,
   told: {
     says,
     action: {
@@ -315,11 +316,7 @@ export const useUndo = create<UndoState>()((set, get) => {
   const refused = (step: UndoProblem["step"], change: Undoable, error: unknown) => {
     const fix = error instanceof UndoRefused ? error.fix : null;
     const stack = step === "undo" ? "done" : "undone";
-    const { message, wording } = describeError(error);
-    const reason: Words =
-      error instanceof UndoRefused
-        ? error.said
-        : (t) => (wording ? t(wording.key, wording.values) : message);
+    const reason: Words = error instanceof UndoRefused ? error.said : (t) => errorMessage(error, t);
     set((state) => ({
       ...(error instanceof UndoRefused && error.keep && { [stack]: [...state[stack], change] }),
       line: {
@@ -374,7 +371,7 @@ export const useUndo = create<UndoState>()((set, get) => {
       });
     },
     tell(line) {
-      set({ line: { id: ++lines, told: line } });
+      set({ line: { id: ++lines, told: line, shownAt: line.shownAt } });
     },
     undo: (wanted) => {
       handOverBegun();
@@ -395,8 +392,7 @@ export const useUndo = create<UndoState>()((set, get) => {
           return;
         }
         if (get().running?.change !== change) return;
-        const note = change.undoneNote?.() ?? null;
-        const takenBack = change.takenBack?.() ?? null;
+        const [note, takenBack] = [change.undoneNote?.() ?? null, undid(change, pageUndoPlace)];
         const tookNothing = change.takenBack !== undefined && takenBack === null;
         set((state) => ({
           undone: tookNothing ? state.undone : change.redo ? [...state.undone, change] : [],

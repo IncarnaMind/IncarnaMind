@@ -63,6 +63,8 @@ export function useFigureSchedule(
       .join(",");
     return `${groups}|${walls}`;
   });
+  // A Note just deleted leaves the list while its tabs are still closing: it has no schedule to ask for.
+  const listed = mind !== undefined;
   const folderId = mind?.folderId ?? null;
   const title = mind?.title ?? "";
   const cached = doc ? cachedSchedules.get(doc) : undefined;
@@ -86,7 +88,7 @@ export function useFigureSchedule(
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Source versions and Folder/title changes invalidate the core projection.
   useEffect(() => {
-    if (!doc) return;
+    if (!doc || !listed) return;
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
     let active = true;
     let pending = false;
@@ -174,7 +176,17 @@ export function useFigureSchedule(
       blocks.unobserveDeep(scheduleRefresh);
       marks.unobserve(refresh);
     };
-  }, [mindId, doc, documents, mind?.folderId, mind?.title, wallKey, settleMs, deferInitial]);
+  }, [
+    mindId,
+    doc,
+    listed,
+    documents,
+    mind?.folderId,
+    mind?.title,
+    wallKey,
+    settleMs,
+    deferInitial,
+  ]);
   return read?.doc === doc ? (read?.schedule ?? null) : null;
 }
 

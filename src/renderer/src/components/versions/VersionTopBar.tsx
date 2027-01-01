@@ -58,13 +58,14 @@ export function VersionTopBar({
         {renaming ? (
           <InlineName
             value={version.name ?? ""}
+            draftKey={`version:${target.kind}:${target.id}:${version.id}`}
             label={t("versions.name.label")}
             placeholder={t("versions.name.add")}
             clearable
             testId="version-bar-rename-input"
             onCommit={(name) => {
               setRenaming(false);
-              void renameItemVersion(target, version.id, name || null);
+              return renameItemVersion(target, version.id, name || null);
             }}
             onCancel={() => setRenaming(false)}
           />

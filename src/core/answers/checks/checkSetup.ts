@@ -15,18 +15,21 @@ import type {
   LibraryListName,
 } from "../../api";
 import type { CitationSource } from "../../documents";
-import { type EvidenceScope, NOT_READ } from "../../documents/evidence";
 import { notReadSummary } from "../../documents/notRead";
 import type { WindowedPassage } from "../../documents/search";
 import { isLibraryList, type LibraryLists, libraryVersion } from "../../library/lists";
 import { answerLanguage, givenList } from "../calculations";
-import { type AnswerDocuments, createCitationSession, documentNamedAmong } from "../citations";
+import { type AnswerDocuments, createCitationSession } from "../citations";
 import type { AnswerTools } from "../engine";
 import { createPlainCalculator } from "../plainCalculator";
+import { citedBehindWall, citedSources } from "./checkCitations";
 import type { CheckResults } from "./checkResults";
 import type { CheckedCitation, ClaimCheckDependencies, ClaimCheckRequest } from "./claimCheck";
 import { documentStart } from "./documentStart";
+import { liveCheckDocuments } from "./liveCheckDocuments";
 import { CHECK_TAGS, citeReply, WHOLE_CLAIM_RULE } from "./prompt";
+
+export { citedBehindWall, citedSources, visibleCitations } from "./checkCitations";
 
 /**
  * A check reads only what a Document's words say: no date beside its Passages. The one Answers see
@@ -46,24 +49,6 @@ export const checkSession = (
     defuses: CHECK_TAGS,
     ...(thisCall && { thisCall }),
   });
-
-export function citedSources(
-  cited: readonly CheckedCitation[],
-  scope: EvidenceScope,
-  documents: ClaimCheckDependencies["documents"],
-): CitationSource[] {
-  const found = new Map<string, CitationSource>();
-  for (const { passageId } of cited) {
-    const source = passageId ? documents.citationSource(passageId) : null;
-    if (!source || source.documentDeleted || source.notCited) continue;
-    if (scope.excluded.has(source.documentId)) continue;
-    // A file an agent cited by path is evidence for the sentence that cites it, wherever it is (#3509).
-    const inScope = scope.documentIds === null || scope.documentIds.includes(source.documentId);
-    if (!inScope && source.citedBy === null) continue;
-    found.set(source.passageId, source);
-  }
-  return [...found.values()];
-}
 
 /**
  * The Library's lists a sentence's check may count (#2525): for an outside agent's check, only the
@@ -127,13 +112,8 @@ export function keptInside(
 ): ClaimCheckResult | null {
   const { scope } = request;
   const outsideCited = (request.cited ?? []).flatMap((citation) => {
-    const source = citation.passageId ? deps.documents.citationSource(citation.passageId) : null;
-    if (!source || deps.walledDocument(source.documentId) === null) return [];
-    const outside =
-      scope.documentIds === null ||
-      !scope.documentIds.includes(source.documentId) ||
-      scope.excluded.has(source.documentId);
-    return outside ? [{ citation, source }] : [];
+    const id = citedBehindWall(deps, citation, scope);
+    return id ? [{ citation, id }] : [];
   });
   if (request.cited && request.cited.length > 0 && outsideCited.length === request.cited.length) {
     const [kept] = outsideCited;
@@ -141,7 +121,7 @@ export function keptInside(
     return {
       verdict: "not-checked",
       reason: "kept-inside",
-      detail: deps.walledFolderName(kept.source.documentId) ?? kept.source.documentName,
+      detail: deps.walledFolderName(kept.id) ?? kept.citation.documentName,
       versions: [],
       excluded: [],
     };
@@ -222,7 +202,16 @@ const ROWS_NOT_READ =
   "this check runs no code over a Document's rows or tables, which only a check the User starts does: give only the Library's lists as inputs here, and judge a figure from the Passages you read";
 
 export function setUpRun(
-  deps: Pick<ClaimCheckDependencies, "documents" | "evidence" | "callMark">,
+  deps: Pick<
+    ClaimCheckDependencies,
+    | "documents"
+    | "evidence"
+    | "callMark"
+    | "walledDocument"
+    | "hasWallOutside"
+    | "mayRecheckIn"
+    | "blockedDocuments"
+  >,
   request: Pick<
     ClaimCheckRequest,
     "claim" | "cited" | "figures" | "sends" | "scope" | "about" | "callIn" | "mindId"
@@ -238,45 +227,15 @@ export function setUpRun(
   let citedByTool = false;
   let lastSearchedDocIds: string[] = [];
   const decisions = caseCitations(request.claim);
-  const scoped: AnswerDocuments = {
-    searchableCount: () => deps.documents.searchableCount(scope.documentIds),
-    // A search may name one Document, as an Answer's may: the one a Citation quotes, often.
-    documentNamed: (name) =>
-      documentNamedAmong(
-        deps.documents
-          .searchableBySize(scope.documentIds)
-          .filter((each) => !scope.excluded.has(each.id)),
-        name,
-      ),
-    async search(query, searchSignal, within) {
-      const found = await deps.evidence.search(
-        query,
-        within ? { ...scope, documentIds: [...within] } : scope,
-        searchSignal,
-        // The check's model reads every Passage a search hands it and searches again in other
-        // words, as an Answer's does, so no reranking model orders them first (#3326).
-        { about: request.about ?? NOT_READ, checkRank: true },
-      );
-      // A web search's result never settles a citation of a court decision.
-      const passages = found.passages.filter(
-        (passage) => decisions.length === 0 || !deps.documents.savedBySearch(passage.documentId),
-      );
-      lastSearchedDocIds = [...new Set(passages.map((passage) => passage.documentId))];
-      for (const passage of passages) results.readVersion(passage.documentId, passage.contentHash);
-      for (const each of found.excluded) results.leftOut(each);
-      return passages;
+  const { scoped, currentScope, readable, finishReading } = liveCheckDocuments(
+    deps,
+    request,
+    results,
+    decisions.length > 0,
+    (ids) => {
+      lastSearchedDocIds = ids;
     },
-    citationSource: (passageId) => deps.documents.citationSource(passageId),
-    pageTexts: (documentId, contentHash, from, to) =>
-      deps.documents.pageTexts(documentId, contentHash, from, to),
-    documentDate: NO_DATE,
-    passagesBetween: (documentId, from, to) => deps.documents.passagesBetween(documentId, from, to),
-    // A Transcript's Passage is marked as this call's or an earlier one's, for an Answer asked in a call.
-    callOf: (documentId) => {
-      const call = deps.callMark?.(request.callIn ?? null, documentId);
-      return call ? { note: call.note, startedAt: call.startedAt } : null;
-    },
-  };
+  );
   const session = checkSession(scoped, (documentId) =>
     request.callIn === undefined
       ? undefined
@@ -284,7 +243,7 @@ export function setUpRun(
   );
   // The words a Citation quotes don't say where they stand: a sheet row's year is in its
   // sheet's name and heading row, which the check reads only in the Passage itself (#1459).
-  const citedPassages = citedSources(request.cited ?? [], scope, deps.documents);
+  const citedPassages = citedSources(request.cited ?? [], scope, deps);
   const inScope = scope.documentIds ? new Set(scope.documentIds) : null;
   const citedDocumentIds = [
     ...new Set([
@@ -355,8 +314,21 @@ export function setUpRun(
         language: answerLanguage(request.claim),
         now: () => new Date(),
         ran: (_call, run) => (run.number > 0 ? workings.push(run) : undefined),
-        ...(deps.documents.wholeFile && { wholeFile: deps.documents.wholeFile }),
-        ...(deps.documents.unreadParts && { unreadParts: deps.documents.unreadParts }),
+        ...(deps.documents.wholeFile && {
+          wholeFile: async (source, signal) => {
+            const denied = {
+              ok: false as const,
+              reason: "unreadable" as const,
+              message: "This file is no longer available.",
+            };
+            if (!readable(source.documentId)) return denied;
+            const result = await deps.documents.wholeFile?.(source, signal);
+            return readable(source.documentId) && result ? result : denied;
+          },
+        }),
+        ...(deps.documents.unreadParts && {
+          unreadParts: (id) => (readable(id) ? (deps.documents.unreadParts?.(id) ?? null) : null),
+        }),
         ...(libraryLists && {
           library(list) {
             lists ??= libraryLists(request.mindId ?? null);
@@ -376,7 +348,9 @@ export function setUpRun(
     get documentCount() {
       return session.tools.documentCount;
     },
-    documentLanguages: deps.documents.searchableLanguages(scope.documentIds),
+    get documentLanguages() {
+      return deps.documents.searchableLanguages(currentScope().documentIds);
+    },
     // Only the model's searches count: looking up a cited court decision shows it nothing.
     searchDocuments: async (query, searchSignal, options) => {
       searches++;
@@ -391,7 +365,7 @@ export function setUpRun(
             ...(result.passageCount > 0 ? lastSearchedDocIds : []),
             ...(namedId ? [namedId] : []),
           ]),
-        ].filter((id) => !notedPartial.has(id));
+        ].filter((id) => !notedPartial.has(id) && readable(id));
         const partial = candidateIds.length > 0 ? deps.documents.unreadPartial(candidateIds) : [];
         for (const entry of partial) {
           notedPartial.add(entry.id);
@@ -423,6 +397,7 @@ export function setUpRun(
   return {
     scoped,
     session,
+    finishReading,
     decisions,
     citedShown,
     citedDocumentIds,

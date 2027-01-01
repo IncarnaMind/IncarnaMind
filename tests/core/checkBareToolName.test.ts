@@ -5,10 +5,11 @@
  * refuses itself, as its program does, so nothing reaches the server.
  */
 import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiCheckEnd } from "../../src/core/api";
+import * as agentCommand from "../../src/main/agentCommand";
 import { createScrubber } from "../../src/main/crashScrubber";
 import {
   createFileLogger,
@@ -98,8 +99,10 @@ async function connected(client: Program) {
   }
   shell.PATH = bin;
   shell.HOME = home;
+  const starts: string[][] = [];
   launch.mockImplementation(
     async (path: string, args: string[], options: { cwd?: string; env?: object }) => {
+      starts.push(args);
       expect(basename(path, ".cmd")).toBe(program.command);
       const child = spawn(
         process.execPath,
@@ -153,14 +156,24 @@ async function connected(client: Program) {
     propose: false,
   });
 
-  /** A Note of SPRING and NEAP checked by the stand-in doing `mode`: how it ended, its marks, its record. */
-  const checked = async (mode: string) => {
+  const readLog = () => readFile(join(logsFolder(dataDir), LOG_FILE), "utf8");
+
+  /**
+   * A Note of SPRING and NEAP checked by the stand-in doing `mode`: how it ended, its marks, its
+   * record. The stand-in reports once `logged` is in the log.
+   */
+  const checked = async (mode: string, logged?: string) => {
+    if (logged) await writeFile(`${modeFile}.held`, "");
     await writeFile(modeFile, mode);
     const mind = await core.createMind({ title: "Tide notes", folderId: harbour.id });
     const editor = await connectToMind(core, mind.id);
     writeMind(editor, [note(SPRING), note(NEAP)]);
     await editor.settled();
     expect((await core.checkWithOwnAi(mind.id, pairing.id)).kind).toBe("started");
+    if (logged) {
+      await vi.waitFor(async () => expect(await readLog()).toContain(logged));
+      await rm(`${modeFile}.held`);
+    }
     const end = await vi.waitFor(() => {
       const found = ends.find((each) => each.mindId === mind.id);
       if (!found) throw new Error("The Check hasn't ended.");
@@ -191,14 +204,42 @@ async function connected(client: Program) {
       expect(events.some(({ event }) => event === "end")).toBe(true);
       return events;
     });
-    const log = await readFile(join(logsFolder(dataDir), LOG_FILE), "utf8");
+    const log = await readLog();
     editor.doc.destroy();
     return { end, marks, record, log };
   };
-  return { checked, program };
+  return { checked, program, core, harbour, pairing, modeFile, ends, starts };
 }
 
 const CLIENTS = Object.keys(PROGRAMS) as Program[];
+
+it("a Check whose Codex preflight does not answer can be tried again", async () => {
+  const { core, harbour, pairing, modeFile, ends, starts } = await connected("codex");
+  const short = agentCommand.short;
+  const spy = vi
+    .spyOn(agentCommand, "short")
+    .mockImplementation((path, args, options) =>
+      short(path, args, args[1] === "prompt-input" ? { ...options, timeoutMs: 500 } : options),
+    );
+  onTestFinished(() => spy.mockRestore());
+  await writeFile(modeFile, "slow-preflight");
+  const mind = await core.createMind({ title: "Tide notes", folderId: harbour.id });
+  const editor = await connectToMind(core, mind.id);
+  writeMind(editor, [note(SPRING)]);
+  await editor.settled();
+  const first = await core.checkWithOwnAi(mind.id, pairing.id);
+  expect(first).toMatchObject({ kind: "problem", problem: "no-answer" });
+  expect(ends).toHaveLength(0);
+  expect(starts.filter((args) => args[0] === "exec")).toHaveLength(0);
+  expect(starts.filter((args) => args[1] === "prompt-input")).toHaveLength(1);
+  spy.mockRestore();
+  await writeFile(modeFile, "check");
+  expect((await core.checkWithOwnAi(mind.id, pairing.id)).kind).toBe("started");
+  await vi.waitFor(() => expect(ends).toHaveLength(1), { timeout: 30_000 });
+  expect(ends[0]).toMatchObject({ outcome: "landed" });
+  editor.doc.destroy();
+  await core.close();
+}, 60_000);
 
 // protects=a model that names report_check without its prefix once, which its program refuses as a tool it doesn't have, then calls it by its right name, lands the same marks as a model that named it right the first time, and the slip is written down by name and count in the run's own record and the log, never the Note's words (#4348); fails_when=the slip of a name ends a Check that would have landed, its marks differ, or it goes unrecorded
 it.each(CLIENTS)(
@@ -206,7 +247,10 @@ it.each(CLIENTS)(
   async (client) => {
     const { checked, program } = await connected(client);
     const right = await checked(program.right);
-    const slipped = await checked("check-bare");
+    const slipped = await checked(
+      "check-bare",
+      `A check run on ${program.name} called report_check without its prefix, which ${program.name} refuses; the run goes on (1 in a row, 1 in all).`,
+    );
     expect(right.end).toMatchObject({ outcome: "landed", problem: null });
     expect(slipped.end).toMatchObject({ outcome: "landed", problem: null });
     expect(right.marks).toEqual([
@@ -217,9 +261,6 @@ it.each(CLIENTS)(
     expect(right.record.filter(({ event }) => event === "tool.bareName")).toEqual([]);
     const slips = slipped.record.filter(({ event }) => event === "tool.bareName");
     expect(slips.map(({ data }) => data)).toEqual([{ name: "report_check", inARow: 1, total: 1 }]);
-    expect(slipped.log).toContain(
-      `A check run on ${program.name} called report_check without its prefix, which ${program.name} refuses; the run goes on (1 in a row, 1 in all).`,
-    );
     const lines = slipped.log.split("\n").filter((line) => line.includes("report_check"));
     expect(lines.join("\n")).not.toContain(SPRING);
   },

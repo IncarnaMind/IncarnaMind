@@ -357,6 +357,14 @@ export function foldRadicals(text: string): string {
   return text.replace(RADICAL_LOOK_ALIKE, (char) => RADICALS[char] ?? char.normalize("NFKC"));
 }
 
+/** A soft hyphen at the end of a line: read as a hyphen, so rule 5 joins the word. */
+const SOFT_HYPHEN_AT_LINE_END =
+  /\u00ad(?=[^\S\n\r\v\f\u0085\u2028\u2029]*[\n\r\v\f\u0085\u2028\u2029])/gu;
+
+/** Replaces line-end soft hyphens with "-", keeping string length and UTF-16 offsets unchanged. */
+export const withoutLineSoftHyphen = (text: string): string =>
+  text.replace(SOFT_HYPHEN_AT_LINE_END, "-");
+
 /** Normalises text for comparing and indexing (see the module comment for the rules). */
 export function normaliseText(text: string): string {
   let out = "";

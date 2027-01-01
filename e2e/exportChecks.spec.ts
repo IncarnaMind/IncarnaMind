@@ -1,5 +1,5 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -10,9 +10,11 @@ import {
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
+  interceptOpenPath,
   nameMind,
   newMind,
   openExportOptions,
+  pathsOpened,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -166,6 +168,16 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await expect(result.getByTestId("export-comments")).toHaveText("1 check comment");
   await expect(result.getByTestId("export-unmarked")).toHaveCount(0);
 
+  // A clean copy never carries comments: Show opens the note's check.
+  await openMenu();
+  await pointAndClick(window, window.getByTestId("export-as-clean"));
+  await expect(unmarked).toHaveText("1 Contradicted sentence went out unmarked · Show");
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+  await pointAndClick(window, result.getByTestId("export-unmarked-show"));
+  await expect(window.getByTestId("check-card")).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+
   // Word with the option off: the same warning, and its fix opens the options.
   await openExportOptions(window);
   const sheet = window.getByTestId("export-dialog");
@@ -177,10 +189,33 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await capture(window, "export-format-checks-off");
   await pointAndClick(window, docx);
   await expect(unmarked).toHaveText("1 Contradicted sentence went out unmarked · Export options…");
-  const plain = unzip(await readFile(join(out, "Memo 3.docx")));
+  const plain = unzip(await readFile(join(out, "Memo 4.docx")));
   expect(plain.has("word/comments.xml")).toBe(false);
   await pointAndClick(window, result.getByTestId("export-unmarked-options"));
   await expect(sheet).toBeVisible();
   await expect(sheet.getByTestId("export-comment-failed-checks")).not.toBeChecked();
+
+  // A saved file the User changed since stays theirs: Change writes one beside it, and Open opens it.
+  await sheet.getByTestId("export-comment-failed-checks").check();
+  await sheet.getByTestId("export-save").click();
+  await expect(sheet).toBeHidden();
+  const earlier = await readdir(out);
+  await openMenu();
+  await pointAndClick(window, docx);
+  await expect(comments).toHaveText("1 check comment");
+  const before = await readdir(out);
+  const latest = join(out, before.find((name) => !earlier.includes(name)) ?? "");
+  await writeFile(latest, "Changed by hand");
+  await pointAndClick(window, change);
+  await pointAndClick(window, change.getByTestId("export-comments-leave"));
+  const added = async () => (await readdir(out)).filter((name) => !before.includes(name));
+  await expect.poll(added).toEqual([expect.stringMatching(/^Memo .*\.docx$/)]);
+  expect(await readFile(latest, "utf8")).toBe("Changed by hand");
+  const [beside] = await added();
+  await interceptOpenPath(app);
+  await pointAndClick(window, window.getByTestId("undo-open-copy"));
+  await expect
+    .poll(async () => (await pathsOpened(app)).map((path) => basename(path)))
+    .toEqual([beside]);
   await app.close();
 });

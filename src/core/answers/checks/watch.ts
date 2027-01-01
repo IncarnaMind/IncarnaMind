@@ -22,13 +22,12 @@ import type * as Y from "yjs";
 import { writeContradictionWatch } from "../../../shared/contradictionWatch";
 import { mindModelOf } from "../../../shared/mindModel";
 import { askedWith } from "../../../shared/raisedWords";
-import { comparableSentence, isClaim } from "../../../shared/sentences";
+import { isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import type { Logger } from "../../adapters";
 import type {
   ChatModelChoice,
   CheckContradictionsResult,
-  CheckFigure,
   CheckSentencesResult,
   ClaimCheckAttributes,
   ClaimCheckResult,
@@ -46,13 +45,16 @@ import type {
 } from "../../api";
 import type { BackgroundQueue } from "../../backgroundQueue";
 import type { EvidenceScope } from "../../documents/evidence";
+import { isLeftOut } from "../../leftOut";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
-import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
+import { wallCheckText } from "./builtInWallText";
+import { sentencesToWatch } from "./checkedWords";
 import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
-import { sentencesToWatch } from "./mailThread";
+import { landResult, takeWatchedViewsBack, viewKept } from "./landingKeep";
+import { isWalledLine, type OutsideWallGate, outsideWallOmit } from "./outsideWall";
 import {
   type CheckOutcome,
   type CheckRuns,
@@ -65,17 +67,16 @@ import {
 } from "./runCheck";
 import { claimsAtOnce } from "./runChecks";
 import {
-  checkText,
   everySentence,
   markedSentences,
-  markSentence,
   recordReadingOf,
-  type SelectedSentence,
   selectedSentences,
   unmarkSentence,
   updateCheck,
 } from "./sentences";
 import { framingReader } from "./standing";
+import * as unitLines from "./unitLinesAbove";
+import { type Claim, requestOf } from "./watchRequest";
 
 const ACTION = "contradiction-watch";
 
@@ -94,6 +95,7 @@ type Prepared =
 
 export interface WatchOptions extends CheckRuns {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  wallGateFor?(mindId: string): OutsideWallGate | null;
   requireMind(mindId: string): void;
   /** The Mind's own title; empty when it has none. */
   mindTitle?(mindId: string): string;
@@ -154,55 +156,9 @@ export interface WatchOptions extends CheckRuns {
   log: Logger;
 }
 
-/** A cited sentence to check: where it is, and the Documents it may be checked against. */
-interface Claim {
-  blockId: string;
-  place: RecordCitePlace;
-  text: string;
-  /** The sentence as the Note holds it, its Citations included: what its record cites read. */
-  noteText: string;
-  context: string;
-  scope: EvidenceScope;
-  /** The sentence's words as its check reads them, an inline node's words in their place. */
-  said?: string;
-  figures?: CheckFigure[];
-  /** What framed the sentence in the Note as it was planned (`framingOf`). */
-  framing?: string;
-}
-
 type Plan =
   | { kind: "ready"; folderId: string; claims: Claim[] }
   | Exclude<ContradictionCheckPlan, { kind: "ready" }>;
-
-const citedIdsOf = (sentence: SelectedSentence) => [
-  ...new Set(sentence.cited.flatMap((each) => (each.documentId ? [each.documentId] : []))),
-];
-
-/** The sentence's figures its check is told of: those IncarnaMind worked out itself. */
-const checkedFigures = (sentence: SelectedSentence): { figures?: CheckFigure[] } => {
-  const { figures } = checkText(sentence);
-  return figures ? { figures } : {};
-};
-
-const requestOf = (
-  claim: Claim,
-  mindId: string,
-  model: PreparedChatModel,
-  signal: AbortSignal,
-  sends?: readonly DataKind[],
-): ClaimCheckRequest => ({
-  claim: claim.said ?? comparableSentence(claim.text),
-  ...(claim.figures && { figures: claim.figures }),
-  recordClaim: claim.noteText,
-  context: claim.context,
-  scope: claim.scope,
-  model,
-  ...(sends && { sends }),
-  mindId,
-  place: claim.place,
-  cacheKey: mindId,
-  signal,
-});
 
 export function createContradictionWatch(options: WatchOptions) {
   // A version whose scanned pages are still read isn't seen yet: it is watched once they land,
@@ -256,42 +212,56 @@ export function createContradictionWatch(options: WatchOptions) {
   function plan(mindId: string, stretches?: readonly TextStretch[]): Plan {
     const folderId = options.mindFolder(mindId);
     const title = options.mindTitle?.(mindId) ?? "";
+    const gate = options.wallGateFor?.(mindId) ?? null;
     const read = content.read(mindId, (blocks) => {
       const found = stretches
         ? selectedSentences(blocks, stretches)
         : { ok: true as const, sentences: sentencesToWatch(blocks) };
       if (!found.ok) return found;
       const framing = framingReader(title);
+      const omit = outsideWallOmit(blocks, gate);
       const cited = found.sentences.filter(
-        (sentence) => sentence.cited.length > 0 && isClaim(sentence.text),
+        (sentence) =>
+          sentence.cited.length > 0 && isClaim(sentence.text) && !isWalledLine(sentence, gate),
       );
       return {
         ok: true as const,
         cited,
+        omit,
         framings: new Map(cited.map((sentence) => [sentence, framing(sentence.element)])),
       };
     });
     if (!read.ok) return { kind: read.reason };
-    const { cited } = read;
-    if (cited.length === 0) return { kind: "nothing" };
+    if (read.cited.length === 0) return { kind: "nothing" };
     if (folderId === null) return { kind: "no-folder" };
     const inFolder = options.folderDocuments(folderId);
     if (options.searchableCount(options.evidenceScope(mindId, inFolder, []).documentIds) === 0) {
       return { kind: "no-documents", folderId };
     }
-    const claims = cited.flatMap((sentence): Claim[] => {
-      const scope = options.evidenceScope(mindId, inFolder, citedIdsOf(sentence));
+    const units = unitLines.unitLinesCache();
+    const claims = read.cited.flatMap((sentence): Claim[] => {
+      const given = wallCheckText(sentence, title, read.omit);
+      const citedIds = [
+        ...new Set(sentence.cited.flatMap((e) => (e.documentId ? [e.documentId] : []))),
+      ];
+      const scope = options.evidenceScope(mindId, inFolder, citedIds);
       if (options.searchableCount(scope.documentIds) === 0) return [];
       return [
         {
           blockId: sentence.blockId,
+          occurrence: sentence.occurrence,
           ...recordReadingOf(sentence),
           text: sentence.text,
-          context: sentence.context,
+          context: isLeftOut(sentence.element)
+            ? sentence.text
+            : read.omit
+              ? given.context
+              : sentence.context,
           scope,
-          ...checkedFigures(sentence),
+          ...(given.figures && { figures: given.figures }),
           ...(sentence.projection && { said: sentence.projection.said }),
           framing: read.framings.get(sentence),
+          ...unitLines.unitsGiven(sentence, sentence.projection?.said, units),
         },
       ];
     });
@@ -317,14 +287,17 @@ export function createContradictionWatch(options: WatchOptions) {
   ) {
     const asked = askedAt(claim);
     const asWords = askedWith(claim.text, claim.said);
-    const key = JSON.stringify([mindId, claim.blockId, claim.text]);
-    if ((landed.get(key) ?? -1) > (asked ?? since)) return false;
     const at = options.now().toISOString();
-    const kept = content.edit(mindId, (blocks) => {
-      const sentence = everySentence(blocks).find(
-        (each) => each.blockId === claim.blockId && askedOf(asWords, each),
+    const key = content.edit(mindId, (blocks) => {
+      const sentence = unitLines.matchSentenceOccurrence(
+        everySentence(blocks, { noteHeadings: true }),
+        claim.blockId,
+        claim.occurrence,
+        (each) => askedOf(asWords, each),
       );
-      if (!sentence) return false;
+      if (!sentence) return null;
+      const matched = JSON.stringify([mindId, claim.blockId, sentence.occurrence, claim.text]);
+      if ((landed.get(matched) ?? -1) > (asked ?? since)) return null;
       if (result.verdict === "not-checked") {
         const marked = markedSentences(blocks).find(
           ({ element, from, to, check }) =>
@@ -337,13 +310,14 @@ export function createContradictionWatch(options: WatchOptions) {
           updateCheck(blocks, marked.check.id, (check) =>
             options.withResult(check, result, at, blocks, mindId, claim.text),
           );
-        return Boolean(marked);
+        return marked ? matched : null;
       }
       if (result.verdict !== "contradicted") {
-        unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
-        return true;
+        if (!viewKept(sentence))
+          unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
+        return matched;
       }
-      const check: ClaimCheckAttributes = checkingMark({
+      const pending = checkingMark({
         id: randomUUID(),
         request,
         action: ACTION,
@@ -352,22 +326,16 @@ export function createContradictionWatch(options: WatchOptions) {
         ...asWords,
         scope: { folderId, widened: false },
         checkedAt: at,
-        ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
+        ...unitLines.watchJudgedWith(claim.framing, claim.units),
       });
-      const pending = check;
-      markSentence(
-        sentence.element,
-        sentence.from,
-        sentence.to,
-        options.withResult(pending, result, at, blocks, mindId, claim.text),
-      );
-      return true;
+      landResult(sentence, options.withResult(pending, result, at, blocks, mindId, claim.text));
+      return matched;
     });
-    if (kept) {
+    if (key) {
       if (asked !== undefined) landed.set(key, asked);
       options.retainEvidence(mindId);
     }
-    return kept;
+    return Boolean(key);
   }
 
   /** Checks the claims, writing each result as it comes; `concurrency` at a time. */
@@ -658,10 +626,13 @@ export function createContradictionWatch(options: WatchOptions) {
       },
       signal: AbortSignal,
     ): Promise<CheckSentencesResult> {
-      const ready = plan(input.mindId, [{ from: input.from, to: input.to }, ...(input.more ?? [])]);
+      const stretches = [{ from: input.from, to: input.to }, ...(input.more ?? [])];
+      const ready = plan(input.mindId, stretches);
       if (ready.kind !== "ready") return ready;
       const model = await options.prepare(input.model ?? options.defaultModel());
       if (!model.ok) return model.result;
+      if (signal.aborted) return { kind: "cancelled" };
+      content.edit(input.mindId, (blocks) => takeWatchedViewsBack(blocks, stretches));
       const outcome = await check(input.mindId, input.requestId, ready, model.prepared, signal);
       if (signal.aborted) return { kind: "cancelled" };
       return {

@@ -13,6 +13,7 @@ import {
   unitsWithoutLigatures,
   wholeNumbers,
 } from "./quoteMatch";
+import { joined } from "./quoteMatchAt";
 
 /** About how many characters of a text one window owns. */
 export const QUOTE_WINDOW = 30_000;
@@ -222,14 +223,13 @@ function matchFrom(
   if (last < 0 || (needle.numbers && !accept(needle.text, first, last))) return null;
   let from = first;
   let to = last;
-  const formatting = (index: number) => {
+  const formatting = (index: number, beside: number) => {
     inspect(index);
-    const each = units[index];
-    return each !== undefined && each.removed === true && each.optional !== true;
+    return joined(units, index, beside);
   };
-  while (needle.numbers && from > 0 && formatting(from - 1)) from--;
+  while (needle.numbers && from > 0 && formatting(from - 1, from)) from--;
   if (needle.numbers && from === 0) inspect(-1);
-  while (needle.numbers && formatting(to + 1)) to++;
+  while (needle.numbers && formatting(to + 1, to)) to++;
   return {
     first: placeIn(window, first),
     last: placeIn(window, last),

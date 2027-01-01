@@ -135,8 +135,8 @@ describe("exporting the User's footnotes", () => {
       "1": "At the quarter moons.",
       "2": "Tides, p. 2",
       "3": "每月两次。",
-      // The Citation in it is written into its text, as its source.
-      "4": "Compare Tides, p. 2.",
+      // The Citation in it is written into its text, separated in parentheses.
+      "4": "Compare (Tides, p. 2).",
       "5": "Published yearly by the port",
     });
     // Its formatting, and its link, which is the footnotes part's own relationship.
@@ -215,6 +215,22 @@ describe("a footnote in the Mind's text", () => {
       ) as NodeJSON,
     );
     expect(firstLineOf(fragment)).toBe("Spring tides are strong");
+  });
+
+  test("an unfinished slash command isn't taken as a Note's automatic name", () => {
+    expect(firstLineOf(fragmentOf(paragraph(text("/compare")) as NodeJSON))).toBe("");
+    expect(firstLineOf(fragmentOf(paragraph(text("/")) as NodeJSON))).toBe("");
+    expect(firstLineOf(fragmentOf(paragraph(text("/Users/ada/notes.md")) as NodeJSON))).toBe(
+      "/Users/ada/notes.md",
+    );
+    expect(
+      firstLineOf(
+        fragmentOf(
+          paragraph(text("/compare")) as NodeJSON,
+          paragraph(text("Q3 review")) as NodeJSON,
+        ),
+      ),
+    ).toBe("Q3 review");
   });
 });
 

@@ -414,6 +414,17 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await capture(window, "reply-done-steps-open-zh");
     await setLanguage(window, "en");
 
+    // What it thought opens under its row, and closes again.
+    const thought = stepsList.getByTestId("note-column-reasoning-row");
+    await pointAndClick(window, thought);
+    await expect(thought).toHaveAttribute("aria-expanded", "true");
+    await expect(stepsList.locator(".note-column-thought-body")).toHaveText(
+      "Compare the reports by crossing time.",
+    );
+    await capture(window, "reply-done-thought-open-en");
+    await pointAndClick(window, thought);
+    await expect(stepsList.locator(".note-column-thought-body")).toHaveCount(0);
+
     // Pressing the unasked command row opens its raw command AND the own-tools notice directly under the code box.
     const cmdRows = stepsList.locator('[data-testid="own-step"][data-kind="command"]');
     await expect(cmdRows).toHaveCount(2);

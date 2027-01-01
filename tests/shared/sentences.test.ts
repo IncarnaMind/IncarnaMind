@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { lastSentence } from "../../src/shared/lastSentence";
-import { INLINE_NODE, isClaim, onlyNamesItsTable, sentenceSpans } from "../../src/shared/sentences";
+import { INLINE_NODE, isClaim, sentenceSpans } from "../../src/shared/sentences";
 
 const sentences = (text: string) => sentenceSpans(text).map(({ from, to }) => text.slice(from, to));
 
@@ -273,30 +273,6 @@ describe("The sentences of a paragraph", () => {
   });
 });
 
-describe("An Analysis table's caption line (#2378)", () => {
-  test("only names its table while it holds one sentence that doesn't end", () => {
-    for (const caption of [
-      `Total amount by region${INLINE_NODE}`,
-      `Sales vs. budget: total amount${INLINE_NODE}`,
-      `Revenue by region (USD) ${INLINE_NODE}`,
-      `各地区金额合计${INLINE_NODE}`,
-    ])
-      expect(onlyNamesItsTable(caption)).toBe(true);
-    for (const typed of [
-      `Total amount by region.${INLINE_NODE}`,
-      `Total amount by region. ${INLINE_NODE}`,
-      `Did North lead?${INLINE_NODE}`,
-      `各地区金额合计。${INLINE_NODE}`,
-      `North led. Total amount by region${INLINE_NODE}`,
-      `North leads with 9,450${INLINE_NODE}`,
-      `North: 9,450; South: 8,700${INLINE_NODE}`,
-      `北部地区领先，金额合计 9,450${INLINE_NODE}`,
-      `Sales vs. budget, 1.5x${INLINE_NODE}`,
-    ])
-      expect(onlyNamesItsTable(typed)).toBe(false);
-  });
-});
-
 describe("A sentence that makes a claim", () => {
   test("has three words, or four characters of Chinese", () => {
     expect(isClaim("Online sales grew 12% in the quarter.")).toBe(true);
@@ -321,4 +297,12 @@ describe("The sentence being written (#281)", () => {
   test("is empty when nothing is written", () => {
     expect(lastSentence("")).toBe("");
   });
+});
+
+test("signs that nothing closes are read in one pass", () => {
+  for (const sign of ["(", "“", "（", "![]("]) {
+    const [sentence, ...more] = sentences(`${sign.repeat(50_000)}The harbour has two berths.`);
+    expect(more).toEqual([]);
+    expect(sentence).toMatch(/The harbour has two berths\.$/);
+  }
 });

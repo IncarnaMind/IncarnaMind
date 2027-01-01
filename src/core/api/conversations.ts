@@ -350,3 +350,11 @@ export interface DocumentTextMatch {
    */
   atMs: number | null;
 }
+
+/**
+ * A Document or a Note that holds some of the words searched for (`CoreApi.searchClosest`), and the
+ * place in its text that holds the most of them; `found` is null when only its name does.
+ */
+export type ClosestMatch =
+  | { kind: "document"; documentId: string; found: DocumentTextMatch | null }
+  | { kind: "note"; mindId: string; found: MindTextMatch | null };

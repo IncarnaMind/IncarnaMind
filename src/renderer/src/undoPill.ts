@@ -64,20 +64,41 @@ export const bandsUnderPill = (
   return bands;
 };
 
-/** The bands the pages under the pill give up while it shows, so no text lies under it. */
-export const useUndoPillBands = create<{ bands: Readonly<Record<string, number>> }>(() => ({
-  bands: {},
-}));
+/** Where the pill lies in the card: its sides from the card's left, and its top from the card's foot. */
+export interface PillPlace {
+  left: number;
+  right: number;
+  top: number;
+}
 
-export const setUndoPillBands = (bands: Readonly<Record<string, number>>): void => {
-  const now = useUndoPillBands.getState().bands;
+/** How far above the card's foot a message must end to stand clear of the pill; 0 beside it. */
+export const pillClearance = (
+  pill: PillPlace | null,
+  message: { left: number; right: number },
+): number =>
+  pill && pill.left < message.right && message.left < pill.right ? Math.ceil(pill.top) : 0;
+
+/** The bands the pages under the pill give up while it shows, so no text lies under it. */
+export const useUndoPillBands = create<{
+  bands: Readonly<Record<string, number>>;
+  pill: PillPlace | null;
+}>(() => ({ bands: {}, pill: null }));
+
+export const setUndoPillBands = (
+  bands: Readonly<Record<string, number>>,
+  pill: PillPlace | null,
+): void => {
+  const now = useUndoPillBands.getState();
   const kept = Object.keys(bands);
   if (
-    kept.length === Object.keys(now).length &&
-    kept.every((groupId) => now[groupId] === bands[groupId])
+    kept.length === Object.keys(now.bands).length &&
+    kept.every((groupId) => now.bands[groupId] === bands[groupId]) &&
+    pill?.left === now.pill?.left &&
+    pill?.right === now.pill?.right &&
+    pill?.top === now.pill?.top
   )
     return;
-  useUndoPillBands.setState({ bands });
+  useUndoPillBands.setState({ bands, pill });
 };
 
 /** The band `groupId`'s page gives up; 0 for a page the pill isn't over. */

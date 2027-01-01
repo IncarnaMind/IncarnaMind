@@ -8,10 +8,14 @@
  */
 import { getSchema } from "@tiptap/core";
 import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
-import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { GENERATED_MARK, MIND_CONTENT_FIELD, PROPOSAL_INSERT_MARK } from "../../src/core";
+import {
+  GENERATED_MARK,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
+} from "../../src/core";
 import {
   ChangeRefused,
   type NamedChange,
@@ -21,27 +25,17 @@ import {
 } from "../../src/core/agents/proposals";
 import { createElement } from "../../src/core/answers/blocks";
 import { docOf, forkChanges, usersBlocks } from "../../src/core/proposals/merge";
-import { proposeRewrite, readSelection } from "../../src/core/proposals/write";
+import {
+  blockProposal,
+  proposeRewrite,
+  readSelection,
+  setProposal,
+} from "../../src/core/proposals/write";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { translate } from "../../src/shared/i18n";
-import {
-  pendingProposals,
-  proposalRequestOf,
-  recordProposalRequest,
-} from "../../src/shared/proposals";
-import { setUpWithDocuments } from "../helpers/citations";
-import { wholeParagraph } from "../helpers/editing";
-import type { MindClient } from "../helpers/mindClient";
-import { heading, note, readMind, writeMind } from "../helpers/minds";
-import { type ModelCall, type ScriptedReply, scriptedModel } from "../helpers/models";
+import { pendingProposals, proposalRequestOf } from "../../src/shared/proposals";
 
-const CLOCK = "2026-11-08T09:00:00.000Z";
 const AGENT_CLOCK = "2026-11-08T10:30:00.000Z";
-
-const TIDES = {
-  name: "Tides.md",
-  contents: "# Tides\n\nSpring tides happen at new moon and at full moon.",
-};
 
 const WORDS = {
   en: {
@@ -73,47 +67,6 @@ const WORDS = {
 } as const;
 type Language = keyof typeof WORDS;
 const LANGUAGES: Language[] = ["en", "zh-CN"];
-
-/** The passage an Edit with AI request asks to rewrite; null for any other request. */
-const passageOf = (call: ModelCall) =>
-  /<passage>\n([\s\S]*?)\n<\/passage>/.exec(call.prompt)?.[1] ?? null;
-
-/**
- * A model that rewrites each passage with `rewrite`, answers a Question with `answer`, and in the
- * assistant makes `tool`'s call once before it replies.
- */
-function modelOf({
-  rewrite = () => "",
-  answer = () => "Done.",
-  tool = null,
-}: {
-  rewrite?: (passage: string) => string;
-  answer?: () => string;
-  tool?: { tool: string; input: Record<string, unknown> } | null;
-}): MockLanguageModelV4 {
-  return scriptedModel((call: ModelCall): ScriptedReply => {
-    const passage = passageOf(call);
-    if (passage !== null) return { text: rewrite(passage) };
-    if (tool && call.tools.includes(tool.tool) && call.results.length === 0) {
-      return { calls: [tool] };
-    }
-    return { text: answer() };
-  });
-}
-
-/** A Note "Tides" on the core's standing clock, with a heading and `paragraphs`. */
-async function noteOf(
-  model: MockLanguageModelV4,
-  paragraphs: readonly string[],
-  files: readonly (typeof TIDES)[] = [],
-) {
-  const set = await setUpWithDocuments(model, files, { now: () => new Date(CLOCK) });
-  writeMind(set.client, [heading(2, "Summary"), ...paragraphs.map((text) => note(text))]);
-  await set.client.settled();
-  return set;
-}
-
-const idOf = (client: MindClient, index: number) => String(readMind(client).child(index).attrs.id);
 
 /** What the agent writes with, as the MCP Tool gives it (../../src/core/agents/access.ts). */
 const agentOptions = (request: string): ProposeOptions => {
@@ -232,7 +185,7 @@ describe("Merged, a change may add Proposals and nothing else", () => {
       const ref = { id: "p-1", request: "r-1", target: "t" };
       expect(
         merged(language, (blocks) =>
-          textOf(blocks).insert(at, "x", { [PROPOSAL_INSERT_MARK]: ref }),
+          textOf(blocks).insert(at, "x", { [PROPOSAL_INSERT_MARK]: ref, [GENERATED_MARK]: {} }),
         ),
       ).not.toBeNull();
       expect(merged(language, (blocks) => textOf(blocks).delete(at, gone.length))).toBeNull();
@@ -305,57 +258,6 @@ describe("Merged, a change may add Proposals and nothing else", () => {
   );
 });
 
-describe("Regenerate makes a change again as it was asked", { timeout: 60_000 }, () => {
-  test.each(LANGUAGES)(
-    "what was asked, and what its text may leave out, carry over (%s)",
-    async (language) => {
-      const { before, phrase, better } = WORDS[language];
-      const set = await noteOf(modelOf({ rewrite: (passage) => passage.replace(phrase, better) }), [
-        before,
-      ]);
-      const edited = await set.core.editWithAi(
-        wholeParagraph(
-          set.client,
-          set.mind.id,
-          idOf(set.client, 1),
-          "instruction",
-          "Say it better",
-        ),
-      );
-      if (edited.kind !== "proposed") throw new Error(`Not proposed: ${JSON.stringify(edited)}`);
-      await set.client.settled();
-      // As the assistant records a change the User asked for that only takes text out.
-      const made = proposalRequestOf(set.client.doc, edited.request);
-      if (made?.source !== "edit-with-ai") throw new Error("The edit has no record.");
-      recordProposalRequest(set.client.doc, edited.request, {
-        ...made,
-        requested: "edit",
-        removesOnly: true,
-      });
-      await set.client.settled();
-
-      const again = await set.core.regenerateProposal({
-        requestId: "regenerate-asked",
-        mindId: set.mind.id,
-        proposalId: pendingProposals(set.client.blocks)[0]?.id ?? "",
-      });
-
-      if (again.kind !== "proposed") throw new Error(`Not proposed: ${JSON.stringify(again)}`);
-      await set.client.settled();
-      expect(again.request).not.toBe(edited.request);
-      expect(proposalRequestOf(set.client.doc, again.request)).toMatchObject({
-        source: "edit-with-ai",
-        action: "instruction",
-        instruction: "Say it better",
-        requested: "edit",
-        removesOnly: true,
-        keepsLeftOut: true,
-        createdAt: CLOCK,
-      });
-    },
-  );
-});
-
 describe("What a merge may take out (#2814)", () => {
   // protects=every Block counts as the User's, even one with no text, a picture: a merge that takes it out with no Proposal is refused as "changed"; fails_when=the merge is let through because the Block counts no text; no_claim=writers today, which take out no picture.
   test("a picture Block counts, and a merge that takes it out is refused", () => {
@@ -384,6 +286,65 @@ describe("What a merge may take out (#2814)", () => {
     const fork = docOf(base);
     fork.getXmlFragment(MIND_CONTENT_FIELD).delete(1, 1);
 
+    expect(forkChanges(base, fork, base)).toBeNull();
+  });
+
+  // protects=User-typed text inside a block-level insert proposal (top-level or nested in a table cell) counts in usersBlocks so a merge or revision cannot silently drop it, while AI-only and Word-change insert blocks still count as empty; fails_when=usersBlocks skips every block carrying PROPOSAL_ATTRIBUTE kind="insert"
+  test("User-typed words inside a block-level insert proposal count, and a merge dropping them is refused", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const aiOnly = new Y.XmlElement("heading");
+    const withUser = new Y.XmlElement("heading");
+    const wordIns = new Y.XmlElement("paragraph");
+    const table = new Y.XmlElement("table");
+    blocks.insert(0, [aiOnly, withUser, wordIns, table]);
+
+    aiOnly.setAttribute("id", "ai-only");
+    setProposal(aiOnly, blockProposal({ id: "p-ai", request: "req-1" }, "insert", ""));
+    const aiOnlyText = new Y.XmlText();
+    aiOnly.insert(0, [aiOnlyText]);
+    aiOnlyText.insert(0, "AI heading", { [GENERATED_MARK]: {} });
+
+    withUser.setAttribute("id", "with-user");
+    setProposal(withUser, blockProposal({ id: "p-user", request: "req-1" }, "insert", ""));
+    const withUserText = new Y.XmlText();
+    withUser.insert(0, [withUserText]);
+    withUserText.insert(0, "会议笔记", { [GENERATED_MARK]: {} });
+    withUserText.insert(withUserText.length, " 评审将在三月完成", { [GENERATED_MARK]: null });
+
+    wordIns.setAttribute("id", "word-ins");
+    setProposal(
+      wordIns,
+      blockProposal({ id: `${WORD_CHANGE_ID}1`, request: "req-word" }, "insert", ""),
+    );
+    const wordInsText = new Y.XmlText();
+    wordIns.insert(0, [wordInsText]);
+    wordInsText.insert(0, "Tracked insertion from Word");
+
+    table.setAttribute("id", "tbl-1");
+    const row = new Y.XmlElement("tableRow");
+    table.insert(0, [row]);
+    const cell = new Y.XmlElement("tableCell");
+    row.insert(0, [cell]);
+    setProposal(cell, blockProposal({ id: "p-cell", request: "req-1" }, "insert", ""));
+    const cellP = new Y.XmlElement("paragraph");
+    cell.insert(0, [cellP]);
+    const cellText = new Y.XmlText();
+    cellP.insert(0, [cellText]);
+    cellText.insert(0, "AI cell", { [GENERATED_MARK]: {} });
+    cellText.insert(cellText.length, " UserCell", { [GENERATED_MARK]: null });
+
+    const base = Y.encodeStateAsUpdate(doc);
+    expect(usersBlocks(blocks)).toEqual([
+      { id: "with-user", text: "<heading> 评审将在三月完成</heading>" },
+      {
+        id: "tbl-1",
+        text: "<table><tableRow><tableCell><paragraph> UserCell</paragraph></tableCell></tableRow></table>",
+      },
+    ]);
+
+    const fork = docOf(base);
+    fork.getXmlFragment(MIND_CONTENT_FIELD).delete(1, 1);
     expect(forkChanges(base, fork, base)).toBeNull();
   });
 });

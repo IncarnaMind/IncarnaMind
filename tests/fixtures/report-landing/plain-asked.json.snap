@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task1>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -53,11 +53,12 @@
       ],
       "next": "#d5b83024480f874f (617)",
       "task": "<task2>",
-      "how": "#a3027628135d9bd0 (17073)",
+      "how": "#6181dc380f37532e (17178)",
       "sentences": [
         {
           "n": 1,
-          "text": "Penguins nest on the cliffs above the harbour."
+          "text": "Penguins nest on the cliffs above the harbour.",
+          "before": "Neap tides have the largest range of the month."
         },
         {
           "n": 2,
@@ -120,6 +121,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -223,6 +225,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -287,7 +290,7 @@
         "12v0fsw",
         "1491dgg"
       ],
-      "reads": 1
+      "reads": 2
     },
     "ended": []
   },
@@ -347,6 +350,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -450,6 +454,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -514,7 +519,7 @@
         "12v0fsw",
         "1491dgg"
       ],
-      "reads": 1
+      "reads": 2
     },
     "ended": []
   },
@@ -525,11 +530,12 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task3>",
-      "how": "#28523b28c0ae6444 (17518)",
+      "how": "#23216564fcd4d50c (17623)",
       "sentences": [
         {
           "n": 1,
-          "text": "Penguins nest on the high cliffs above the harbour."
+          "text": "Penguins nest on the high cliffs above the harbour.",
+          "before": "Neap tides have the largest range of the month."
         },
         {
           "n": 2,
@@ -554,11 +560,12 @@
       "unreported": [],
       "next": "#3ee901c35f2d1521 (708)",
       "task": "<task4>",
-      "how": "#0d5e2821284fcd93 (17353)",
+      "how": "#d729e065b6eb5fc8 (17458)",
       "sentences": [
         {
           "n": 1,
-          "text": "The harbour wall is 12 metres high."
+          "text": "The harbour wall is 12 metres high.",
+          "before": "These notes were drawn from the files in the Coast folder."
         }
       ],
       "textEnds": {
@@ -617,6 +624,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -720,6 +728,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -799,6 +808,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -856,6 +866,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -894,7 +906,7 @@
         "3r0rt2"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": []
   },
@@ -905,11 +917,12 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task4>",
-      "how": "#46fa39004ceab25f (17511)",
+      "how": "#ff7076ee63b24ef0 (17616)",
       "sentences": [
         {
           "n": 1,
-          "text": "The harbour wall is 12 metres high."
+          "text": "The harbour wall is 12 metres high.",
+          "before": "These notes were drawn from the files in the Coast folder."
         }
       ],
       "textEnds": {
@@ -997,6 +1010,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -1100,6 +1114,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -1179,6 +1194,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -1241,6 +1257,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
@@ -1284,7 +1302,7 @@
         "3r0rt2"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {
@@ -1301,11 +1319,12 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task5>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
-          "text": "Penguins nest on the high cliffs above the harbour."
+          "text": "Penguins nest on the high cliffs above the harbour.",
+          "before": "Neap tides have the largest range of the month."
         }
       ],
       "textEnds": {

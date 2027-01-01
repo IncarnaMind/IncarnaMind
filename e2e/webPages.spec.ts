@@ -18,6 +18,7 @@ import {
   launchApp,
   motionSettled,
   newMind,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -52,17 +53,25 @@ let site: string;
 let port: number;
 /** What the server was asked for. */
 let hits: string[];
+/** What `/back` waits for: a site that was down and answers again. */
+let siteBack: Promise<void> | null;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
   bin = await createDataFolder();
   scenario = await createDataFolder();
   hits = [];
+  siteBack = null;
   server = createServer((request, response) => {
     hits.push(decodeURIComponent(request.url ?? ""));
     if (request.url?.startsWith("/tea")) {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(ARTICLE);
+    } else if (request.url === "/back" && siteBack) {
+      void siteBack.then(() => {
+        response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        response.end(String(ARTICLE).replaceAll(TITLE, "Harbour notice"));
+      });
     } else {
       response.writeHead(404);
       response.end("Not found");
@@ -196,6 +205,33 @@ test("a web page added from the + menu is a Document named by its title, opened 
   await menu.getByTestId("document.openLivePage").click();
   await expect.poll(() => urlsOpened(app)).toEqual([`${site}/tea`, `${site}/tea`]);
   await app.close();
+});
+
+// protects=Try again in the dialog and the sidebar's word on a page still being fetched (#332); fails_when=Try again asks the site nothing, or the sidebar stays silent while the page is fetched with the dialog closed.
+test("a page whose site is down is fetched by Try again once it answers, the sidebar saying so meanwhile", async () => {
+  const { app, window } = await launchApp(dataDir, { home, web: port });
+  try {
+    await dismissChatSetup(window);
+    const dialog = await addWebPages(window, [`${site}/back`]);
+    const again = dialog.getByTestId("add-web-page-try-again");
+    await expect(again).toBeVisible();
+    let answer = () => {};
+    siteBack = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await pointAndClick(window, again);
+    await expect(dialog.getByTestId("add-web-page-result")).toContainText("Fetching");
+    await dialog.getByTestId("add-web-page-done").click();
+    await expect(dialog).toBeHidden();
+    const fetching = window.getByTestId("web-pages-fetching");
+    await expect(fetching).toBeVisible();
+    await screenshot(window, "web-page-fetching");
+    answer();
+    await expect(fetching).toHaveCount(0);
+    await expect.poll(() => statusOf(window, "Harbour notice")).toBe("ready");
+  } finally {
+    await app.close();
+  }
 });
 
 test("a link pasted or dropped on a Folder in All is saved there; one that can't be fetched says why below", async () => {

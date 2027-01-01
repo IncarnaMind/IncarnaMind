@@ -41,14 +41,13 @@ async function renderCapture(
   const dom = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
   const win = dom.defaultView;
   Object.defineProperty(dom, "fonts", { value: { load: async () => [] }, configurable: true });
-  Object.defineProperty(win.HTMLElement.prototype, "clientWidth", {
-    value: 1000,
-    configurable: true,
-  });
-  Object.defineProperty(win.HTMLElement.prototype, "clientHeight", {
-    value: 600,
-    configurable: true,
-  });
+  for (const [name, value] of Object.entries({
+    clientWidth: 1000,
+    offsetWidth: 1000,
+    clientHeight: 600,
+    offsetHeight: 600,
+  }))
+    Object.defineProperty(win.HTMLElement.prototype, name, { value, configurable: true });
   Object.defineProperty(win.HTMLElement.prototype, "scrollIntoView", {
     value: () => undefined,
     configurable: true,

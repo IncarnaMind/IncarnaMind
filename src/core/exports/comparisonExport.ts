@@ -9,12 +9,13 @@ import { comparisonQuestionsOf, comparisonTitleOf } from "../../shared/compariso
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { versionsNow } from "../../shared/readAlike";
 import { readableQuoteText } from "../../shared/readableQuote";
+import { asReadNow } from "../../shared/restated";
 import { sentWords } from "../../shared/sentWords";
 import { comparisonCellContent, comparisonCellMarksNow, signOffsOf } from "../../shared/signOffs";
 import { findBlock, nodeOf } from "../answers/blocks";
 import { type CitationAttributes, COMPARISON_TABLE_NODE, type UnnamedSources } from "../api";
 import { createWallGate, gateCitation, isWallBlocked } from "../checkRecord/wallGate";
-import { wallWording } from "../checkRecord/wallWording";
+import { wallWording, withheldChipText } from "../checkRecord/wallWording";
 import { unnamedSourcesOf, withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import { NotFoundError } from "../errors";
 import { safeFileName } from "../fileNames";
@@ -101,13 +102,15 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
       const marks = fragment.doc ? signOffsOf(fragment.doc) : [];
       const options: ReadOptions = {
         includeQuestions: false,
-        footnote: (attributes) => {
+        footnote: (stored) => {
+          const attributes = asReadNow(stored, documents);
           const note = footnoteOf(attributes, documents, kept, language, deps, gate);
           attributesOf.set(note, attributes);
           return note;
         },
         ...(!gate.seesAllDocuments && {
           withheldFootnote: (element) => withheldFootnoteText(element, figureWriting),
+          withheldDocumentChip: (element) => withheldChipText(element, gate, figureWriting),
         }),
         trimBeforeCitation: true,
         trimBeforeFootnote: true,

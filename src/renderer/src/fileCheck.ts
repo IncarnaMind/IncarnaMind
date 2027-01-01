@@ -21,6 +21,7 @@ import type { ListedReference } from "../../shared/referenceList";
 import { INLINE_NODE } from "../../shared/sentences";
 import { readOtherwiseSince, readVerification, type Verification } from "../../shared/verification";
 import { claimWash, markOf, markShown, type ShownClaim } from "./editor/claimChecks";
+import { linkedPagesOf } from "./editor/linkedPages";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
@@ -37,7 +38,7 @@ import {
 import { useAppStore } from "./store";
 import { useKeptInsideOf } from "./turnWall";
 import { CitedAreaContext } from "./viewer/citedArea";
-import { lookedAt, rowWords } from "./viewer/rowWords";
+import { BETWEEN_CELLS, lookedAt, rowWords } from "./viewer/rowWords";
 
 /** How a sentence's result is drawn beside the file's text. */
 export type FileMarkState =
@@ -45,6 +46,7 @@ export type FileMarkState =
   | "look"
   | "contradicted"
   | "own-view"
+  | "works-out"
   | "checking"
   | "not-checked"
   | "recheck";
@@ -85,6 +87,8 @@ export interface FileCheckView {
   referencesWithheld: number;
   /** How many of them its check leaves out of the sentences it checks (#4244). */
   referencesLeftOut: number;
+  /** The web pages the file links to, as `linkedPagesOf` (#5152). */
+  linkedPages: readonly string[];
   /** How many results that needed a look read differently since the file was read again (#5047). */
   readOtherwise: number;
   /** A workbook's cells as their table names them, by the cell's line. */
@@ -94,15 +98,12 @@ export interface FileCheckView {
 const markStateOf = (claim: ShownClaim): FileMarkState => {
   switch (claim.shown.state) {
     case "supported":
-      return "supported";
     case "contradicted":
-      return "contradicted";
     case "checking":
-      return "checking";
     case "own-view":
-      return "own-view";
+    case "works-out":
     case "not-checked":
-      return "not-checked";
+      return claim.shown.state;
     case "needs-recheck":
       return "recheck";
     default:
@@ -127,15 +128,16 @@ export function fileCheckMarks(
       const state = markStateOf(claim);
       const text = claim.sentence.text.replaceAll(INLINE_NODE, "");
       const cells = (read?: typeof saidCell) =>
-        byRow ? checkedRowCells(root, claim.sentence.from, read)?.join(" · ") : undefined;
-      const row = cells();
-      const words = cells(saidCell) ?? saidOf(claim).replaceAll(INLINE_NODE, "");
+        byRow ? checkedRowCells(root, claim.sentence.from, read) : null;
+      const row = cells()?.join(BETWEEN_CELLS);
+      const said = cells(saidCell);
+      const words = said?.join(BETWEEN_CELLS) ?? saidOf(claim).replaceAll(INLINE_NODE, "");
       return {
         checkId: claim.check.id,
         blockId,
         text,
         ...(row !== undefined && { row }),
-        shown: rowWords(words, lookedAt(words, claim.check)),
+        shown: rowWords(words, lookedAt(words, claim.check, said)),
         ...(blockId && headings[blockId] !== undefined && { under: headings[blockId] }),
         state,
         ...(outOfDateLook(claim.shown, claim.check) && { outdatedLook: true as const }),
@@ -260,20 +262,21 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       omitted: opinionSentenceRanges(parsed.root, parsed.doc),
     });
     const structure = structureOf(checkDoc.targetId, parsed.root, Boolean(verification?.workbook));
-    const { cellNames, headings } = structure;
     const run = mindCheckOf(parsed.doc);
     const { references, withheld } = sendingOf(structure, readReferenceAnswers(parsed.doc));
     return {
       checkDoc,
       evaluation,
       verification,
-      marks: fileCheckMarks(evaluation.claims, verification, parsed.root, headings),
+      marks: fileCheckMarks(evaluation.claims, verification, parsed.root, structure.headings),
       references,
       referencesWithheld: withheld,
       // Not cached with the structure: what is left out changes with the marks (#4244).
-      referencesLeftOut: referencesLeftOutOf(parsed.root, run?.skipped ?? []),
+      referencesLeftOut: referencesLeftOutOf(parsed.root, run?.skipped ?? [], run?.reads),
+      // Nor this: an address can change under the same words.
+      linkedPages: linkedPagesOf(parsed.root, references),
       readOtherwise: readOtherwiseSince(verification, run),
-      cellNames,
+      cellNames: structure.cellNames,
     };
   } finally {
     parsed.doc.destroy();

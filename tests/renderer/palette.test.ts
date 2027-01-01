@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import type { ConversationMatch, Mind, Settings } from "../../src/core/api";
+import type { Mind, Settings } from "../../src/core/api";
 import type { FindableKind, FoundObject } from "../../src/renderer/src/finding";
 import type { ObjectKind, ObjectRef } from "../../src/renderer/src/objects";
 import type * as Palette from "../../src/renderer/src/palette";
@@ -141,31 +141,26 @@ describe("an open card's own actions in ⌘K", () => {
     const { commands } = await import("../../src/renderer/src/commands/registry");
     vi.stubGlobal("Element", class {});
     vi.stubGlobal("HTMLElement", class {});
-    const regenerate = vi.fn();
     const live = vi.fn();
     citationHandle.current = {
       open: () => undefined,
       choices: () => ({ update: null, keepOld: null, pageChecked: null }),
-      here: () => ({ "answer.regenerate": regenerate, "document.openLivePage": live }),
+      here: () => ({ "document.openLivePage": live }),
     };
     try {
-      for (const [id, label] of [
-        ["answer.regenerate", "citation.regenerate"],
-        ["document.openLivePage", "webPages.openLive"],
-      ] as const) {
-        const ctx = palette.contextAt(null);
-        const keys = palette
-          .actionGroup(
-            palette.readQuery(translate(language, label)).words,
-            ctx,
-            language,
-            found.names,
-          )
-          .flatMap((group) => group.items.map((item) => item.key));
-        expect(keys).toContain(`command:${id}`);
-        await commands.run(id, ctx);
-      }
-      expect(regenerate).toHaveBeenCalledOnce();
+      const id = "document.openLivePage";
+      const label = "webPages.openLive";
+      const ctx = palette.contextAt(null);
+      const keys = palette
+        .actionGroup(
+          palette.readQuery(translate(language, label)).words,
+          ctx,
+          language,
+          found.names,
+        )
+        .flatMap((group) => group.items.map((item) => item.key));
+      expect(keys).toContain(`command:${id}`);
+      await commands.run(id, ctx);
       expect(live).toHaveBeenCalledOnce();
     } finally {
       citationHandle.current = null;
@@ -546,38 +541,5 @@ describe("what is typed", () => {
     expect(palette.activeOf([stalePassage], stalePassage.key, isStale)).toBeUndefined();
     expect(palette.activeOf([stalePassage, ...found], null, isStale)).toBe(found[0]);
     expect(palette.activeOf([stalePassage], null, () => false)).toBe(stalePassage);
-  });
-
-  test("words in conversations show the first message that holds them", () => {
-    const match: ConversationMatch = {
-      conversation: {
-        id: "c-carriers",
-        title: "",
-        autoTitle: "Which carriers end in 2027?",
-        folderId: null,
-        askedFrom: [],
-        createdAt: AT,
-        updatedAt: AT,
-      },
-      titleHighlights: [],
-      messages: [
-        {
-          messageId: "a-1",
-          kind: "answer",
-          excerpt: "Leeds Docks ends its lease on 31 December.",
-          highlights: [{ start: 22, end: 27 }],
-        },
-      ],
-    };
-    const [group] = palette.conversationTextGroup([match, { ...match, messages: [] }]);
-    expect(group?.items).toEqual([
-      expect.objectContaining({
-        kind: "said",
-        conversationId: "c-carriers",
-        answerId: "a-1",
-        name: "Which carriers end in 2027?",
-        excerpt: "Leeds Docks ends its lease on 31 December.",
-      }),
-    ]);
   });
 });

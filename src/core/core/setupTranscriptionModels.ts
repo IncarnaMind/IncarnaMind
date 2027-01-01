@@ -22,9 +22,9 @@ export function setupTranscriptionModels(ctx: Stage20) {
     dataDir,
     embedding,
     events,
+    givenMindName,
     late,
     meter,
-    minds,
     modelSources,
     now,
     secrets,
@@ -56,12 +56,15 @@ export function setupTranscriptionModels(ctx: Stage20) {
       writtenAtStart.push(meetingId);
     },
   });
-  /** "Transcript · {meeting}", named for its note, in Recently deleted too, in the interface's language. */
+  /**
+   * "Transcript · {meeting}", named for its note as an AI may read it, in Recently deleted too, in
+   * the interface's language.
+   */
   const transcriptName = (meeting: ReturnType<typeof meetingRecord>) => {
     const language = settings.get().language;
     // A voice memo's Mind is named by its note, which is written from the saved Transcript.
     const title =
-      (meeting ? (minds.locate(meeting.mindId)?.name ?? "") : "") ||
+      (meeting ? givenMindName(meeting.mindId) : "") ||
       (meeting?.kind === "memo"
         ? memoTitle(language, Date.parse(meeting.startedAt ?? meeting.createdAt))
         : "");

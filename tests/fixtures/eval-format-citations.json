@@ -466,8 +466,8 @@
     {
       "kind": "rows",
       "document": "clinic-staffing",
-      "pageFrom": 2,
-      "pageTo": 2,
+      "pageFrom": 3,
+      "pageTo": 3,
       "quote": "Total budget £50,929,200",
       "outcome": "found",
       "case": "a labelled value"
@@ -475,8 +475,8 @@
     {
       "kind": "rows",
       "document": "clinic-staffing",
-      "pageFrom": 3,
-      "pageTo": 3,
+      "pageFrom": 4,
+      "pageTo": 4,
       "quote": "Ultrasound scanner Sonaris Imaging £18,200 4 March 2027",
       "outcome": "found",
       "case": "a row of the second sheet"
@@ -493,8 +493,8 @@
     {
       "kind": "rows",
       "document": "clinic-staffing",
-      "pageFrom": 2,
-      "pageTo": 3,
+      "pageFrom": 3,
+      "pageTo": 4,
       "quote": "Ultrasound scanner Sonaris Imaging £18,200",
       "outcome": "page-range",
       "case": "two blocks of different sheets, which can't be cited together"
@@ -529,8 +529,8 @@
     {
       "kind": "rows",
       "document": "门店销售",
-      "pageFrom": 3,
-      "pageTo": 3,
+      "pageFrom": 4,
+      "pageTo": 4,
       "quote": "冷冻水饺 萧山冷链仓 6,300 2,500 7",
       "outcome": "found",
       "case": "a row of the second sheet, with thousands separators the cells don't show"

@@ -17,7 +17,6 @@ import {
   type CrashReporter,
   createOllamaModels,
   type EmbeddingModelSource,
-  type Executor,
   type FileShell,
   type Keychain,
   type Logger,
@@ -34,7 +33,7 @@ import type {
   ClaudeCodeSignInResult,
 } from "../core/agents/claudeCodeInstaller";
 import { runAnalysis } from "../core/analysis";
-import type { AgentToolName, SandboxProblem } from "../core/api";
+import type { AgentToolName } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
 import {
   createFakeSystemCalendar,
@@ -63,7 +62,7 @@ import { buildIdentity } from "./buildIdentity";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
-import { cliSearchFolders } from "./cliPresence";
+import { createCliFolderLookup } from "./cliPresence";
 import { isWindowsPlaceholder } from "./cloudPlaceholders";
 import { createHostConversationFilesAdapters } from "./conversationFilesHost";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
@@ -89,7 +88,6 @@ import { createElectronPrinter } from "./printPdf";
 import { createLoginShellProcesses } from "./processes";
 import { createRequestTraceStore } from "./requestTraceStore";
 import { createUtilityProcessCrossEncoder } from "./reranker";
-import { interpreterRoots, loadOsSandbox, readDeniedFolders } from "./sandbox";
 import { createUtilityProcessTextRecognizer } from "./scanReader";
 import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFile";
 import { createUtilityProcessSeparator } from "./speakerSeparator";
@@ -243,9 +241,9 @@ const loginShellProcesses = createLoginShellProcesses({
 });
 
 /** Re-reads the login-shell PATH when the app returns to the front so newly installed CLIs are picked up. */
-export function refreshLoginShellEnvironments(): void {
-  void loginShellProcesses.refreshEnvironment();
+export function refreshLoginShellEnvironments(): Promise<Record<string, string>> {
   void agentProcesses.refreshEnvironment();
+  return loginShellProcesses.refreshEnvironment();
 }
 
 /**
@@ -264,49 +262,6 @@ export function seccompHelper(): string | undefined {
     process.arch,
     "apply-seccomp",
   );
-}
-
-/**
- * The Executor Skill scripts run on (#65): the OS sandbox's, at level "os",
- * where it can start (macOS; Linux with bubblewrap). Elsewhere none is
- * given, and the core runs them at level "none", where each run asks first.
- * Found out once, at startup: the log says which, and why not "os". Call
- * once `userData` is set.
- */
-export async function chooseExecutor(
-  log: Logger,
-): Promise<{ executor?: Executor; problem?: SandboxProblem }> {
-  try {
-    const sandbox = await loadOsSandbox({ seccompHelper: seccompHelper() });
-    if (!sandbox.available) {
-      log.info("scripts.sandbox", { level: "none", reason: sandbox.reason });
-      return sandbox.problem ? { problem: sandbox.problem } : {};
-    }
-    log.info("scripts.sandbox", { level: "os" });
-    const executor = sandbox.createExecutor({
-      processes: loginShellProcesses,
-      environment: () => loginShellProcesses.environment(),
-      tempDir: tmpdir(),
-      denyRead: readDeniedFolders({
-        platform: process.platform,
-        home: app.getPath("home"),
-        dataDir: app.getPath("userData"),
-        temporaryFolder: tmpdir(),
-        uid: typeof process.getuid === "function" ? process.getuid() : undefined,
-      }),
-      interpreterRoots: interpreterRoots({ platform: process.platform, home: app.getPath("home") }),
-      reportError: (error) => console.error(error),
-      runRecords: join(app.getPath("userData"), "runs"),
-      log,
-    });
-    return { executor };
-  } catch (error) {
-    log.error("scripts.sandbox", {
-      level: "none",
-      reason: error instanceof Error ? error.message : String(error),
-    });
-    return {};
-  }
 }
 
 /**
@@ -1121,17 +1076,17 @@ export async function createElectronAdapters(
     testOllamaApp === undefined
       ? { ...createOllamaModels(), running: async () => true }
       : undefined;
-  const cliFolders = async () =>
-    testAgentApplications ??
-    cliSearchFolders({
-      processEnv: process.env,
-      shellEnv: await loginShellProcesses.environment(),
-      platform: process.platform,
-      home: homeFolder(),
-    });
+  const cliFolders = createCliFolderLookup({
+    processEnv: process.env,
+    shellEnv: () => loginShellProcesses.environment(),
+    refreshShellEnv: refreshLoginShellEnvironments,
+    platform: process.platform,
+    home: homeFolder,
+    override: testAgentApplications,
+  });
   const ownAi =
     import.meta.env.MODE !== "test"
-      ? createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders })
+      ? createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders, log })
       : createTestOwnAiRunner(
           ownAiPlaces,
           testOwnAiCommands,
@@ -1139,6 +1094,7 @@ export async function createElectronAdapters(
           testOwnAiInstalledMs,
           testOwnAiStallMs,
           testOwnAiRunMs,
+          log,
         );
   const conversationFilesAdapters = createHostConversationFilesAdapters(
     ownAi,

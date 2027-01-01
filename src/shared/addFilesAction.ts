@@ -53,6 +53,9 @@ export const ADDABLE_EXTENSIONS: readonly string[] = [
   "wpd",
   "eml",
   "msg",
+  "mhtml",
+  "mht",
+  "webarchive",
 ];
 
 /** The file input's `accept`: every extension the pickers offer. */

@@ -154,3 +154,13 @@ export function rescoped(xml: string, here: Namespaces, there: Namespaces): stri
   }
   return out + xml.slice(at);
 }
+
+/** Whether an element is somewhere inside `outer`. */
+export function isWithin(
+  element: XmlElement,
+  outer: XmlElement,
+  parents: ReadonlyMap<XmlElement, XmlElement>,
+): boolean {
+  for (let at = parents.get(element); at; at = parents.get(at)) if (at === outer) return true;
+  return false;
+}

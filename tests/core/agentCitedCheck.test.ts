@@ -15,7 +15,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 
 const TIDES = [
@@ -182,6 +182,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
           arguments: { title: "Tides", markdown: NOTE_TEXT },
         }),
       );
+      await removeCreatedTitle(core, mindId, "Tides");
       const task = structured<CheckTaskOut>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
@@ -303,6 +304,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         arguments: { title: "Supported explanations", markdown: NOTE_TEXT },
       }),
     );
+    await removeCreatedTitle(core, mindId, "Supported explanations");
     const task = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
@@ -417,6 +419,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core, replacedMindId, "Replaced and language");
     const secondTask = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: replacedMindId } }),
     );
@@ -475,6 +478,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         arguments: { title: "Re-read check", markdown: "Spring tides happen twice a month." },
       }),
     );
+    await removeCreatedTitle(core, mindId, "Re-read check");
     const task = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
@@ -645,6 +649,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core, mindId, "Rules alignment");
     const searchTask = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
@@ -664,8 +669,16 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
       expect(rules).toContain("with no call to `cite`");
       expect(rules).toContain("`cite` the quote that decides it with the file's `path`");
       expect(rules).toContain(
-        "`explanation` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced)",
+        "`explanation` (one plain sentence in the note's language — on supported only for a quote in another language or to say a newer dated Document replaced an older one)",
       );
+    }
+    // The rules and the field each say when a supported sentence is explained: the same cases (#5125).
+    const field = JSON.stringify(byName.get("report_check")?.inputSchema);
+    for (const text of [searchRules, givenRules, field]) {
+      const [when] = /on supported only [^).]*/.exec(text) ?? [];
+      expect(when).toContain("quote");
+      expect(when).toContain("in another language");
+      expect(when).toContain("replaced");
     }
     expect(searchRules).not.toContain("Get a Citation with `cite`");
     expect(givenRules).not.toContain("and `cite` the quote that decides it;");

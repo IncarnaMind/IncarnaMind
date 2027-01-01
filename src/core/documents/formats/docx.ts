@@ -6,10 +6,12 @@
  *
  * Read: body paragraphs and tables, in order (a table row is one line, its
  * cells separated by tabs), runs, tabs, breaks, hyperlinks, insertions,
- * content controls, and one branch of `mc:AlternateContent`. The number Word
+ * equations (./mathText), content controls and custom XML, one branch of `mc:AlternateContent`, and
+ * a paragraph's text boxes, on lines of their own after it. The number Word
  * draws before a paragraph ("5.2", "第五条") is read before it, outside tables
- * (./docxNumbers, #5023). Left out: deleted text, field instructions and
- * bullets. Headings
+ * (./docxNumbers, #5023). Left out: deleted text, the place text was
+ * moved from, field instructions, hidden text (./wordHidden), the reading above a Chinese or
+ * Japanese word, and bullets. Headings
  * are found from styles.xml, by name ("heading N") or outline level, so
  * localised style ids work. Ported from the office-formats spike.
  *
@@ -27,36 +29,27 @@
  */
 
 import { LIST_NUMBER_END, withListNumber } from "../../../shared/listNumbers";
-import {
-  type TextUnit,
-  UnitBuilder,
-  type UnitComment,
-  type UnitTable,
-} from "../../../shared/units";
-import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
+import { type TextUnit, UnitBuilder } from "../../../shared/units";
+import { cellTable, headingRowsOf, isFigure } from "../tableCells";
+import { addComments, commentAnchors, commentsAt, type DocxComment } from "./docxCommentAnchors";
+import { rowsOf } from "./docxControls";
+import { hasSubstantiveHeaders } from "./docxHeaders";
 import { drawnNumbers } from "./docxNumbers";
+import { type RunMarks, runText } from "./docxRuns";
 import { type DocxStyles, docxStyles } from "./docxStyles";
 import { type WordPicture, wordPicturesIn } from "./drawnPicture";
+import { chartText as readChartText } from "./officeChart";
 import { mainRootOf, OfficePackage, partOfType, type Relationships } from "./officePackage";
+import { type ReadTable, tablesIn } from "./unitTables";
+import { type HidesRun, hidesRuns } from "./wordHidden";
 import { readStyleTable } from "./wordStyleTable";
-import { child, elements, local, parseXml, type XmlElement } from "./xml";
+import { child, descendants, elements, local, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
 
 /** A section longer than this many characters is split into parts at paragraph ends. */
 export const MAX_SECTION_CHARS = 6000;
 
-/**
- * The comments a paragraph refers to, by id, in order: by their reference marks, and where their
- * ranges start; and what it draws.
- */
-interface CommentMarks {
-  references: string[];
-  starts: string[];
-  /** The drawings and older pictures in it. */
-  drawings?: XmlElement[];
-}
-
-interface Paragraph extends CommentMarks {
+interface Paragraph extends RunMarks {
   /** Empty only for a paragraph read for its comments or drawings, or for the section it ends. */
   text: string;
   /** The number Word draws before it; not kept in a cell, whose figures are read by their column. */
@@ -69,81 +62,8 @@ interface Paragraph extends CommentMarks {
   sectionEnd?: XmlElement;
 }
 
-/** The text of run content; the comments it refers to go into `marks`. */
-function runText(
-  node: XmlElement,
-  marks: CommentMarks,
-  raisedStyles?: ReadonlySet<string>,
-): string {
-  let text = "";
-  for (const element of elements(node)) {
-    switch (local(element.name)) {
-      case "t":
-        text += element.children.filter((part) => typeof part === "string").join("");
-        break;
-      case "tab":
-        text += "\t";
-        break;
-      case "br":
-      case "cr":
-        text += "\n";
-        break;
-      case "noBreakHyphen":
-        text += "-";
-        break;
-      case "r": {
-        const rPr = child(element, "w:rPr");
-        const align = rPr && child(rPr, "w:vertAlign")?.attrs["w:val"];
-        const styleId = rPr && child(rPr, "w:rStyle")?.attrs["w:val"];
-        const position = Number((rPr && child(rPr, "w:position")?.attrs["w:val"]) ?? 0);
-        const raised =
-          align === "superscript" ||
-          position > 0 ||
-          (styleId !== undefined && raisedStyles?.has(styleId) === true);
-        const lowered = align === "subscript" || position < 0;
-        const read = runText(element, marks, raisedStyles);
-        text += raised || lowered ? shiftedDigits(read, raised) : read;
-        break;
-      }
-      case "AlternateContent": {
-        // The same content twice (DrawingML and a VML fallback): read the first choice only.
-        const choice = elements(element)[0];
-        if (choice) text += runText(choice, marks, raisedStyles);
-        break;
-      }
-      case "commentReference":
-      case "commentRangeStart": {
-        const id = element.attrs["w:id"];
-        const list = local(element.name) === "commentReference" ? marks.references : marks.starts;
-        if (id !== undefined) list.push(id);
-        break;
-      }
-      case "del":
-      case "delText":
-      case "instrText":
-      case "pPr":
-      case "rPr":
-      case "footnoteReference":
-      case "endnoteReference":
-        break;
-      case "drawing":
-      case "pict":
-        marks.drawings?.push(element);
-        text += runText(element, marks, raisedStyles);
-        break;
-      default:
-        // r, hyperlink, ins, smartTag, fldSimple, sdt, sdtContent, …
-        text += runText(element, marks, raisedStyles);
-    }
-  }
-  return text;
-}
-
-/** The text of some of a document's XML, as it is read: without deleted text or field instructions. */
-export const textIn = (node: XmlElement): string => runText(node, { references: [], starts: [] });
-
-const holdsMarks = ({ references, starts, drawings = [] }: CommentMarks) =>
-  references.length > 0 || starts.length > 0 || drawings.length > 0;
+const holdsMarks = ({ references, starts, drawings = [], charts = [] }: RunMarks) =>
+  references.length > 0 || starts.length > 0 || drawings.length > 0 || charts.length > 0;
 
 /** The text of paragraphs read, without those read only for their comments, joined by `separator`. */
 const textOf = (paragraphs: readonly Paragraph[], separator: string) =>
@@ -160,7 +80,7 @@ const cellText = (paragraphs: readonly Paragraph[]) =>
 const MAX_GRID_COLUMNS = 63;
 
 /** How many grid columns `element` (a gridSpan, gridBefore or gridAfter) counts; `none` without one. */
-function gridCount(element: XmlElement | undefined, none: number): number {
+export function gridCount(element: XmlElement | undefined, none: number): number {
   const count = Number(element?.attrs["w:val"]);
   return Number.isInteger(count) && count >= 0 ? Math.min(count, MAX_GRID_COLUMNS) : none;
 }
@@ -168,9 +88,21 @@ function gridCount(element: XmlElement | undefined, none: number): number {
 const spanOf = (cell: XmlElement) =>
   Math.max(1, gridCount(child(child(cell, "w:tcPr") ?? cell, "w:gridSpan"), 1));
 
+/** What a file's text is read with, and the paragraphs met that hold hidden words, those shown. */
+interface Reading extends DocxStyles {
+  hides: HidesRun;
+  hidden: string[];
+}
+
+/** A paragraph as it reads with its hidden words shown. */
+const shownWhole = (paragraph: XmlElement, { raised }: Reading, number?: string): string => {
+  const text = runText(paragraph, { references: [], starts: [] }, raised).trim();
+  return number ? withListNumber(number, text) : text;
+};
+
 function readBlocks(
   container: XmlElement,
-  styles: DocxStyles,
+  styles: Reading,
   out: Paragraph[],
   tables = { count: 0 },
 ): void {
@@ -179,8 +111,11 @@ function readBlocks(
       const pPr = child(element, "w:pPr");
       const styleId = pPr && child(pPr, "w:pStyle")?.attrs["w:val"];
       const outline = pPr && child(pPr, "w:outlineLvl")?.attrs["w:val"];
-      const marks: CommentMarks = { references: [], starts: [], drawings: [] };
-      const text = runText(element, marks, styles.raised).trim();
+      const boxes: XmlElement[] = [];
+      const marks: RunMarks = { references: [], starts: [], drawings: [], charts: [] };
+      const hides = (rPr: XmlElement | undefined) => styles.hides(rPr, styleId);
+      const hidden: string[] = [];
+      const text = runText(element, { ...marks, boxes, hides, hidden }, styles.raised).trim();
       const level =
         styleId !== undefined && styles.levels.has(styleId)
           ? (styles.levels.get(styleId) as number)
@@ -190,15 +125,21 @@ function readBlocks(
       const sectionEnd = pPr && child(pPr, "w:sectPr");
       const ends = sectionEnd ? { sectionEnd } : {};
       const number = styles.numbers?.get(element);
+      if (hidden.length > 0) styles.hidden.push(shownWhole(element, styles, number));
       if (text) out.push({ text, level, ...marks, ...ends, ...(number && { number }) });
       else if (holdsMarks(marks) || sectionEnd) out.push({ text, level: null, ...marks, ...ends });
+      for (const box of boxes) {
+        const inner: Paragraph[] = [];
+        readBlocks(box, styles, inner, tables);
+        out.push(...inner.map((each) => ({ ...each, level: null })));
+      }
     } else if (element.name === "w:tbl") {
       const table = tables.count++;
-      const collected = elements(element)
-        .filter((each) => each.name === "w:tr")
-        .map((row) => {
+      const collected = rowsOf(element, new Set(), () => {}).map(
+        ({ element: row, cells: held }) => {
           const drawings: XmlElement[] = [];
-          const marks: CommentMarks = { references: [], starts: [], drawings };
+          const charts: string[] = [];
+          const marks: RunMarks = { references: [], starts: [], drawings, charts };
           const trPr = child(row, "w:trPr");
           const skipped = (name: string) =>
             Array.from({ length: gridCount(trPr && child(trPr, name), 0) }, () => "");
@@ -208,13 +149,15 @@ function readBlocks(
           const cells: string[] = [];
           const covered: boolean[] = [];
           const continued: boolean[] = [];
-          for (const cell of elements(row).filter((each) => each.name === "w:tc")) {
+          const hiddenBefore = styles.hidden.length;
+          for (const cell of held) {
             const inner: Paragraph[] = [];
             readBlocks(cell, styles, inner);
             for (const paragraph of inner) {
               marks.references.push(...paragraph.references);
               marks.starts.push(...paragraph.starts);
               drawings.push(...(paragraph.drawings ?? []));
+              charts.push(...(paragraph.charts ?? []));
             }
             const vMerge = child(child(cell, "w:tcPr") ?? cell, "w:vMerge");
             const continues =
@@ -230,6 +173,12 @@ function readBlocks(
               continued.push(false);
             }
           }
+          if (styles.hidden.length > hiddenBefore)
+            styles.hidden.push(
+              descendants(row, "w:p")
+                .map((each) => shownWhole(each, styles))
+                .join(" "),
+            );
           const before = skipped("w:gridBefore");
           cells.unshift(...before);
           covered.unshift(...before.map(() => false));
@@ -238,8 +187,10 @@ function readBlocks(
           cells.push(...after);
           covered.push(...after.map(() => false));
           continued.push(...after.map(() => false));
-          return { marks, cells, covered, continued };
-        });
+          const deleted = trPr !== undefined && child(trPr, "w:del") !== undefined;
+          return { marks, cells, covered, continued, deleted };
+        },
+      );
       // A merge repeats the text it continues down the body's rows, not into another heading row,
       // and never a figure, which would count twice.
       const starts: string[] = [];
@@ -253,6 +204,7 @@ function readBlocks(
           const start = starts[column];
           if (
             row.continued[column] &&
+            !row.deleted &&
             start &&
             !isFigure(start) &&
             (startedAt[column] ?? -1) >= headingRows
@@ -275,18 +227,14 @@ function readBlocks(
     } else if (element.name === "w:sdt") {
       const content = child(element, "w:sdtContent");
       if (content) readBlocks(content, styles, out, tables);
+    } else if (element.name === "w:customXml") {
+      readBlocks(element, styles, out, tables);
     }
   }
 }
 
-/** A comment of the Document: its author, if the file names one, and its text. */
-interface DocxComment {
-  author: string | null;
-  text: string;
-}
-
 /** The Document's comments with text, by id, from its comments part. */
-function readComments(xml: string | undefined, styles: DocxStyles): Map<string, DocxComment> {
+function readComments(xml: string | undefined, styles: Reading): Map<string, DocxComment> {
   const comments = new Map<string, DocxComment>();
   if (!xml) return comments;
   for (const comment of elements(parseXml(xml)).filter((each) => each.name === "w:comment")) {
@@ -302,46 +250,6 @@ function readComments(xml: string | undefined, styles: DocxStyles): Map<string, 
 }
 
 /**
- * Where each comment is anchored, by id: the index of the paragraph that
- * holds its reference mark, or else the one where its range starts.
- */
-function commentAnchors(paragraphs: readonly Paragraph[]): Map<string, number> {
-  const anchors = new Map<string, number>();
-  for (const marks of ["references", "starts"] as const) {
-    paragraphs.forEach((paragraph, index) => {
-      for (const id of paragraph[marks]) if (!anchors.has(id)) anchors.set(id, index);
-    });
-  }
-  return anchors;
-}
-
-/** The comments anchored at a paragraph (see `commentAnchors`), in the order it refers to them. */
-const commentsAt = (paragraph: Paragraph, index: number, anchors: ReadonlyMap<string, number>) =>
-  [...new Set([...paragraph.references, ...paragraph.starts])].filter(
-    (id) => anchors.get(id) === index,
-  );
-
-/**
- * Adds comments to a Unit's text, after what it has, each after a blank line
- * and anchored as "comment" and its id; returns them for the Unit's label.
- */
-function addComments(
-  builder: UnitBuilder,
-  ids: readonly string[],
-  comments: ReadonlyMap<string, DocxComment>,
-): UnitComment[] {
-  const added: UnitComment[] = [];
-  for (const id of ids) {
-    const comment = comments.get(id);
-    if (!comment) continue;
-    const target = `comment${id}`;
-    builder.add(comment.text, target, "\n\n");
-    added.push({ target, author: comment.author });
-  }
-  return added;
-}
-
-/**
  * The text of each Word section's headers and footers, in the order the sections run: the last
  * section's properties are the body's own. A section without a header or footer of a kind (first
  * page, even pages, the rest) keeps the one before it, as Word shows it. A header or footer
@@ -351,9 +259,11 @@ async function runningTexts(
   zip: ZipArchive,
   rels: Relationships,
   sections: readonly (XmlElement | undefined)[],
-  styles: DocxStyles,
-): Promise<string[]> {
+  styles: Reading,
+): Promise<{ texts: string[]; headers: string[]; footers: string[] }> {
   const parts = new Map<string, string>();
+  const headerParts = new Set<string>();
+  const footerParts = new Set<string>();
   const textOfPart = async (part: string) => {
     let text = parts.get(part);
     if (text === undefined) {
@@ -376,61 +286,40 @@ async function runningTexts(
       const kind = local(reference.name);
       if (kind !== "headerReference" && kind !== "footerReference") continue;
       const target = rels.get(reference.attrs["r:id"] ?? "");
-      if (target && !target.external)
+      if (target && !target.external) {
         current.set(`${kind} ${reference.attrs["w:type"] ?? "default"}`, target.target);
+        if (kind === "headerReference") headerParts.add(target.target);
+        else footerParts.add(target.target);
+      }
     }
     const written = await Promise.all([...new Set(current.values())].map(textOfPart));
     texts.push([...new Set(written.filter(Boolean))].join("\n"));
   }
-  return texts;
-}
-
-interface ReadTable {
-  rows: Paragraph[];
-  /** Null for a table with no column of figures, which isn't kept. */
-  read: UnitTable | null;
+  const headers = [...headerParts].map((part) => parts.get(part) ?? "").filter(Boolean);
+  const footers = [...footerParts].map((part) => parts.get(part) ?? "").filter(Boolean);
+  return { texts, headers, footers };
 }
 
 function readTables(paragraphs: readonly Paragraph[]): Map<number, ReadTable> {
-  const tables = new Map<number, ReadTable>();
-  for (const paragraph of paragraphs) {
-    if (!paragraph.row) continue;
-    const table = tables.get(paragraph.row.table) ?? { rows: [], read: null };
-    table.rows.push(paragraph);
-    tables.set(paragraph.row.table, table);
+  const rows = new Map<number, NonNullable<Paragraph["row"]>[]>();
+  for (const { row } of paragraphs) {
+    if (!row) continue;
+    const held = rows.get(row.table);
+    if (held) held.push(row);
+    else rows.set(row.table, [row]);
   }
-  for (const table of tables.values()) {
-    table.read = cellTable(
-      table.rows.map((row) => row.row?.cells ?? []),
-      { covered: table.rows.map((row) => row.row?.covered ?? []) },
-    );
-  }
-  return tables;
-}
-
-/**
- * The tables a Unit holds rows of, from those rows (`index` in their table): a long table split
- * over two Units goes on in the second from where the first left it.
- */
-function tablesIn(
-  rows: readonly { table: number; index: number }[],
-  tables: ReadonlyMap<number, ReadTable>,
-): UnitTable[] {
-  const held: UnitTable[] = [];
-  for (const id of new Set(rows.map((row) => row.table))) {
-    const table = tables.get(id);
-    if (!table?.read) continue;
-    const headed = table.rows.length - table.read.rows.length;
-    const body = rows.filter((row) => row.table === id && row.index >= headed);
-    const [first] = body;
-    if (!first) continue;
-    held.push({
-      headings: table.read.headings,
-      rows: body.map((row) => table.read?.rows[row.index - headed] ?? []),
-      ...(first.index > headed && { continues: true as const }),
-    });
-  }
-  return held;
+  return new Map(
+    [...rows].map(([table, held]) => [
+      table,
+      {
+        count: held.length,
+        read: cellTable(
+          held.map((row) => row.cells),
+          { covered: held.map((row) => row.covered ?? []) },
+        ),
+      },
+    ]),
+  );
 }
 
 /** A heading of the Document, for the viewer's outline. */
@@ -445,6 +334,8 @@ export interface DocxHeading {
 export interface DocxResult {
   units: TextUnit[];
   headings: DocxHeading[];
+  /** How many paragraphs its body holds, the empty ones and those in tables among them. */
+  paragraphs: number;
   /** The ids of the paragraph styles that are headings: the viewer finds headings by them. */
   headingStyles: string[];
   /** Relationships parts that couldn't be read; the rest was read without what they name. */
@@ -454,14 +345,19 @@ export interface DocxResult {
    * own workbook isn't one: its relationship is the chart's, not the text's.
    */
   embedded: string[];
+  /** The paragraphs that hold hidden words, whole: no Unit has those words (#5198). */
+  hidden: string[];
   /** The pictures its text shows, in order, each with the Unit it stands in. */
   pictures: (WordPicture & { unit: number })[];
+  /** Whether any header holds text beyond page numbers, dates, or the title repeated. */
+  unreadHeaders?: true;
+  unreadFooters?: true;
 }
 
 /** The relationship types an object embedded in the text is kept under: another package, or OLE. */
 const EMBEDDED_TYPES = ["/package", "/oleObject"];
 
-export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
+export async function extractDocx(bytes: Uint8Array, fileName?: string): Promise<DocxResult> {
   const zip = openPackage(bytes);
   const pkg = new OfficePackage(zip);
   const main = await pkg.mainPart("word/document.xml");
@@ -469,7 +365,11 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   const rels = await pkg.relationships(main);
   const stylesXml = await zip.readText(partOfType(rels, "/styles", "word/styles.xml"));
   const styleTable = readStyleTable(stylesXml ? parseXml(stylesXml) : undefined);
-  const styles = docxStyles(styleTable);
+  const styles: Reading = {
+    ...docxStyles(styleTable),
+    hides: hidesRuns(styleTable),
+    hidden: [],
+  };
   const body = child(document, "w:body");
   const paragraphs: Paragraph[] = [];
   if (body) {
@@ -491,6 +391,18 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     ],
     styles,
   );
+  const chartTexts = new Map<string, string>();
+  for (const id of new Set(paragraphs.flatMap((paragraph) => paragraph.charts ?? []))) {
+    const rel = rels.get(id);
+    if (!rel || rel.external || !rel.type.endsWith("/chart")) continue;
+    try {
+      const xml = await zip.readText(rel.target);
+      const text = xml ? readChartText(xml).trim() : "";
+      if (text) chartTexts.set(id, text);
+    } catch {
+      // Unreadable chart part leaves the document's body text intact.
+    }
+  }
 
   const units: TextUnit[] = [];
   const headings: DocxHeading[] = [];
@@ -515,7 +427,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     const unitTables = tablesIn(tableRows, tables);
     if (!builder.empty) {
       const heading = path.filter(Boolean);
-      const runningText = [...new Set([...inSections].map((each) => running[each] ?? ""))]
+      const runningText = [...new Set([...inSections].map((each) => running.texts[each] ?? ""))]
         .filter(Boolean)
         .join("\n");
       units.push({
@@ -540,6 +452,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   };
 
   let read = 0;
+  let chartCount = 0;
   // A long section is split where it was before numbers were read, so its Citations keep their part.
   let length = 0;
   paragraphs.forEach((paragraph, index) => {
@@ -572,6 +485,19 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
         tableRows.push({ table, index });
         rowCounts.set(table, index + 1);
       }
+      inSections.add(section);
+    }
+    for (const id of paragraph.charts ?? []) {
+      const text = chartTexts.get(id);
+      if (!text) continue;
+      if (length + text.length > MAX_SECTION_CHARS && !builder.empty) {
+        flush();
+        part++;
+        length = 0;
+      }
+      chartCount++;
+      length += text.length + (builder.empty ? 0 : 1);
+      builder.add(text, `chart${chartCount}`);
       inSections.add(section);
     }
     pending.push(...commentsAt(paragraph, index, anchors));
@@ -620,12 +546,40 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
       anchors: notes.anchors,
     });
   }
+  const titleCandidates: string[] = [];
+  for (const paragraph of paragraphs) {
+    if (!paragraph.text) continue;
+    if (paragraph.level === 0 || paragraph.level === 1) titleCandidates.push(paragraph.text);
+    else if (titleCandidates.length === 0 && paragraph.text.length <= 200)
+      titleCandidates.push(paragraph.text);
+    if (titleCandidates.length >= 3) break;
+  }
+  if ((running.headers.length > 0 || running.footers.length > 0) && zip.has("docProps/core.xml")) {
+    try {
+      const coreXml = await zip.readText("docProps/core.xml");
+      const coreTitle = coreXml ? descendants(parseXml(coreXml), "title")[0] : undefined;
+      const titleText = coreTitle?.children
+        .filter((each) => typeof each === "string")
+        .join("")
+        .trim();
+      if (titleText) titleCandidates.push(titleText);
+    } catch {
+      // Unreadable or broken core properties leave header classification with body titles alone.
+    }
+  }
+  const unreadHeaders = hasSubstantiveHeaders(running.headers, titleCandidates);
+  if (fileName) titleCandidates.push(fileName, fileName.replace(/\.[^.]+$/u, ""));
+  const unreadFooters = hasSubstantiveHeaders(running.footers, titleCandidates, true);
   return {
     units,
     headings,
     headingStyles: [...styles.levels].filter(([, level]) => level > 0).map(([id]) => id),
     unreadable: pkg.unreadable,
+    hidden: styles.hidden,
+    ...(unreadHeaders && { unreadHeaders: true as const }),
+    ...(unreadFooters && { unreadFooters: true as const }),
     // One after the last of the text stands in the last section.
+    paragraphs: body ? descendants(body, "w:p").length : 0,
     pictures: pictures.map((each) => ({ ...each, unit: Math.min(each.unit, sections) })),
     embedded: [...rels.values()].flatMap((rel) =>
       !rel.external && EMBEDDED_TYPES.some((type) => rel.type.endsWith(type))

@@ -12,7 +12,7 @@ import { failureProblemText } from "../../src/renderer/src/components/noteAsk/no
 import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { buildAgentShim } from "../helpers/agents";
-import { gate, LOG, runner, written } from "../helpers/ownRunShared";
+import { gate, judging, LOG, runner, written } from "../helpers/ownRunShared";
 
 const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
 const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
@@ -35,6 +35,29 @@ describe("a request that fails while the computer is offline", () => {
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
+
+  it("keeps a Check as no answer and runs it again when the program answers", async () => {
+    let answers = false;
+    const judge = judging({ drawn: [], bytes: [] });
+    const run = runner((agent, request) =>
+      answers ? judge(agent, request) : Promise.resolve({ kind: "failed", reason: "no-answer" }),
+    );
+    const { core, mindId, ended } = await written(run.adapter, LOG.slice(0, 2), {
+      program: "codex",
+    });
+    try {
+      await core.checkWithOwnAi(mindId);
+      const ends = await ended();
+      expect(ends[0]).toMatchObject({ outcome: "failed", problem: "no-answer" });
+      expect(run.runs).toHaveLength(1);
+      answers = true;
+      await core.checkWithOwnAi(mindId);
+      await expect.poll(() => ends.length).toBeGreaterThanOrEqual(2);
+      expect(ends[1]).toMatchObject({ outcome: "landed" });
+    } finally {
+      await core.close();
+    }
+  });
 
   // protects=a conversation's request that fails with no cause of its own while the computer is offline says the connection, offers Try again, in both languages; fails_when=it says only that the program stopped, or offers no way to send it again
   it.each(["service", "stalled", "other"] as const)(

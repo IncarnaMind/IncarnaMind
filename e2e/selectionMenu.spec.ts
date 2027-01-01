@@ -4,6 +4,7 @@ import {
   dismissChatSetup,
   launchApp,
   newMind,
+  pointAndClick,
   removeDataFolder,
   slideSelect,
   wordsBox,
@@ -76,6 +77,34 @@ test("selecting text with the mouse or the keyboard opens a menu: Turn into, for
   await expect(window.getByTestId("format-bold")).toHaveAttribute("aria-checked", "true");
   await window.keyboard.press("ControlOrMeta+Z");
   await expect(paragraphs.nth(0).locator("strong")).toHaveCount(0);
+
+  // Clear formatting takes it off as well, and is a step of its own.
+  await pointAndClick(window, window.getByTestId("format-bold"));
+  await expect(paragraphs.nth(0).locator("strong")).toHaveText("strongest");
+  await pointAndClick(window, window.getByTestId("format-clear"));
+  await expect(paragraphs.nth(0).locator("strong")).toHaveCount(0);
+  await window.keyboard.press("ControlOrMeta+Z");
+  await expect(paragraphs.nth(0).locator("strong")).toHaveText("strongest");
+  await window.keyboard.press("ControlOrMeta+Z");
+  await expect(paragraphs.nth(0).locator("strong")).toHaveCount(0);
+
+  // The words become a formula, open to be written; Undo gives the words back.
+  await pointAndClick(window, window.getByTestId("format-math"));
+  const formula = window.getByTestId("math-editor");
+  await expect(formula).toHaveValue("strongest");
+  await formula.fill("x^2");
+  await formula.press("Enter");
+  await expect(paragraphs.nth(0).locator('[data-type="inline-math"]')).toHaveAttribute(
+    "data-latex",
+    "x^2",
+  );
+  await expect(editor).toBeFocused();
+  await expect(async () => {
+    await window.keyboard.press("ControlOrMeta+Z");
+    await expect(paragraphs.nth(0)).toHaveText("Spring tides are strongest at new moon", {
+      timeout: 500,
+    });
+  }).toPass({ timeout: 5_000 });
 
   // The menu sits over the lines below: Esc puts it away to click one.
   await window.keyboard.press("Escape");

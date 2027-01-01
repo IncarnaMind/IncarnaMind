@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
+  capture,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -64,6 +65,14 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, undo.getByTestId("undo-action"));
     await expect.poll(() => localOnly(window)).toBe(false);
     await expect(setting.getByTestId("local-only")).not.toBeChecked();
+    await expect(undo.getByTestId("undo-message")).toHaveText(
+      language === "en" ? `Undid: ${TURNED_ON.en}` : `已撤销：${TURNED_ON["zh-CN"]}`,
+    );
+    await expect(undo.getByTestId("redo-action")).toBeVisible();
+    await expect(window.getByTestId("undo-line").getByTestId("undo-message")).toHaveCount(0);
+    if (language === "en") await capture(window, "settings-undid-line");
+    await pointAndClick(window, undo.getByTestId("redo-action"));
+    await expect.poll(() => localOnly(window)).toBe(true);
     await app.close();
   });
 }

@@ -3,9 +3,12 @@
  * and a query's terms are made, where traditional Chinese characters are read
  * as simplified ones.
  */
-import { describe, expect, test } from "vitest";
-import type { Core, Document } from "../../src/core";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
+import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { keywordQuery, keywordTerms, keywordText } from "../../src/core/documents/keywords";
+import { KEYWORDS_INDEX_VERSION } from "../../src/core/documents/processing";
+import { openDatabase } from "../../src/core/storage";
 import { SIMPLIFIED } from "../../src/shared/hanVariants";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
@@ -205,4 +208,187 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
     ).toHaveLength(1);
     core.close();
   });
+
+  test("comma numbers, multi-char Chinese prefixes, and line-broken hyphenated words match in keyword search", async () => {
+    const core = startCore(await createTempDataFolder());
+    const sources = await createSourceFolder();
+    await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Figures.txt",
+        "Turnover reached 1,200,000 while tax was 41250.\n",
+      ),
+      await writeSourceFile(sources, "Nanjing.txt", "南京市税务局公布了季度数据。\n"),
+      await writeSourceFile(
+        sources,
+        "Broken.txt",
+        "The study used self-\nreported survey figures.\n",
+      ),
+    ]);
+    const names = async (query: string) =>
+      (await core.searchPassages(query, { mode: "keyword" })).map((p) => p.documentName);
+
+    expect(await names("1200000")).toContain("Figures");
+    expect(await names("41,250")).toContain("Figures");
+    expect(await names("南京")).toContain("Nanjing");
+    expect(await names("税务")).toContain("Nanjing");
+    expect(await names("self-reported")).toContain("Broken");
+    await core.close();
+  });
+
+  test("a number in an existing Document is found during and after its index upgrade", async () => {
+    const dir = await createTempDataFolder();
+    const source = await createSourceFolder();
+    const first = startCore(dir);
+    const [doc] = await addAndProcess(first, [
+      await writeSourceFile(source, "Report.txt", "Revenue was 1,200 dollars.\n"),
+    ]);
+    if (!doc) throw new Error("No Document");
+    first.close();
+    const db = openDatabase(join(dir, DATABASE_FILE));
+    db.transaction(() => {
+      db.run("UPDATE documents SET keywords_version = 46 WHERE id = ?", [doc.id]);
+      const rows = db.all<{ seq: number }>(
+        "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [doc.id],
+      );
+      for (const row of rows) {
+        for (const table of ["passages_fts", "passages_own_fts"]) {
+          db.run(`DELETE FROM ${table} WHERE rowid = ?`, [BigInt(row.seq)]);
+          db.run(`INSERT INTO ${table} (rowid, text) VALUES (?, ?)`, [
+            BigInt(row.seq),
+            "revenue was 1,200 dollars",
+          ]);
+        }
+      }
+    });
+    db.close();
+    const second = startCore(dir);
+    try {
+      const before = (await second.searchPassages("1,200", { mode: "keyword" })).map(
+        (p) => p.documentId,
+      );
+      expect(before).toContain(doc.id);
+      second.upgradeKeywordIndex();
+      await vi.waitFor(() => {
+        const check = openDatabase(join(dir, DATABASE_FILE));
+        try {
+          expect(
+            check.get<{ keywords_version: number }>(
+              "SELECT keywords_version FROM documents WHERE id = ?",
+              [doc.id],
+            )?.keywords_version,
+          ).toBeGreaterThanOrEqual(KEYWORDS_INDEX_VERSION);
+        } finally {
+          check.close();
+        }
+      });
+      expect(
+        (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
+      ).toContain(doc.id);
+    } finally {
+      second.close();
+    }
+  }, 60_000);
+
+  test("an existing Document remains findable by a number in its name after upgrade", async () => {
+    const dir = await createTempDataFolder();
+    const source = await createSourceFolder();
+    const first = startCore(dir);
+    const [doc] = await addAndProcess(first, [
+      await writeSourceFile(source, "Ledger 1,200.txt", "A full account of the annual balance.\n"),
+    ]);
+    if (!doc) throw new Error("No Document");
+    first.close();
+    const db = openDatabase(join(dir, DATABASE_FILE));
+    db.transaction(() => {
+      db.run("UPDATE documents SET keywords_version = 46 WHERE id = ?", [doc.id]);
+      const row = db.get<{ seq: number }>(
+        "SELECT rowid AS seq FROM document_names_fts WHERE document_id = ?",
+        [doc.id],
+      );
+      if (!row) throw new Error("No name index");
+      db.run("DELETE FROM document_names_fts WHERE rowid = ?", [BigInt(row.seq)]);
+      db.run("INSERT INTO document_names_fts (rowid, document_id, text) VALUES (?, ?, ?)", [
+        BigInt(row.seq),
+        doc.id,
+        "ledger 1,200",
+      ]);
+    });
+    db.close();
+    const second = startCore(dir);
+    try {
+      second.upgradeKeywordIndex();
+      await vi.waitFor(() => {
+        const check = openDatabase(join(dir, DATABASE_FILE));
+        try {
+          expect(
+            check.get<{ keywords_version: number }>(
+              "SELECT keywords_version FROM documents WHERE id = ?",
+              [doc.id],
+            )?.keywords_version,
+          ).toBeGreaterThanOrEqual(KEYWORDS_INDEX_VERSION);
+        } finally {
+          check.close();
+        }
+      });
+      expect(
+        (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
+      ).toContain(doc.id);
+    } finally {
+      second.close();
+    }
+  }, 60_000);
+
+  test("an interrupted Document keeps its old numeric search until the User retries", async () => {
+    const dir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const first = startCore(dir);
+    const [doc] = await addAndProcess(first, [
+      await writeSourceFile(folder, "Interrupted.txt", "Revenue was 1,200 dollars.\n"),
+    ]);
+    if (!doc) throw new Error("No Document");
+    first.close();
+    const db = openDatabase(join(dir, DATABASE_FILE));
+    db.transaction(() => {
+      db.run(
+        "UPDATE documents SET status = 'extracting', stops = 1, keywords_version = 46 WHERE id = ?",
+        [doc.id],
+      );
+      for (const row of db.all<{ seq: number }>(
+        "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [doc.id],
+      )) {
+        for (const table of ["passages_fts", "passages_own_fts"]) {
+          db.run(`DELETE FROM ${table} WHERE rowid = ?`, [BigInt(row.seq)]);
+          db.run(`INSERT INTO ${table} (rowid, text) VALUES (?, ?)`, [
+            BigInt(row.seq),
+            "revenue was 1,200 dollars",
+          ]);
+        }
+      }
+    });
+    db.close();
+    const second = startCore(dir);
+    try {
+      expect((await second.listDocuments()).find((d) => d.id === doc.id)?.status).toBe("failed");
+      second.upgradeKeywordIndex();
+      const check = openDatabase(join(dir, DATABASE_FILE));
+      try {
+        expect(
+          check.get<{ keywords_version: number }>(
+            "SELECT keywords_version FROM documents WHERE id = ?",
+            [doc.id],
+          )?.keywords_version,
+        ).toBe(46);
+      } finally {
+        check.close();
+      }
+      expect(
+        (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
+      ).toContain(doc.id);
+    } finally {
+      second.close();
+    }
+  }, 60_000);
 });

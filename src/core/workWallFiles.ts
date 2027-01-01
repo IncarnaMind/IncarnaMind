@@ -16,6 +16,8 @@ export interface WorkWallOptions {
     wallsOf(): ReadonlyMap<string, string | null>;
     treeDocumentIds(folderId: string): string[];
     allTreeDocumentIds(folderId: string): string[];
+    deletedDocumentFolders?(): { documentId: string; folderId: string }[];
+    folderOfDocument?(documentId: string): string | null;
     assign(documentId: string, folderId: string): unknown;
   };
   documents: {
@@ -31,6 +33,8 @@ export interface WorkWallOptions {
   };
   /** The files IncarnaMind wrote from Notes in these Folders. */
   ownFiles: { writtenFrom(folderIds: readonly string[]): string[] };
+  /** Changes whenever persisted wall inputs may have changed. */
+  wallVersion?(): string | undefined;
   /** The Folder a Note is in: null in none, and once the Note is deleted. */
   folderOfNote(mindId: string | null): string | null;
   /**

@@ -2,12 +2,14 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
+import { nameInLine } from "../src/shared/naming";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
+  exportFromMenu,
   frontMindName,
   lastLineBoxOf,
   launchApp,
@@ -60,6 +62,7 @@ test.afterEach(async () => {
 const WORDS = {
   en: {
     renamed: "Renamed to “",
+    undid: "Undid: ",
     undo: "Undo",
     page: "The tide turns at night under the moon.",
     word: "moon",
@@ -67,6 +70,7 @@ const WORDS = {
   },
   "zh-CN": {
     renamed: "已重命名为“",
+    undid: "已撤销：",
     undo: "撤销",
     page: "夜里潮水随月亮转向，越过礁石。",
     word: "月亮",
@@ -232,7 +236,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
         await pointAndClick(window, pill.getByTestId("undo-action"));
         await expect(frontMindName(window)).toHaveText(original);
-        await expect(pill).toHaveCount(0);
+        await expect(pill.getByTestId("undo-message")).toHaveText(
+          `${words.undid}${words.renamed}${renamed}”`,
+        );
+        await expect(pill.getByTestId("redo-action")).toBeVisible();
 
         // Shown again while the line is up, the sidebar takes it back to its foot.
         await renameInTab(window, `${renamed} again`);
@@ -421,6 +428,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
           await pointAndClick(window, undo);
           await expect(mindName).toHaveText("Tides");
+          await expect(pill.getByTestId("undo-message")).toHaveText(
+            `${words.undid}${words.renamed}${name}”`,
+          );
+          await expect(pill.getByTestId("redo-action")).toBeVisible();
+          await window.keyboard.press("Escape");
           await expect(pill).toHaveCount(0);
           if (!fits)
             await expect
@@ -434,6 +446,11 @@ for (const language of ["en", "zh-CN"] as const) {
           await undo.focus();
           await window.keyboard.press("Enter");
           await expect(frontMindName(window)).toHaveText("Tides");
+          await expect(pill.getByTestId("undo-message")).toHaveText(
+            `${words.undid}${words.renamed}${name}”`,
+          );
+          await expect(pill.getByTestId("redo-action")).toBeVisible();
+          await window.keyboard.press("Escape");
           await expect(pill).toHaveCount(0);
           if (!fits)
             await expect
@@ -536,15 +553,19 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(least);
       }
       // The second group wider than its least width, so its tab keeps its title as the window
-      // narrows; narrowed, the groups keep their shares, and the first, with the sidebar's button
-      // and on macOS the traffic lights before its tabs, ends at 300px, narrower than the pill.
+      // narrows; narrowed, the groups keep their shares, and the first ends at the least it is
+      // drawn at.
       await window.getByTestId("group-divider").nth(1).focus();
       for (let press = 0; press < 3; press++) await window.keyboard.press("Shift+ArrowRight");
       await motionSettled(window);
       const shared = (await boxOf(window.getByTestId("tab-groups"))).width;
       const firstWidth = (await boxOf(groups.nth(0))).width;
-      await setWindowSize(app, window, Math.floor(1600 - shared * (1 - 300 / firstWidth)), 900);
-      await expect.poll(async () => (await boxOf(groups.nth(0))).width).toBeLessThanOrEqual(301);
+      const least = Number(
+        await window.getByTestId("group-divider").first().getAttribute("aria-valuemin"),
+      );
+      const narrowed = shared * (1 - (least - 6) / firstWidth);
+      await setWindowSize(app, window, Math.floor(1600 - narrowed), 900);
+      await expect.poll(async () => Math.round((await boxOf(groups.nth(0))).width)).toBe(least);
 
       const second = groups.nth(1);
       await second.getByTestId("mind-tab").click();
@@ -563,8 +584,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const pillBox = await boxOf(pill);
       const firstBox = await boxOf(groups.nth(0));
-      // The pill is wider than the group it starts in, so it reaches into the second page (#1914).
-      expect(pillBox.x + pillBox.width).toBeGreaterThan(firstBox.x + firstBox.width);
+      // The pill is wider than the group it starts in, so it reaches into the second page (#1914);
+      // on macOS the window's own buttons before the first group's tabs make that group wider.
+      if (process.platform !== "darwin")
+        expect(pillBox.x + pillBox.width).toBeGreaterThan(firstBox.x + firstBox.width);
 
       // Each letter clipped to the page that shows it: what a band shortens away is not under the pill.
       const under = await window.evaluate((box) => {
@@ -590,13 +613,10 @@ for (const language of ["en", "zh-CN"] as const) {
         return letters;
       }, pillBox);
       expect(under).toEqual([]);
-      // The page the pill reaches into gives its text up from the foot, as the first one does: it
-      // ends where the Note's foot starts, or at the pill's top where the pill stands higher. A foot
-      // line that wraps in a narrow group stands higher than the pill, and the page gives up nothing.
+      // The pill ends before the second page's words, so that page keeps its height down to the foot.
       const scroller = await boxOf(second.getByTestId("mind-scroller"));
       const footTop = (await boxOf(second.locator(".note-ask-foot"))).y;
-      expect(scroller.y + scroller.height).toBeLessThanOrEqual(pillBox.y + 1);
-      expect(Math.abs(scroller.y + scroller.height - Math.min(footTop, pillBox.y))).toBeLessThan(1);
+      expect(Math.abs(scroller.y + scroller.height - footTop)).toBeLessThan(1);
 
       // Its lowest line is still reachable: a press there places the caret, and the rename stays.
       const at = scroller.y + scroller.height - 4;
@@ -611,14 +631,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await pointAndClick(window, pill.getByTestId("undo-action"));
       await expect(second.getByTestId("mind-tab")).toHaveText("Tides");
-      await expect(pill).toHaveCount(0);
-      // The page takes back what the pill had: it ends where the foot starts.
-      await expect
-        .poll(async () => {
-          const page = await boxOf(second.getByTestId("mind-scroller"));
-          return Math.abs(page.y + page.height - footTop);
-        })
-        .toBeLessThan(1);
+      await expect(pill.getByTestId("undo-message")).toHaveText(
+        `${WORDS[language].undid}${WORDS[language].renamed}${nameInLine(renamed)}”`,
+      );
+      await expect(pill.getByTestId("redo-action")).toBeVisible();
       if (SCREENSHOTS) {
         await window.screenshot({
           path: join(SCREENSHOTS, `undo-pill-three-groups-${language}.png`),
@@ -677,5 +693,41 @@ test("the pill at 900 px stays clear of the Note's Check button", async () => {
     await app.close();
     await removeDataFolder(sources);
     await removeDataFolder(scenarioDir);
+  }
+});
+
+test("at 1024 px an export's message stands above the pill, and comes down once the pill is gone (#5175)", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1024, 700);
+    await newMind(window);
+    await nameMind(window, "Notes for the harbour board on the winter repairs");
+    await fillPage(window, WORDS.en.page);
+    await setSidebarShown(window, false);
+    await exportFromMenu(window, "docx");
+    const message = window.getByTestId("export-result");
+    await expect(message.getByTestId("export-done")).toBeVisible({ timeout: 30_000 });
+    await motionSettled(window);
+    const alone = await boxOf(message);
+
+    await renameInTab(window, "Notes for the harbour board on the winter repairs and the lights");
+    const pill = window.getByTestId("undo-pill");
+    await expect(pill).toBeVisible();
+    await motionSettled(window);
+    const [pillBox, above] = await Promise.all([boxOf(pill), boxOf(message)]);
+    expect(pillBox.x + pillBox.width).toBeGreaterThan(above.x);
+    expect(above.y + above.height).toBeLessThan(pillBox.y);
+
+    await pointAndClick(window, pill.getByTestId("undo-action"));
+    await expect(pill.getByTestId("undo-message")).toContainText(
+      `${WORDS.en.undid}${WORDS.en.renamed}`,
+    );
+    await expect(pill.getByTestId("redo-action")).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(pill).toHaveCount(0);
+    await expect.poll(async () => (await boxOf(message)).y).toBeCloseTo(alone.y, 0);
+  } finally {
+    await app.close();
   }
 });

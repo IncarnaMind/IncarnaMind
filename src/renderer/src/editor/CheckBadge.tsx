@@ -294,6 +294,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
         (everyResult ||
           health.supported > 0 ||
           health.ownViews.length > 0 ||
+          health.worksOut.length > 0 ||
           health.notYetCited.length > 0) && (
           <EveryResultSwitch source={doc} testId="checks-every-result" />
         )}

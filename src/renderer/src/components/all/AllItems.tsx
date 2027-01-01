@@ -188,7 +188,7 @@ export function AllItems({
         <div role="grid" aria-multiselectable="true" aria-label={t("all.title")}>
           <div
             aria-hidden="true"
-            className={`sticky top-0 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${columnsClass}`}
+            className={`sticky -top-4 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${columnsClass}`}
           >
             <span />
             <span>{t("all.column.name")}</span>

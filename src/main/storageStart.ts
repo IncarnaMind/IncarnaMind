@@ -3,6 +3,12 @@ import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import { DATABASE_FILE } from "../core/core/types";
 import { heldByAnotherProcess, migrations } from "../core/storage";
+import {
+  assertLibraryThere,
+  finishLibraryRestore,
+  LibraryGoneError,
+  RestorePendingError,
+} from "./libraryAside";
 import type { MigrationMessage } from "./migrationWorker";
 import startMigrationWorker from "./migrationWorker?nodeWorker";
 
@@ -26,26 +32,41 @@ export class DatabaseHeldError extends Error {
   }
 }
 
+export function storageFailure(error: unknown): unknown {
+  return error instanceof DatabaseHeldError ||
+    error instanceof LibraryGoneError ||
+    error instanceof RestorePendingError
+    ? error
+    : undefined;
+}
+
 /**
  * Brings the content database in `dataDir` up to date on a worker thread, so a first start's
  * migrations, or an update's, leave the main thread free for the window (#2104). Resolves with
  * `current` without starting a worker when the file's header already records every migration.
  * `progressed` hears that migrations are being applied. It settles only once the thread has
  * ended, so its connection is gone. It rejects with `DatabaseHeldError` when another process held
- * the file for the whole wait; with any other failure the core migrates on the main thread as
+ * the file for the whole wait, and with `LibraryGoneError`, touching nothing, when the User's
+ * database is missing or empty; with any other failure the core migrates on the main thread as
  * before, and reports a real problem there.
  */
-export function migrateOffThread(
+export async function migrateOffThread(
   dataDir: string,
   log: Logger,
   progressed: () => void,
   start: (options: { name: string; workerData: { file: string } }) => MigrationThread = (options) =>
     startMigrationWorker(options),
 ): Promise<"current" | "migrated"> {
+  try {
+    finishLibraryRestore(dataDir);
+  } catch (error) {
+    throw new RestorePendingError(error);
+  }
+  assertLibraryThere(dataDir);
   const file = join(dataDir, DATABASE_FILE);
   if (recordsEveryMigration(file)) {
     log.info("storage.schemaCurrent");
-    return Promise.resolve("current");
+    return "current";
   }
   return new Promise((resolve, reject) => {
     const started = performance.now();
@@ -55,8 +76,13 @@ export function migrateOffThread(
     // of the event loop keeps that to a few writes of the instance file rather than one each.
     let reporting = false;
     const worker = start({ name: "incarnamind-migrations", workerData: { file } });
-    worker.on("message", () => {
-      applied += 1;
+    worker.on("message", (message) => {
+      if (message.kind === "applied") applied += 1;
+      if (message.kind === "copied") {
+        const { made, elapsedMs } = message;
+        if (made.outcome === "made") log.info("libraryCopy.madeBeforeUpdate", { elapsedMs });
+        else log.warn("libraryCopy.notMadeBeforeUpdate", { ...made });
+      }
       if (reporting) return;
       reporting = true;
       setImmediate(() => {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { OpenAtLogin } from "../../../core/api";
 import { core } from "../core";
+import { cachedOpenAtLogin, rememberOpenAtLogin } from "../generalSettingsCache";
 import { useT } from "../i18n";
 import { onMac } from "../platformOffers";
 import { useSettingsTarget } from "../settingsTarget";
@@ -23,12 +24,13 @@ export function BackgroundSettings() {
   const t = useT();
   const keepRunning = useAppStore((state) => state.settings?.device.keepRunning);
   const keepRunningSave = useSettingSave();
-  const [login, setLogin] = useState<OpenAtLogin | null>(null);
+  const [login, setLogin] = useState<OpenAtLogin | null>(cachedOpenAtLogin);
   const [failed, setFailed] = useState<{ error: unknown } | null>(null);
   useEffect(() => {
     let live = true;
     core.getOpenAtLogin().then(
       (found) => {
+        rememberOpenAtLogin(found);
         if (live) setLogin(found);
       },
       (error: unknown) => useAppStore.getState().reportError(error),
@@ -48,6 +50,7 @@ export function BackgroundSettings() {
     setFailed(null);
     core.setOpenAtLogin(on).then(
       (saved) => {
+        rememberOpenAtLogin(saved);
         setLogin(saved);
         closeTip("call-offers");
       },

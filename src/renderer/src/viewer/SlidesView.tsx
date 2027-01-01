@@ -45,7 +45,9 @@ import {
   CURRENT_QUOTE,
   QuoteStepContext,
   QuoteStepsLine,
+  quoteSelector,
   quotesIn,
+  startOf,
   useQuoteSteps,
 } from "./quoteSteps";
 import { useScannedPages } from "./scannedText";
@@ -343,6 +345,8 @@ function Slides({
   const [viewWidth, setViewWidth] = useState(0);
   const [notesToggled, setNotesToggled] = useState<ReadonlyMap<number, boolean>>(new Map());
   const appliedRequest = useRef<number | null>(null);
+  /** The request whose quote isn't drawn yet, until the User goes elsewhere: a picture's words come later. */
+  const awaitedRequest = useRef<number | null>(null);
 
   /** The slide at the top of the viewer: what ⌘K's "Ask about this slide" asks about. */
   const nearestSlide = useCallback(() => {
@@ -531,7 +535,12 @@ function Slides({
         : [],
     [highlight],
   );
-  const { step, stepper } = useQuoteSteps({ target, root: scroller, drawn: highlight, found });
+  const { step, stepper, stepped } = useQuoteSteps({
+    target,
+    root: scroller,
+    drawn: highlight,
+    found,
+  });
 
   // The slides fit the viewer's width, beside a gutter for the Citation's mark when there is one.
   useLayoutEffect(() => {
@@ -628,6 +637,7 @@ function Slides({
       if (!container) return;
       container.scrollTop = Math.max(0, top);
       wentTo.current = container.scrollTop;
+      awaitedRequest.current = null;
       if (slide !== null) setCurrent(slide);
       keepPlace();
     },
@@ -652,30 +662,37 @@ function Slides({
   // Each open request goes to its quote, else to its slide, else the top.
   useLayoutEffect(() => {
     const container = scroller.current;
-    if (!container || viewWidth === 0 || appliedRequest.current === target.request) return;
+    if (!container || viewWidth === 0) return;
+    const several = quotesOf(target).length > 1;
+    const asked = container.querySelector<HTMLElement>(
+      several ? quoteSelector(startOf(target)) : CURRENT_QUOTE,
+    );
+    const isNew = appliedRequest.current !== target.request;
+    if (!isNew && (awaitedRequest.current !== target.request || !asked || stepped)) return;
     appliedRequest.current = target.request;
-    setNotesToggled(new Map());
-    const first = container.querySelector<HTMLElement>(CURRENT_QUOTE);
+    if (isNew) setNotesToggled(new Map());
+    const first = asked ?? container.querySelector<HTMLElement>(CURRENT_QUOTE);
     const slide = slideElements.current.get(highlight?.slide ?? target.pageFrom ?? 0);
     const anchor = first ?? slide;
-    if (!anchor) {
-      scrollTo(0, null);
-      return;
+    if (!anchor) scrollTo(0, null);
+    else {
+      const top =
+        anchor.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop;
+      scrollTo(
+        top - (first ? container.clientHeight / 3 : padding),
+        highlight?.slide ?? target.pageFrom ?? null,
+      );
     }
-    const top =
-      anchor.getBoundingClientRect().top -
-      container.getBoundingClientRect().top +
-      container.scrollTop;
-    scrollTo(
-      top - (first ? container.clientHeight / 3 : padding),
-      highlight?.slide ?? target.pageFrom ?? null,
-    );
-  }, [highlight, target.request, target.pageFrom, viewWidth, padding, scrollTo]);
+    if (!asked) awaitedRequest.current = target.request;
+  }, [highlight, target, viewWidth, padding, scrollTo, stepped]);
 
   const onScroll = () => {
     const container = scroller.current;
     if (!container || container.scrollTop === wentTo.current) return;
     wentTo.current = null;
+    awaitedRequest.current = null;
     keepPlace();
     setCurrent(nearestSlide());
   };
@@ -763,7 +780,7 @@ function Slides({
       )}
       {deckCheck.holder}
       <QuoteStepContext.Provider value={step}>
-        <div className="flex min-h-0 flex-1">
+        <div className="outline-row flex min-h-0 flex-1">
           {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             {find.bar}

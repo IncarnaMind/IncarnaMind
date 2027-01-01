@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { translate } from "../../shared/i18n";
 import { meetingSummaryModelRoute } from "../../shared/meetingSummary";
 import { mindScopeIn } from "../../shared/mindScope";
 import { hasSearchScope } from "../../shared/searchScope";
@@ -30,6 +31,7 @@ export function setupMeetingBriefs(ctx: Stage32) {
     events,
     evidence,
     extracted,
+    givenMindName,
     library,
     lifetime,
     liveSummaries,
@@ -43,7 +45,7 @@ export function setupMeetingBriefs(ctx: Stage32) {
     summaryRoute,
     transcripts,
     upcomingBriefEvent,
-    walledDocument,
+    wall,
     walledFolder,
   } = ctx;
   const briefPreparation = briefPrep.createBriefPreparation({
@@ -91,8 +93,11 @@ export function setupMeetingBriefs(ctx: Stage32) {
         ]),
       ];
       const permitted = evidence.scope(mindId, direct).documentIds ?? direct;
+      const walls = wall.walledByDocument();
       const current = briefDocuments(
-        documents.getMany(permitted.filter((id) => walledDocument(id) === side && mayRead(id))),
+        documents.getMany(
+          permitted.filter((id) => (walls[id]?.wallId ?? null) === side && mayRead(id)),
+        ),
         event.title,
       );
       const prior = earlierBriefMeetings(mindId)
@@ -100,7 +105,7 @@ export function setupMeetingBriefs(ctx: Stage32) {
         .map((call) => ({
           id: call.id,
           documentId: call.documentId,
-          title: call.title,
+          title: givenMindName(call.mindId) || translate(settings.get().language, "mind.untitled"),
           contentHash: documents.currentVersion(call.documentId) ?? "",
           items: call.summary?.items ?? [],
         }));

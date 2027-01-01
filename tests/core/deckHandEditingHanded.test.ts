@@ -6,8 +6,9 @@
  * ships; the checks run on the scripted checking model.
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { basename, join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Core } from "../../src/core";
 import { type DeckEdit, type Document, NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import { hashBytes } from "../../src/core/documents/files";
@@ -190,5 +191,84 @@ describe("a deck an agent handed over, edited by hand", () => {
     expect(hashBytes(new Uint8Array(await readFile(path)))).toBe(hashBytes(edit.bytes));
     expect((await set.core.keptDeckStates(document.id)).sitting).not.toBeNull();
     await set.core.close();
+  });
+
+  // protects=handing a deck's earlier bytes over again while the Library is still reading the User's edit writes those bytes into the Document's file and keeps the User's edit as an earlier version; fails_when=complete() skips writing because the Document record still holds the earlier hash
+  it("handing the first bytes over again before the User's edit is read writes them and keeps the User's version", async () => {
+    const { postMessage } = Worker.prototype;
+    let holdFile: string | null = null;
+    const held: (() => void)[] = [];
+    const release = () => {
+      holdFile = null;
+      for (const go of held.splice(0)) go();
+    };
+    const spy = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+      this: Worker,
+      ...args
+    ) {
+      const msg = args[0] as { job?: { task?: string; file?: string } } | undefined;
+      if (
+        holdFile !== null &&
+        msg?.job?.task === "process" &&
+        basename(msg.job.file ?? "") === holdFile
+      ) {
+        held.push(() => postMessage.apply(this, args));
+        return;
+      }
+      postMessage.apply(this, args);
+    });
+    const set = await started();
+    const agent = await connectLegacyAgent(set.writer.launch);
+    try {
+      const path = join(set.files, NAME);
+      await writeFile(path, DECK);
+      const firstHand = structured<Handed>(await handOver(agent, { path, folderId: set.coast.id }));
+      expect(firstHand.version).toBe(1);
+      const deckHash = hashBytes(DECK);
+      const document = await deckHolding(set.core, deckHash);
+      expect(document.linkedFolderId).toBeNull();
+
+      // Hold the Library's extraction of the edited deck so the record still holds v1's hash.
+      holdFile = basename(document.path);
+      const edit = saved(
+        await set.core.editDeck({
+          documentId: document.id,
+          sittingId: null,
+          shown: document.contentHash,
+          edits: typed(CORRECTED),
+        }),
+      );
+      const editHash = hashBytes(edit.bytes);
+      expect(edit.saved).toEqual({ kind: "version", number: 2 });
+      await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
+      expect((await set.core.listDocuments()).find((d) => d.id === document.id)?.contentHash).toBe(
+        deckHash,
+      );
+
+      // Hand the first bytes over again while the Library's record still has v1's hash.
+      const again = structured<Handed>(await handOver(agent, { path, folderId: set.coast.id }));
+      release();
+      expect(again.version).toBe(3);
+
+      await deckHolding(set.core, deckHash);
+      expect(hashBytes(new Uint8Array(await readFile(document.path)))).toBe(deckHash);
+      const readDeck = structured<{ version: string }>(
+        await agent.callTool({ name: "read_deck", arguments: { documentId: document.id } }),
+      );
+      expect(readDeck.version).toBe(deckHash);
+
+      const versions = (await set.core.handedFileOf(again.mindId ?? ""))?.versions ?? [];
+      expect(
+        versions.map(({ number, agent: by, contentHash }) => ({ number, by, contentHash })),
+      ).toEqual([
+        { number: 1, by: "Claude Code", contentHash: deckHash },
+        { number: 2, by: "", contentHash: editHash },
+        { number: 3, by: "Claude Code", contentHash: deckHash },
+      ]);
+    } finally {
+      release();
+      spy.mockRestore();
+      await set.core.close();
+    }
   });
 });

@@ -57,8 +57,8 @@ const python = (downloadedBytes: number) => ({
 });
 
 test.each([
-  ["en", "Downloading Python: 31 of 74 MB", "Getting Python ready…"],
-  ["zh-CN", "正在下载 Python：31 / 74 MB", "正在准备 Python…"],
+  ["en", "Downloading Python: 31 of 74 MB", "Unpacking Python…"],
+  ["zh-CN", "正在下载 Python：31 / 74 MB", "正在解压 Python…"],
 ] as const)(
   "%s: a run_code call waiting on Python says how far its download has come",
   (language, downloading, unpacking) => {

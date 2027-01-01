@@ -144,6 +144,9 @@ export const messages = {
     "你处理期间已删除：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
   "agents.check.documentsUnshared":
     "已不再与你共享：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
+  "agents.check.monthMissing":
+    "没有可读取的 {months} 工作簿，因此无法用其他月份算出整个期间的数字，也不能据此说它有误。如果有文档直接写明这个期间的数字，请只引用那处原文重新交回；否则请按 not found 交回，并在说明里写出缺的是哪个月。",
+  "agents.check.monthUnread": "{month}（“{name}”存在，但无法读取）",
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
@@ -166,13 +169,17 @@ export const messages = {
   "agents.check.runGives":
     "这次运行没有给出 {figures}。请让运行直接给出决定这一句的数字，并在 cites 中给出代码里写的每个数字的原文；如果它已经用另一个单位给出，就照原样重新交回。",
   "agents.check.runShared":
-    "读了不止一个工作表的运行只能支持一句话。请给每句各做一次运行，只读这一句需要的工作表，数字所在的工作表放在最前面，并一起发出。运行要直接给出决定这一句的数字，cites 中给出代码里写的每个数字的原文。",
+    "读了不止一个工作表的运行只能支持一句话；只有当这些工作表属于同一种、每个结果都用 of= 写明所用的输入时，才能支持多句。请给每句各做一次运行，只读这一句需要的工作表，数字所在的工作表放在最前面，并一起发出；或者加上 of= 重新运行一次。运行要直接给出决定这一句的数字，cites 中给出代码里写的每个数字的原文。",
+  "agents.check.runMistaken":
+    "从运行中取的数字 {given} 看起来属于另一项：这次运行还给出了 {own}。请用这一句自己的数字来判断，并在 figure 中写明那个结果的名称；如果它确实是这一句的数字，就照原样重新交回。",
   "agents.check.runShared.too": "同样需要单独运行一次。",
   "agents.check.offLatestPage":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.offLatestPage.one":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
   "agents.check.offerTaken": "这些句子正在由其他运行核对或已核对完成，无需再交回结果。",
+  "agents.check.onlyGone":
+    "用 only 指定的句子已不在笔记中，没有需要判断或交回的内容。除非用户要求，不要核对其他句子。",
   "agents.check.onlyInvalid": "only 必须是从笔记中复制的非空句子文本列表。",
   "agents.check.onlyNoMatch.one":
     "这篇笔记里没有句子匹配 only 中的：{texts}。未给出页面，也未改动任何内容。",
@@ -191,7 +198,7 @@ export const messages = {
   "agents.check.redoUnreported.one": "第 {sentences} 句排在最前：你交回的结果里没有这一句。",
   "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
   "agents.check.references":
-    "references 列出了文件参考文献中的段落。在 report_check 中给出 references：只含参考文献条目（写明一部作品的作者、题名和出处）或其一部分（例如属于上一条目的一行）的段落的 b，一条都没有时给 []。讲述发生了什么或某人发现了什么的段落是文件自己的句子，不是条目，即使它以人名和年份开头。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
+    "references 列出了文件参考文献中的段落，一个段落里有几条时逐条列出。在 report_check 中给出 references：只含参考文献条目（写明一部作品的作者、题名和出处）或其一部分（例如属于上一条目的一行）的段落的 b，一条都没有时给 []。讲述发生了什么或某人发现了什么的段落是文件自己的句子，不是条目，即使它以人名和年份开头。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
   "agents.check.replyExplainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这条回复是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.replyExplainInEnglish":

@@ -1,27 +1,21 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import {
-  type CallWatcher,
-  type ChatModelFactory,
-  type Core,
-  createCore,
-  resolveLanguage,
-} from "../core";
-import type { CallWatchProblem, SandboxProblem } from "../core/api";
-import { DataFromNewerVersionError } from "../core/errors";
+import { app, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { type CallWatcher, type ChatModelFactory, type Core, createCore } from "../core";
+import type { CallWatchProblem } from "../core/api";
 import type { AppEnd } from "./appEnd";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
 import { createCallWatcher } from "./calls/watcher";
+import { createLibraryCopiesAdapter } from "./libraryCopyStore";
 import type { FileLogger } from "./log";
 import { createFileLoginItem, createSystemLoginItem } from "./loginItem";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
-import { chooseExecutor, createElectronAdapters, systemBrowser } from "./platform";
-import { relaunchOptions } from "./startDuringQuit";
-import { DOWNLOAD_BUTTON, RELAUNCH_BUTTON, RELEASES_PAGE, startupDialog } from "./startupError";
+import { createElectronAdapters, systemBrowser } from "./platform";
+import { RESTORE_LIBRARY } from "./startDuringQuit";
+import { askAboutLibrary, showStartupError } from "./startupScreen";
 
 export interface CoreStartParams {
   logger: FileLogger;
@@ -41,12 +35,6 @@ async function testChatModel(): Promise<ChatModelFactory | undefined> {
     return createFakeChatModel;
   }
   return undefined;
-}
-
-function testSandboxProblem(): { problem?: SandboxProblem } {
-  const given =
-    import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_SANDBOX_PROBLEM : undefined;
-  return given ? { problem: JSON.parse(given) as SandboxProblem } : {};
 }
 
 export function testCanvasMemory(): { memoryLimitMb?: number } {
@@ -85,35 +73,39 @@ function callWatching(logger: FileLogger): { callWatcher?: CallWatcher } {
   };
 }
 
-async function showStartupError(logger: FileLogger, error: unknown): Promise<void> {
-  logger.exception("app.startFailed", error);
-  const language = resolveLanguage("system", app.getPreferredSystemLanguages());
-  const options = startupDialog(error, language, app.getPath("userData"));
-  const { response } = await dialog.showMessageBox({ type: "error", ...options });
-  if (error instanceof DataFromNewerVersionError) {
-    if (response === DOWNLOAD_BUTTON) {
-      await systemBrowser.open(RELEASES_PAGE).catch((openError: unknown) => {
-        logger.exception("app.startFailed", openError);
-      });
-    }
-    return;
+/** How long the database stands still before a copy is made of it, which a test can't wait for. */
+function testCopyQuiet(): { quietMs?: number } {
+  const given =
+    import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_COPY_QUIET_MS) : NaN;
+  return Number.isFinite(given) && given > 0 ? { quietMs: given } : {};
+}
+
+/**
+ * After "Restart to restore": asks before anything opens the Library. The windows wait meanwhile,
+ * and come back when the User opens it as it is.
+ */
+async function openedDamaged(params: CoreStartParams): Promise<"as it is" | "restored or quit"> {
+  const windows = BrowserWindow.getAllWindows().filter((window) => window.isVisible());
+  for (const window of windows) window.hide();
+  if (!(await askAboutLibrary(params.logger, "asked"))) return "restored or quit";
+  for (const window of windows) {
+    if (window.isDestroyed()) continue;
+    if (params.testNoFocus) window.showInactive();
+    else window.show();
   }
-  if (response === RELAUNCH_BUTTON) {
-    app.releaseSingleInstanceLock();
-    app.relaunch(relaunchOptions());
-  }
+  return "as it is";
 }
 
 export async function startMainCore(params: CoreStartParams): Promise<Core | null> {
   const { logger, appEnd } = params;
-  const [createChatModel, sandbox, held] = await Promise.all([
-    testChatModel(),
-    chooseExecutor(logger).then((found) => ({ ...found, ...testSandboxProblem() })),
-    params.storage,
-  ]);
-  const { executor, problem: sandboxProblem } = sandbox;
+  const [createChatModel, held] = await Promise.all([testChatModel(), params.storage]);
   try {
     if (held) throw held;
+    const paused = process.argv.includes(RESTORE_LIBRARY);
+    if (paused && (await openedDamaged(params)) !== "as it is") {
+      appEnd?.quit("startFailed");
+      return null;
+    }
     const adapters = await createElectronAdapters(logger, {
       dataDirIsDefault: params.dataDirOverride === undefined,
     });
@@ -130,6 +122,10 @@ export async function startMainCore(params: CoreStartParams): Promise<Core | nul
         noFocus: params.testNoFocus,
       }),
       ...callWatching(logger),
+      libraryCopies: createLibraryCopiesAdapter(app.getPath("userData"), logger, {
+        paused,
+        ...testCopyQuiet(),
+      }),
       loginItem: params.systemLoginItems
         ? createSystemLoginItem({
             platform: process.platform,
@@ -140,8 +136,6 @@ export async function startMainCore(params: CoreStartParams): Promise<Core | nul
             log: logger,
           })
         : createFileLoginItem(app.getPath("userData")),
-      ...(executor && { executor }),
-      ...(sandboxProblem && { sandboxProblem }),
       ...(createChatModel && { createChatModel }),
     });
     logger.info("app.startup.coreReady");

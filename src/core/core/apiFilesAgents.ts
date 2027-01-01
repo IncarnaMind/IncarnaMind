@@ -57,6 +57,7 @@ export function apiFilesAgents(
     events,
     invalidateClientPreflight,
     late,
+    libraryCopies,
     linkedItem,
     outputs,
     ownAiChecks,
@@ -124,12 +125,16 @@ export function apiFilesAgents(
       invalidateClientPreflight(updated.client);
       return updated;
     },
-    disconnectAgent: (pairingId) => agentSetup.disconnect(pairingId),
+    disconnectAgent: async (pairingId) => {
+      const disconnected = await agentSetup.disconnect(pairingId);
+      libraryCopies.deletedForGood();
+      return disconnected;
+    },
     replaceAgentSkill: (pairingId) => agentSetup.replaceSkill(pairingId),
     agentNeedsRepair: (pairingId) => agentSetup.needsRepair(pairingId),
     repairAgent: (pairingId) => agentSetup.repair(pairingId),
-    listAgentClients: async () => {
-      const listed = await agentSetup.clients();
+    listAgentClients: async (options) => {
+      const listed = await agentSetup.clients(options?.refresh ? { refresh: true } : undefined);
       const hasBinary =
         adapters.claudeCodeInstaller !== undefined &&
         (await adapters.claudeCodeInstaller.findBinary()) !== null;

@@ -60,6 +60,8 @@ describe("the right-click", () => {
   const HOOK = /export function useObjectMenu\b[\s\S]*?\n}\n/;
   const RIGHT_CLICK = /onContextMenu|oncontextmenu|\bcontextmenu\b/;
   const KNOWN: Record<string, string> = {
+    "src/renderer/src/components/SpellingMenu.tsx":
+      "a misspelled word in a text box that isn't in an object's row, and has no ⋯, offers its corrections (#5207)",
     "src/renderer/src/editor/numbering.ts":
       "a list item's right-click opens its menu from the note's own listener, as a table's does (#1419)",
   };
@@ -201,9 +203,11 @@ describe("a question about deleting", () => {
   }
 
   const asking = () =>
-    commands
-      .all()
-      .flatMap((command) => (command.reversible === true ? [] : [command.reversible.confirm]));
+    commands.all().flatMap((command) => {
+      if (command.reversible === true) return [];
+      const confirm = command.reversible.confirm;
+      return command.id === "meeting.deleteAudio" ? [confirm, "memos.audio.confirm"] : [confirm];
+    });
 
   beforeAll(async () => {
     // The commands reach the store, which reads the bridge the preload exposes.
@@ -217,6 +221,9 @@ describe("a question about deleting", () => {
 
   test("has an irreversible command behind it", () => {
     expect(asking().length).toBeGreaterThan(0);
+    const meetingAudio = renderer.find((file) => file.path.endsWith("/MeetingInMind.tsx"))?.text;
+    expect(meetingAudio).toContain('run("meeting.deleteAudio")');
+    expect(meetingAudio).toContain('"memos.audio.confirm" : "meetings.audio.confirm"');
     expect(questions(en, asking(), KNOWN)).toEqual([]);
   });
 

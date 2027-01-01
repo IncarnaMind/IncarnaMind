@@ -2,6 +2,8 @@ import type { messages as english } from "../en/health";
 
 export const messages = {
   "health.allSupported": "全部有依据",
+  "health.blankAnswers": "{count} 个问题还没有回答",
+  "health.blankAnswers.one": "1 个问题还没有回答",
   "health.kept": "已保留 {count} 句原文",
   "health.kept.one": "已保留 1 句原文",
   "health.keptCharts": "{count} 张图表已保留为你的观点",
@@ -14,8 +16,8 @@ export const messages = {
   "health.state.cantCheck.one": "1 句无法核对",
   "health.state.checked": "已核对 {time}",
   "health.state.checked.noTime": "已核对",
-  "health.state.look": "需要留意 {count} 处",
-  "health.state.look.one": "需要留意 1 处",
+  "health.state.look": "{count} 处需要留意",
+  "health.state.look.one": "1 处需要留意",
   "health.state.needsCheck": "{count} 句未核对",
   "health.state.needsCheck.one": "1 句未核对",
   "health.state.needsCheck.short": "{count} 句未核对",

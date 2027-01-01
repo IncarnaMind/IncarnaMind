@@ -771,15 +771,18 @@ describe("Word export Citation round-trip (#109)", () => {
     await core.close();
   });
 
-  test("a Citation of a deleted Document comes back wherever the file is opened", async () => {
-    const { core, ledger, exported, reopened } = await setupWithWall();
+  test("a Citation of a deleted Document comes back inside its Folder and stays a footnote outside it", async () => {
+    const { core, ledger, vault, exported, reopened } = await setupWithWall();
     const bytes = await exported([
       { type: "paragraph", content: [text("Gone."), citationNode(ledger, LEDGER)] },
     ]);
     await core.deleteDocument(ledger.id);
+    const inside = await reopened(bytes, vault.id);
+    expect(collectNodes(inside.client, CITATION_NODE)).toHaveLength(1);
     const { client } = await reopened(bytes, null);
-    expect(collectNodes(client, CITATION_NODE)).toHaveLength(1);
-    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 1, outOfReach: 0 });
+    expect(collectNodes(client, CITATION_NODE)).toHaveLength(0);
+    expect(collectNodes(client, FOOTNOTE_NODE)).toHaveLength(1);
+    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 0, outOfReach: 1 });
     await core.close();
   });
 
@@ -972,6 +975,155 @@ describe("Word export Citation round-trip (#109)", () => {
       expect(names).toContain(target);
     }
     expect(document.match(/<w:footnoteReference |NOTEREF /g)).toHaveLength(2);
+    await core.close();
+  });
+
+  test("a NOTEREF whose _im_ bookmark LibreOffice moved between instrText and separate restores with its judgement and re-exports cleanly (#4949)", async () => {
+    const { core, docs } = await setupWithDocs([
+      { name: "Statute.txt", text: "Shared statute applies across ports." },
+    ]);
+    const [statute] = docs;
+    if (!statute) throw new Error("Expected document");
+
+    const mind = await core.createMind({ title: "LibreOffice NOTEREF" });
+    const client = await connectToMind(core, mind.id);
+    const judged: Partial<CitationAttributes> = {
+      check: "contradicted",
+      verdict: "Statute says otherwise.",
+      verdictDocuments: [statute.id],
+      foundByCheck: true,
+    };
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [
+          text("First sentence invokes the statute."),
+          citationNode(statute, "Shared statute applies across ports.", 1, judged),
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          text("Second sentence invokes the same statute."),
+          citationNode(statute, "Shared statute applies across ports.", 1, judged),
+        ],
+      },
+    ]);
+
+    const exported = Buffer.from((await exportDocx(core, mind.id)).data);
+    // Rewrite the exported fldSimple NOTEREF into LibreOffice's complex field form where
+    // <w:bookmarkStart> sits between <w:instrText> and <w:fldChar w:fldCharType="separate"/>.
+    const libreOfficeLike = rewritePart(exported, "word/document.xml", (xml) =>
+      xml.replace(
+        /<w:bookmarkStart w:id="(\d+)" w:name="(_im_[0-9a-f]{16})"\/>\s*<w:fldSimple w:instr="([^"]*NOTEREF[^"]*)"[^>]*>([\s\S]*?)<\/w:fldSimple>\s*<w:bookmarkEnd w:id="\1"\/>/,
+        (_, id: string, name: string, instr: string, inner: string) =>
+          `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
+          `<w:r><w:instrText xml:space="preserve">${instr}</w:instrText></w:r>` +
+          `<w:bookmarkStart w:id="${id}" w:name="${name}"/>` +
+          `<w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
+          inner +
+          `<w:r><w:fldChar w:fldCharType="end"/></w:r>` +
+          `<w:bookmarkEnd w:id="${id}"/>`,
+      ),
+    );
+    expect(part(unzip(libreOfficeLike), "word/document.xml")).toContain("w:instrText");
+
+    const imported = await importWordBytes(core, await createTempDataFolder(), libreOfficeLike, {
+      origin: "own",
+      name: "LibreOffice.docx",
+    });
+    const citations = collectNodes(imported.client, CITATION_NODE);
+    expect(citations).toHaveLength(2);
+    expect(citations.every((c) => c.attrs?.verdict === "Statute says otherwise.")).toBe(true);
+    expect(wordReportOf(imported.client.doc)?.citations).toEqual({
+      restored: 2,
+      changed: 0,
+      unknown: 0,
+      outOfReach: 0,
+      tracked: 0,
+    });
+
+    // When the second sentence is rewritten, its judgement drops while the first keeps its judgement.
+    const edited = rewritePart(libreOfficeLike, "word/document.xml", (xml) =>
+      xml.replace(
+        "Second sentence invokes the same statute.",
+        "Second sentence was rewritten in LibreOffice.",
+      ),
+    );
+    const importedEdited = await importWordBytes(core, await createTempDataFolder(), edited, {
+      origin: "own",
+      name: "LibreOfficeEdited.docx",
+    });
+    const editedCitations = collectNodes(importedEdited.client, CITATION_NODE);
+    expect(editedCitations).toHaveLength(2);
+    expect(editedCitations[0]?.attrs?.verdict).toBe("Statute says otherwise.");
+    expect(editedCitations[1]?.attrs?.verdict).toBeUndefined();
+    expect(editedCitations[1]?.attrs?.check).not.toBe("contradicted");
+
+    // Re-exporting the imported Note produces a clean Word file whose Citations still restore.
+    const reExported = Buffer.from((await exportDocx(core, imported.mindId)).data);
+    const roundTripped = await importWordBytes(core, await createTempDataFolder(), reExported, {
+      origin: "own",
+      name: "RoundTripped.docx",
+    });
+    expect(collectNodes(roundTripped.client, CITATION_NODE)).toHaveLength(2);
+    await core.close();
+  });
+
+  test("two concurrent exports of one Note keep both sentences' judgement matches (#4949)", async () => {
+    const { core, docs } = await setupWithDocs([{ name: "Source.txt", text: SURVEY }]);
+    const [doc] = docs;
+    if (!doc) throw new Error("Expected document");
+
+    const mind = await core.createMind({ title: "Concurrent" });
+    const client = await connectToMind(core, mind.id);
+    const judged: Partial<CitationAttributes> = {
+      check: "contradicted",
+      verdict: "Boat count differs.",
+      verdictDocuments: [doc.id],
+      foundByCheck: true,
+    };
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [text("Version one sentence."), citationNode(doc, SURVEY, 1, judged)],
+      },
+    ]);
+    await client.settled();
+
+    const firstExport = exportDocx(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [text("Version two sentence."), citationNode(doc, SURVEY, 1, judged)],
+      },
+    ]);
+    await client.settled();
+    const secondExport = exportDocx(core, mind.id);
+    const [fileOne, fileTwo] = await Promise.all([firstExport, secondExport]);
+
+    const impOne = await importWordBytes(
+      core,
+      await createTempDataFolder(),
+      Buffer.from(fileOne.data),
+      {
+        origin: "own",
+      },
+    );
+    const impTwo = await importWordBytes(
+      core,
+      await createTempDataFolder(),
+      Buffer.from(fileTwo.data),
+      {
+        origin: "own",
+      },
+    );
+    expect(collectNodes(impOne.client, CITATION_NODE)[0]?.attrs?.verdict).toBe(
+      "Boat count differs.",
+    );
+    expect(collectNodes(impTwo.client, CITATION_NODE)[0]?.attrs?.verdict).toBe(
+      "Boat count differs.",
+    );
     await core.close();
   });
 });

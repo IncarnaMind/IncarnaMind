@@ -1,6 +1,7 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { mindName } from "../../shared/naming";
 import type { Mind, MindContentSnapshot } from "../api";
+import { closestMatches } from "../closestMatches";
 import { InvalidInputError, NotFoundError } from "../errors";
 import { lineUnderName } from "../mindIndex";
 import { parseReference } from "../references";
@@ -17,16 +18,17 @@ export function apiConversations(
   | "stopConversationAnswer"
   | "checkAnswerAgain"
   | "estimateAnswerCheck"
-  | "usualAnswerWait"
   | "listConversations"
   | "getConversation"
   | "searchConversations"
+  | "searchNoteConversations"
   | "searchMinds"
   | "listMindSnippets"
   | "readMindContents"
   | "upgradeKeywordIndex"
   | "fillTextFingerprints"
   | "searchDocumentText"
+  | "searchClosest"
   | "renameConversation"
   | "deleteConversation"
   | "resolveReference"
@@ -47,6 +49,7 @@ export function apiConversations(
     askedChanges,
     conversations,
     conversationsChanged,
+    db,
     documents,
     examples,
     hosted,
@@ -56,6 +59,7 @@ export function apiConversations(
     minds,
     noModelForChecks,
     noteAdding,
+    noteConversationSearch,
     noteConversations,
     reframed,
     removeConversation,
@@ -72,10 +76,10 @@ export function apiConversations(
     stopConversationAnswer: async (input) => answers.stopInConversation(input),
     checkAnswerAgain: (input) => answers.checkAnswerAgain(input),
     estimateAnswerCheck: (input) => answers.estimateAnswerCheck(input),
-    usualAnswerWait: async (answerId) => conversations.usualWait(answerId),
     listConversations: async (options) => conversations.list(options),
     getConversation: async (conversationId) => conversations.content(conversationId),
     searchConversations: async (query) => conversations.search(query),
+    searchNoteConversations: async (query) => noteConversationSearch.search(query),
     searchMinds: async (query) => {
       const unlisted = new Set(
         listedMinds()
@@ -130,6 +134,21 @@ export function apiConversations(
       return documents.searchText(query, {
         ...options,
         ...(own ? { excludeDocumentIds: example } : {}),
+      });
+    },
+    searchClosest: async (query) => {
+      if (typeof query !== "string") throw new InvalidInputError({ key: "error.search.query" });
+      mindIndex.readChanged();
+      const listed = new Set(
+        listedMinds()
+          .filter(isListedMind)
+          .map((mind) => mind.id),
+      );
+      const example = examples.made().documentIds;
+      return closestMatches(db, query, {
+        listed,
+        excludeDocumentIds: documents.hasDocumentOutside(example) ? example : [],
+        saidAt: documents.saidAt,
       });
     },
     renameConversation: async (conversationId, title) => {

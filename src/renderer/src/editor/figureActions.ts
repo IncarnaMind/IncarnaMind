@@ -11,7 +11,7 @@ import {
   MIND_CONTENT_FIELD,
 } from "../../../core/api";
 import { chartCheckText, readChart } from "../../../shared/charts";
-import { keepCheckAsView } from "../../../shared/claimParts";
+import { judgedWhole, keepCheckAsView } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import { FORMULA_VERSION, showResult } from "../../../shared/formula";
 import { mindScopeOf } from "../../../shared/mindScope";
@@ -177,7 +177,7 @@ export function keepFigureViews(
     seen.add(span.check.id);
     const target = { ...span, ...(span.kind === "chart" && { node: true as const }) };
     const previous = span.check;
-    if (previous.parts) {
+    if (previous.parts || judgedWhole(previous)) {
       writeSentenceCheck(tr, target, keepCheckAsView(previous, chosen));
       continue;
     }

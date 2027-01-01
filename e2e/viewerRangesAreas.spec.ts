@@ -22,6 +22,7 @@ import {
   paletteFound,
   pointAndClick,
   removeDataFolder,
+  runCommand,
   setLanguage,
   setWindowSize,
   stubClipboard,
@@ -696,6 +697,13 @@ test("an area over a PDF chart or picture hands off to the User's own AI, by too
     const pictureReq = await readWaitingRequest(launch);
     expect(pictureReq.title).toBe("Picture");
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
+
+    // ⌘K turns it on as the button does, and Esc stops it.
+    const area = window.getByTestId("viewer-area-select");
+    await runCommand(window, "viewer.area.select", "Select an area as a figure");
+    await expect(area).toHaveAttribute("aria-pressed", "true");
+    await window.keyboard.press("Escape");
+    await expect(area).toHaveAttribute("aria-pressed", "false");
   } finally {
     await app.close();
   }
@@ -1156,6 +1164,8 @@ test("a wordless slide capture succeeds at fractional page zoom and with docked 
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1);
     });
+    await runCommand(window, "viewer.slide.ask", "Ask about this slide");
+    await expect.poll(() => urlsOpened(app), { timeout: 15_000 }).toHaveLength(2);
     if (process.platform !== "win32") {
       const fullWidth = await window.evaluate(() => globalThis.innerWidth);
       await app.evaluate(({ BrowserWindow }) => {
@@ -1171,7 +1181,7 @@ test("a wordless slide capture succeeds at fractional page zoom and with docked 
       try {
         await slide.hover();
         await pointAndClick(window, slide.getByTestId("viewer-slide-ask"));
-        await expect.poll(() => urlsOpened(app), { timeout: 15_000 }).toHaveLength(2);
+        await expect.poll(() => urlsOpened(app), { timeout: 15_000 }).toHaveLength(3);
         await expect(window.getByTestId("error-notice")).toHaveCount(0);
       } finally {
         await app.evaluate(({ BrowserWindow }) => {

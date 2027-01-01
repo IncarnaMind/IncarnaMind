@@ -20,8 +20,6 @@
  *   Mind (the assistant's own text written anew): Blocks kept as they are,
  *   each paragraph paired with the one it is most like and compared word by
  *   word, lists item by item, and other Blocks added or removed whole.
- * - `takeBackForRegenerate` rejects a Proposal and says where the text it
- *   covered is now, to make it again from that text.
  *
  * Nothing in the Mind is changed but by marks, attributes and the new words,
  * which are AI text (`GENERATED_MARK`) and stay so once accepted: the User's
@@ -32,6 +30,7 @@
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../shared/aiText";
 import { citationsBeforeTheStop, citedAttributesCover } from "../../shared/citationStop";
+import { LIST_ITEMS } from "../../shared/emptiedLists";
 import {
   hasTablePipe,
   looksLikeTable,
@@ -39,24 +38,18 @@ import {
   type TableAlign,
   tableStart,
 } from "../../shared/markdownTables";
-import {
-  hasMarkIn,
-  keyedFormats,
-  keyedMarkOf,
-  markKeyOf,
-  markValueOf,
-} from "../../shared/markKeys";
+import { hasMarkIn, keyedFormats, keyedMarkOf, markKeyOf } from "../../shared/markKeys";
 import { MISSING_NUMBER_WORDS } from "../../shared/missingNumbers";
 import { citesSource, linkSources, type NamedSource } from "../../shared/namedSources";
+import { plainSpaces } from "../../shared/plainSpaces";
 import {
   NODE_CHARACTER,
   readProposalAttribute,
-  readProposalRef,
   recordedTarget,
-  resolveProposals,
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
+import { inlineNodeKey, prepareRewriteTokens, splitHunksAroundKept } from "../agents/inlineKeep";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   emphasisOf,
@@ -72,6 +65,7 @@ import {
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
+  DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
   type LeftOutPart,
@@ -100,7 +94,20 @@ import {
   unescapeNames,
   unnameRemovals,
 } from "../edits/prompt";
+import { isLeftOut } from "../leftOut";
 import { cutAtRaised, isRaised, readRaised, verticalIn } from "../raisedDigits";
+import {
+  BLOCK_MARKER,
+  blockMarker,
+  escapeMarkers,
+  isItemKind,
+  kindBeside,
+  kindOf,
+  listOf,
+  readBlockMarker,
+  unescapeMarkers,
+  WRAPPERS,
+} from "./blockKinds";
 import {
   diffSteps,
   hunksOf,
@@ -123,19 +130,12 @@ import {
   unplacedSince,
 } from "./placed";
 import { graphemesOf, partsWords, type Reading, readChars } from "./readChars";
+import { takenOut } from "./withheldOrder";
 
 /** The Blocks whose text can be edited: Notes' and Answers' paragraphs and headings. */
 const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
 /** Elements whose text isn't edited, and whose Blocks aren't looked into. */
 const NOT_EDITED: ReadonlySet<string> = new Set(["question", "codeBlock", "blockMath"]);
-/** Containers a removed paragraph takes with it when it is all they hold. */
-const WRAPPERS: ReadonlySet<string> = new Set([
-  "listItem",
-  "bulletList",
-  "orderedList",
-  "blockquote",
-]);
-
 /** What a table holds, which a new table climbs out of to go beside: tables don't go in tables. */
 const TABLE_PARTS: ReadonlySet<string> = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
 
@@ -161,6 +161,12 @@ interface OldToken {
   text?: string;
   /** An inline node as the model reads it: "[1]", "$x^2$". */
   shown?: string;
+  /** Shown text of a chip or picture inline node for edit-time alignment (#4936). */
+  inlineShown?: string;
+  /** True for pictures and withheld chips kept untouched when a rewrite omits them (#4936). */
+  keep?: true;
+  /** True for withheld Citations kept as untouched anchors when matched in a whole-paragraph rewrite. */
+  anchor?: true;
   attributes?: Attributes;
   node?: InlineNode;
 }
@@ -202,70 +208,6 @@ interface Segment {
   kind: BlockKind;
 }
 
-/** A paragraph's or heading's kind of Block, from where it is. */
-function kindOf(element: Y.XmlElement): BlockKind {
-  if (element.nodeName === "heading") {
-    return `heading:${Math.min(6, Math.max(1, Number(element.getAttribute("level")) || 1))}`;
-  }
-  const parent = element.parent;
-  if (parent instanceof Y.XmlElement && parent.nodeName === "listItem") {
-    const list = parent.parent;
-    return list instanceof Y.XmlElement && list.nodeName === "orderedList" ? "numbered" : "bullet";
-  }
-  if (parent instanceof Y.XmlElement && parent.nodeName === "blockquote") return "quote";
-  return "paragraph";
-}
-
-/** How the model reads a paragraph's kind: a Markdown-like marker at its start; none for a plain one. */
-function blockMarker(kind: BlockKind): string {
-  if (kind.startsWith("heading:")) return `${"#".repeat(Number(kind.slice("heading:".length)))} `;
-  return kind === "bullet" ? "- " : kind === "numbered" ? "1. " : kind === "quote" ? "> " : "";
-}
-
-/** A Block's marker at a line's start, as the model writes it. */
-const BLOCK_MARKER = String.raw`(?:#{1,6}|[-*•]|\d+[.)]|>)[ \t]`;
-
-/**
- * Lines whose text starts like a Block's marker (a typed "1. Background", a
- * pasted "• Revenue grew"), after any backslashes that escape one: from the
- * paragraph's start, or only after its first line.
- */
-const LOOKS_MARKED = {
-  start: new RegExp(String.raw`(^|\n)(?=\\*${BLOCK_MARKER})`, "g"),
-  next: new RegExp(String.raw`(\n)(?=\\*${BLOCK_MARKER})`, "g"),
-};
-const ESCAPED_MARKER = {
-  start: new RegExp(String.raw`(^|\n)\\(?=\\*${BLOCK_MARKER})`, "g"),
-  next: new RegExp(String.raw`(\n)\\(?=\\*${BLOCK_MARKER})`, "g"),
-};
-
-/**
- * A paragraph's text with each line that would read as a Block's marker
- * escaped the way Markdown does ("\1. Background"), so that it stays text
- * (#703). The first line has nothing to escape after a marker of its own.
- */
-const escapeMarkers = (text: string, kind: BlockKind) =>
-  text.replace(LOOKS_MARKED[kind === "paragraph" ? "start" : "next"], "$1\\");
-
-/** One of the model's paragraphs with those escapes taken off: one backslash each. */
-const unescapeMarkers = (paragraph: string, marked: boolean) =>
-  paragraph.replace(ESCAPED_MARKER[marked ? "next" : "start"], "$1");
-
-/** A marker at the start of one of the model's paragraphs: its kind, and how long the marker is. */
-function readBlockMarker(paragraph: string): { kind: BlockKind; length: number } | null {
-  const marker = new RegExp(`^${BLOCK_MARKER}+`).exec(paragraph)?.[0];
-  if (marker === undefined) return null;
-  const hashes = /^#+/.exec(marker)?.[0].length;
-  const kind: BlockKind = hashes
-    ? `heading:${hashes}`
-    : marker.startsWith(">")
-      ? "quote"
-      : /^\d/.test(marker)
-        ? "numbered"
-        : "bullet";
-  return { kind, length: marker.length };
-}
-
 /** A stretch of a Mind's text, read for Edit with AI. */
 export interface Selection {
   segments: Segment[];
@@ -279,6 +221,11 @@ export interface Selection {
    * `figures`): marker "[=n]" is `figures[n - 1]`. Otherwise a figure reads as nothing.
    */
   figures: Y.XmlElement[];
+  /** Markers for material withheld from a model and the labels shown for it. */
+  withheld?: { marker: string; label: string }[];
+  /** Inline sources to check again if a Folder's wall changes before the request. */
+  inlineSources?: Y.XmlElement[];
+  withholdNode?: (node: Y.XmlElement) => string | null;
   /** The selected text as the editor reads it: an inline node as U+FFFC, a line per paragraph. */
   plain: string;
   /**
@@ -381,11 +328,11 @@ const hasProposal = (attributes: Attributes | undefined) =>
   hasMarkIn(PROPOSAL_INSERT_MARK, attributes) || hasMarkIn(PROPOSAL_DELETE_MARK, attributes);
 
 /**
- * How a token is compared: words as they are; an inline node by what it is,
+ * How a token is compared: words as they are, any kind of space alike; an inline node by what it is,
  * after a character no text holds (`n`: a Citation's or footnote's marker).
  */
 const keyOf = {
-  text: (text: string) => text,
+  text: plainSpaces,
   citation: (n: number) => `\u0000c${n}`,
   footnote: (n: number) => `\u0000f${n}`,
   figure: (n: number) => `\u0000g${n}`,
@@ -407,6 +354,8 @@ export function readSelection(
   missingNumber: string | null = null,
   figures = false,
   all = textBlocks(blocks),
+  withholdNode?: (node: Y.XmlElement) => string | null,
+  inlineText?: (node: Y.XmlElement) => { text: string; keep?: boolean } | null,
 ): ReadResult {
   const first = all.findIndex(
     ({ element }) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === from.blockId,
@@ -424,6 +373,8 @@ export function readSelection(
   const citedElements: Y.XmlElement[] = [];
   const footnotes: Y.XmlElement[] = [];
   const figureNodes: Y.XmlElement[] = [];
+  const inlineSources: Y.XmlElement[] = [];
+  const withheld: { marker: string; label: string }[] = [];
   const segments: Segment[] = [];
   const plain: string[] = [];
   const text: string[] = [];
@@ -438,7 +389,13 @@ export function readSelection(
       const id = attributes[BLOCK_ID_ATTRIBUTE] ?? citationElementId(node);
       citations.push(id ? { ...attributes, [BLOCK_ID_ATTRIBUTE]: id } : attributes);
       citedElements.push(node);
-      return { key: keyOf.citation(citations.length), shown: `[${citations.length}]` };
+      const label = withholdNode?.(node);
+      if (label != null) withheld.push({ marker: `[${citations.length}]`, label });
+      return {
+        key: keyOf.citation(citations.length),
+        shown: `[${citations.length}]`,
+        ...(label != null && { anchor: true as const }),
+      };
     }
     if (name === FOOTNOTE_NODE) {
       footnotes.push(node);
@@ -448,8 +405,14 @@ export function readSelection(
         source: node,
       };
     }
-    if (name === CALCULATED_FIGURE_NODE && figures) {
+    const label = withholdNode?.(node);
+    if (name === CALCULATED_FIGURE_NODE || name === DOCUMENT_CHIP_NODE) inlineSources.push(node);
+    if (
+      (name === CALCULATED_FIGURE_NODE && figures) ||
+      ((name === CALCULATED_FIGURE_NODE || name === DOCUMENT_CHIP_NODE) && label != null)
+    ) {
       figureNodes.push(node);
+      if (label != null) withheld.push({ marker: `[=${figureNodes.length}]`, label });
       return { key: keyOf.figure(figureNodes.length), shown: `[=${figureNodes.length}]` };
     }
     if (name === MATH) {
@@ -461,14 +424,24 @@ export function readSelection(
       marks++;
       return { key: keyOf.missing(), shown: missingNumber };
     }
-    // Nothing the model can keep: it comes back without it, for the User to review.
-    return { key: keyOf.node(name, index), shown: "" };
+    return inlineNodeKey(node, keyOf.node(name, index), inlineText);
   };
   for (const [index, { element }] of chosen.entries()) {
     const size = sizeOf(element);
     const start = index === 0 ? from.offset : 0;
     const end = index === chosen.length - 1 ? to.offset : size;
     if (start < 0 || end > size || start > end) return { ok: false, reason: "changed" };
+    const blocked = withholdNode?.(element);
+    if (blocked != null) {
+      const original = tokensIn(element, start, end, (_node, _attributes, position) => ({
+        key: keyOf.node("withheld", position),
+        shown: "",
+      }));
+      if (!original) return { ok: false, reason: "has-proposals" };
+      plain.push(original.map((token) => token.text ?? NODE_CHARACTER).join(""));
+      context.push(blocked);
+      continue;
+    }
     const tokens = tokensIn(element, start, end, nodeToken);
     if (!tokens) return { ok: false, reason: "has-proposals" };
     // The spaces at either end stay as they are.
@@ -497,7 +470,11 @@ export function readSelection(
     });
     plain.push(tokens.map((token) => token.text ?? NODE_CHARACTER).join(""));
     text.push(modelText);
-    context.push(blockText(element, missingNumber));
+    context.push(
+      isLeftOut(element)
+        ? blockText(element, missingNumber, start, end)
+        : blockText(element, missingNumber),
+    );
     characters += shownText.length;
   }
   const firstBlock = chosen[0]?.element;
@@ -517,6 +494,9 @@ export function readSelection(
       citedElements,
       footnotes,
       figures: figureNodes,
+      ...(withheld.length > 0 && { withheld }),
+      ...(inlineSources.length > 0 && { inlineSources }),
+      ...(withholdNode && { withholdNode }),
       plain: plain.join("\n"),
       text: paragraphs.join("\n\n"),
       named: paragraphs
@@ -524,10 +504,20 @@ export function readSelection(
         .join("\n\n"),
       marked,
       context: context.join("\n\n"),
-      before: firstBlock
-        ? nearWords(blockText(firstBlock, missingNumber, 0, from.offset), "before")
-        : "",
-      after: lastBlock ? nearWords(blockText(lastBlock, missingNumber, to.offset), "after") : "",
+      before:
+        firstBlock && !isLeftOut(firstBlock)
+          ? nearWords(
+              withholdNode?.(firstBlock) ?? blockText(firstBlock, missingNumber, 0, from.offset),
+              "before",
+            )
+          : "",
+      after:
+        lastBlock && !isLeftOut(lastBlock)
+          ? nearWords(
+              withholdNode?.(lastBlock) ?? blockText(lastBlock, missingNumber, to.offset),
+              "after",
+            )
+          : "",
       characters,
       missingNumber,
       marks,
@@ -560,7 +550,7 @@ function blockOf(segment: Segment, blocks: Y.XmlFragment): unknown {
   let block: Y.XmlElement | null = null;
   for (let at: unknown = segment.element; at instanceof Y.XmlElement; at = at.parent) {
     if (at.nodeName === "table") return at;
-    if (at.nodeName === "listItem" && block === null) block = at;
+    if (LIST_ITEMS.has(at.nodeName) && block === null) block = at;
     // An XmlElement is an XmlFragment too: only the Mind's own fragment is the top.
     if (at.parent === blocks) return block ?? segment.element;
   }
@@ -587,7 +577,15 @@ export function selectionParts(
     const from = placeOf(first, "from");
     const to = placeOf(last, "to");
     if (!from || !to) return null;
-    const result = readSelection(blocks, from, to, selection.missingNumber);
+    const result = readSelection(
+      blocks,
+      from,
+      to,
+      selection.missingNumber,
+      false,
+      undefined,
+      selection.withholdNode,
+    );
     return result.ok ? result.selection : null;
   };
   // The runs of segments inside one Block: a part is whole ones of these.
@@ -659,12 +657,14 @@ export function withBlocksAround(blocks: Y.XmlFragment, selection: Selection): S
   const to = last ? all.indexOf(last) : -1;
   if (from < 0 || to < from) return selection;
   const words = selection.missingNumber;
-  const before =
-    from > 0 ? endingWith(blockText(all[from - 1] as Y.XmlElement, words), AROUND_CHARACTERS) : "";
-  const after =
-    to < all.length - 1
-      ? startingWith(blockText(all[to + 1] as Y.XmlElement, words), AROUND_CHARACTERS)
+  const beside = (at: number) => {
+    const element = all[at];
+    return element && !isLeftOut(element)
+      ? (selection.withholdNode?.(element) ?? blockText(element, words))
       : "";
+  };
+  const before = endingWith(beside(from - 1), AROUND_CHARACTERS);
+  const after = startingWith(beside(to + 1), AROUND_CHARACTERS);
   if (before === "" && after === "") return selection;
   return {
     ...selection,
@@ -745,6 +745,9 @@ const wordsIn = (text: string) =>
 interface NodeKey {
   key: string;
   shown?: string;
+  inlineShown?: string;
+  keep?: true;
+  anchor?: true;
   source?: Y.XmlElement;
 }
 
@@ -789,13 +792,20 @@ function tokensIn(
     if (child.start < start || child.start >= end) continue;
     const attributes = child.node.getAttributes() as Attributes;
     if (PROPOSAL_ATTRIBUTE in attributes) return null;
-    const { key, shown, source } = keyNode(child.node, attributes, tokens.length);
+    const { key, shown, inlineShown, keep, anchor, source } = keyNode(
+      child.node,
+      attributes,
+      tokens.length,
+    );
     tokens.push({
       key,
       from: child.start,
       to: child.start + 1,
       target: targetText(child.node),
       ...(shown !== undefined && { shown }),
+      ...(inlineShown !== undefined && { inlineShown }),
+      ...(keep && { keep }),
+      ...(anchor && { anchor }),
       node: { name: child.node.nodeName, attributes, ...(source && { source }) },
     });
   }
@@ -1310,7 +1320,7 @@ function newParagraphs(
     if (!source) return null;
     return {
       key: keyOf.figure(n),
-      node: { name: CALCULATED_FIGURE_NODE, attributes: source.getAttributes() as Attributes },
+      node: { name: source.nodeName, attributes: source.getAttributes() as Attributes },
     };
   };
   // A figure's marker is read only where the selection was read with its figures.
@@ -1462,7 +1472,7 @@ function newParagraphs(
               ...(first.name === null && second.name === null && strayOf(second.rest)),
               ...(second.name !== null && { name: second.name }),
               marker,
-              paragraph: unescaped(unescapeMarkers(second.rest, marker !== null)),
+              paragraph: unescaped(unescapeMarkers(second.rest, marker?.kind ?? null)),
               namesOne: namesOne(second.rest),
             };
           }),
@@ -1743,15 +1753,6 @@ function elementOf(node: InlineNode, newId: () => string): Y.XmlElement {
 /** The selection's Citation each Citation a rewrite wrote stands for, by its id (#1933). */
 const citing = new WeakMap<Y.XmlElement, string>();
 
-/** Whether the rewrite takes the element out: it, or a Block it is in, is a change that removes it. */
-function takenOut(element: Y.XmlElement): boolean {
-  if (element._item?.deleted) return true;
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    if (readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "delete") return true;
-  }
-  return false;
-}
-
 /**
  * Each of the selection's Citations goes by its id in one place only (#1933): where it was, while
  * the rewrite keeps it there, else the first Citation the new text writes for it, which moved
@@ -1909,7 +1910,7 @@ function paragraphOf(
 }
 
 /** The element a removed paragraph takes with it: the list item, list or quote that holds only it. */
-function removedWith(element: Y.XmlElement): Y.XmlElement {
+export function removedWith(element: Y.XmlElement): Y.XmlElement {
   let current = element;
   let parent = current.parent;
   while (parent instanceof Y.XmlElement && WRAPPERS.has(parent.nodeName) && parent.length === 1) {
@@ -2035,16 +2036,16 @@ function addBlock(
     heading ? "heading" : "paragraph",
     heading ? { level: Number(kind.slice("heading:".length)) } : {},
   );
-  const listType = kind === "bullet" ? "bulletList" : kind === "numbered" ? "orderedList" : null;
+  const list = listOf(kind);
   const item = place.element.parent;
   if (
-    listType &&
+    list &&
     item instanceof Y.XmlElement &&
-    item.nodeName === "listItem" &&
+    item.nodeName === list.item.type &&
     item.parent instanceof Y.XmlElement &&
-    item.parent.nodeName === listType
+    item.parent.nodeName === list.type
   ) {
-    const added = createElement({ type: "listItem" });
+    const added = createElement(list.item);
     setProposal(added, proposal);
     added.insert(0, [text]);
     addBeside(item, [added], place.side);
@@ -2056,10 +2057,10 @@ function addBlock(
     return text;
   }
   let block = text;
-  if (listType) {
-    const added = createElement({ type: "listItem" });
+  if (list) {
+    const added = createElement(list.item);
     added.insert(0, [text]);
-    block = createElement({ type: listType });
+    block = createElement({ type: list.type });
     block.insert(0, [added]);
   } else if (kind === "quote") {
     block = createElement({ type: "blockquote" });
@@ -2150,9 +2151,7 @@ function writeHunks(
   newId: () => string,
   notes: CitationNotes,
 ): void {
-  // Once the reply gives words a look, a word that only changed its look is a change.
-  const looked = written.some((token) => token.look);
-  const tokens = looked ? withoutLookOnCode(segment.tokens, written) : written;
+  const { tokens, looked } = prepareRewriteTokens(segment.tokens, written, wordsIn);
   const steps = diffSteps(
     segment.tokens.map((token) =>
       looked ? lookedKey(token.key, token.text, lookOf(token.attributes)) : token.key,
@@ -2171,6 +2170,7 @@ function writeHunks(
   ) {
     hunks = [{ oldFrom: 0, oldTo: segment.tokens.length, newFrom: 0, newTo: tokens.length }];
   }
+  hunks = splitHunksAroundKept(hunks, segment.tokens, tokens);
   const refs = hunks.map((hunk) => next(targetOf(segment.tokens.slice(hunk.oldFrom, hunk.oldTo))));
   for (let at = hunks.length - 1; at >= 0; at--) {
     const hunk = hunks[at] as (typeof hunks)[number];
@@ -2203,30 +2203,6 @@ function keepsLaterOf(old: readonly OldToken[]): KeepsLater {
     const lateCut = sameMarks(marks(late), marks(late - 1));
     return earlyCut === lateCut ? count(early) > count(late) : earlyCut;
   };
-}
-
-/**
- * The reply's words with no look where they keep words that are code: code holds no other look,
- * so a word the reply only made bold, italic or struck there is no change (#2362).
- */
-function withoutLookOnCode(old: readonly OldToken[], tokens: readonly NewToken[]): NewToken[] {
-  const steps = diffSteps(
-    old.map((token) => token.key),
-    tokens.map((token) => token.key),
-  );
-  const kept = [...tokens];
-  let from = 0;
-  let to = 0;
-  for (const step of steps) {
-    const was = old[from];
-    const now = kept[to];
-    if (step === "equal" && now?.look && was?.attributes && INLINE_CODE_MARK in was.attributes) {
-      kept[to] = { ...now, look: {} };
-    }
-    if (step !== "insert") from++;
-    if (step !== "delete") to++;
-  }
-  return kept;
 }
 
 /** A Proposal maker: each new Proposal of `request`, recording the text it changes, in order. */
@@ -2329,7 +2305,6 @@ function placeLikeness(segment: Segment, paragraph: NewParagraph): number {
  * AI edits), so a bullet on a degree never reads as turning into one on a job.
  */
 const COUNTERPART_LIKENESS = 0.25;
-const LIST_ITEMS: ReadonlySet<BlockKind> = new Set(["bullet", "numbered"]);
 
 const SCRIPTS: readonly [string, RegExp][] = [
   ["cjk", /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u],
@@ -2362,7 +2337,7 @@ function scriptOf(tokens: readonly { text?: string }[]): string | null {
  * is being translated, since a translation shares no words with it.
  */
 function counterpart(segment: Segment, alike: number, translating: boolean): boolean {
-  return !LIST_ITEMS.has(segment.kind) || alike >= COUNTERPART_LIKENESS || translating;
+  return !isItemKind(segment.kind) || alike >= COUNTERPART_LIKENESS || translating;
 }
 
 /**
@@ -3639,20 +3614,13 @@ export function createRewriteStream(
             const paragraph = paragraphs[taken];
             const segment = segments[0];
             if (!paragraph) continue;
-            const sameKind =
-              segment !== undefined &&
-              !paragraph.table &&
-              (paragraph.kind === null || paragraph.kind === segment.kind);
-            if (taken === 0 && sameKind) pairWith(paragraph, 0);
-            // After a list item, a paragraph that names no kind is the next item.
-            else if (
-              segment &&
-              LIST_ITEMS.has(segment.kind) &&
-              paragraph.kind === null &&
-              !paragraph.table
-            )
-              addNew({ ...paragraph, kind: segment.kind });
-            else addNew(paragraph);
+            if (!segment || paragraph.table) {
+              addNew(paragraph);
+              continue;
+            }
+            const kind = kindBeside(segment.kind, paragraph.kind, taken === 0);
+            if (taken === 0 && (kind === null || kind === segment.kind)) pairWith(paragraph, 0);
+            else addNew({ ...paragraph, kind });
           }
           return;
         }
@@ -3834,6 +3802,16 @@ export function createRewriteStream(
           : [],
       ),
 
+    /** Markers (`[n]`, `[=n]`) on paragraphs the text omitted and left untouched. */
+    omittedMarkers: (): Set<string> =>
+      new Set(
+        kept
+          .filter((segment) => !quotedOutOf.has(segment) && !unchangedNamed.has(segment))
+          .flatMap((segment) =>
+            segment.tokens.flatMap((token) => (token.shown ? [token.shown] : [])),
+          ),
+      ),
+
     /** Where the next paragraph goes; null with no place for any. */
     writingAt(): RewritePlace | null {
       if (byName) {
@@ -3870,7 +3848,7 @@ export function proposeAfter(
     return { proposals: [], droppedCitations: 0, notes: noNotes() };
   const { proposals, next } = proposalsOf(request, newId);
   const paragraphs = text
-    .replace(/\s*\[\^?\d+\]/g, "")
+    .replace(/[ \t]*\[[=^]?\d+\]/g, "")
     .split(/\n[ \t]*\n+/)
     .map((paragraph) => paragraph.trim())
     .filter((paragraph) => paragraph !== "");
@@ -3883,68 +3861,4 @@ export function proposeAfter(
   );
   addAfter(top, added);
   return { proposals, droppedCitations: 0, notes: noNotes() };
-}
-
-// ---------------------------------------------------------------------------
-// Making a change again
-
-/** The Block-wide Proposal an element is in: its own `proposal` attribute, or one of a Block around it. */
-function wholeProposal(element: Y.XmlElement): ProposalAttribute | null {
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    const attribute = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (attribute) return attribute;
-  }
-  return null;
-}
-
-/**
- * Rejects the Proposal `id`, in the caller's Yjs transaction, and says where
- * the text it covered is now: from where it starts to the end of the last
- * word it removes, the User's words among them included, for the request to
- * be made again from that text. Null when no paragraph or heading holds
- * text of it (it only added a Block), and nothing is changed then.
- */
-export function takeBackForRegenerate(
-  blocks: Y.XmlFragment,
-  id: string,
-): { from: TextPlace; to: TextPlace } | null {
-  let from: TextPlace | null = null;
-  let to: TextPlace | null = null;
-  const isIt = (value: unknown) => readProposalRef(value)?.id === id;
-  for (const { element } of textBlocks(blocks)) {
-    const blockId = stringOf(element.getAttribute(BLOCK_ID_ATTRIBUTE));
-    const whole = wholeProposal(element);
-    if (whole?.id === id) {
-      if (whole.kind === "delete") {
-        from ??= { blockId, offset: 0 };
-        to = { blockId, offset: sizeOf(element) };
-      }
-      continue;
-    }
-    /** Where each part will be once the Proposal is rejected: what it adds won't be there. */
-    let offset = 0;
-    for (const child of layout(element)) {
-      if (child.node instanceof Y.XmlText) {
-        for (const run of child.node.toDelta() as Run[]) {
-          const length = typeof run.insert === "string" ? run.insert.length : 1;
-          const adds = isIt(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
-          const removes = isIt(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
-          if (adds || removes) from ??= { blockId, offset };
-          if (adds) continue;
-          offset += length;
-          if (removes) to = { blockId, offset };
-        }
-        continue;
-      }
-      const attribute = readProposalAttribute(child.node.getAttribute(PROPOSAL_ATTRIBUTE));
-      const mine = attribute?.id === id;
-      if (mine) from ??= { blockId, offset };
-      if (mine && attribute?.kind === "insert") continue;
-      offset += 1;
-      if (mine) to = { blockId, offset };
-    }
-  }
-  if (!from) return null;
-  resolveProposals(blocks, (ref) => ref.id === id, "reject");
-  return { from, to: to ?? from };
 }

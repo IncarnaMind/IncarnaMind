@@ -1,14 +1,32 @@
+import * as Y from "yjs";
 import { chosenCitationStyle, citationStyleIn } from "../../shared/mindCitationStyle";
 import { isPaperOrBook } from "../../shared/references";
+import { outsideWallGateFor, outsideWallOmit } from "../answers/checks/outsideWall";
 import { addCitedVersions, type CitedVersions } from "../answers/citedVersions";
 import { createCiting } from "../answers/citing";
 import type { Document, MindCitationStyle } from "../api";
 import { createCitationStyles } from "../citationStyles";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { NoteReader } from "../exports/agentWordFiles";
+import { isLeftOut } from "../leftOut";
 import { mindTextLanguage } from "../mindText";
+import { textBlocks } from "../proposals/write";
 import { createSuggestions } from "../suggestions";
 import type { Stage8 } from "./setupAnswers";
+
+const elementTextContent = (node: Y.XmlElement | Y.XmlText): string =>
+  node instanceof Y.XmlText
+    ? (node.toDelta() as { insert: unknown }[])
+        .map(({ insert }) => (typeof insert === "string" ? insert : ""))
+        .join("")
+    : node
+        .toArray()
+        .map((child) =>
+          child instanceof Y.XmlText || child instanceof Y.XmlElement
+            ? elementTextContent(child)
+            : "",
+        )
+        .join("");
 
 export function setupMindActions(ctx: Stage8) {
   const {
@@ -36,6 +54,11 @@ export function setupMindActions(ctx: Stage8) {
     tagsChanged,
     wall,
     writableMind,
+    hasWallOutside,
+    mayRecheckIn,
+    walledDocument,
+    walledFolder,
+    walledFolderName,
   } = ctx;
   /** Whether a Mind is the tab shown in a group of one of these windows. */
   const mindShown = (mindId: string | null, windowIds: readonly string[]) =>
@@ -68,6 +91,27 @@ export function setupMindActions(ctx: Stage8) {
     citing,
     requireMind: (mindId) => {
       writableMind(mindId);
+    },
+    safeParagraph: (mindId, blockId, paragraph) => {
+      const gate = outsideWallGateFor(mindId, {
+        documents,
+        hasWallOutside,
+        mayRecheckIn,
+        walledDocument,
+        walledFolder,
+        walledFolderName,
+      });
+      if (!gate) return paragraph;
+      if (!blockId) return null;
+      return content.read(mindId, (blocks) => {
+        const element = textBlocks(blocks).find(
+          (line) => line.element.getAttribute("id") === blockId,
+        )?.element;
+        if (!element || isLeftOut(element) || outsideWallOmit(blocks, gate)?.elements.has(element))
+          return null;
+        const text = elementTextContent(element);
+        return text === paragraph ? text : null;
+      });
     },
     wall,
     searchableCount: (documentIds) => documents.searchableCount(documentIds ?? undefined),
@@ -159,6 +203,8 @@ export function setupMindActions(ctx: Stage8) {
       );
       return { deleted: mind, meetingIds: meeting.meetingIds };
     });
+    late.ownAiConversations.stopMind(deleted.id);
+    late.checkItems.stopItemCheck({ kind: "note", mindId: deleted.id }, { keepQueued: true });
     for (const meetingId of meetingIds) late.meetingFill.halt(meetingId);
     content.removed(deleted.id, at);
     mindsChanged();

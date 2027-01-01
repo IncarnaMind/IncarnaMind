@@ -18,6 +18,7 @@ import { commentRuns } from "./editor/commentSchema";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import type { Words } from "./lineNames";
+import { noteAskShownNow } from "./ownAiInNote";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
@@ -129,7 +130,17 @@ export function saveComment(
     ? { ...before, text }
     : { id, author: null, createdAt, text, resolvedAt: null, replies: [] };
   if (!before && place && !editor.isDestroyed) {
-    editor.chain().focus().setTextSelection(place).setMark(COMMENT_MARK, { id }).run();
+    editor
+      .chain()
+      .command(({ tr, state }) => {
+        const type = state.schema.marks[COMMENT_MARK];
+        if (!type) return false;
+        tr.addMark(place.from, place.to, type.create({ id }));
+        return true;
+      })
+      .setTextSelection(place.to)
+      .run();
+    editor.commands.focus();
   }
   write(doc, id, after);
   pushCommentChange((t) => t("undo.addedComment"), doc, id, before, after);
@@ -252,13 +263,15 @@ export async function addressComment(
     quote: quoteAt(editor, place),
   });
   const again = () => addressComment(editor, mindId, doc, id);
+  // The Note's own input takes the words selected as its quote (#3627).
+  const inNote = noteAskShownNow(mindId) && editor.commands.setTextSelection(place);
   const applied = await requestEdit(
     editor,
     mindId,
     doc,
     "instruction",
     instruction,
-    place,
+    inNote ? undefined : place,
     undefined,
     again,
   );

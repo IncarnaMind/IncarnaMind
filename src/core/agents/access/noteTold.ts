@@ -1,5 +1,6 @@
-import { type LiveDocument, liveDocumentOf } from "../../../shared/citations";
+import { type LiveDocument, liveDocumentOf, withShownName } from "../../../shared/citations";
 import { type LibrarySource, NOT_IN_A_FOLDER_ID } from "../../api";
+import { withheldFigureOf } from "../../checkRecord/wallWording";
 import { citationOf } from "../citationAttributes";
 import { citeTag } from "../citations";
 import { type ChangeEnd, mergeReadKnown, nextWriteSeq } from "../namedNotePlaces";
@@ -163,43 +164,67 @@ export function createNoteTold(
     inScope: ReadonlySet<string>,
     cited: string[],
     live: readonly LiveDocument[] = deps.liveDocuments(),
-  ) => ({
-    citation: (attributes: Record<string, unknown>) => {
-      const kept = citationOf(attributes);
-      // A Document deleted and added again is its Citations' source, as read_mind names it: the
-      // token is of its Passage that holds the quote.
+    mindId?: string,
+  ) => {
+    const wallWriting = mindId ? (deps.wallWriting?.(mindId) ?? null) : null;
+    const figure = withheldFigureOf(wallWriting);
+    const language = deps.language();
+    const chartFootnote = (attributes: Record<string, unknown>) => {
+      const kept = withShownName(citationOf(attributes), live);
       const documentId = liveDocumentOf(kept, live)?.id ?? kept.documentId;
-      if (!inScope.has(documentId) || kept.check !== "found" || kept.passageId === "") return null;
-      if (conversationFiles) {
-        cited.push(documentId);
-        return null;
+      if (!inScope.has(documentId)) {
+        return { source: t("agents.mind.outsideCitation"), unverified: false };
       }
-      const replacement =
-        documentId === kept.documentId
-          ? null
-          : deps
-              .passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER)
-              .find((passage) => kept.quote !== "" && passage.text.includes(kept.quote));
-      if (replacement === undefined) return null;
-      const citation = replacement
-        ? {
-            ...kept,
-            documentId,
-            passageId: replacement.passageId,
-            documentName: replacement.documentName,
-            contentHash: replacement.contentHash,
-          }
-        : kept;
       cited.push(documentId);
-      return citeTag(mint(pairing, citation).token);
-    },
-    waiting: t("agents.mind.waiting"),
-    busy: t("agents.mind.busy"),
-    yours: t("agents.mind.yours"),
-    yoursRemoved: t("agents.mind.yoursRemoved"),
-    table: (rows: number) => t("agents.mind.table", { rows: rowsSaid(rows, t) }),
-    untitledTab: (number: number) => t("noteTabs.defaultTitle", { n: number }),
-  });
+      return { source: kept.documentName, unverified: kept.check !== "found" };
+    };
+    return {
+      citation: (attributes: Record<string, unknown>) => {
+        const kept = citationOf(attributes);
+        // A Document deleted and added again is its Citations' source, as read_mind names it: the
+        // token is of its Passage that holds the quote.
+        const documentId = liveDocumentOf(kept, live)?.id ?? kept.documentId;
+        if (!inScope.has(documentId) || kept.check !== "found" || kept.passageId === "")
+          return null;
+        if (conversationFiles) {
+          cited.push(documentId);
+          return null;
+        }
+        const replacement =
+          documentId === kept.documentId
+            ? null
+            : deps
+                .passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER)
+                .find((passage) => kept.quote !== "" && passage.text.includes(kept.quote));
+        if (replacement === undefined) return null;
+        const citation = replacement
+          ? {
+              ...kept,
+              documentId,
+              passageId: replacement.passageId,
+              documentName: replacement.documentName,
+              contentHash: replacement.contentHash,
+            }
+          : kept;
+        cited.push(documentId);
+        return citeTag(mint(pairing, citation).token);
+      },
+      ...(figure && { figure }),
+      wallWriting,
+      language,
+      comparisonText: t,
+      chartFootnote,
+      waiting: t("agents.mind.waiting"),
+      busy: t("agents.mind.busy"),
+      leftOut: t("agents.mind.leftOut"),
+      leftOutMany: t("agents.mind.leftOutMany"),
+      leftOutChosen: t("agents.mind.leftOutChosen"),
+      yours: t("agents.mind.yours"),
+      yoursRemoved: t("agents.mind.yoursRemoved"),
+      table: (rows: number) => t("agents.mind.table", { rows: rowsSaid(rows, t) }),
+      untitledTab: (number: number) => t("noteTabs.defaultTitle", { n: number }),
+    };
+  };
   /** Everything the pairing may read now: its Documents, its Folders and the Notes there it reaches. */
   const reachOf = (pairing: AdmittedPairing) => {
     let minds: Set<string> | null = null;

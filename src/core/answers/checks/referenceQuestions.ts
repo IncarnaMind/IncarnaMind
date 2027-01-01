@@ -8,6 +8,7 @@ import {
   forgetReferenceAnswers,
   leavesOut,
   leftOutKeys,
+  pieceKey,
   type ReferenceProposal,
   writeReferenceAnswers,
 } from "../../../shared/referenceEntries";
@@ -18,6 +19,7 @@ import type { CheckDraw, CheckShare } from "./judgedOutside";
 import {
   answered,
   type DirectRefs,
+  deferEmpty,
   namedOf,
   numberedAsks,
   type OfferedBlock,
@@ -164,9 +166,14 @@ function keepAnswer(
   const seen = asks.filter(({ blockId, full }) => proposal.texts.get(blockId) === full);
   const shown = new Set(seen.map(({ blockId }) => blockId));
   const named = new Set([...namedOf(asks, answer)].filter((blockId) => shown.has(blockId)));
+  const pieces = seen.flatMap(({ b, blockId, full, piece }) =>
+    piece !== undefined && answer.includes(b) && !named.has(blockId)
+      ? [pieceKey(blockId, full, piece)]
+      : [],
+  );
   if (seen.length > 0) {
     content.editSettings(mindId, (settings) =>
-      writeReferenceAnswers(settings, seen, named, proposal.texts),
+      writeReferenceAnswers(settings, seen, named, proposal.texts, pieces),
     );
   }
   return named;
@@ -266,8 +273,12 @@ export function referenceQuestionsOf<L extends ListLine>(
     answerReferences(mindId, share, task, answer) {
       const ask = share.references?.byTask.get(task);
       if (!ask) return;
-      share.references?.byTask.delete(task);
-      const { lines, recorded, leaves } = applyAnswer(mindId, ask, answer);
+      const deferred = deferEmpty(share.references, task, answer);
+      if (deferred) forgetAsked(share.references, task);
+      else share.references?.byTask.delete(task);
+      const { lines, recorded, leaves } = deferred
+        ? { lines: listOf(mindId).lines, recorded: false, leaves: () => false }
+        : applyAnswer(mindId, ask, answer);
       // Every line the page held, those edited or deleted since too, or the Check never ends.
       const now = new Map(lines.map((line) => [idOf(line), line]));
       for (const id of ask.flatMap((each) => each.lines)) {

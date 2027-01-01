@@ -43,6 +43,47 @@ export type StoredTurnAsk = Pick<
 export const canReaskTurn = (turn: Pick<NoteTurn, "quote" | "composed">): boolean =>
   turn.quote === "" || turn.composed?.kind === "card-followup";
 
+/** True when a request or stored turn holds plain whole-Note words typed by the User. */
+export const isPlainWholeNoteAsk = (
+  ask: Pick<
+    StoredTurnAsk,
+    "quote" | "fix" | "composed" | "fixAsk" | "reviseProposal" | "quoteCheck" | "purpose"
+  >,
+): boolean =>
+  ask.quote === "" &&
+  !ask.fix &&
+  !ask.composed &&
+  !ask.fixAsk &&
+  !ask.reviseProposal &&
+  !ask.quoteCheck &&
+  !ask.purpose;
+
+export interface RestoredDraft {
+  turnId: string;
+  words: string;
+  conversationId?: string | null;
+  unsent?: true;
+}
+
+/** Builds a restored-draft record for a plain whole-Note preflight problem, or null. */
+export function unsentDraftToRemember(
+  start: { turnId?: string; problem: NoteTurnProblem },
+  conversationId: string | null,
+  asked: NoteAsked,
+  hasQueuedOrTyped: boolean,
+): RestoredDraft | null {
+  if (
+    hasQueuedOrTyped ||
+    start.turnId === undefined ||
+    isUnsentRowProblem(start.problem) ||
+    !isPlainWholeNoteAsk(asked) ||
+    asked.words.trim() === ""
+  ) {
+    return null;
+  }
+  return { turnId: start.turnId, conversationId, words: asked.words, unsent: true };
+}
+
 /**
  * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `quote`,
  * `purpose`, `fix`, `composed`, `fixAsk`, `reviseProposal`, `quoteCheck`). Turns asked about
@@ -67,7 +108,7 @@ export function askedFromTurn(
 /** Builds the app-link fallback payload for `askAgainInNote`, or null when quotes cannot be verified. */
 export function linkFallbackForAsked(asked: NoteAsked): {
   ask: { kind: "fix"; sentences: NoteFixRequest["sentences"] } | { kind: "question"; text: string };
-  opts?: { documentId: string };
+  opts: { documentId?: string; reportNone: true };
 } | null {
   if (asked.quoteCheck) return null;
   const unverifiedUpdateQuote =
@@ -79,8 +120,11 @@ export function linkFallbackForAsked(asked: NoteAsked): {
     ask: asked.fix
       ? { kind: "fix" as const, sentences: asked.fix.sentences.slice(0, MAX_ASKED_SENTENCES) }
       : { kind: "question" as const, text: asked.words },
-    ...(asked.composed?.kind === "update-citation" &&
-      asked.composed.documentId && { opts: { documentId: asked.composed.documentId } }),
+    opts: {
+      ...(asked.composed?.kind === "update-citation" &&
+        asked.composed.documentId && { documentId: asked.composed.documentId }),
+      reportNone: true,
+    },
   };
 }
 

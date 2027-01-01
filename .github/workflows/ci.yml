@@ -251,7 +251,7 @@ jobs:
             for _ in $(seq 100); do [ -S "/tmp/.X11-unix/X$number" ] && break; sleep 0.2; done
             test -S "/tmp/.X11-unix/X$number"
           done
-          DISPLAY=:98 INCARNAMIND_DISPLAYS=:98,:99 npm run test:smoke -- --workers=2 $specs
+          DISPLAY=:98 INCARNAMIND_DISPLAYS=:98,:99 node scripts/namesLookedUp.ts npm run test:smoke -- --workers=2 $specs
       # The feel check's frames stay on disk without ffmpeg, and are too many to upload.
       - if: failure()
         uses: actions/upload-artifact@v7

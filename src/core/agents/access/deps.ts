@@ -24,7 +24,6 @@ import type {
   AgentNoteChange,
   AgentOpened,
   AgentToolName,
-  AskedSentence,
   CitationLocation,
   CitationRecheck,
   DocumentStatus,
@@ -37,13 +36,13 @@ import type {
 } from "../../api";
 import type { CitedPlace } from "../../citedPages";
 import type { CitationSource } from "../../documents";
+import type { PlacedDocuments } from "../../documents/placed";
 import type { SearchPage, WindowedPassage } from "../../documents/search";
 import type { SearchToolParameters } from "../../documents/searchTool";
 import type { WordMade, WordSaved, WordSource } from "../../exports/agentWordFiles";
 import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
 import type { NoteTranscript } from "../../meetings/oneItem";
-import type { Footnote } from "../../mindText";
 import type { OutsideCallInfo } from "../../ownAiUsage";
 import type { AiRequestPlace } from "../../usageEvents";
 import type { AskedChecks, SingleSentenceCheckScope } from "../askedChecks";
@@ -51,6 +50,8 @@ import type { CanvasToolDeps } from "../canvases";
 import type { AgentCitations } from "../citations";
 import type { FileCiting } from "../citedFiles";
 import type { HandedFileToolDeps } from "../handedFiles";
+import type { AgentWallContext } from "../namedReadRich";
+import type { NoteRequestGates } from "../noteRequestGates";
 import type { OwnChangesAccess } from "../ownChanges";
 import type { PassageCiteRegistry } from "../passageCites";
 import type { InPartsDeps } from "../reportFileQuoteResolver";
@@ -59,7 +60,7 @@ import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
 import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
 import type { AgentCheckRecord, CheckAsideDeps, CheckRuns, CheckSheets } from "./checkTypes";
-import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
+import type { AdmittedPairing, Lent, MindIndexDeps, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 import type { UnkeptDeps } from "./unkeptDeps";
 
@@ -67,7 +68,9 @@ export interface AgentAccessDeps
   extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
     CheckAsideDeps,
     OwnChangesAccess,
+    NoteRequestGates,
     UnkeptDeps,
+    MindIndexDeps,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -80,6 +83,8 @@ export interface AgentAccessDeps
   folders(): { id: string; name: string; parentId: string | null; keepInside: boolean }[];
   /** The walled Folder a Folder is behind, or is; null outside every wall. */
   wallOf(folderId: string): string | null;
+  /** Shared wall gate and wording for a Note copy read by an outside agent; null when open. */
+  wallWriting?(mindId: string): AgentWallContext | null;
   /** The Folder ids a pairing may be granted after Folder walls are applied. */
   foldersInScope(folderIds: readonly string[]): string[];
   /** A live Folder and the live Folders inside it up to the next wall, its own wall aside. */
@@ -177,15 +182,13 @@ export interface AgentAccessDeps
   show(place: AgentCitationShown): void;
   /** Opens what the agent made, in front where the User asked it from IncarnaMind (#3534). */
   opened(opened: AgentOpened): void;
-  /** The Minds there are. */
-  minds(): Mind[];
   /**
    * A file version's check (`file:<id>`, #4170) as a check reaches it: the file's Folder and name;
    * undefined for any other id. Never a Note: no Tool but a check's reads or writes it.
    */
   fileCheckTarget?(targetId: string): Mind | undefined;
-  /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
-  checksAFile?(targetId: string): boolean;
+  /** The Document a file's check (`file:<id>`) is of; null for a Canvas's. */
+  checkedDocumentOf?(targetId: string): string | null;
   /**
    * Settles once the files saved again that the check searches are read, before an outside AI
    * starts it. Resolves with what it is told when the checked file itself was saved again.
@@ -205,6 +208,8 @@ export interface AgentAccessDeps
   documentsNamed(
     documentIds: readonly string[],
   ): { id: string; name: string; kind: string; contentHash?: string; notRead?: string }[];
+  /** Where the User keeps each file: what its folder says of its period, or tells it apart by. */
+  placed?: PlacedDocuments;
   /** Exact stored filenames for unrenamed non-web Documents in `documentIds` (#4043). */
   documentFileNames?(documentIds: readonly string[]): ReadonlyMap<string, string>;
   /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
@@ -239,7 +244,7 @@ export interface AgentAccessDeps
   /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
   beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   /** A Mind as Markdown, each Citation's footnote as `footnote` words it (see ../exports). */
-  mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
+  mindMarkdown: import("./plainNoteRead").MindMarkdown;
   /** Live Document ids of a Note's chosen Search scope, or null when unscoped: `search` default only (#4275). */
   noteSearchScope?(mindId: string): readonly string[] | null;
   /** Whether every Document named by a check mark's chosen Search scope lies within `reach` (#4275). */
@@ -277,6 +282,7 @@ export interface AgentAccessDeps
     apart?: string,
     direct?: DirectRefs,
   ): Judged<CheckTask>;
+  givenContext?(mindId: string, task: string, n: number): string | undefined;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(
     mindId: string,
@@ -378,8 +384,6 @@ export interface AgentAccessDeps
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind"> &
     Partial<Pick<AgentRequests, "byId">>;
-  /** Whether a stored app-link fix request's quote may still be delivered to `pairingId` (#4059). */
-  allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
   askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals"> &
     Partial<Pick<AskedChecks, "runId">>;

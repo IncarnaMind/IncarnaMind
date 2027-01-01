@@ -5,6 +5,7 @@ import type { WindowedPassage } from "../../documents/search";
 import type { CallHears, CallStarting, RunGrant } from "../askedChecks";
 import type { createCheckRulesTracker } from "../checkRulesPaging";
 import type { createGivenHandles } from "../handleRepair";
+import type { RequestWords } from "../leftOutNote";
 import type { createNewerVersionCheckStopper } from "../newerVersionCheck";
 import type { createOtherLanguageSearch } from "../otherLanguageSearch";
 import type { JudgingRules } from "../ownCheck";
@@ -64,6 +65,8 @@ export interface AccessStage1 {
   readonly given: () => ReturnType<typeof createGivenHandles>;
   readonly t: Say;
   readonly ownPending: Set<string>;
+  /** What the last request this program read from IncarnaMind brought of its Note. */
+  readonly lastRead: { request: RequestWords | null };
   readonly otherLanguages: ReturnType<typeof createOtherLanguageSearch>;
   readonly rechecked: Map<string, { hash: string | null; now: CitationRecheck }>;
   readonly opened: (item: AgentOpened["item"]) => void;

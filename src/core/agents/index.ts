@@ -51,9 +51,9 @@ import {
   type NoteCitation,
 } from "../api";
 import type { Consent, ReplacedDecision } from "../consent";
+import { earliestRestorable } from "../earliestRestorable";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { checkRunFields, type OutsideAiUsageTracker } from "../ownAiUsage";
-import { earliestRestorable } from "../recentlyDeleted";
 import type { Secrets } from "../secrets";
 import type { Database } from "../storage";
 import type { AiRequestPlace, UsageEventFields } from "../usageEvents";
@@ -87,6 +87,7 @@ import {
   type RunGrant,
   replyTargetId,
 } from "./askedChecks";
+import { sessionRules } from "./checkSessionRules";
 import { createAgentCitations } from "./citations";
 import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
 import {
@@ -96,9 +97,11 @@ import {
 import { createConversationLease } from "./conversationLease";
 import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
+import { secretName } from "./keptKeys";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { oversizedResultLogger } from "./mcpResults";
 import { createOneOffUses } from "./oneOffUses";
+import type { JudgingRules } from "./ownCheck";
 import { createPassageCiteRegistry } from "./passageCites";
 import { prepareCheckTaskOn } from "./preloadCheckTask";
 import { createAgentRequests, type KeptRequest } from "./requests";
@@ -147,8 +150,6 @@ const ENABLED_KEY = "agentsEnabled";
 const LEGACY_SHIMS_KEY = "agentLegacyShims";
 /** The device setting remembering pairings created only by ticking a program (no external setup). */
 const TICKED_ONLY_KEY = "agentTickedOnly";
-/** Each pairing's token, in ../secrets. */
-const secretName = (pairingId: string) => `agent-pairing:${pairingId}`;
 /** How a pairing is named as a service of the "agents" and "hosted-agents" data flows. */
 export const serviceOf = (pairing: { id: string; name: string }): ExternalService => ({
   id: `agent:${pairing.id}`,
@@ -791,13 +792,26 @@ export function createAgents(options: AgentsOptions) {
           activity.writeProblem ?? null,
         ],
       );
-      db.run(
-        `UPDATE agent_activity SET deleted_at = ?, updated_at = ?
-         WHERE pairing_id = ? AND deleted_at IS NULL AND id NOT IN (
-           SELECT id FROM agent_activity WHERE pairing_id = ? AND deleted_at IS NULL
-           ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
-        [at, at, activity.pairingId, activity.pairingId, BigInt(ACTIVITY_KEPT)],
+      const excess = db.all<{ id: string }>(
+        `SELECT id FROM agent_activity
+         WHERE pairing_id = ? AND deleted_at IS NULL
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT -1 OFFSET ?`,
+        [activity.pairingId, BigInt(ACTIVITY_KEPT)],
       );
+      if (excess.length === 1 && excess[0]) {
+        db.run(`UPDATE agent_activity SET deleted_at = ?, updated_at = ? WHERE id = ?`, [
+          at,
+          at,
+          excess[0].id,
+        ]);
+      } else if (excess.length > 1) {
+        db.run(
+          `UPDATE agent_activity SET deleted_at = ?, updated_at = ?
+           WHERE id IN (SELECT value FROM json_each(?))`,
+          [at, at, JSON.stringify(excess.map((row) => row.id))],
+        );
+      }
       passageCites.flush();
     });
     const request = requestId ? (requests.texts([requestId]).get(requestId) ?? null) : null;
@@ -998,9 +1012,26 @@ export function createAgents(options: AgentsOptions) {
 
   const checkGrantFor = (pairingId: string, run: Omit<CheckRun, "reportedModel">) => {
     let model: string | null = null;
-    const issued = grantFor(pairingId, { ...run, reportedModel: () => model });
+    let held: JudgingRules | undefined;
+    const issued = grantFor(pairingId, {
+      ...run,
+      reportedModel: () => model,
+      sessionRules: () => held,
+    });
+    const target =
+      options.access.fileCheckTarget?.(run.mindId) ??
+      options.access.minds().find((each) => each.id === run.mindId);
+    const rules = target && sessionRules(run.allDocuments ? null : target.folderId);
     return {
       ...issued,
+      ...(rules && {
+        rules: {
+          text: rules.text,
+          held: () => {
+            held = rules.held;
+          },
+        },
+      }),
       setModel(reported: string | null) {
         model = reported;
       },
@@ -1760,7 +1791,7 @@ export function createAgents(options: AgentsOptions) {
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
-      extras?: Pick<CheckRun, "onShareChanged" | "allDocuments">,
+      extras?: Pick<CheckRun, "onShareChanged" | "nothingAsked" | "allDocuments">,
     ) {
       askedChecks.withdraw(mindId);
       return checkGrantFor(pairingId, {

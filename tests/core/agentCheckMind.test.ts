@@ -24,6 +24,7 @@ import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { checkRows, noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noAnalysisOutput } from "../../src/shared/analysis";
+import { analysisCaptionTitle } from "../../src/shared/analysisCaption";
 import { liveVersions, tableShownIn } from "../../src/shared/analysisTables";
 import { citationState } from "../../src/shared/citations";
 import { claimCheckShown } from "../../src/shared/claimChecks";
@@ -40,6 +41,20 @@ import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 import { xlsxOf } from "../helpers/office";
+
+const libraryTestTitles = new Set([
+  "Library rundown",
+  "Vault count",
+  "Agent count",
+  "Reported count",
+  "Coast count",
+  "Wrong count",
+  "Agreed count",
+  "User unsettled",
+  "Agent unsettled",
+]);
+const sortLibraryTestLine = (line: string): "no" | "claim" =>
+  libraryTestTitles.has(line) ? "no" : "claim";
 
 const TIDES = [
   "# Tides",
@@ -262,7 +277,11 @@ describe("an outside agent has its Note checked (#3317)", () => {
           text: `Verdict: contradicted\nExplanation: The lists show ${docs} Documents across ${folders} Folders and ${notes} other Notes, not 4, 4 and 2.\nEvidence: []\nWorking: Counted the Documents, Folders and Notes lists.`,
         };
       },
-      { generate: (call) => ({ text: sortReply(call.prompt) }) },
+      {
+        generate: (call) => ({
+          text: sortReply(call.prompt, sortLibraryTestLine),
+        }),
+      },
     );
     const { core } = await startAgentsCore(model, { analysisRuntime: runtime });
     const saved = await core.saveChatProvider({
@@ -617,7 +636,11 @@ describe("an outside agent has its Note checked (#3317)", () => {
               : `Verdict: contradicted\nExplanation: The list has ${docs} Documents.\nEvidence: []\nWorking: Counted the Documents list.`,
         };
       },
-      { generate: (call) => ({ text: sortReply(call.prompt) }) },
+      {
+        generate: (call) => ({
+          text: sortReply(call.prompt, sortLibraryTestLine),
+        }),
+      },
     );
     const { core } = await startAgentsCore(model, { analysisRuntime: runtime });
     const saved = await core.saveChatProvider({
@@ -750,8 +773,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
             mindId: ownCheckedNote,
             task: task.task,
             results: [
+              { n: 1, verdict: "nothing to check" },
               {
-                n: 1,
+                n: 2,
                 verdict: "supported",
                 run: analysis.id,
                 explanation: "The list has 2 Documents.",
@@ -852,7 +876,11 @@ describe("an outside agent has its Note checked (#3317)", () => {
               : `Verdict: contradicted\nExplanation: The list has ${docs} Documents, not ${claimed}.\nEvidence: []\nWorking: Counted the Documents list.`,
         };
       },
-      { generate: (call) => ({ text: sortReply(call.prompt) }) },
+      {
+        generate: (call) => ({
+          text: sortReply(call.prompt, sortLibraryTestLine),
+        }),
+      },
     );
     const { core } = await startAgentsCore(model, { analysisRuntime: runtime });
     const saved = await core.saveChatProvider({
@@ -1199,6 +1227,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
           noteHealth(note, {
             claims,
             kept,
+            captionTitle: (attrs) => analysisCaptionTitle(client.doc, attrs),
             citationCheck: (attributes) => citationState(attributes, documents, []).check,
             tableShown: (table) =>
               tableShownIn(client.doc, table.toJSON(), "en", liveVersions(documents), null),
@@ -1753,7 +1782,11 @@ describe("an outside agent has its Note checked (#3317)", () => {
           text: "Verdict: not found\nUnits: none\nLibrary: unsettled\nExplanation: Lists do not hold dates added.\nEvidence: []",
         };
       },
-      { generate: (call) => ({ text: sortReply(call.prompt) }) },
+      {
+        generate: (call) => ({
+          text: sortReply(call.prompt, sortLibraryTestLine),
+        }),
+      },
     );
     const { core } = await startAgentsCore(model, { analysisRuntime: runtime });
     const saved = await core.saveChatProvider({
@@ -2010,7 +2043,11 @@ describe("an outside agent has its Note checked (#3317)", () => {
         calls.push(call);
         return { text: "Verdict: supported\nExplanation: Stated.\nEvidence: []" };
       },
-      { generate: (call) => ({ text: sortReply(call.prompt) }) },
+      {
+        generate: (call) => ({
+          text: sortReply(call.prompt, sortLibraryTestLine),
+        }),
+      },
     );
     const { core } = await startAgentsCore(model);
     const saved = await core.saveChatProvider({

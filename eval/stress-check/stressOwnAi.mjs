@@ -309,13 +309,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         batch.references
           ?.filter(({ text }) => latestCfg.referenceLines.includes(text))
           .map(({ b }) => b);
-      const next = await callTool("report_check", {
-        mindId,
-        task: batch.task,
-        results,
-        ...(references && { references }),
-      });
-
+      // Written as it is sent: the app ends this program once its last report is in (#4036).
       logEvent(cfg, {
         event: "report_check",
         mindId,
@@ -323,9 +317,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         task: batch.task,
         reported: results.length,
         reportedTexts: batch.sentences.map((s) => s.text),
-        confirmed: next.confirmed ?? null,
-        unconfirmed: next.unconfirmed ?? null,
-        nextCount: (next.sentences ?? []).length,
+      });
+      const next = await callTool("report_check", {
+        mindId,
+        task: batch.task,
+        results,
+        ...(references && { references }),
       });
 
       // Emit streaming progress tick so ownAi.ts knows we are alive

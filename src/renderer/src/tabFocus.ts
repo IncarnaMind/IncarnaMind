@@ -47,7 +47,7 @@ export function flushPendingTabFocus(): void {
 /**
  * Moves the keyboard's focus to a tab at once if drawn, and again once its strip commits or draws.
  * With `onlyIfLost`, only if the focus is nowhere by then. With `from`, a place the User focused
- * since the request keeps the focus.
+ * since the request keeps the focus; without it, one they focused since the tab took it (#5185).
  */
 export function focusTab(
   tabId: string | null | undefined,
@@ -58,9 +58,10 @@ export function focusTab(
     pendingTab = null;
     return;
   }
-  const guard = onlyIfLost ? document.body : from;
+  const asked = onlyIfLost ? document.body : from;
+  const taken = applyTabFocus(tabId, asked);
+  const guard = taken && asked === undefined ? document.activeElement : asked;
   pendingTab = { tabId, guard };
-  applyTabFocus(tabId, guard);
   requestAnimationFrame(() => {
     if (pendingTab?.tabId !== tabId) return;
     applyTabFocus(tabId, guard);

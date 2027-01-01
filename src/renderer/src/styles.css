@@ -14,7 +14,7 @@
 @theme {
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    "Microsoft YaHei", "Noto Sans", "Liberation Sans", system-ui, "Noto Sans CJK SC", sans-serif;
   --font-serif:
     "Source Serif 4", "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC",
     ui-serif, Georgia, serif;
@@ -624,7 +624,8 @@
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
+    /* Not `hidden`: a caret past its edge would scroll the whole card aside, with no way back. */
+    overflow: clip;
     border-radius: 10px;
     background: var(--color-sheet);
 
@@ -1616,7 +1617,7 @@
     box-shadow: inset 0 0 0 1.25px var(--color-danger);
     color: var(--color-danger);
   }
-  .check-row[data-part="ownViews"] .mind-health-icon {
+  .check-row:is([data-part="ownViews"], [data-part="worksOut"]) .mind-health-icon {
     background: var(--color-chip);
     color: var(--color-ink-secondary);
   }
@@ -1647,6 +1648,12 @@
   /* Its list starts under the button. */
   .pdf-outline.note-outline {
     padding-top: 52px;
+  }
+  /* Above the page of a narrow group, it starts beside the button. */
+  @container group (width < 480px) {
+    .mind-tab-row:not([data-review="beside"]) .pdf-outline.note-outline {
+      padding: 14px 8px 8px 40px;
+    }
   }
   /* Tabs in a Note (#3414): the page draws the open tab only, and never a tab's own Block. */
   .mind-editor .note-tab-hidden,
@@ -2008,20 +2015,18 @@
    * wait; then how far a run has got, with Stop, and what it found, in the colours the margin marks
    * use. While a run is on, and until the User types after it, it and its Stop keep the widest
    * room they have had (`--note-check-held`), so their words changing move nothing beside them
-   * (#2519). Once the run is over the button stands at that room's end, beside the next control,
-   * the spare room on the strip's empty side: given back when the User types, it moves nothing.
+   * (#2519). Standing at that room's end keeps Stop in one place as the running count arrives or
+   * widens, and leaves the spare room on the strip's empty side so giving it back moves nothing.
    */
   .note-check {
     position: relative;
     display: flex;
     flex: none;
     align-items: center;
+    justify-content: flex-end;
     gap: 2px;
     min-width: max(var(--note-check-held, 0px), var(--note-check-reserve, 0px));
     pointer-events: auto;
-    &:not([data-running]) {
-      justify-content: flex-end;
-    }
   }
   /* The running Check as it will be, never drawn and taking no room, in the Check's own classes so
      the two can't drift: the tab strip holds its width for the Check while it fits the row
@@ -2268,7 +2273,8 @@
     position: absolute;
     bottom: 8px;
     left: 8px;
-    z-index: 20;
+    /* Over the conversation opened upward (30), as an export's message is. */
+    z-index: 32;
     max-width: min(360px, calc(100% - 16px));
     pointer-events: none;
   }
@@ -2833,12 +2839,18 @@
   .note-ask-foot {
     container: mind / inline-size;
     flex: none;
+    padding-right: var(--scrollbar-room, 0px);
     background: var(--color-sheet);
 
     /* Nothing of it shows, nor takes room, without the input or while the column holds it. */
     &:has(.note-ask) {
       padding-block: 4px 16px;
     }
+  }
+  /* Match `.mind-scroller`'s 8px classic scrollbar gutter from frame 0 on Windows and Linux (#3766). */
+  :root[data-title-bar="overlay"] .note-ask-foot,
+  :root[data-title-bar="native"] .note-ask-foot {
+    padding-right: var(--scrollbar-room, 8px);
   }
   /*
    * The meeting's row is the text's measure, as a plain Note's input is: the control on the text's
@@ -2847,24 +2859,35 @@
   .note-ask-foot--meeting {
     padding-block: 4px 16px;
     /* With the input in the window's column, the control stands on the column input's line. */
-    &:not(:has(.note-ask)) {
+    &:not(:has(.note-ask)):not([data-ask-in-foot]) {
       padding-bottom: 12px;
     }
   }
   .meeting-foot-row {
     position: relative;
     display: flex;
-    align-items: flex-end;
+    /* In a narrow group the input goes above the control, so it keeps the text's whole width. */
+    flex-wrap: wrap-reverse;
+    align-items: end;
     gap: 8px;
   }
+  /* In a short window a second row would push the Transcript's own buttons out of its sheet. */
+  @media (max-height: 560px) {
+    .meeting-foot-row {
+      flex-wrap: nowrap;
+    }
+  }
   .meeting-foot-ask {
-    flex: 1 1 auto;
+    flex: 1 1 240px;
     min-width: 0;
   }
   /* Hide the empty Note hint while the Transcript sheet covers it so no letter tip peeks above the sheet. */
   .mind-tab-sheet[data-meeting-sheet-open] [data-testid="end-hint"],
   .mind-tab-sheet[data-meeting-sheet-open] .ProseMirror .is-editor-empty::before {
     visibility: hidden;
+  }
+  .mind-tab-sheet[data-meeting-sheet-open] :is(.changes-foot-bar, .change-card-narrow) {
+    display: none;
   }
   .meeting-sheet-place {
     position: absolute;
@@ -2894,7 +2917,6 @@
       display: none;
     }
     .meeting-sheet > .meeting-sheet-body {
-      flex-basis: 0;
       min-height: 48px;
     }
   }
@@ -2967,8 +2989,22 @@
   }
   .meeting-sheet-meta {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 6px;
+    margin-left: 8px;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--color-ink-meta);
+  }
+  .meeting-sheet-status {
+    display: block;
+    flex: 0 2 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .meeting-foot-problem {
     max-width: 480px;
@@ -2991,13 +3027,6 @@
   .meeting-sheet-details {
     color: var(--color-ink-meta);
   }
-  .meeting-sheet-meta {
-    margin-left: 8px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    font-variant-numeric: tabular-nums;
-    color: var(--color-ink-meta);
-  }
   /*
    * What the meeting says over its control, each a card of its own: the microphone's problem, what
    * failed or isn't recorded, the first tip, the shared screen's question or state. Over the page,
@@ -3012,7 +3041,8 @@
     align-items: flex-start;
     gap: 8px;
     width: max-content;
-    max-width: min(480px, 100vw - 32px);
+    /* The text's width: past it, a narrow group cut the line and hid its action (#5175). */
+    max-width: min(480px, 100cqi - 80px);
     .meeting-foot-card {
       padding: 6px 8px;
       border-radius: 10px;
@@ -3027,7 +3057,7 @@
    * With the input in the window's column, the control is alone at the Note's foot: centred on the
    * text, with Write notes and what it says over it centred on it.
    */
-  .note-ask-foot--meeting:has(.meeting-foot-ask:empty) {
+  .note-ask-foot--meeting:has(.meeting-foot-ask:empty:not([data-expected])) {
     .meeting-foot-row {
       justify-content: center;
     }
@@ -3093,6 +3123,11 @@
     padding: 0 8px 0 16px;
   }
   .meeting-sheet-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-secondary);
@@ -3120,7 +3155,7 @@
   /* Three lines of the words said at the least. */
   .meeting-sheet-body {
     display: flex;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 80px;
     flex-direction: column;
     overflow: hidden;
@@ -3653,8 +3688,6 @@
     flex: none;
   }
   .note-ask-agent-chevron {
-    width: 12px;
-    height: 12px;
     flex: none;
     transform: rotate(90deg);
   }
@@ -3898,6 +3931,9 @@
         flex: 0 1 auto;
         min-width: var(--note-ask-note-min, 0px);
       }
+      &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
+        min-width: 0;
+      }
       .note-ask-scope-chip {
         flex: none;
       }
@@ -3911,6 +3947,21 @@
         flex: 0 1 auto;
         min-width: var(--note-ask-scope-min, 0px);
       }
+      &[data-fit-r1-trim="scope"] {
+        .note-ask-scope-chip:not([data-scope-fixed]) {
+          min-width: 0;
+        }
+        .note-ask-scope-name {
+          flex-shrink: 1000;
+          min-width: min(4em, 100%);
+        }
+        .note-ask-scope-tail {
+          flex: 0 1 auto;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+      }
     }
     &[data-fit-r1="note-icon"],
     &[data-fit-r1="scope-short"] {
@@ -3923,7 +3974,13 @@
         flex-shrink: 1000;
         min-width: min(4em, 100%);
       }
-      .note-ask-scope-tail {
+      /* "All Documents" says less than how many Folders are left out after it. */
+      [data-scope-kind="all"] .note-ask-scope-name {
+        min-width: min(2em, 100%);
+      }
+      /* Of the words left once the noun is gone, the last give way: no other part of it can. */
+      .note-ask-scope-tail,
+      .note-ask-scope-suffix:nth-last-child(1 of .note-ask-scope-suffix) {
         flex: 0 1 auto;
         min-width: 0;
         overflow: hidden;
@@ -3961,7 +4018,8 @@
     &[data-fit-r2="cut-model"] {
       .note-ask-model:not([data-mode]):not(.note-ask-agent) {
         flex: 0 1 auto;
-        min-width: var(--note-ask-model-min, 34px);
+        min-width: 0;
+        max-width: var(--note-ask-model-max, 100%);
       }
     }
   }
@@ -5021,6 +5079,30 @@
       flex: 1;
     }
   }
+  .note-ask-pill.note-ask-pill-has-unread {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 24px;
+    padding-block: 2px;
+    row-gap: 2px;
+    column-gap: 8px;
+    justify-content: flex-start;
+    > .note-ask-pill-reply {
+      flex: 1 1 auto;
+      max-width: 100%;
+    }
+    > .note-ask-pill-time {
+      margin-left: 0;
+    }
+    > .note-ask-unread {
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: 100%;
+      margin-left: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
   /* The top row as the handle that opens the conversation upward: the line, then its controls. */
   .note-ask-handle {
     display: flex;
@@ -5861,7 +5943,7 @@
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
   }
-  .meeting-sheet-lines .meeting-line {
+  .meeting-sheet-lines :is(.meeting-line, .meeting-screen-line) {
     padding: 0;
   }
   .meeting-screen-text {
@@ -6046,6 +6128,14 @@
     }
   }
   @container meeting-bar (width < 440px) {
+    /* One line can't hold it here, and two would cover the note's first words. */
+    .meeting-bar .meeting-line-over {
+      position: static;
+      height: auto;
+      margin: 0;
+      padding: 0 4px 2px;
+      white-space: normal;
+    }
     :root:not(:lang(zh)) [data-fold="help"] {
       display: none;
     }
@@ -6507,7 +6597,8 @@
       flex: 1;
       min-width: 0;
     }
-    li[data-checked="true"] > div {
+    /* Struck while it waits, an added done item would read as taken out (#3602). */
+    li[data-checked="true"]:not(.proposal-node--insert, .proposal-node--insert *) > div {
       color: var(--color-ink-secondary);
       text-decoration: line-through;
     }
@@ -7064,6 +7155,8 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    /* Keep the inline-flex box flush with the 20px line box so switching to plain text never shifts blocks below (#5269). */
+    vertical-align: top;
 
     &::before {
       content: "";
@@ -7409,15 +7502,18 @@
       white-space: normal;
     }
   }
-  /* A space before a marker, as an outside agent writes one, never lets the marker start a line. */
+  /*
+   * A space before a marker, as an outside agent writes one, never lets the marker start a line.
+   * Kept as a space: a collapsed one goes with the letter before it on one Backspace (#5175).
+   */
   .citation-lead-space {
-    white-space: nowrap;
+    white-space: pre;
   }
   /* Spaces between side-by-side markers (including across hidden joined ones) take no room. */
   .citation-gap-space {
     font-size: 0;
     line-height: 0;
-    white-space: nowrap;
+    white-space: pre;
   }
   /* ProseMirror puts a separator image between two markers side by side. */
   :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
@@ -7888,8 +7984,7 @@
     color: var(--color-ink-secondary);
     white-space: nowrap;
   }
-  .mind-editor .applied-line,
-  .mind-editor .applied-kept-line {
+  .mind-editor .applied-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -7924,14 +8019,6 @@
     height: 6px;
     border-radius: 9999px;
     background: var(--color-attention);
-  }
-  .mind-editor .applied-kept-line {
-    margin-block: 4px;
-    color: var(--color-ink-meta);
-
-    & .proposal-action {
-      color: var(--color-ink-secondary);
-    }
   }
   .mind-editor .applied-keys {
     padding: 0 4px;
@@ -8068,10 +8155,12 @@
     position: fixed;
     z-index: 31;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
-    gap: 8px;
-    height: 32px;
+    column-gap: 8px;
+    row-gap: 4px;
+    min-height: 32px;
     padding: 3px 3px 3px 6px;
     border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
     border-radius: 8px;
@@ -8084,7 +8173,7 @@
     white-space: nowrap;
 
     &[data-narrow] {
-      gap: 6px;
+      column-gap: 6px;
       padding-inline: 5px;
     }
   }
@@ -8895,7 +8984,7 @@
   }
   .citation-marker[data-check="cant-check"],
   .citation-card--cant-check,
-  .margin-check[data-check="own-view"],
+  .margin-check:is([data-check="own-view"], [data-check="works-out"]),
   .citation-card--own-view {
     --check-ink: var(--color-ink-secondary);
     --check-wash: var(--color-chip);
@@ -9087,7 +9176,7 @@
     blockquote {
       max-height: 10rem;
       margin: 0;
-      overflow-y: auto;
+      overflow: hidden auto;
       font-family: var(--font-serif);
       font-size: var(--text-ui);
       line-height: 24px;
@@ -10096,7 +10185,14 @@
       flex: none;
     }
     & > .meta-part:has(> .claim-source-name) {
+      flex: 0 1000 auto;
+    }
+    & > .meta-part:has(> .claim-source-folder) {
+      max-width: 40%;
+    }
+    & > .meta-part:has(> .claim-source-place--text) {
       flex: 0 1 auto;
+      max-width: 60%;
     }
     .claim-card-cited {
       display: inline-flex;
@@ -10109,15 +10205,23 @@
   .claim-source-who {
     color: var(--color-ink-secondary);
   }
-  .claim-source-name {
+  .claim-source-name,
+  .claim-source-folder {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .claim-source-place {
-    display: inline-flex;
+    display: flex;
     align-items: baseline;
     gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .claim-source-place-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* A quote and its source line act as one press target that opens the source (#4933). */
   .claim-quote-target {
@@ -10141,7 +10245,15 @@
       z-index: 2;
     }
     .claim-source-line {
-      & > .meta-part:has(> :is(.claim-source-who, .claim-source-name, .claim-source-place--text)) {
+      &
+        > .meta-part:has(
+          > :is(
+              .claim-source-who,
+              .claim-source-name,
+              .claim-source-folder,
+              .claim-source-place--text
+            )
+        ) {
         color: var(--color-accent);
       }
       .claim-source-who {
@@ -10159,7 +10271,7 @@
     }
     &:has(:is(.claim-quote-open, .claim-part-citation):hover)
       .claim-source-line
-      :is(.claim-source-who, .claim-source-name, .claim-source-place-text) {
+      :is(.claim-source-who, .claim-source-name, .claim-source-folder, .claim-source-place-text) {
       text-decoration: underline;
       text-underline-offset: 2px;
     }
@@ -10542,53 +10654,6 @@
       line-height: 0;
     }
   }
-  .selection-section {
-    padding: 4px 8px 2px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .selection-edit-foot {
-    position: sticky;
-    bottom: 0;
-    margin: 0 -4px -4px;
-    padding: 4px;
-    border-radius: 0 0 10px 10px;
-    background: var(--color-sheet);
-  }
-  .selection-edit {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: 32px;
-    padding: 0 3px 0 10px;
-    border-radius: 6px;
-    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
-
-    &:focus-within {
-      box-shadow: inset 0 0 0 1px var(--color-accent);
-    }
-  }
-  .selection-edit-input {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    background: transparent;
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
-
-    &::placeholder {
-      color: var(--color-ink-placeholder);
-    }
-  }
-  .selection-problem {
-    padding: 4px 4px 0;
-  }
-  .selection-working {
-    width: 280px;
-    padding: 8px 12px;
-  }
   /* The selection menu's Aa: font and size, alignment, spacing and indents, colour, raise. */
   .format-menu {
     width: 268px;
@@ -10677,7 +10742,7 @@
       box-shadow: none;
     }
   }
-  .format-menu-sizes {
+  .editor-popover.format-menu-sizes {
     width: 120px;
     max-height: min(360px, 60vh);
     overflow-y: auto;
@@ -13736,6 +13801,12 @@ svg.app-icon.note-column-saved-check-icon,
     opacity: 0.55;
     pointer-events: none;
   }
+}
+
+@property --change-cards-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
 .mind-editor-frame[data-margin-cards] {

@@ -114,8 +114,8 @@ describe("the shards", () => {
     expect(perShard.flat().sort()).toEqual([...specs].sort());
   });
 
-  // protects=the Windows sweep before a release runs every spec, each once; fails_when=a spec is in no batch or in two, or a batch is empty
-  test("the Windows sweep's batches hold every spec once", () => {
+  // protects=the smoke sweep before a release runs every spec, each once; fails_when=a spec is in no batch or in two, or a batch is empty
+  test("the smoke sweep's batches hold every spec once", () => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, "batches", "20"], {
       encoding: "utf8",
     });

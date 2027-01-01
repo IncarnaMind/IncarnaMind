@@ -15,7 +15,7 @@ export interface HoldOptions {
   share?: "Read" | "None";
   /** What the holder opens it for. With `share` "None", only "ReadWrite" keeps Node from reading it. */
   access?: "Read" | "ReadWrite";
-  /** A file the holder saves as `file`, as Office does (a new file beside it takes its place), and holds at once. */
+  /** A file the holder saves as a new `file` in the old one's place, held from its first byte. */
   saving?: string;
 }
 
@@ -40,13 +40,15 @@ $stream = $null
 $started = $null
 try {
   if ($env:INCARNAMIND_TEST_OWNER_SAVING) {
-    $beside = $file + '.~tmp'
-    [System.IO.File]::Copy($env:INCARNAMIND_TEST_OWNER_SAVING, $beside, $true)
-    [System.IO.File]::SetLastWriteTimeUtc($beside, [System.DateTime]::UtcNow)
+    # Held from its first byte: between a finished save and the hold, the app could read it (#4184).
+    $saved = [System.IO.File]::ReadAllBytes($env:INCARNAMIND_TEST_OWNER_SAVING)
     [System.IO.File]::Delete($file)
-    [System.IO.File]::Move($beside, $file)
+    $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::${share})
+    $stream.Write($saved, 0, $saved.Length)
+    $stream.Flush($true)
+  } else {
+    $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::${access}, [System.IO.FileShare]::${share})
   }
-  $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::${access}, [System.IO.FileShare]::${share})
   $started = [System.DateTimeOffset]::UtcNow
   Write-Event(@{ event = 'holding'; pid = $PID; at = $started.ToString('o'); file = $file; share = '${share}'; deleteShared = $false })
   if ([Console]::In.ReadLine() -ne 'release') { throw 'The owner-file holder closed without being released.' }

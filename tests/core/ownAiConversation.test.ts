@@ -86,7 +86,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { connectToMind, type MindClient, removeCreatedTitle } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 import { plainDeck } from "../helpers/pptx";
@@ -235,10 +235,37 @@ function runner(
       return true;
     },
     async run(request) {
-      runs.push(request);
       // As the command line does, once the request is on its way to the model.
       request.started?.();
-      return act(await connect(request.server), request);
+      const connecting = connect(request.server);
+      const agent = await new Promise<Agent | null>((resolve, reject) => {
+        const aborted = () => resolve(null);
+        if (request.signal.aborted) {
+          aborted();
+          return;
+        }
+        request.signal.addEventListener("abort", aborted, { once: true });
+        connecting.then(
+          (client) => {
+            request.signal.removeEventListener("abort", aborted);
+            resolve(client);
+          },
+          (error) => {
+            request.signal.removeEventListener("abort", aborted);
+            if (request.signal.aborted) resolve(null);
+            else reject(error);
+          },
+        );
+      });
+      if (!agent) {
+        void connecting.then(
+          (client) => (client as { close?: () => Promise<void> }).close?.(),
+          () => undefined,
+        );
+        return { kind: "finished", reply: "" };
+      }
+      runs.push(request);
+      return act(agent, request);
     },
   };
   return { adapter, runs, purged };
@@ -6527,6 +6554,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           createdId = made.mindId;
+          await removeCreatedTitle(core, createdId, "Checked summary");
           const cited = await citeForCheck(agent, request, "ferry passengers 2025", FERRY);
           const task = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -6984,6 +7012,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         arguments: { title: "External agent note", markdown: FERRY },
       }),
     );
+    await removeCreatedTitle(core, created.mindId, "External agent note");
     const found = structured<{ passages: { passageId: string }[] }>(
       await external.callTool({ name: "search", arguments: { query: "ferry passengers 2025" } }),
     ).passages[0];
@@ -7082,6 +7111,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           createdId = made.mindId;
+          await removeCreatedTitle(core, createdId, "Two claims");
           const cited = await citeForCheck(agent, request, "ferry passengers 2025", FERRY);
           const task = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -7163,6 +7193,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           createdId = made.mindId;
+          await removeCreatedTitle(core, createdId, "Chart and table note");
           citedFerry = await citeForCheck(agent, request, "ferry passengers 2025", FERRY);
           const task = structured<{ task: string }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -7504,6 +7535,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               }),
             );
             noEvidenceId = made.mindId;
+            await removeCreatedTitle(core, noEvidenceId, "No evidence case");
             const task = structured<{ task: string }>(
               await agent.callTool({
                 name: "check_mind_yourself",
@@ -7537,6 +7569,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               }),
             );
             typedDuringId = made.mindId;
+            await removeCreatedTitle(core, typedDuringId, "Typed during check");
             const task = structured<{ task: string }>(
               await agent.callTool({
                 name: "check_mind_yourself",
@@ -7694,6 +7727,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           noteId = made.mindId;
+          await removeCreatedTitle(core, noteId, title);
           const task = structured<{ task: string }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
           );
@@ -7910,6 +7944,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           aiAppendNoteId = made.mindId;
+          await removeCreatedTitle(core, aiAppendNoteId, `AI append ${language}`);
           const baseTask = structured<{ task: string }>(
             await agent.callTool({
               name: "check_mind_yourself",
@@ -8015,6 +8050,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           }),
         );
         userTypeNoteId = made.mindId;
+        await removeCreatedTitle(core, userTypeNoteId, `User type ${language}`);
         const baseTask = structured<{ task: string }>(
           await agent.callTool({
             name: "check_mind_yourself",
@@ -8197,6 +8233,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           noteId = made.mindId;
+          await removeCreatedTitle(core, noteId, `Overlap ${language}`);
           // T1 for A (no MindCheckRun yet).
           const t1 = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
@@ -8411,6 +8448,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           noteId = made.mindId;
           createNext = made.next;
+          await removeCreatedTitle(core, noteId, title);
           const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
           );
@@ -8565,7 +8603,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
 
       await core.askInNote({ mindId, words: "check-second-sentence" });
       expect(await ended(3)).toMatchObject({ state: "landed", reply: "Checked second sentence." });
-      expect(secondGiven?.sentences).toEqual([{ n: 2, text: secondSentence }]);
+      expect(secondGiven?.sentences).toEqual([
+        { n: 2, text: secondSentence, before: firstSentence },
+      ]);
       expect(secondReported).toMatchObject({
         marked: 1,
         unconfirmed: [],
@@ -11013,8 +11053,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     }
   });
 
-  // protects=when the local agent socket cannot open during askInNote startup, the error is logged with its path and socket problem before falling back to link (#1741); fails_when=the unreachable-socket failure is silently swallowed with no log entry
-  it("logs the socket problem when askInNote falls back to link on an unreachable agent socket", async () => {
+  // protects=an unreachable socket keeps the request and logs its cause (#1741); fails_when=the request or the diagnostic is lost
+  it("logs the socket problem and keeps the request when the agent socket is unreachable", async () => {
     const baseRun = runner(async () => ({ kind: "finished", reply: "Ready." }));
     const { core, mindId, dataDir } = await written(baseRun.adapter);
     core.close();
@@ -11038,7 +11078,17 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     });
     try {
       const start = await again.askInNote({ mindId, words: "Ask with unreachable socket" });
-      expect(start).toEqual({ kind: "link" });
+      expect(start).toMatchObject({ kind: "problem", problem: "unreachable" });
+      if (start.kind !== "problem" || !start.conversationId) throw new Error("Missing request");
+      expect(await again.noteConversation(start.conversationId)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            request: "Ask with unreachable socket",
+            outcome: "unsent",
+            problem: "unreachable",
+          }),
+        ]),
+      );
       expect(probeRun.runs).toHaveLength(0);
       expect(warnings).toContainEqual({
         event: "agents.ownAiConversation.socketUnreachable",
@@ -13556,7 +13606,9 @@ describe("the names a run reads after its own change, in a Note's conversation (
       "¶5 - Sibling item.",
     ]);
     expect(done.removed.result?.status).toBe("applied");
-    expect(done.removed.result?.removed).toBeUndefined();
+    expect(done.removed.result?.removed).toBe(
+      "¶2 is removed; it stays struck out in the note and keeps its name until the User keeps the change.",
+    );
     expect(done.readAfter.slice(1, 5)).toEqual([
       "¶2✗",
       "¶3 - Child one.",
@@ -13636,7 +13688,11 @@ describe("the names a run reads after its own change, in a Note's conversation (
       // protects=what a list item's nested items become when its own paragraph is taken out is what the read after the call said: they stay, at its depth and in order, a numbered list counting on, and the next change on the version the call returned lands (#4033); fails_when=the accept takes the nested items with it, or the next change is refused as the User's
       it(`keeps the nested items of ${what} when ${how}`, async () => {
         const done = await removedFromList(texts, removes, rewrites, window);
-        expect(done.removed.result?.removed).toBeUndefined();
+        expect(done.removed.result?.removed).toBe(
+          removes.length === 1
+            ? `${removes[0]} is removed; it stays struck out in the note and keeps its name until the User keeps the change.`
+            : "¶2 to ¶3 are removed; they stay struck out in the note and keep their names until the User keeps the change.",
+        );
         expect(done.next.refusal).toBeUndefined();
         expect(done.shown).toEqual(shown);
       });

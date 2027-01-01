@@ -16,6 +16,7 @@ import { helpItems, helpToKeep, piecesText } from "../helpReply";
 import { translateNow, useT } from "../i18n";
 import { addHelpToNotes, askHelp, askQuestion, helpAsked, useMeetingHelp } from "../meetingHelp";
 import { clockTime } from "../meetingTime";
+import { createScrollFollow, type ScrollFollow } from "../scrollFollow";
 import { useAppStore } from "../store";
 
 const bridge = () => window[MEETING_PANEL_BRIDGE_KEY];
@@ -69,13 +70,14 @@ function usePointed(): { hovered: boolean; ref: RefObject<boolean> } {
  * the thread is read from its start. The thread alone scrolls, never the page around it, whose top
  * is where the window is anchored.
  */
-function reveal(box: HTMLElement | null, item: HTMLElement | null): void {
+function reveal(box: HTMLElement | null, item: HTMLElement | null, follow: ScrollFollow): void {
   if (!box || !item) return;
   const within = box.getBoundingClientRect();
   const at = item.getBoundingClientRect();
   if (at.top < within.top) box.scrollTop -= within.top - at.top;
   else if (at.bottom > within.bottom)
     box.scrollTop += Math.min(at.bottom - within.bottom, at.top - within.top);
+  follow.sync(box, box.scrollHeight - box.scrollTop - box.clientHeight <= AT_FOOT);
 }
 
 const retry = (meeting: Meeting, help: Pick<MeetingHelp, "kind" | "question">) =>
@@ -112,7 +114,7 @@ export function Thread({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const newest = useRef<HTMLDivElement>(null);
-  const atFoot = useRef(true);
+  const follow = useRef(createScrollFollow(AT_FOOT));
   const pointed = usePointed();
   // Kept here, by Answer, so a reply closed to its line and opened again within its time still
   // offers Undo for what it added.
@@ -202,7 +204,7 @@ export function Thread({
   }
 
   useLayoutEffect(() => {
-    if (revealed > 0) reveal(scroller.current, newest.current);
+    if (revealed > 0) reveal(scroller.current, newest.current, follow.current);
   }, [revealed]);
 
   const empty = helps.length === 0 && !pending && !blocked;
@@ -210,10 +212,10 @@ export function Thread({
     const box = scroller.current;
     const inner = content.current;
     if (empty || !box || !inner) return;
-    const follow = () => {
-      if (atFoot.current && !pointed.ref.current) reveal(box, newest.current);
-    };
-    const observer = new ResizeObserver(follow);
+    const observer = new ResizeObserver(() => {
+      if (follow.current.following && !pointed.ref.current)
+        reveal(box, newest.current, follow.current);
+    });
     observer.observe(inner);
     return () => observer.disconnect();
   }, [empty, pointed.ref]);
@@ -252,10 +254,8 @@ export function Thread({
     <div
       ref={scroller}
       data-testid="help-thread"
-      onScroll={(event) => {
-        const box = event.currentTarget;
-        atFoot.current = box.scrollHeight - box.scrollTop - box.clientHeight <= AT_FOOT;
-      }}
+      onWheel={(event) => follow.current.onWheel(event.deltaY, event.currentTarget)}
+      onScroll={(event) => follow.current.onScroll(event.currentTarget)}
       className="panel-thread"
     >
       <div ref={content} className="panel-thread-items">

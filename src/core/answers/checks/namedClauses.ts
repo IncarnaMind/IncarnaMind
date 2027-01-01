@@ -11,7 +11,7 @@ import {
   MOST,
 } from "../../../shared/clauseNumbers";
 import { LIST_NUMBER_END } from "../../../shared/listNumbers";
-import { perNote } from "../../../shared/memo";
+import { perElement, perNote } from "../../../shared/memo";
 import { nextNumbers } from "../../../shared/numbering";
 import { verificationOf } from "../../../shared/verification";
 import { wordFileOf } from "../../../shared/wordFiles";
@@ -46,7 +46,7 @@ interface NumberedLine extends TextLine {
 }
 
 /** The number a Note's list draws before each item, by the item's first Block of text. */
-function drawnNumbers(node: Y.XmlElement, outer?: OuterList): [Y.XmlElement, string][] {
+export function drawnNumbers(node: Y.XmlElement, outer?: OuterList): [Y.XmlElement, string][] {
   const items = node.toArray().filter((each) => each instanceof Y.XmlElement);
   if (node.nodeName !== "orderedList") return items.flatMap((each) => drawnNumbers(each));
   const numbering = numberingOf(node, outer);
@@ -148,8 +148,12 @@ function told({ text, drawn, at, next }: NumberedLine, whole: (text: string) => 
 }
 
 /** Nothing for a clause the text doesn't number, or numbers twice, nor for the sentence's own. */
-export function clausesNamed(blocks: Y.XmlFragment, sentence: string, most = MOST): string[] {
-  const named = clausesNamedIn(sentence);
+export function clausesNamed(
+  blocks: Y.XmlFragment,
+  sentence: string,
+  most = MOST,
+  named = clausesNamedIn(sentence),
+): string[] {
   if (named.length === 0) return [];
   const texts = textsIn(blocks);
   const claim = squashed(sentence);
@@ -171,6 +175,8 @@ export function clausesOf(blocks: Y.XmlFragment, sentence: string): { clauses?: 
   return clauses.length > 0 ? { clauses } : {};
 }
 
+const namedInBlock = perElement((element) => clausesNamedIn(textOf(element)));
+
 /** Those a Block names in any of its sentences, or in the row it stands for, however many: each sentence is given its own five. */
 export function clausesOfBlock(
   element: Y.XmlElement,
@@ -179,7 +185,10 @@ export function clausesOfBlock(
   let at: unknown = element.parent;
   while (at instanceof Y.XmlElement) at = at.parent;
   if (!(at instanceof Y.XmlFragment)) return {};
-  const clauses = clausesNamed(at, row ?? textOf(element), Number.POSITIVE_INFINITY);
+  const clauses =
+    row === null
+      ? clausesNamed(at, textOf(element), Number.POSITIVE_INFINITY, namedInBlock(element))
+      : clausesNamed(at, row, Number.POSITIVE_INFINITY);
   return clauses.length > 0 ? { clauses } : {};
 }
 
@@ -200,9 +209,10 @@ export function withClausesRead<Check extends { judgedWith?: JudgedWith }>(
   blocks: Y.XmlFragment,
   said: string,
 ): Check {
+  if (clausesNamedIn(said).length === 0) return check;
   const given = givenWith.get(result);
-  const clauses = given === undefined ? clausesDigest(blocks, said) : given;
-  return clauses === null ? check : { ...check, judgedWith: { ...check.judgedWith, clauses } };
+  const clauses = (given === undefined ? clausesDigest(blocks, said) : given) ?? "none";
+  return { ...check, judgedWith: { ...check.judgedWith, clauses } };
 }
 
 /** `row`: the whole row, for a sentence that may have been judged as one. */
@@ -214,7 +224,7 @@ export function clausesNow(
 ): JudgedWith {
   if (recorded?.clauses === undefined || !blocks) return {};
   const own = clausesDigest(blocks, sentence);
-  if (own === recorded.clauses) return { clauses: own };
+  if (own !== null && own === recorded.clauses) return { clauses: own };
   const whole = row();
   return { clauses: (whole === null ? own : clausesDigest(blocks, whole)) ?? "none" };
 }

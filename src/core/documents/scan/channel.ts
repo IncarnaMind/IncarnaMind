@@ -45,6 +45,11 @@ export interface TextRecognizerChannel {
 /** Far longer than a picture takes to read: one that hangs the process mustn't hold up the rest. */
 const READ_FILE_MS = 60_000;
 
+/** The text recognition process itself stopped or timed out, as distinct from an unreadable picture. */
+export class TextRecognitionProcessError extends Error {
+  override name = "TextRecognitionProcessError";
+}
+
 /**
  * The core's `TextRecognizer`, backed by a channel that `start` opens on the
  * first `load`. If it stops, or is closed, what is still out on it fails, and
@@ -60,7 +65,8 @@ export function createChannelTextRecognizer(start: () => TextRecognizerChannel):
     TextRecognizerChannel
   >({
     start,
-    stopped: (code) => `The text recognition process stopped (exit code ${code}).`,
+    stopped: (code) =>
+      new TextRecognitionProcessError(`The text recognition process stopped (exit code ${code}).`),
     closed: "The text recognition model was stopped.",
     loadCommand: (files) => ({ type: "load", files }),
     readLoad: () => {},
@@ -68,7 +74,9 @@ export function createChannelTextRecognizer(start: () => TextRecognizerChannel):
   return {
     load: channel.load,
     async read(picture, page) {
-      if (!channel.isLoaded()) throw new Error("The text recognition model isn't loaded.");
+      if (!channel.isLoaded()) {
+        throw new TextRecognitionProcessError("The text recognition model isn't loaded.");
+      }
       const { lines } = await channel.request({ type: "read", picture, page });
       if (!lines) throw new Error("The text recognition process returned no lines.");
       return lines;
@@ -76,10 +84,13 @@ export function createChannelTextRecognizer(start: () => TextRecognizerChannel):
     async readFile(file, page) {
       const target = channel.current();
       if (!target || !channel.isLoaded()) {
-        throw new Error("The text recognition model isn't loaded.");
+        throw new TextRecognitionProcessError("The text recognition model isn't loaded.");
       }
       const timer = setTimeout(() => {
-        channel.drop(target, new Error(`The picture wasn't read in ${READ_FILE_MS} ms.`));
+        channel.drop(
+          target,
+          new TextRecognitionProcessError(`The picture wasn't read in ${READ_FILE_MS} ms.`),
+        );
         target.stop();
       }, READ_FILE_MS);
       try {

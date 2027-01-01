@@ -68,11 +68,11 @@ export interface Citing {
     background?: boolean,
   ): Promise<FoundPassage[]>;
   /**
-   * The words of a Passage that best match `text` (#281): the sentence holding
+   * A Citation of the words of a Passage that best match `text` (#281): the sentence holding
    * most of its terms, else the Passage's whole text; null for a Passage that
    * no longer exists.
    */
-  quoteFor(passageId: string, text: string): string | null;
+  citeBest(passageId: string, text: string): Citation | null;
   /**
    * A Citation of `quote` in the Passage, checked now (`check` is never
    * "checking"); null for a Passage that doesn't exist. When `at` gives the
@@ -131,8 +131,14 @@ export function matchingTerms(terms: readonly string[], text: string): string[] 
  * cites the words that match rather than a paragraph around them (#281).
  */
 export function bestQuote(text: string, wanted: string): string {
+  const { start, end } = bestSpan(text, wanted);
+  return text.slice(start, end);
+}
+
+function bestSpan(text: string, wanted: string): { start: number; end: number } {
+  const whole = { start: 0, end: text.length };
   const terms = matchingTerms(keywordTerms(wanted), text);
-  if (terms.length === 0) return text;
+  if (terms.length === 0) return whole;
   const scored = sentenceSpansByLine(text)
     .map(({ from, to }) => ({
       from,
@@ -142,7 +148,10 @@ export function bestQuote(text: string, wanted: string): string {
     .filter((sentence) => sentence.held > 0)
     .sort((a, b) => b.held - a.held || a.to - a.from - (b.to - b.from));
   const best = scored[0];
-  return best ? text.slice(best.from, best.to) : text;
+  if (!best) return whole;
+  // A line of marks alone, a code block's "```", isn't among a sentence's words.
+  const marks = /(?:\n[^\p{L}\p{N}\n]*)+$/u.exec(text.slice(best.from, best.to));
+  return { start: best.from, end: best.to - (marks?.[0].length ?? 0) };
 }
 
 function spanInUnits(
@@ -304,6 +313,34 @@ export function createCiting(documents: CitingDocuments): Citing {
     return citationObject(source, { pageFrom: page, pageTo: page }, quote, checked, location);
   };
 
+  const citeQuote: Citing["citeQuote"] = (passageId, given, at) => {
+    const source = documents.citationSource(passageId);
+    if (!source) return null;
+    const own: PageRange = { pageFrom: source.pageFrom, pageTo: source.pageTo };
+    const hasUnits = own.pageFrom !== null && own.pageTo !== null;
+    const units = unitsOf(source, own);
+    // A Passage of one Unit: whichever place of the quote in it is found, it cites the same.
+    const near =
+      units.length === 1 && units[0]?.page === own.pageFrom && own.pageFrom === own.pageTo
+        ? nearPassage(units, source.text, at)
+        : undefined;
+    const matching = { ...matchingFor(source), near };
+    const quote = quoteAsIn(units, cleanQuote(given), matching, source.obsidianVault);
+    let range: PageRange | null =
+      hasUnits && quote !== "" ? (near ? own : locateQuote(units, quote, matching)) : null;
+    if (!range && hasUnits && quote !== "" && at) {
+      const placed = spanInUnits(units, source.text, at);
+      if (placed && "page" in placed) {
+        const single = citeUnit(passageId, given, placed.page, placed.at);
+        if (single?.check === "found") return single;
+        range = { pageFrom: placed.page, pageTo: placed.page };
+      } else if (placed) {
+        range = placed;
+      }
+    }
+    return citationOf(source, own, range ?? own, quote, matching);
+  };
+
   return {
     keepMatching(documentId, contentHash, matching) {
       keep(`${documentId}\n${contentHash}`, matching);
@@ -332,40 +369,14 @@ export function createCiting(documents: CitingDocuments): Citing {
         }));
     },
 
-    citeQuote(passageId, given, at) {
-      const source = documents.citationSource(passageId);
-      if (!source) return null;
-      const own: PageRange = { pageFrom: source.pageFrom, pageTo: source.pageTo };
-      const hasUnits = own.pageFrom !== null && own.pageTo !== null;
-      const units = unitsOf(source, own);
-      // A Passage of one Unit: whichever place of the quote in it is found, it cites the same.
-      const near =
-        units.length === 1 && units[0]?.page === own.pageFrom && own.pageFrom === own.pageTo
-          ? nearPassage(units, source.text, at)
-          : undefined;
-      const matching = { ...matchingFor(source), near };
-      const quote = quoteAsIn(units, cleanQuote(given), matching, source.obsidianVault);
-      let range: PageRange | null =
-        hasUnits && quote !== "" ? (near ? own : locateQuote(units, quote, matching)) : null;
-      if (!range && hasUnits && quote !== "" && at) {
-        const placed = spanInUnits(units, source.text, at);
-        if (placed && "page" in placed) {
-          const single = citeUnit(passageId, given, placed.page, placed.at);
-          if (single?.check === "found") return single;
-          range = { pageFrom: placed.page, pageTo: placed.page };
-        } else if (placed) {
-          range = placed;
-        }
-      }
-      return citationOf(source, own, range ?? own, quote, matching);
-    },
+    citeQuote,
 
-    quoteFor(passageId, text) {
+    citeBest(passageId, text) {
       const source = documents.citationSource(passageId);
       // The User's workings, and a Document gone since, are never cited: no quote is offered.
-      return source && !source.notCited && !source.documentDeleted
-        ? bestQuote(source.text, text)
-        : null;
+      if (!source || source.notCited || source.documentDeleted) return null;
+      const at = bestSpan(source.text, text);
+      return citeQuote(passageId, source.text.slice(at.start, at.end), at);
     },
 
     citeUnit,

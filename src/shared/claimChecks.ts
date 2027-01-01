@@ -30,7 +30,7 @@ import {
 } from "../core/api";
 import { type RecordCiteNote, shortFormsThrough } from "../core/recordCites/referents";
 import { citedInputs } from "./calculatedFigures";
-import { readCheckedSums } from "./checkedSums";
+import { readCheckedSums, worksOut } from "./checkedSums";
 import { asCitedNow, citesPassage, type HeldCitation, partToCite } from "./citedNow";
 import { readClaimChange } from "./claimChange";
 import {
@@ -55,13 +55,16 @@ import type { MessageKey } from "./i18n";
 import { GRANT_LIBRARY_FACTS, isLibraryDocumentId, LIBRARY_FACTS } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { missesOfItsOwn } from "./ownMisses";
+import { onlyOwnWorkings, partOnlyOwnWorkings } from "./ownWorkings";
 import { comparableWords, readRaisedWords, sameWords } from "./raisedWords";
-import { quotedReadsOtherwise } from "./readAlike";
+import { isNotCited, quotedReadsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
+import { linkedPageAdded } from "./savedPages";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableSentence, hasWords, isClaim } from "./sentences";
 import { staleVersions } from "./staleVersions";
+import { withWorkNow, worksOtherwise } from "./workedFigures";
 
 /**
  * The most sentences with Citations one write of the assistant's had checked before its reply
@@ -234,8 +237,10 @@ export function readJudgedWith(value: unknown): JudgedWith | null {
 
 /** Whether what a result was judged with reads otherwise now, of the kinds `now` knows. */
 export function judgedOtherwise(recorded: JudgedWith, now: JudgedWith): boolean {
-  return (Object.keys(recorded) as JudgedWithKind[]).some(
-    (kind) => now[kind] !== undefined && now[kind] !== recorded[kind],
+  return (Object.keys(recorded) as JudgedWithKind[]).some((kind) =>
+    kind === "work"
+      ? worksOtherwise(recorded, now)
+      : now[kind] !== undefined && now[kind] !== recorded[kind],
   );
 }
 
@@ -425,6 +430,7 @@ export type RecheckReason =
   | "edited"
   | "new-version"
   | "document-removed"
+  | "document-not-cited"
   | "scope"
   | "search-scope"
   /** Checked before each of its figures was checked with its own source (#1459). */
@@ -435,18 +441,22 @@ export type RecheckReason =
   | "library"
   /** What frames it, its slide or a heading it is under, reads otherwise now (#3412). */
   | "context"
+  /** It links to a page added, or put there, since (#5152). */
+  | "linked-page"
   /** It rests on a Document whoever reads it doesn't reach (#3412). */
   | "reach";
 
 /**
  * A check as it shows now; "kept": the User keeps the sentence as their own view, and it shows
  * nothing; "own-view": the check found the sentence to be its writer's own judgement, and its
- * card gives what the Documents hold for and against it, with no warning (#3322).
+ * card gives what the Documents hold for and against it, with no warning (#3322); "works-out": no
+ * Document says the figure, and it is what its table's other figures come to (`worksOut`).
  */
 export type ClaimCheckShown =
   | { state: "checking" }
   | { state: ClaimVerdict }
   | { state: "own-view" }
+  | { state: "works-out" }
   | { state: "not-checked"; reason: ClaimCheckFailure }
   | { state: "needs-recheck"; why: RecheckReason }
   /** `framedOtherwise`: what a file's check read around it, such as its row's other cells, has changed. */
@@ -665,7 +675,7 @@ export function partFoundNothing(part: ClaimCheckPart): boolean {
     part.verdict === "unsupported" &&
     part.evidence.length === 0 &&
     !part.citedCaseUnchecked &&
-    !part.excluded.some((left) => left.reason === "own-workings") &&
+    !partOnlyOwnWorkings(part) &&
     !part.unsupported?.found &&
     coveredPart(part.unsupported) === null
   );
@@ -692,7 +702,7 @@ export function saysNotFound(
     citations === 0 &&
     check.evidence === null &&
     !check.citedCaseUnchecked &&
-    !check.excluded.some((left) => left.reason === "own-workings") &&
+    !onlyOwnWorkings(shown, check) &&
     !check.unsupported?.found &&
     coveredPart(check.unsupported) === null
   );
@@ -777,6 +787,7 @@ function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">)
         check.outside === true &&
         check.state === "not-checked" &&
         check.reason === "library-unsettled",
+      checkedAt: check.checkedAt,
     },
   );
   if (stale) return { state: "needs-recheck", why: stale };
@@ -809,6 +820,7 @@ function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">)
     return { state: "not-checked", reason: check.reason ?? "failed" };
   if (check.state === "unsupported" && check.unsupported?.word === "own-view")
     return { state: "own-view" };
+  if (check.state === "unsupported" && worksOut(check)) return { state: "works-out" };
   return { state: check.state };
 }
 
@@ -1017,10 +1029,13 @@ function libraryInReach(
  * (#3412). It stands while its words and what frames them read the same, the Documents it
  * read are at the versions it read, and each Document it rests on is one the reader reaches.
  */
-export function claimCheckShown(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {
+export function claimCheckShown(kept: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {
+  const check = kept.judgedWith?.work ? withWorkNow(kept, now.judgedWith?.() ?? null) : kept;
   const shown = judgedShown(check, shownNow(check, now), now);
   if (shown.state === "checking" || shown.state === "needs-recheck" || shown.state === "kept")
     return shown;
+  if (LANDED.has(check.state) && linkedPageAdded(check.judgedWith, now.versions))
+    return { state: "needs-recheck", why: "linked-page" };
   const { reach } = now;
   if (reach) {
     const relied = reliedOn(check);
@@ -1059,6 +1074,9 @@ export function judgedShown(
   if (shown.state === "kept" && check.judgedWith?.file === undefined) return shown;
   const judged = check.judgedWith ? (now.judgedWith?.() ?? null) : null;
   if (!judged || !check.judgedWith || !judgedOtherwise(check.judgedWith, judged)) return shown;
+  const { links: _, ...around } = judged;
+  if (!judgedOtherwise(check.judgedWith, around))
+    return shown.state === "kept" ? shown : { state: "needs-recheck", why: "linked-page" };
   if (shown.state === "kept") return { ...shown, framedOtherwise: true };
   return { state: "needs-recheck", why: "context" };
 }
@@ -1109,6 +1127,7 @@ function opinionShown(
       quoted: isBacked(verdict) && !part.readDocuments?.length,
       fromAnswer: false,
       grantLibrary: false,
+      checkedAt: part.checkedAt,
     },
   );
   if (stale) return { state: "needs-recheck", why: stale };
@@ -1158,6 +1177,8 @@ export function analysisFigureShown(
     const current = figure.versions?.get(citation.documentId);
     if (figure.versions && current === undefined)
       return { state: "needs-recheck", why: "document-removed" };
+    if (figure.versions && isNotCited(figure.versions, citation.documentId))
+      return { state: "needs-recheck", why: "document-not-cited" };
     if (quotedReadsOtherwise(figure.versions, citation))
       return { state: "needs-recheck", why: "new-version" };
   }
@@ -1286,6 +1307,7 @@ export function checkedSentence(input: {
       case "unsupported":
       case "contradicted":
       case "own-view":
+      case "works-out":
         return { kind: "covered" };
       case "not-checked":
         // Checked: what is left is the assistant's own conclusion, which no check settles (#3019).
@@ -1316,6 +1338,7 @@ export type SentenceResult =
   | "notFound"
   | "contradicted"
   | "ownView"
+  | "worksOut"
   | "needsRecheck"
   | "notChecked"
   | "changed";
@@ -1327,6 +1350,7 @@ export const SENTENCE_RESULT_LABELS: Readonly<Record<SentenceResult, MessageKey>
   notFound: "aiStatement.sentences.notFound",
   unsupported: "aiStatement.sentences.unsupported",
   ownView: "aiStatement.sentences.ownView",
+  worksOut: "aiStatement.sentences.worksOut",
   needsRecheck: "aiStatement.sentences.recheck",
   notChecked: "aiStatement.sentences.notChecked",
   changed: "aiStatement.sentences.changed",
@@ -1354,6 +1378,8 @@ export function sentenceResultOf(
       return saysNotFound(shown, check, citations) ? "notFound" : "unsupported";
     case "own-view":
       return "ownView";
+    case "works-out":
+      return "worksOut";
     default:
       return shown.state;
   }

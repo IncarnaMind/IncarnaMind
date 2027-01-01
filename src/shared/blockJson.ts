@@ -202,3 +202,18 @@ function replaceIn(
   }
   return { ...block, content: merged };
 }
+
+/** Strips internal OCR-uncertainty brackets (⟦…⟧) an older stored Answer may hold, leaving code alone and dropping text nodes that become empty. */
+export function withoutScanBrackets(blocks: readonly NodeJSON[]): NodeJSON[] {
+  return blocks.flatMap((node): NodeJSON[] => {
+    if (node.type === "codeBlock") return [node];
+    if (node.type === "text" && typeof node.text === "string") {
+      if (node.marks?.some((mark) => mark.type === "code") || !/[⟦⟧]/u.test(node.text)) {
+        return [node];
+      }
+      const text = node.text.replace(/[⟦⟧]/gu, "");
+      return text === "" ? [] : [{ ...node, text }];
+    }
+    return [node.content ? { ...node, content: withoutScanBrackets(node.content) } : node];
+  });
+}

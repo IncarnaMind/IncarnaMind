@@ -1,6 +1,7 @@
 import { delimiter, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appFolders, pathFolders } from "../../src/main/agentPlaces";
+import { createCliFolderLookup } from "../../src/main/cliPresence";
 
 describe("where this computer installs agents (#3644)", () => {
   // protects=each system's apps are looked for where its installers put them: the Applications folders, Windows' per-User and system-wide program folders, Linux's launchers from packages, Flatpak and Snap; fails_when=a system's usual install folder is left out, so an app installed there is never found
@@ -38,5 +39,28 @@ describe("where this computer installs agents (#3644)", () => {
     ]);
     expect(pathFolders({ Path: "/usr/bin" })).toEqual(["/usr/bin"]);
     expect(pathFolders({})).toEqual([]);
+  });
+
+  // protects=Refresh re-reads the login-shell PATH via refreshShellEnv so a CLI installed moments ago is found without waiting for the 60s cache; fails_when=refresh:true still reads the cached shellEnv
+  it("re-reads the login-shell environment when Refresh asks for it", async () => {
+    const shellEnv = vi.fn(async () => ({ PATH: "/old/bin" }));
+    const refreshShellEnv = vi.fn(async () => ({ PATH: "/newly/installed/bin" }));
+    const lookup = createCliFolderLookup({
+      processEnv: {},
+      shellEnv,
+      refreshShellEnv,
+      platform: "darwin",
+      home: () => "/Users/ada",
+    });
+
+    const cached = await lookup();
+    expect(shellEnv).toHaveBeenCalledTimes(1);
+    expect(refreshShellEnv).not.toHaveBeenCalled();
+    expect(cached).toContain("/old/bin");
+    expect(cached).not.toContain("/newly/installed/bin");
+
+    const refreshed = await lookup({ refresh: true });
+    expect(refreshShellEnv).toHaveBeenCalledTimes(1);
+    expect(refreshed).toContain("/newly/installed/bin");
   });
 });

@@ -138,6 +138,7 @@ async function startStoppedMeeting(runner: OwnAiRunner, authorName: string | nul
   }
   started.push(4500);
   await until(started.core, started.meeting.id, (state) => state.lines >= 2);
+  await started.sayMine();
   await started.core.stopMeeting(started.meeting.id);
   await until(
     started.core,

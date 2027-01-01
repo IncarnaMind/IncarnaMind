@@ -17,8 +17,10 @@ import {
 import type { ConversationFilesState } from "./conversationFilesState";
 import { verifyManifestOwnsDirWithIds } from "./conversationFilesVerifiedRemove";
 
+export type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
+
 /** Creates a FIFO async queue keyed by string id or canonical folder path (#4392). */
-export function createKeyedQueue() {
+export function createKeyedQueue(): KeyedQueue {
   const chains = new Map<string, Promise<void>>();
   return <T>(key: string, task: () => Promise<T>): Promise<T> => {
     const prev = chains.get(key) ?? Promise.resolve();
@@ -40,9 +42,16 @@ export function folderQueueKey(resolvedPath: string): string {
   return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
 }
 
-/** Resolves a stable canonical folder key even before the leaf directory is created (#4392). */
+/**
+ * Resolves a stable canonical folder key even before the leaf directory is created (#4392). A
+ * folder that is a link has the key of its own place: it may point outside, where nothing looks.
+ */
 export async function canonicalFolderKey(folder: string): Promise<string> {
-  const existing = await realpath(folder).catch(() => null);
+  const isLink = await lstat(folder).then(
+    (info) => info.isSymbolicLink(),
+    () => false,
+  );
+  const existing = isLink ? null : await realpath(folder).catch(() => null);
   if (existing) return folderQueueKey(existing);
   const parent = await realpath(dirname(folder)).catch(() => null);
   return folderQueueKey(parent ? join(parent, basename(folder)) : folder);

@@ -12,9 +12,9 @@ import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { outsideCheckAccess } from "../answers/checks/outsideCheckAccess";
 import { recheckCitation } from "../answers/citations";
 import { CONTENT_SCHEMA_VERSION } from "../api";
+import { createPlacedDocuments } from "../documents/placed";
 import { NotFoundError } from "../errors";
 import { noteTranscripts } from "../meetings/oneItem";
-import { isKnownKind } from "../mindAccess";
 import { parseCreateMindInput } from "../minds";
 import { inFlow } from "../timing/flows";
 import { withAgentVersion } from "../versions/wire";
@@ -26,6 +26,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     agentChanges,
     agentLibraryLists,
     agentMarkdown,
+    agentMinds,
     agentWordFiles,
     canvases,
     checkRecord,
@@ -44,13 +45,12 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     fileCiting,
     folderIdsInScope,
     folderOfNote,
-    gatedAutoTitle,
     handOver,
     handedFiles,
     late,
     library,
-    listedMinds,
     makeMind,
+    mindsHolding,
     meetingFill,
     minds,
     newestHandedNote,
@@ -81,6 +81,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
         keepInside: folder.keepInside,
       })),
     wallOf: (folderId) => library.wallOf(folderId),
+    wallWriting: ctx.agentWallWriting,
     foldersInScope: folderIdsInScope,
     // A grant behind a wall reaches what is behind that wall alone, never an inner wall's (#1934,
     // #246): the tree stops at the next wall.
@@ -171,18 +172,11 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     recheck: (input) => recheckCitation(documents, input),
     keptCitationTexts: () => documents.keptCitationTexts(),
     citationsMade: (citations) => citedPages.citationsMade(citations),
-    minds: () => {
-      const listed = listedMinds().filter((mind) => isKnownKind(mind.kind));
-      if (!wall.hasAnyWall()) return listed;
-      return listed.map((mind) =>
-        mind.title === "" && mind.autoTitle !== ""
-          ? { ...mind, autoTitle: gatedAutoTitle(mind) }
-          : mind,
-      );
-    },
+    minds: agentMinds,
+    mindsHolding,
     fileCheckTarget: checkTargets.mind,
     savedAgain: (check, stop) => late.checkedFileNow.outside(check, stop),
-    checksAFile: (targetId) => checkTargets.documentOf(targetId) !== null,
+    checkedDocumentOf: (targetId) => checkTargets.documentOf(targetId)?.id ?? null,
     exampleNotes: () => examples.made().mindIds,
     exampleDocuments: (mindId) => examples.documentsOf(mindId),
     duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
@@ -192,12 +186,10 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       );
       return documents.named(documentIds).map((document) => {
         const notRead = partial.get(document.id) ?? null;
-        return {
-          ...document,
-          ...(notRead !== null && { notRead }),
-        };
+        return { ...document, ...(notRead !== null && { notRead }) };
       });
     },
+    placed: createPlacedDocuments(db, ctx.dataDir),
     documentFileNames: (documentIds) => documents.fileNames(documentIds),
     unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
     withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
@@ -242,7 +234,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     ...checks.referenceQuestions,
     checkRecord: (mindId, reach, libVersion) =>
       checkRecord.build(mindId, reach, libVersion ?? null),
-    allowFixQuote: (pairingId, mindId, sentence) => late.allowFixQuote(pairingId, mindId, sentence),
+    sentenceGateFor: (...args) => late.sentenceGateFor(...args),
     show: (place) => events.emit("agents.citationShown", place),
     opened: (opened) => events.emit("agents.opened", opened),
     canvases,

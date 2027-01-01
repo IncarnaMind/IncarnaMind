@@ -138,9 +138,8 @@ const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchem
 const { putQuoteInComposer } = await import("../../src/renderer/src/viewer/selectionActions");
 const { askHelpInAssistant } = await import("../../src/renderer/src/meetingHelp");
 const { useMeetings } = await import("../../src/renderer/src/meetings");
-const { useNoAiConnected, useNoAiForNote, useOwnAiPillAt, useOwnAiRead } = await import(
-  "../../src/renderer/src/ownAiPanel"
-);
+const { clearPickedPillAgents, useNoAiConnected, useNoAiForNote, useOwnAiPillAt, useOwnAiRead } =
+  await import("../../src/renderer/src/ownAiPanel");
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
 const menuLinePath = "../../src/renderer/src/editor/useMenuEditLine.ts";
 const {
@@ -285,6 +284,7 @@ const offered = (id: Parameters<typeof commands.get>[0], ctx = NO_CONTEXT) => {
 };
 
 beforeEach(() => {
+  clearPickedPillAgents();
   bridge.asked = [];
   bridge.runsHere = [];
   bridge.editWithAi.mockClear();
@@ -863,11 +863,15 @@ describe("the line about words handed over (#3612)", () => {
 });
 
 describe("the Note's handoff line (#4049)", () => {
-  async function mountFoot(agent: AgentPairing, language: "en" | "zh-CN") {
+  async function mountFoot(
+    agents: AgentPairing | readonly AgentPairing[],
+    language: "en" | "zh-CN",
+  ) {
+    const list = Array.isArray(agents) ? [...agents] : [agents];
     const previousSettings = useAppStore.getState().settings;
     user("own AI");
-    bridge.readers.set(`${MIND}/`, [agent]);
-    bridge.readers.set("null/", [agent]);
+    bridge.readers.set(`${MIND}/`, list);
+    bridge.readers.set("null/", list);
     const settings = useAppStore.getState().settings;
     if (!settings) throw new Error("The window has no settings.");
     useAppStore.setState({ settings: { ...settings, language } });
@@ -875,6 +879,7 @@ describe("the Note's handoff line (#4049)", () => {
     page.body.append(host);
     const root = createRoot(host);
     unmount = async () => {
+      clearPickedPillAgents();
       await act(async () => root.unmount());
       host.remove();
       useAppStore.setState({ settings: previousSettings });
@@ -884,8 +889,26 @@ describe("the Note's handoff line (#4049)", () => {
     return host;
   }
 
+  async function pickOtherInMenu(host: HTMLElement, index = 0) {
+    const menu = host.querySelector('[role="menu"]');
+    if (!menu) throw new Error("The Ask pill has no menu.");
+    Object.assign(menu, {
+      hidePopover: () => undefined,
+      showPopover: () => undefined,
+      matches: () => false,
+    });
+    await act(async () => {
+      menu.dispatchEvent(Object.assign(new view.Event("beforetoggle"), { newState: "open" }));
+    });
+    const choices = host.querySelectorAll<HTMLButtonElement>('[data-testid="own-ai-pill-other"]');
+    const choice = choices[index];
+    if (!choice) throw new Error(`No other AI choice at ${index}.`);
+    await act(async () => choice.click());
+  }
+
   test.each([
     ["Gemini CLI", "gemini-cli", "en", null],
+    ["Cursor", "cursor", "en", "Ask in Cursor’s window."],
     ["Cursor", "cursor", "zh-CN", "在 Cursor 窗口中提问。"],
     ["Goose", "other", "zh-CN", "在 Goose 窗口中提问。"],
     ["My AI", null, "en", "Ask in My AI’s window."],
@@ -904,6 +927,59 @@ describe("the Note's handoff line (#4049)", () => {
       expect(host.querySelector('[data-testid="own-ai-pill-ask"]')).not.toBeNull();
     },
   );
+
+  // protects=#4120: picking another AI from the Ask pill's menu updates the handoff line, the Ask button and ⌘J to that AI; fails_when=the line keeps naming the first AI after the User picked another
+  test("picking another AI from the menu updates the handoff line and Ask button", async () => {
+    const cursor = { ...pairing("Cursor"), client: "cursor" };
+    const zed = { ...pairing("Zed"), client: "zed" };
+    const claude = { ...pairing("Claude"), client: "claude-desktop" };
+
+    const host = await mountFoot([cursor, zed, claude], "en");
+    expect(host.querySelector('[data-testid="note-foot-elsewhere"]')?.textContent).toBe(
+      "Ask in Cursor’s window.",
+    );
+    expect(host.querySelector('[data-testid="own-ai-pill-ask"]')?.textContent).toContain(
+      "Ask Cursor",
+    );
+
+    await pickOtherInMenu(host, 0);
+    expect(bridge.asked.at(-1)).toEqual({
+      pairingId: zed.id,
+      mindId: MIND,
+      ask: { kind: "note" },
+    });
+    expect(host.querySelector('[data-testid="note-foot-elsewhere"]')?.textContent).toBe(
+      "Ask in Zed’s window.",
+    );
+    expect(host.querySelector('[data-testid="own-ai-pill-ask"]')?.textContent).toContain("Ask Zed");
+
+    await act(async () => {
+      await commands.run("composer.focus");
+    });
+    expect(bridge.asked.at(-1)).toEqual({
+      pairingId: zed.id,
+      mindId: MIND,
+      ask: { kind: "note" },
+    });
+
+    // Picking a desktop chat app hides the handoff line; switching back to Cursor shows it again.
+    await pickOtherInMenu(host, 1);
+    expect(host.querySelector('[data-testid="note-foot-elsewhere"]')).toBeNull();
+    expect(host.querySelector('[data-testid="own-ai-pill-ask"]')?.textContent).toContain(
+      "Ask Claude",
+    );
+    await unmount?.();
+
+    const zhHost = await mountFoot([claude, cursor], "zh-CN");
+    expect(zhHost.querySelector('[data-testid="note-foot-elsewhere"]')).toBeNull();
+    await pickOtherInMenu(zhHost, 0);
+    expect(zhHost.querySelector('[data-testid="note-foot-elsewhere"]')?.textContent).toBe(
+      "在 Cursor 窗口中提问。",
+    );
+    expect(zhHost.querySelector('[data-testid="own-ai-pill-ask"]')?.textContent).toContain(
+      "问 Cursor",
+    );
+  });
 
   test("the button and keyboard shortcut both hand the Note to Goose", async () => {
     const goose = { ...pairing("Goose"), client: "other" };

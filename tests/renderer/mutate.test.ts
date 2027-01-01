@@ -2,6 +2,7 @@ import { DOMParser } from "linkedom";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { InvalidInputError } from "../../src/core/errors";
 import { ActionProblemLine } from "../../src/renderer/src/components/ActionProblemLine";
 import { dismissNewest } from "../../src/renderer/src/escapeDismiss";
 import {
@@ -138,6 +139,12 @@ describe("mutate", () => {
     expect(shown?.action.label(tEn)).toBe("Try again");
     expect(shown?.action.label(tZh)).toBe("重试");
     unmount();
+  });
+
+  test("a failure said in the User's language keeps no English copy in its tooltip", () => {
+    const taken = new InvalidInputError({ key: "error.folder.nameTaken" });
+    expect(mutationProblem("sidebar", taken).title).toBeUndefined();
+    expect(mutationProblem("sidebar", new Error("disk busy")).title).toBe("disk busy");
   });
 
   test("refusal arriving after the User already undid does not revert again or overwrite newer state", async () => {

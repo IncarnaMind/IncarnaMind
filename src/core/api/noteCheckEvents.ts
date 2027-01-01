@@ -3,6 +3,7 @@ import type { OwnAiEnvProblem, OwnAiScopeProblem } from "../agents/ownAiProblems
 import type { Language } from "../language";
 import type { AgentClientId, AgentPairing, AskedSentence } from "./agents";
 import type { OwnAiCheckProblem } from "./checkRuns";
+import type { TextRange } from "./conversations";
 import type { ClaimCheckAction } from "./editActions";
 
 /** A check the User asked of their AI in its own chat ended (#3961). */
@@ -234,6 +235,18 @@ export interface NoteConversationSummary {
   ended?: "landed" | "failed";
   /** The Note that request was asked in: opening it marks the request seen. */
   endedIn?: string;
+}
+
+/**
+ * A Note's conversation that holds every word searched for, in its requests, its replies or the
+ * name the User gave it: the turn that holds the most of them, and an excerpt of it. `turnId` is
+ * null when only its name does; the excerpt is then its first request's.
+ */
+export interface NoteConversationMatch {
+  conversation: NoteConversationSummary;
+  turnId: string | null;
+  excerpt: string;
+  highlights: TextRange[];
 }
 
 /** A change in the Note asked from that applied at once: its request, and what it changed (#3627). */

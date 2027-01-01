@@ -56,7 +56,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("sidebar-search").click();
       const search = window.getByTestId("palette-search");
       await search.fill(key);
-      const hits = window.getByTestId("palette-item").filter({ hasText: key });
+      // The Notes' names come first; the words in the Notes, found a moment later, hold them again.
+      const hits = window.locator('[data-testid="palette-item"][data-key^="mind:"]');
       await expect(hits).toHaveCount(2);
       const long = hits.filter({ hasText: name });
       const title = long.getByTitle(name, { exact: true });

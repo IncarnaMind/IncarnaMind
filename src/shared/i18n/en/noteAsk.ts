@@ -147,6 +147,8 @@ export const messages = {
   "noteAsk.done.nothing": "{agent} changed nothing.",
   "noteAsk.done.waiting.one": "1 change waits for you in “{title}”.",
   "noteAsk.done.waiting.other": "{count} changes wait for you in “{title}”.",
+  "noteAsk.done.waitingHere.one": "1 change waits for you in this note.",
+  "noteAsk.done.waitingHere.other": "{count} changes wait for you in this note.",
   "noteAsk.done.wrote": "Wrote “{title}”.",
   "noteAsk.laterOnly": "{agent} has only the later messages of this conversation.",
   "noteAsk.hideConversation": "Hide conversation",
@@ -207,6 +209,7 @@ export const messages = {
     "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",
   "noteAsk.problem.folder":
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
+  "noteAsk.problem.git-bash": "Claude Code needs Git for Windows. Install it, then try again.",
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
   "noteAsk.problem.kept-yours":

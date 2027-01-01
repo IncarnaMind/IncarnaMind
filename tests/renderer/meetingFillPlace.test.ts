@@ -26,7 +26,11 @@ vi.mock("../../src/renderer/src/meetings", () => ({
     { getState: () => actions, subscribe: () => () => undefined },
   ),
 }));
-vi.mock("../../src/renderer/src/meetingViews", () => ({ showMeetingNoteView: vi.fn() }));
+vi.mock("../../src/renderer/src/meetingViews", () => ({
+  showMeetingNoteView: vi.fn(),
+  meetingNoteViewFor: () => "notes",
+  useMeetingNoteViews: { subscribe: () => () => undefined },
+}));
 // The line names a provider's service and model, and opens its fix, from the stores the app's
 // window loads.
 vi.mock("../../src/renderer/src/answers", () => ({
@@ -312,6 +316,26 @@ test("Yjs content arriving after the fill event moves the slot to its reported B
   expect(slotOf(editor).nextElementSibling?.textContent).toBe("Arrived from the core");
 });
 
+test("while filling with no reported Block IDs yet, appended Yjs blocks stay below the slot instead of jumping past it", () => {
+  const { editor, doc } = collaborativeEditorWith([paragraph("own", "My notes")]);
+  setMeetingFillPlace(editor, []);
+  const beforeSlot = slotOf(editor);
+  expect(beforeSlot.previousElementSibling?.textContent).toBe("My notes");
+  expect(beforeSlot.nextElementSibling).toBeNull();
+
+  const added = new Y.XmlElement("paragraph");
+  added.setAttribute("id", "arriving");
+  const text = new Y.XmlText();
+  text.insert(0, "Arrived from the core");
+  added.insert(0, [text]);
+  doc.getXmlFragment(MIND_CONTENT_FIELD).push([added]);
+
+  const afterSlot = slotOf(editor);
+  expect(afterSlot).toBe(beforeSlot);
+  expect(afterSlot.previousElementSibling?.textContent).toBe("My notes");
+  expect(afterSlot.nextElementSibling?.textContent).toBe("Arrived from the core");
+});
+
 const fillOf = (fill: Partial<MeetingFill> = {}): MeetingFill => ({
   state: "filled",
   mode: "sections",
@@ -446,6 +470,39 @@ test("a cleared fill, Memo and unmounted component leave no inline status behind
   await act(() => root?.unmount());
   root = null;
   expect(editor.view.dom.querySelector('[data-testid="meeting-fill-place"]')).toBeNull();
+});
+
+test("does not collapse the fill line when state becomes filled before Yjs delivers the added blocks", async () => {
+  const { editor, doc } = collaborativeEditorWith([paragraph("own", "My notes")]);
+  await showAt(editor, meetingOf(fillOf({ state: "filling", local: true })));
+  const beforeSlot = slotOf(editor);
+  expect(beforeSlot.querySelector('[data-testid="meeting-fill-line"]')).not.toBeNull();
+
+  // `meetings.changed` arrives with state="filled" and addedBlockIds before Yjs delivers the blocks
+  // and before `takeFillInEditor` registers the Undo step.
+  await showAt(
+    editor,
+    meetingOf({ ...fillOf({ state: "filled", local: true }), addedBlockIds: ["added"] }),
+  );
+  expect(slotOf(editor)).toBe(beforeSlot);
+  expect(beforeSlot.querySelector('[data-testid="meeting-fill-line"]')).not.toBeNull();
+
+  // Then Yjs delivers the block and registers the Undo step on top.
+  const added = new Y.XmlElement("paragraph");
+  added.setAttribute("id", "added");
+  const text = new Y.XmlText();
+  text.insert(0, "Arrived from the core");
+  added.insert(0, [text]);
+  doc.getXmlFragment(MIND_CONTENT_FIELD).push([added]);
+  const release = await heldOnTop("meeting", editor);
+  await showAt(
+    editor,
+    meetingOf({ ...fillOf({ state: "filled", local: true }), addedBlockIds: ["added"] }),
+  );
+  expect(slotOf(editor)).toBe(beforeSlot);
+  expect(beforeSlot.nextElementSibling?.textContent).toBe("Arrived from the core");
+  expect(beforeSlot.textContent).toBe("Note filled in from the call · Undo");
+  release();
 });
 
 test("the legacy Meeting header fill line is kept only for a Memo", () => {

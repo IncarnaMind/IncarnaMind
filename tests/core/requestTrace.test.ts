@@ -791,3 +791,43 @@ it("reports a trace write failure once and continues accepting other requests", 
   );
   expect((await summary()).match(/request\.traceWriteFailed/g)).toHaveLength(1);
 });
+
+// protects=a request that stands still says so while it does, with what it waits for; fails_when=the log goes quiet with it, or a request that goes on leaves a line
+it("logs a request that stands still, and not one that goes on", () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const quiet: unknown[] = [];
+  const log = {
+    info: (event: string, fields?: object) => {
+      if (event === "request.quiet") quiet.push(fields);
+    },
+    warn: () => {},
+    error: () => {},
+  };
+  const channel = createRequestTraceChannel(
+    { log, conversationId: "conversation", program: "codex", mode: "check" },
+    "first",
+    new AbortController().signal,
+  );
+  const trace = channel.forRequest("first");
+  for (let minute = 0; minute < 10; minute += 1) {
+    vi.advanceTimersByTime(60_000);
+    trace.record("message");
+  }
+  expect(quiet).toEqual([]);
+  const finish = trace.step("tool", "read_mind", {});
+  vi.advanceTimersByTime(5 * 60_000);
+  expect(quiet).toMatchObject([
+    { doing: "tool", quietMs: 120_000 },
+    { doing: "tool", quietMs: 240_000 },
+  ]);
+  finish(true);
+  vi.advanceTimersByTime(130_000);
+  expect(quiet).toHaveLength(3);
+  expect(quiet[2]).toMatchObject({ doing: "waiting", quietMs: 120_000 });
+  trace.finish("landed");
+  vi.advanceTimersByTime(3_600_000);
+  expect(quiet).toHaveLength(3);
+});

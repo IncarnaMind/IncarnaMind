@@ -99,6 +99,14 @@ describe("a line a check left out", () => {
     ]);
     expect(skipped).toEqual(new Set([blockLineKey("b1", half), blockLineKey("b1", whole)]));
   });
+
+  test("a newer check must also have left out the short pieces", () => {
+    const keys = [{ blockId: "b1", keys: () => recutKeysOf(text, true) }];
+    expect(withRecuts(new Set([half]), keys).has(whole)).toBe(false);
+    expect(withRecuts(new Set([sentenceKey("J."), sentenceKey("K."), half]), keys).has(whole)).toBe(
+      true,
+    );
+  });
 });
 
 test("a person's own check stands on the sentence as it was cut when they made it", () => {

@@ -45,13 +45,9 @@ import {
   workedOutOf,
 } from "../../../shared/claimChecks";
 import { firstReadingOf } from "../../../shared/claimParts";
-import { resultsInText } from "../../../shared/claimSentences";
 import { madeForFootnote } from "../../../shared/footnoteChecks";
 import {
-  type InlineTextPiece,
   inlineRange,
-  nodePiece,
-  projectInlineText,
   sentenceIn,
   sliceInlineText,
   wholeInlineRange,
@@ -59,16 +55,19 @@ import {
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
-import { sentenceSpansWith } from "../../../shared/sentenceCuts";
-import { numbersItsLine, wordsAt } from "../../../shared/sentences";
+import { numbersItsLine } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
+import { onWrongRow, withWorkNow } from "../../../shared/workedFigures";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
+import { claimPlaces } from "./claimPlaces";
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
 import { readPlaces } from "./paragraphPlaces";
-import { resultsOn } from "./placedResults";
-import { raisedReader, saidOf, wordsNow } from "./saidWords";
+
+export { claimPlaces } from "./claimPlaces";
+
+import { saidOf, wordsNow } from "./saidWords";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
@@ -106,66 +105,6 @@ export const ClaimCheck = Mark.create({
   extendMarkSchema: (extension) =>
     extension.name === CLAIM_CHECK_MARK ? ySyncOf(CLAIM_CHECK_MARK) : {},
 });
-
-function computeClaimPlaces(block: ProseMirrorNode, pos: number) {
-  const raw = readPlaces(block, pos);
-  const read = raisedReader(block, pos);
-  const pieces: InlineTextPiece[] = [];
-  let at = 0;
-  const addText = (to: number) => {
-    for (let next = at; at < to; at = next) {
-      do next++;
-      while (next < to && raw.starts[next] === raw.ends[next - 1]);
-      const [from, end] = [raw.starts[at], raw.ends[next - 1]];
-      if (from === undefined || end === undefined) continue;
-      const text = raw.text.slice(at, next);
-      pieces.push({ kind: "text", text, ...(read && { said: read(text, from) }), from, to: end });
-    }
-  };
-  for (const each of raw.inline) {
-    addText(each.at);
-    const place = { from: each.pos, to: raw.ends[each.at] ?? each.pos + each.node.nodeSize };
-    pieces.push(nodePiece(each.node.type.name, each.node.attrs, place));
-    at = each.at + 1;
-  }
-  addText(raw.text.length);
-  const projection = projectInlineText(pieces);
-  const citations = pieces.filter((piece) => piece.kind === "citation");
-  const results = resultsInText(projection, resultsOn(block, pos));
-  const sentences = sentenceSpansWith(projection.text, results).flatMap((span, index, all) => {
-    const range = inlineRange(projection, span.from, span.to);
-    if (!range) return [];
-    const { from, to: end } = range;
-    const next = projection.starts[all[index + 1]?.from ?? projection.text.length] ?? Infinity;
-    const to = citations
-      .filter((cite) => cite.from >= end && cite.to <= next)
-      .reduce((last, cite) => Math.max(last, cite.to), end);
-    const text = wordsAt(projection.text, span);
-    const said = read && { said: wordsAt(projection.said, span) };
-    return [{ start: span.from, end: span.to, from, to, text, ...said }];
-  });
-  const inline = raw.inline.map((each) => {
-    const at = projection.rawStarts.findIndex((start) => start !== null && start >= each.at);
-    return { ...each, at: at < 0 ? projection.text.length : at };
-  });
-  return { ...projection, inline, sentences };
-}
-
-/**
- * Per-block zero-based sentence places shared between `ClaimChecks` and `noteHealth` (#3943).
- */
-const zeroPlacesCache = new WeakMap<ProseMirrorNode, ReturnType<typeof computeClaimPlaces>>();
-
-export function claimPlaces(block: ProseMirrorNode, pos: number) {
-  if (pos === 0) {
-    const cached = zeroPlacesCache.get(block);
-    if (cached) return cached;
-    const computed = computeClaimPlaces(block, 0);
-    zeroPlacesCache.set(block, computed);
-    return computed;
-  }
-  return computeClaimPlaces(block, pos);
-}
 
 /**
  * Where characters `from`–`to` of a check's sentence, as its check read it, are in the document,
@@ -508,7 +447,8 @@ export interface ShownClaim extends ClaimSpan {
   shown: Exclude<ClaimCheckShown, { state: "kept" }>;
   /**
    * The check as the sentence's Citations read it now (`asCitedNow`, #3019): what its mark and card
-   * show. `check` is what the mark stores, which every change to the mark starts from.
+   * show. `check` is what the mark stores, its sums as they add up now (#5150), which every change
+   * to the mark starts from.
    */
   reads: ClaimCheckAttributes;
   /** The sentence's Citations as `claimsOf` read the check with them: the same array while they are the same. */
@@ -518,7 +458,14 @@ export interface ShownClaim extends ClaimSpan {
    * checked on: what an edit leaves to check only if nothing else moved since (#2313).
    */
   holdsWithItsText?: boolean;
+  /** A figure its check confirmed rests on a row marked wrong (#5150). */
+  onWrongRow?: true;
 }
+
+type ReadNow = Pick<
+  ShownClaim,
+  "check" | "shown" | "reads" | "citations" | "holdsWithItsText" | "onWrongRow"
+>;
 
 interface ClaimDecoration {
   from: number;
@@ -593,7 +540,7 @@ interface Reading {
   /** Whether it read the rest of the Note, as an `Id.` or `supra` does: any change may move that. */
   readNote: boolean;
   /** Null for a sentence that only names its source, which no check reads (#3093). */
-  shown: Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown | null;
+  shown: ReadNow | KeptShown | null;
 }
 
 /**
@@ -696,7 +643,7 @@ function shownClaim(
   context: ClaimContext,
   note: ReturnType<typeof noteOf>,
   onRead: () => void,
-): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown {
+): ReadNow | KeptShown {
   let shown = shownNow(span.check, {
     ...context,
     ...wordsNow(span.sentence),
@@ -727,16 +674,21 @@ function shownClaim(
       shown = { state: "not-checked", reason: "unread" };
   }
   if (shown.state === "kept") return keptShown(span.check, shown);
+  const now = context.judgedNow?.get(span.check.id) ?? null;
+  const check = withWorkNow(span.check, now);
   return {
+    check,
     shown,
-    reads: asCitedNow(withPageConfirmed(span.check), citations, span.sentence.text),
+    reads: asCitedNow(withPageConfirmed(check), citations, span.sentence.text),
     citations,
+    ...(onWrongRow(span.check, now) && { onWrongRow: true as const }),
     ...(holdsWithItsText !== null && {
       holdsWithItsText:
         holdsWithItsText.state === "supported" ||
         holdsWithItsText.state === "unsupported" ||
         holdsWithItsText.state === "contradicted" ||
         holdsWithItsText.state === "own-view" ||
+        holdsWithItsText.state === "works-out" ||
         holdsWithItsText.state === "kept",
     }),
   };
@@ -781,6 +733,8 @@ function readingOf(
     shown &&
     !isKept(shown) &&
     sameClaimShown(prevShown.shown, shown.shown) &&
+    prevShown.check === shown.check &&
+    prevShown.onWrongRow === shown.onWrongRow &&
     prevShown.reads === shown.reads &&
     prevShown.citations === shown.citations &&
     prevShown.holdsWithItsText === shown.holdsWithItsText
@@ -1145,17 +1099,23 @@ export { canBeCited, foundElsewhere } from "../../../shared/claimChecks";
 /** What a check's margin glyph shows (`claimMarkState`). */
 export const markOf = (claim: ShownClaim) => claimMarkState(claim.shown.state, claim.check);
 
+const QUIET: ReadonlySet<ClaimCheckShown["state"]> = new Set([
+  "supported",
+  "own-view",
+  "works-out",
+]);
+
 /**
  * Whether a check's mark shows on the page (#3358): what needs a look, what wasn't checked, a check
  * still running and a first reading always do, so a sentence with no mark beside it is one a check
- * found Supported. A Supported sentence, its writer's own view and one that can be cited show their
+ * found Supported. A Supported sentence, its writer's own view, a figure that adds up and one that can be cited show their
  * marks only with every result shown, as each did before.
  */
 export function markShown(claim: ShownClaim, everyResult: boolean): boolean {
   if (firstReadingShown(claim)) return true;
   const mark = markOf(claim);
   if (mark === "not-checked") return everyResult || !foundElsewhere(claim);
-  return everyResult || (mark !== "supported" && mark !== "own-view");
+  return everyResult || !QUIET.has(mark);
 }
 
 /**
@@ -1235,9 +1195,9 @@ export const markKeyOf = (state: EditorState, claim: ShownClaim): string =>
 export const claimByKey = (state: EditorState, key: string): ShownClaim | undefined =>
   markIndexOf(state).byKey.get(key);
 
-/** The check whose mark has `key`, where its sentence is now; `drawn` once it is gone. */
-export const claimNow = (state: EditorState, key: string, drawn: ShownClaim): ShownClaim =>
-  claimByKey(state, key) ?? drawn;
+/** The check whose mark has `key`, where its sentence is now; null once it is gone. */
+export const claimNow = (state: EditorState, key: string): ShownClaim | null =>
+  claimByKey(state, key) ?? null;
 
 /** Whether two readings of a check show the same, wherever its sentence has moved. */
 export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolean =>
@@ -1250,6 +1210,7 @@ export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolea
     a.shown === b.shown &&
     a.citations === b.citations &&
     a.holdsWithItsText === b.holdsWithItsText &&
+    a.onWrongRow === b.onWrongRow &&
     saidOf(a) === saidOf(b));
 
 /** The table row a position is in, as the Note's check reads a row's figures together; null outside a table. */

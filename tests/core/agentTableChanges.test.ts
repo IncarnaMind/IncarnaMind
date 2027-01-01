@@ -2009,7 +2009,7 @@ describe("a row the User adds while a column's change waits (#3958)", () => {
         ["2025", "140", "b"],
         ["u0", "u1", "u2"],
       ],
-      [...WAITING, ["u0", "u1"]],
+      [...WAITING.map((r) => [...r, ""]), ["u0", "u1", "u2"]],
       false,
     ],
     [

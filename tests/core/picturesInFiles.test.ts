@@ -18,6 +18,7 @@ import {
   deckRepeating,
   PICTURED_FORMATS,
   type PicturedFormat,
+  pdfRepeating,
   picturedFile,
   tableLines,
 } from "../helpers/picturedFiles";
@@ -140,6 +141,21 @@ describe("the pictures in a file", { timeout: 60_000 }, () => {
     expect((await found(core, "quarterly storage")).map(({ pageFrom }) => pageFrom)).toEqual([1]);
   });
 
+  test("one on two pages of a PDF isn't read, and others of its size are", async () => {
+    const dataDir = await createTempDataFolder();
+    const { adapters, asked } = pictureReader(FEES);
+    const core = startCore(dataDir, adapters);
+    const path = await writeSourceFile(
+      await createSourceFolder(),
+      "Fees.pdf",
+      pdfRepeating([false, true, true, false, false]),
+    );
+    const [document] = await addAndProcess(core, [path]);
+    if (!document) throw new Error("not added");
+    await readAll(dataDir, document);
+    expect(asked.mock.calls).toEqual([[4], [5]]);
+  });
+
   test("where the text reader can't be had, the file is ready and nothing is wrong with it", async () => {
     const dataDir = await createTempDataFolder();
     const { adapters, asked } = pictureReader(FEES);
@@ -249,6 +265,23 @@ describe("the pictures in a file", { timeout: 60_000 }, () => {
     await readAll(dataDir, next);
     expect(await found(core, "quarterly storage")).toHaveLength(1);
     expect(saysStorage(dataDir, first).every((said) => said === 0)).toBe(true);
+  });
+
+  // protects=a Document deleted before the words in its pictures were read, and brought back, has them read in the same start; fails_when=they are found only after the next start
+  test("a Document brought back has those not read yet read (#5195)", async () => {
+    const dataDir = await createTempDataFolder();
+    const { open, held } = gate();
+    const { adapters, asked } = pictureReader(FEES, { held });
+    const core = startCore(dataDir, adapters);
+    const [document] = await addAndProcess(core, [await pathOf("pdf")]);
+    if (!document) throw new Error("not added");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled(), 8_000);
+    await core.deleteDocument(document.id);
+    open();
+    await vi.waitFor(() => expect(picturesRead(dataDir, document)).toBeNull(), 8_000);
+    await core.restore([{ kind: "document", id: document.id }]);
+    await readAll(dataDir, document);
+    expect(await found(core, "quarterly storage")).toHaveLength(1);
   });
 
   test("the app closed while they are read goes on at the next start", async () => {

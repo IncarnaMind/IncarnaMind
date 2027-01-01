@@ -17,6 +17,7 @@ import {
 import type { NodeJSON } from "./blockJson";
 import { figureShownText, readCalculatedFigureAttributes } from "./calculatedFigures";
 import { parseQuotedWords, parseQuotedWordsCheck } from "./citations";
+import { LISTS } from "./emptiedLists";
 import { parseLocation } from "./locations";
 import { isRecord } from "./record";
 
@@ -264,7 +265,7 @@ const OFFER =
 /** A figure or a bracketed unit, "(GBP m)": framing that says something about the content stays. */
 const SAYS_SOMETHING =
   /\d|[(（][^)）]+[)）]|\b(?:figures?|currency|units?|thousands?|millions?|billions?|[A-Z]{3})\b|[%％万亿元]/u;
-const CONTENT_BLOCKS = new Set(["table", "bulletList", "orderedList", "heading", "codeBlock"]);
+const CONTENT_BLOCKS = new Set(["table", ...LISTS, "heading", "codeBlock"]);
 
 /**
  * An Answer's content without its framing, for Add to note: the model's

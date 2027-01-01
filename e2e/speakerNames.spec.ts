@@ -158,8 +158,10 @@ for (const language of ["en", "zh-CN"] as const) {
       const transcript = window.getByTestId("meeting-sheet");
       const lines = transcript.getByTestId("transcript-lines");
       await expect(lines.getByTestId("transcript-line").first()).toBeVisible();
+      await expect
+        .poll(async () => new Set(await speakersOf(lines)))
+        .toEqual(new Set([words.me, words.them]));
       const before = await speakersOf(lines);
-      expect(new Set(before)).toEqual(new Set([words.me, words.them]));
       await shot(window, `speakers-transcript-before-${language}`);
 
       // The mouse: the first "Them" turn's name, Apply to all, and a new name.

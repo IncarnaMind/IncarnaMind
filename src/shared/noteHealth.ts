@@ -7,6 +7,7 @@
  */
 import type { CitationAttributes, CitationCheck, ClaimCheckAttributes } from "../core/api";
 import { type AnalysisTableShown, columnEarns, tableNeedsLook } from "./analysisTables";
+import { offersFoundCitation } from "./citedNow";
 import {
   type CheckedSentence,
   type ClaimCheckShown,
@@ -21,7 +22,7 @@ import { emptyHealth } from "./emptyHealth";
 import { ANALYSIS_REASONS } from "./figureChecks";
 import { sentenceKey } from "./mindCheck";
 import { countOutOfDate } from "./outOfDate";
-import { isClaim } from "./sentences";
+import { hasWords } from "./sentences";
 import type { UnreadPlace } from "./unreadPlaces";
 
 /**
@@ -91,6 +92,8 @@ export interface NoteHealth {
   citable: number[];
   /** The sentences the check found to be their writer's own view (#3322): checked, never a look. */
   ownViews: number[];
+  /** The figures no Document states that others in their table come to (#5150): checked, never a look. */
+  worksOut: number[];
   checkable: number;
   supported: number;
   checkedAt: string | null;
@@ -103,6 +106,18 @@ export interface NoteHealth {
   skipped: number;
   /** What no check reads though it says something (#4978); none when left out. */
   unreadPlaces?: readonly UnreadPlace[];
+  /** The questions of a form with no answer (#5137): never a result, nor among what is left to check. */
+  blankAnswers?: readonly BlankAnswer[];
+}
+
+/** A question of a form with no answer. */
+export interface BlankAnswer {
+  /** Where its answer goes, in the window's document. */
+  at: number;
+  /** The question, to find it by in a file. */
+  words: string;
+  /** The question's Block, whose page a file's check has. */
+  blockId: string;
 }
 
 /** A check that landed a verdict: an edit of its sentence is a re-check, not an upgrade of one that never ran. */
@@ -134,6 +149,7 @@ export interface CountedSentence {
   inTable: boolean;
   /** It is a heading, which a slide's own title is in its deck's check. */
   heading?: boolean;
+  noteHeading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -151,6 +167,7 @@ export function countSentence(
     citations,
     inTable: table,
     heading,
+    noteHeading,
     state,
     kind,
     inUncheckedBlock,
@@ -159,6 +176,7 @@ export function countSentence(
   unexamined: ReadonlySet<string> = new Set(),
   unchecked: ReadonlySet<string> = new Set(),
 ): void {
+  const offered = offersFoundCitation(noteHeading);
   const recordCheckedTime = (at: string, covered: boolean) => {
     if (at === "" || Number.isNaN(Date.parse(at))) return;
     if (health.lastCheckedAt == null || Date.parse(at) > Date.parse(health.lastCheckedAt))
@@ -188,7 +206,12 @@ export function countSentence(
   if (claim && foundElsewhere(claim)) {
     health.checkable++;
     checkedAt(claim.check.checkedAt);
-    if (!lookFor(true)) health.notYetCited.push(from);
+    if (!lookFor(true)) {
+      if (!offered) {
+        health.supported++;
+        health.supportedAt.push(from);
+      } else health.notYetCited.push(from);
+    }
     return;
   }
   // Counted as its opinion left out is (#3019): it neither holds the badge back nor counts
@@ -252,6 +275,10 @@ export function countSentence(
     if (!lookFor(true)) health.ownViews.push(from);
     return;
   }
+  if (claim.shown.state === "works-out") {
+    if (!lookFor(true)) health.worksOut.push(from);
+    return;
+  }
   const unsupported = claimMarkState(claim.shown.state, claim.check) === "unsupported";
   const contradicted = claim.shown.state === "contradicted";
   if (unsupported) health.unsupported.push(from);
@@ -260,8 +287,10 @@ export function countSentence(
     health.supported++;
     if (missing.length === 0) health.supportedAt.push(from);
     if (kind !== "chart" && supportedByOwnNotesOnly(claim.check)) health.ownNotes.push(from);
-    if (kind !== "chart" && isClaim(text) && citations.length === 0) health.noCitation.push(from);
+    if (offered && kind !== "chart" && hasWords(text) && citations.length === 0)
+      health.noCitation.push(from);
     if (
+      offered &&
       missing.length === 0 &&
       canBeCited(
         claim,
@@ -303,7 +332,7 @@ export function countTable(health: NoteHealth, from: number, shown: AnalysisTabl
  * not found: its own card says which), what is supported, with the ones only the User's own notes
  * back named under it (`ownNotes`, of the supported), what can be cited: Supported, not yet cited
  * (#3019), and supported with a Passage to add (#3358),
- * what is its writer's own view (#3322), what is being checked and what isn't checked, the
+ * what adds up from the file's other figures (#5150), what is its writer's own view (#3322), what is being checked and what isn't checked, the
  * sentences the last whole check couldn't sort among them (named on that check's line too). Each
  * counts once, in its worst state: needs a look, then not checked, then supported, so an Analysis
  * table with a column not recalculated is one not checked. Rows with none are left out.
@@ -313,6 +342,7 @@ export const CHECK_ROWS = [
   "supported",
   "ownNotes",
   "notYetCited",
+  "worksOut",
   "ownViews",
   "checking",
   "toCheck",
@@ -350,6 +380,7 @@ export function checkRows(health: NoteHealth): { row: CheckRow; places: readonly
     supported: supportedAt,
     ownNotes: health.ownNotes.filter((pos) => supported.has(pos)),
     notYetCited: [...health.notYetCited, ...health.citable].sort((a, b) => a - b),
+    worksOut: health.worksOut,
     ownViews: health.ownViews,
     checking: health.checking,
     toCheck,

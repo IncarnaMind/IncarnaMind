@@ -1,4 +1,5 @@
 import type { ClaimCheckAttributes, WholeRead } from "../../../core/api";
+import { inDifferentLanguages } from "../../../core/documents/textLanguage";
 import type { Language } from "../../../core/language";
 import type { Translate } from "../../../shared/locations";
 import { type CardPart, partReason } from "./ClaimPartRows";
@@ -32,9 +33,21 @@ export interface CardProblemInput {
   nothingFound: boolean;
 }
 
+/**
+ * What the AI says a supported sentence's quote states, where the quote is in another language
+ * than the sentence (#5125). Any other explanation of a supported sentence isn't shown.
+ */
+function quoteInItsWords({ check, state, soleRow }: CardProblemInput): string | null {
+  const says = (soleRow?.part.says ?? check.says)?.trim();
+  if (state !== "supported" || !says || inDifferentLanguages(says, check.text)) return null;
+  const quotes = soleRow ? soleRow.part.evidence : [check.evidence];
+  return quotes.some((each) => inDifferentLanguages(each?.quote ?? "", check.text)) ? says : null;
+}
+
 /** Resolves the single explanation or reason line shown beneath a sentence check card's badge. */
 export function claimCardProblem(input: CardProblemInput): CardProblemLine | null {
-  const { t, language, check, state, reason, soleRow, replacedExplanation } = input;
+  const { t, language, check, state, reason, soleRow } = input;
+  const supportedSays = input.replacedExplanation ?? quoteInItsWords(input);
   if (reason !== null) {
     return input.lineAction || input.sentenceStopped
       ? null
@@ -48,13 +61,13 @@ export function claimCardProblem(input: CardProblemInput): CardProblemLine | nul
       read: input.pickRead ?? undefined,
     });
     if (why) return { text: why, testId: "claim-part-reason" };
-    return replacedExplanation ? { text: replacedExplanation, testId: "claim-says" } : null;
+    return supportedSays ? { text: supportedSays, testId: "claim-says" } : null;
   }
   if (state === "contradicted" && check.says) {
     return { text: check.says, testId: "claim-says" };
   }
-  if (replacedExplanation) {
-    return { text: replacedExplanation, testId: "claim-says" };
+  if (supportedSays) {
+    return { text: supportedSays, testId: "claim-says" };
   }
   if (input.ownView) {
     return {

@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ALL_SHARED_ID, type ConsentRequest } from "../../../core/api";
 import { CHATGPT_SERVICE } from "../../../core/providers/chatgpt/service";
 import { useAgentPairings } from "../agentNote";
 import { core } from "../core";
 import { dataKindKey } from "../dataKinds";
+import { errorMessage } from "../errors";
 import { useGap, useT } from "../i18n";
 import { consentPurposeKey } from "../opencodeHosted";
+import { repeatedClick } from "../repeatedClick";
 import { useAppStore } from "../store";
+import { ProblemLine } from "./ProblemLine";
 import { ProviderDataUseNotice } from "./providers/ProviderDataUseNotice";
 import {
   buttonClass,
@@ -31,6 +34,8 @@ export function ConsentDialog() {
   const gap = useGap();
   const pairings = useAgentPairings();
   const [queue, setQueue] = useState<ConsentRequest[]>([]);
+  const [failed, setFailed] = useState<{ requestId: string; words: string } | null>(null);
+  const resolved = useRef(new Set<string>());
 
   useEffect(() => {
     const add = (requests: readonly ConsentRequest[]) =>
@@ -41,9 +46,11 @@ export function ConsentDialog() {
         ),
       ]);
     const stopRequested = core.on("consent.requested", (request) => add([request]));
-    const stopResolved = core.on("consent.resolved", ({ requestId }) =>
-      setQueue((current) => current.filter((request) => request.requestId !== requestId)),
-    );
+    const stopResolved = core.on("consent.resolved", ({ requestId }) => {
+      resolved.current.add(requestId);
+      setQueue((current) => current.filter((request) => request.requestId !== requestId));
+      setFailed((current) => (current?.requestId === requestId ? null : current));
+    });
     // Requests raised before this window was listening.
     core.listConsentRequests().then(add, () => undefined);
     return () => {
@@ -53,16 +60,33 @@ export function ConsentDialog() {
   }, []);
 
   const request = queue[0];
+  const problem = failed && failed.requestId === request?.requestId ? failed.words : null;
   const decline = useRef<HTMLButtonElement>(null);
   const dialog = useModal(request !== undefined, { initialFocus: decline });
+  // One request may follow another in the same dialog, and a second Enter or the second click of a
+  // double click must not allow what wasn't read (#5175).
+  const asked = request?.requestId;
+  useLayoutEffect(() => {
+    if (asked) decline.current?.focus();
+  }, [asked]);
 
   const respond = async (accept: boolean) => {
     if (!request) return;
+    setFailed(null);
     setQueue((current) => current.filter((queued) => queued.requestId !== request.requestId));
     try {
       await core.respondToConsent(request.requestId, accept);
     } catch (failure) {
-      useAppStore.getState().reportError(failure);
+      // The core ends the request on a No, kept or not, and on a Yes it could keep.
+      if (!accept || resolved.current.has(request.requestId)) {
+        useAppStore.getState().reportError(failure);
+        return;
+      }
+      setQueue((current) => [
+        request,
+        ...current.filter((queued) => queued.requestId !== request.requestId),
+      ]);
+      setFailed({ requestId: request.requestId, words: errorMessage(failure, t) });
     }
   };
 
@@ -122,6 +146,7 @@ export function ConsentDialog() {
     >
       {request && (
         <div className={`${dialogBodyClass} min-h-0 flex-1 overflow-hidden`}>
+          {problem && <ProblemLine testId="consent-problem">{problem}</ProblemLine>}
           <h2 id="consent-title" className={`${dialogTitleClass} shrink-0`}>
             {t("consent.dialog.title", { service })}
           </h2>
@@ -187,7 +212,9 @@ export function ConsentDialog() {
             <button
               type="button"
               data-testid="consent-allow"
-              onClick={() => void respond(true)}
+              onClick={(event) => {
+                if (!repeatedClick(event)) void respond(true);
+              }}
               className={primaryButtonClass}
             >
               {t("consent.dialog.allow")}

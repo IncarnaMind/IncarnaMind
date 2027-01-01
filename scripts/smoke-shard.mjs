@@ -5,7 +5,7 @@
 //     prints specs=…, count=… and shards=[1,…] for $GITHUB_OUTPUT
 //   SMOKE_SPECS="e2e/a.spec.ts …" node scripts/smoke-shard.mjs <current> <total>
 //     prints the specs of one shard
-//   node scripts/smoke-shard.mjs batches <total>                  every spec, for windows-sweep.yml
+//   node scripts/smoke-shard.mjs batches <total>                  every spec, for smoke-sweep.yml
 //     prints batches=[{"number":1,"specs":"e2e/a.spec.ts …"},…] for $GITHUB_OUTPUT
 //
 // A pull request runs the specs it adds or changes and nothing else, even when it changes what

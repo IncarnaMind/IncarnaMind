@@ -48,7 +48,7 @@ describe("the Folder targets", () => {
 });
 
 describe("files from Finder dropped on a Folder (#212)", () => {
-  test("a Folder takes them into it; Not in a Folder leaves them to the window", () => {
+  test("a Folder takes them into it; Not in a Folder leaves them to the window", async () => {
     store.setState({
       documents: [],
       library: { groups: [{ id: "f", name: "Finance" }], assignments: [] } as never,
@@ -67,7 +67,7 @@ describe("files from Finder dropped on a Folder (#212)", () => {
     store.setState({ addDropped });
     const files = [new File(["budget"], "Budget.txt")];
     target.drop({ kind: "files", files, folders: [] }, { kind: "import" });
-    expect(addDropped).toHaveBeenCalledWith(files, [], "f");
+    await vi.waitFor(() => expect(addDropped).toHaveBeenCalledWith(files, [], "f"));
   });
 
   // protects=a link dragged onto a Folder says it will add the web page there, in English and Chinese, and Not in a Folder takes no link (#261); fails_when=the Folder lights with no words, or with words that don't name it; no_claim=how the page is fetched.

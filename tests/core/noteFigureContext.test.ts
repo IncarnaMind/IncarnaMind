@@ -68,7 +68,7 @@ describe("a Note's figure context, added up from its paragraphs", () => {
 });
 
 describe("a result remembered for its input", () => {
-  test("is computed once while it is remembered, and forgotten oldest first", () => {
+  test("is computed once while it is among the last ones, and the older ones are forgotten", () => {
     const computed: string[] = [];
     const upper = memoized(
       2,
@@ -78,14 +78,10 @@ describe("a result remembered for its input", () => {
         return text.toUpperCase();
       },
     );
-    expect([upper("a"), upper("a"), upper("b"), upper("a"), upper("c"), upper("b")]).toEqual([
-      "A",
-      "A",
-      "B",
-      "A",
-      "C",
-      "B",
-    ]);
-    expect(computed).toEqual(["a", "b", "c", "b"]);
+    expect(["a", "a", "b", "a", "c", "b", "c"].map(upper)).toEqual([..."AABACBC"]);
+    expect(computed).toEqual(["a", "b", "c"]);
+
+    for (const text of ["d", "e", "f", "a"]) upper(text);
+    expect(computed).toEqual(["a", "b", "c", "d", "e", "f", "a"]);
   });
 });

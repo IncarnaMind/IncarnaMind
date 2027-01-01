@@ -8,10 +8,7 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import { decodeDocumentText } from "../../../core/documents/decode";
 import { ExtractionError } from "../../../core/documents/formats/errors";
-import { htmlMarkdown } from "../../../core/documents/formats/html";
-import { rtfMarkdown } from "../../../core/documents/formats/rtf";
 import { lineUnits, markdownUnits, type SourceUnit } from "../../../core/documents/formats/text";
 import { findQuote, type TextRange } from "../../../shared/quoteMatch";
 import { useAnnotations, useDocumentAnnotations } from "../annotations";
@@ -27,8 +24,10 @@ import { type AnnotationRange, annotationRangesIn } from "./annotationMarks";
 import { type CitedArea, useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
+import { type DocumentText, readDocumentText, shownTextOf } from "./documentText";
+import { blockCount, MOST_BLOCKS } from "./drawLimits";
 import { MarkdownBlocks, MarkdownDocumentContext, Slice } from "./MarkdownBlocks";
-import { parseMarkdown } from "./markdown";
+import { type Block, parseMarkdown } from "./markdown";
 import { scrollToTextTarget, useVaultLinks, VaultViewContext } from "./ObsidianBlocks";
 import { looksLikeCode } from "./plainText";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
@@ -43,16 +42,17 @@ import {
 import { sourceSelection, useSelectionReader } from "./selectedText";
 import { headingIndexes, headingsOf } from "./textHeadings";
 import { type DomFind, useDomFind } from "./useDomFind";
+import { useHeadingInView } from "./useHeadingInView";
 import { ViewerHeader } from "./ViewerHeader";
-import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
-import { scrollToElement } from "./viewScroll";
+import { FileGone, OpeningDocument, TooLargeToDraw, ViewerMessage } from "./ViewerMessage";
 
-type TextFailure = "viewer.textTooLarge" | "viewer.textUnreadable" | "viewer.textLoadFailed";
+type TextFailure = "viewer.textUnreadable" | "viewer.textLoadFailed";
 
 type Loaded =
   | { kind: "loading" }
-  | { kind: "ready"; text: string }
+  | ({ kind: "ready" } & DocumentText)
   | { kind: "missing" }
+  | { kind: "too-large"; message: string }
   /** `retry`: the file could be read a second time; a refusal's couldn't. */
   | { kind: "failed"; key: TextFailure; message: string; retry?: boolean };
 
@@ -73,6 +73,10 @@ const NO_HIGHLIGHT: readonly TextRange[] = [];
 export function TextView({ document, target }: { document: Document; target: ViewerTarget }) {
   const t = useT();
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+  const text = useMemo(
+    () => (loaded.kind === "ready" ? shownTextOf(loaded, target) : ""),
+    [loaded, target],
+  );
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [source, setSource] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -82,29 +86,24 @@ export function TextView({ document, target }: { document: Document; target: Vie
   useEffect(() => {
     const controller = new AbortController();
     loadDocumentBytes(document.id, controller.signal).then(
-      (bytes) => {
+      async (bytes) => {
         try {
-          // Decoded the way processing decodes it, so quotes from its Passages match: an RTF
-          // or HTML file as the text it reads as (#762), Markdown and text as written.
-          const text =
-            document.kind === "rtf"
-              ? rtfMarkdown(bytes)
-              : document.kind === "html"
-                ? htmlMarkdown(bytes, document.textEncoding, document.id)
-                : decodeDocumentText(bytes, document.textEncoding, document.id);
+          const read = await readDocumentText(document, bytes);
+          if (controller.signal.aborted) return;
           setLoaded(
-            text === null
+            read === null
               ? { kind: "failed", key: "viewer.textUnreadable", message: "" }
-              : { kind: "ready", text },
+              : { kind: "ready", ...read },
           );
         } catch (error) {
           // A reader that refuses a file (too large, or a broken one) says so here, never "loading" forever.
           const tooLarge = error instanceof ExtractionError && error.reason === "too-large";
-          setLoaded({
-            kind: "failed",
-            key: tooLarge ? "viewer.textTooLarge" : "viewer.textUnreadable",
-            message: error instanceof Error ? error.message : "",
-          });
+          const message = error instanceof Error ? error.message : "";
+          setLoaded(
+            tooLarge
+              ? { kind: "too-large", message }
+              : { kind: "failed", key: "viewer.textUnreadable", message },
+          );
         }
       },
       (error: unknown) => {
@@ -114,11 +113,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
           return;
         }
         if (error instanceof TooLargeDocumentError) {
-          setLoaded({
-            kind: "failed",
-            key: "viewer.textTooLarge",
-            message: error.message,
-          });
+          setLoaded({ kind: "too-large", message: error.message });
           return;
         }
         logCaught(error);
@@ -133,34 +128,40 @@ export function TextView({ document, target }: { document: Document; target: Vie
     return () => controller.abort();
   }, [document.id, document.contentHash, document.textEncoding, attempt]);
 
+  const markdown = document.kind !== "text";
+  const literal = document.kind !== "markdown";
+  const vault = document.obsidianVault === true;
+  const blocks = useMemo(
+    () => (loaded.kind === "ready" && markdown ? parseMarkdown(text, { literal, vault }) : null),
+    [loaded.kind, text, markdown, literal, vault],
+  );
+  const tooLarge = useMemo(
+    () => loaded.kind === "too-large" || (blocks !== null && blockCount(blocks) > MOST_BLOCKS),
+    [loaded.kind, blocks],
+  );
+  const drawn = loaded.kind === "ready" && !tooLarge;
+
   useCitedAreaFailure(
-    loaded.kind === "missing"
-      ? loaded.kind
+    loaded.kind === "missing" || tooLarge
+      ? `${loaded.kind}: not drawn`
       : loaded.kind === "failed"
         ? loaded.message || loaded.kind
-        : loaded.kind === "ready" && loaded.text.trim() === ""
+        : loaded.kind === "ready" && text.trim() === ""
           ? "empty"
           : null,
   );
-  const markdown = document.kind !== "text";
-  const literal = document.kind !== "markdown";
   const written = document.kind === "markdown";
   const markdownHandle = useMemo(
     () =>
-      written && loaded.kind === "ready"
+      written && drawn
         ? { documentId: document.id, source, toggle: () => setSource((shown) => !shown) }
         : null,
-    [written, loaded.kind, document.id, source],
+    [written, drawn, document.id, source],
   );
   useViewerHandle("markdown", markdownHandle);
   const units = useMemo(
-    () =>
-      loaded.kind !== "ready"
-        ? []
-        : markdown
-          ? markdownUnits(loaded.text, { literal })
-          : lineUnits(loaded.text),
-    [loaded, markdown, literal],
+    () => (!drawn ? [] : markdown ? markdownUnits(text, { literal }) : lineUnits(text)),
+    [drawn, text, markdown, literal],
   );
   const outline = useMemo(() => (markdown ? headingsOf(units) : []), [markdown, units]);
   const reload = () => setAttempt((count) => count + 1);
@@ -174,13 +175,20 @@ export function TextView({ document, target }: { document: Document; target: Vie
             <OutlineButton open={outlineOpen} onToggle={() => setOutlineOpen((open) => !open)} />
           )
         }
-        placeGone={loaded.kind === "ready" && citedPlaceGone(target, units.length)}
-        find={loaded.kind === "ready" && loaded.text.trim() !== "" ? find : undefined}
+        placeGone={drawn && citedPlaceGone(target, units.length)}
+        find={drawn && text.trim() !== "" ? find : undefined}
       />
       {loaded.kind === "loading" ? (
         <OpeningDocument key={attempt} retry={reload} />
       ) : loaded.kind === "missing" ? (
         <FileGone quote={target.quote} />
+      ) : tooLarge ? (
+        <DocumentFix
+          document={document}
+          message={loaded.kind === "too-large" ? loaded.message : ""}
+          reload={reload}
+          fallback={<TooLargeToDraw />}
+        />
       ) : loaded.kind === "failed" ? (
         <DocumentFix
           document={document}
@@ -199,15 +207,14 @@ export function TextView({ document, target }: { document: Document; target: Vie
             </ViewerMessage>
           }
         />
-      ) : loaded.text.trim() === "" ? (
+      ) : text.trim() === "" ? (
         <ViewerMessage>{t("viewer.textEmpty")}</ViewerMessage>
       ) : (
         <MarkdownDocumentContext.Provider value={document.id}>
           <TextContent
             document={document}
-            text={loaded.text}
-            markdown={markdown}
-            literal={literal}
+            text={text}
+            blocks={blocks}
             source={source}
             units={units}
             outline={outlineOpen ? outline : null}
@@ -223,8 +230,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
 function TextContent({
   document,
   text,
-  markdown,
-  literal,
+  blocks,
   source,
   units,
   outline,
@@ -233,9 +239,8 @@ function TextContent({
 }: {
   document: Document;
   text: string;
-  markdown: boolean;
-  /** The text is the words it holds: no emphasis, code or links to read (#762). */
-  literal: boolean;
+  /** Null for a plain text file. */
+  blocks: readonly Block[] | null;
   /** A Markdown file's text as written, rather than formatted. */
   source: boolean;
   units: readonly SourceUnit[];
@@ -260,7 +265,11 @@ function TextContent({
   );
   const appliedRequest = useRef<number | null>(null);
   const appliedMode = useRef(source);
-  const [current, setCurrent] = useState<number | null>(null);
+  const { current, goTo, onScroll } = useHeadingInView(scroller, () =>
+    [...(scroller.current?.querySelectorAll<HTMLElement>("[data-heading]") ?? [])].map(
+      (element) => [Number(element.dataset.heading), element] as const,
+    ),
+  );
 
   // The cited Units' span of the file, when it has those Units.
   const cited = useMemo(() => {
@@ -292,12 +301,8 @@ function TextContent({
     });
     return ranges.length > 0 ? ranges.sort((a, b) => a.start - b.start) : NO_HIGHLIGHT;
   }, [text, quotes, target.pageFrom, cited]);
-  const blocks = useMemo(
-    () => (markdown ? parseMarkdown(text, { literal, vault: obsidianVault === true }) : null),
-    [text, markdown, literal, obsidianVault],
-  );
   const vaultView = useVaultLinks(documentId, obsidianVault === true, blocks);
-  const code = useMemo(() => !markdown && looksLikeCode(text), [text, markdown]);
+  const code = useMemo(() => blocks === null && looksLikeCode(text), [text, blocks]);
   const citedHeading = useMemo(() => {
     if (!cited) return null;
     let heading: number | null = null;
@@ -387,33 +392,17 @@ function TextContent({
     scrollToTextTarget(container, quoted, unit, target, first || switched);
   }, [scroller, target, cited, citedHeading, source]);
 
-  const onScroll = () => {
-    const container = scroller.current;
-    if (!container || !outline) return;
-    const top = container.getBoundingClientRect().top + 48;
-    let heading: number | null = null;
-    for (const element of container.querySelectorAll<HTMLElement>("[data-heading]")) {
-      if (element.getBoundingClientRect().top <= top) heading = Number(element.dataset.heading);
-    }
-    setCurrent(heading);
-  };
-
   return (
     <QuoteStepContext.Provider value={step}>
       <div className="flex min-h-0 flex-1 flex-col">
         <QuoteStepsLine stepper={stepper} />
-        <div className="relative flex min-h-0 flex-1">
+        <div className="outline-row relative flex min-h-0 flex-1">
           {find.bar}
           {outline && (
             <OutlinePanel
               entries={outline}
               current={current}
-              onGo={(heading) => {
-                const container = scroller.current;
-                const element = container?.querySelector(`[data-heading="${heading}"]`);
-                if (container && element) scrollToElement(container, element, 24);
-                setCurrent(heading);
-              }}
+              onGo={(heading) => goTo(heading, 24)}
             />
           )}
           <div
@@ -421,7 +410,7 @@ function TextContent({
             data-testid="viewer-text"
             data-view={blocks ? (source ? "source" : "formatted") : code ? "code" : "plain"}
             data-quote-tone={quoteTone(target.citation)}
-            onScroll={onScroll}
+            onScroll={outline ? onScroll : undefined}
             className="viewer-backdrop viewer-text-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
           >
             <article className="viewer-page viewer-text-page" data-area-unit="">

@@ -62,6 +62,11 @@ describe("a request of Claude Code's that its AI service gave no answer to", () 
     const [message, parts] = itsError(category, words);
     expect(failure.replied(message, parts)).toBe(true);
     expect(failure.ended(ended(status, words))).toEqual({ kind: "failed", reason });
+    // The log keeps text alone, so the reason has to be text.
+    expect(logged.mock.calls.flat()).toEqual([
+      expect.any(String),
+      `status ${status ?? "none"}, code ${/\(([A-Z_]+)\)/.exec(words)?.[1] ?? "none"}`,
+    ]);
     expect(JSON.stringify(logged.mock.calls)).not.toContain(PAGE_TITLE);
   });
 
@@ -121,5 +126,21 @@ describe("a request of Claude Code's that its AI service gave no answer to", () 
     ]);
     retry(5, 529);
     expect(told).toHaveLength(2);
+  });
+
+  // protects=a request queued behind one that never reached the service counts its own tries, and is told of them again; fails_when=the second request's minutes of retrying look like work, or its first quick retry alarms the User
+  test("the next request in the same run counts its own retries", () => {
+    const told: OwnAiProgress[] = [];
+    const failure = createRunFailure((step) => told.push(step));
+    const retry = (attempt: number) =>
+      failure.retries({ attempt, error_status: null, error: "unknown" });
+    for (const attempt of [1, 2, 3]) retry(attempt);
+    failure.reset();
+    expect(failure.stuck()).toBe("stalled");
+    retry(1);
+    retry(2);
+    expect(told.at(-1)).toEqual({ kind: "unreached", now: false });
+    retry(3);
+    expect(told.at(-1)).toEqual({ kind: "unreached", now: true });
   });
 });

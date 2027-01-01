@@ -11,6 +11,7 @@ export const messages = {
   "canvas.link.open": "Open in Browser",
   "canvas.stopped.again": "Show Again",
   "canvas.stopped.crashed": "This Canvas stopped working.",
+  "canvas.stopped.lastTime": "This Canvas stopped answering last time",
   "canvas.stopped.memory": "This Canvas stopped: it used more memory than a Canvas may.",
   "canvas.unchecked": "Written by {agent}. Not checked against your files.",
   // A Canvas an outside agent wrote, shown in a tab (#3406). The interface's word for it is Canvas.

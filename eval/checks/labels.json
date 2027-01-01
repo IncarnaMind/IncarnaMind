@@ -1000,7 +1000,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Equipment, row 2",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "ECG machine Cardiotech Supplies £4,850 12"
       },
       "contradiction": null,
@@ -1017,7 +1017,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Equipment, row 5",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "Examination couch Wardrobe Healthcare £640 40 November 2026"
       },
       "contradiction": null,
@@ -1051,7 +1051,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Equipment, row 7",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "Vaccine fridge ColdChain Direct £2,310"
       },
       "contradiction": null,
@@ -2515,7 +2515,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 3",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "全麦吐司 滨江中心仓 1850 1200 1"
       },
       "contradiction": null,
@@ -2532,7 +2532,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "销售, row 80",
-        "units": [2, 2],
+        "units": [3, 3],
         "quote": "制表人 李晓雯"
       },
       "contradiction": null,
@@ -2600,7 +2600,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 5",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "手冲咖啡豆 余杭常温仓 940 600 14"
       },
       "contradiction": null,
@@ -2617,7 +2617,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 7",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "坚果礼盒 余杭常温仓 2780"
       },
       "contradiction": null,
@@ -4328,7 +4328,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Staffing, row 56",
-        "units": [2, 2],
+        "units": [3, 3],
         "quote": "Total budget £50,929,200"
       },
       "contradiction": null,
@@ -4452,7 +4452,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Staffing, row 57",
-        "units": [2, 2],
+        "units": [3, 3],
         "quote": "Approved by Dr Helen Okoro"
       },
       "contradiction": {
@@ -4476,7 +4476,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Staffing, row 58",
-        "units": [2, 2],
+        "units": [3, 3],
         "quote": "Review date 2026-11-30"
       },
       "contradiction": null,
@@ -4495,7 +4495,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Equipment, row 4",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "Ultrasound scanner Sonaris Imaging £18,200 4"
       },
       "contradiction": {
@@ -4519,7 +4519,7 @@
       "evidence": {
         "document": "Clinic Staffing Plan 2027.xlsx",
         "location": "Equipment, row 3",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "Defibrillator Lifeline Medical £1,390 26 December 2026"
       },
       "contradiction": {
@@ -5816,8 +5816,8 @@
       "label": "supported",
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
-        "location": "销售, rows 77–79",
-        "units": [2, 2],
+        "location": "销售, row 79",
+        "units": [3, 3],
         "quote": "合计销售额 ¥50,525,225"
       },
       "contradiction": null,
@@ -5854,7 +5854,7 @@
       "label": "contradicted",
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
-        "location": "销售, rows 69–70",
+        "location": "销售, row 70",
         "units": [2, 2],
         "quote": "复兴路旗舰店 温州 ¥1,000,573"
       },
@@ -5879,7 +5879,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "销售, row 81",
-        "units": [2, 2],
+        "units": [3, 3],
         "quote": "数据截止日期 2026-09-30"
       },
       "contradiction": {
@@ -5903,7 +5903,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 2",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "有机鲜牛奶 萧山冷链仓 4200 3000"
       },
       "contradiction": null,
@@ -5922,7 +5922,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 6",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "鲜榨橙汁 滨江中心仓 1320 1500"
       },
       "contradiction": {
@@ -5946,7 +5946,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 6",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "鲜榨橙汁 滨江中心仓 1320 1500 2"
       },
       "contradiction": null,
@@ -5965,7 +5965,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 4",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "冷冻水饺 萧山冷链仓"
       },
       "contradiction": {
@@ -5989,7 +5989,7 @@
       "evidence": {
         "document": "门店销售与库存2026.xlsx",
         "location": "库存, row 7",
-        "units": [3, 3],
+        "units": [4, 4],
         "quote": "坚果礼盒 余杭常温仓 2780 800 30"
       },
       "contradiction": {

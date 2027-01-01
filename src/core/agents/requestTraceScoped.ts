@@ -13,6 +13,8 @@ export function traceForRun(
     ...trace,
     record: (event, data) => trace.record(event, data, run),
     step: (kind, name, input) => trace.step(kind, name, input, run),
+    failTool: (name) => trace.failTool(name, run),
+    endTool: (name, result) => trace.endTool(name, result, run),
   };
   return {
     current: () => scoped,

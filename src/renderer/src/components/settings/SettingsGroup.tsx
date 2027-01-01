@@ -49,7 +49,7 @@ export function SettingsSection({
   const heading = title !== undefined && (
     <Title
       id={titleId}
-      className={`flex items-center px-4 text-ui leading-5 text-ink-secondary ${present(action) ? "" : "mb-2"}`}
+      className={`flex items-center px-4 text-ui leading-5 text-ink-secondary ${present(action) ? "me-auto" : "mb-2"}`}
     >
       {title}
       {tip !== undefined && <InfoTip text={tip} />}

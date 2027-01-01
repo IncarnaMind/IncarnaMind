@@ -38,6 +38,7 @@ import {
 } from "../shared/canvases";
 import { KEYS_FROM_CANVASES } from "../shared/commands";
 import { keysForm } from "../shared/keyForms";
+import { createCanvasRequests } from "./canvasRequests";
 
 export { CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 
@@ -140,6 +141,8 @@ export interface CanvasOptions {
   trusted(event: IpcMainInvokeEvent): boolean;
   /** Test builds lower it, so a test sees a Canvas stopped without using a gigabyte. */
   memoryLimitMb?: number;
+  /** A Canvas's own page begins to draw it (./stoppingItems). */
+  drawing(contents: WebContents, canvasId: string | null): void;
 }
 
 /** A proxy on this computer that closes each connection it takes, reading nothing from it. */
@@ -177,15 +180,11 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
       ? new Response(Buffer.from(served.bytes), { headers: headers(host, served.type) })
       : notFound(host);
   });
-  canvasSession.webRequest.onBeforeRequest((details, callback) => {
-    const host = canvasHostOf(details.url);
-    // A page asks only for its own showing's address, never another Canvas's.
-    const from =
-      details.resourceType === "mainFrame" ? host : canvasHostOf(details.frame?.url ?? "");
-    const allowed = host !== null && host === from && core.canvasShowing(host) !== null;
-    if (!allowed) log.info("canvas.requestCancelled", { kind: details.resourceType });
-    callback({ cancel: !allowed });
-  });
+  // A page asks only for its own showing's address, never another Canvas's.
+  const requests = createCanvasRequests((host) => core.canvasShowing(host) !== null, log);
+  canvasSession.webRequest.onBeforeRequest((details, callback) =>
+    callback({ cancel: !requests.allows(details) }),
+  );
   canvasSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   canvasSession.setPermissionCheckHandler(() => false);
   canvasSession.setDevicePermissionHandler(() => false);
@@ -219,6 +218,9 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
   const guard = (contents: WebContents) => {
     const guest: Guest = { contents, stoppedForMemory: false, sent: [], drops: new Map() };
     guests.set(contents.id, guest);
+    contents.once("did-start-navigation", ({ url }) =>
+      options.drawing(contents, core.canvasShowing(canvasHostOf(url) ?? "")),
+    );
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     contents.setWindowOpenHandler(({ url }) => {
       offer(contents, url);
@@ -264,7 +266,10 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
         reason: guest.stoppedForMemory ? "memory" : "crashed",
       });
     });
-    contents.once("destroyed", () => guests.delete(contents.id));
+    contents.once("destroyed", () => {
+      guests.delete(contents.id);
+      requests.forget(contents.id);
+    });
     watchMemory();
   };
 

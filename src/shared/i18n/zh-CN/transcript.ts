@@ -23,6 +23,7 @@ export const messages = {
   "transcript.gap.sleep": "电脑处于睡眠状态",
   "transcript.gap.stalled": "没有收到声音",
   "transcript.gap.uncaptured": "没有录到音频",
+  "transcript.gap.unread": "未能识别语音",
   "transcript.head": "自动转写，人名、数字和“不”字可能听错。",
   "transcript.head.play": "点一个词，从那里开始播放。",
   "transcript.line.hint": "用上下键在句子间移动，按 Enter 加入笔记",

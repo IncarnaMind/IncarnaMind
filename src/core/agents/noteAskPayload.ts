@@ -31,11 +31,23 @@ export function parseQuoteCheck(value: unknown): NoteQuoteCheck | undefined {
   }
   if (value.kind === "unverifiable") return { kind: "unverifiable" };
   if (value.kind === "document") {
-    if (value.documentId === undefined) return { kind: "document" };
-    if (typeof value.documentId !== "string" || value.documentId.trim() === "") {
+    if (
+      value.documentId !== undefined &&
+      (typeof value.documentId !== "string" || value.documentId.trim() === "")
+    ) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
-    return { kind: "document", documentId: value.documentId.trim() };
+    if (
+      value.sentences !== undefined &&
+      (!Array.isArray(value.sentences) || value.sentences.length === 0)
+    ) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    return {
+      kind: "document",
+      ...(typeof value.documentId === "string" && { documentId: value.documentId.trim() }),
+      ...(Array.isArray(value.sentences) && { sentences: value.sentences.map(parseAskedSentence) }),
+    };
   }
   if (value.kind === "fix") {
     if (!Array.isArray(value.sentences) || value.sentences.length === 0) {

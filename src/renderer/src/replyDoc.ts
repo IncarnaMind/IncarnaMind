@@ -17,6 +17,7 @@ import {
   type NoteCitation,
   type UnreadFile,
 } from "../../core/api";
+import { analysisCaptionTitle } from "../../shared/analysisCaption";
 import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJson";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationState, type LiveDocument } from "../../shared/citations";
@@ -199,7 +200,10 @@ export function evaluateCheck(
     workbook: verification?.workbook ?? null,
   });
   const counted = noteHealth(parsed.root, {
+    captionTitle: (attrs) => analysisCaptionTitle(parsed.doc ?? null, attrs),
     claims,
+    wasChecked: parsed.checkRun !== null,
+    checkReads: parsed.checkRun?.reads,
     citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
     skipped: new Set(parsed.checkRun?.skipped ?? []),
     unexamined: new Set(parsed.checkRun?.unexamined ?? []),

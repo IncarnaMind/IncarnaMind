@@ -145,6 +145,7 @@ export async function setupCoreWithFiles(
     scanScript?: FakeScanScript;
     sealCheckAct?: (agent: Agent, request: RunRequest) => Promise<RunEnd>;
     onRunEntered?: () => void;
+    status?: OwnAiRunner["status"];
     checkModel?: ReturnType<typeof checkingModel>;
     storeOverride?: (defaultStore: ConversationFilesAdapter) => ConversationFilesAdapter;
     folderOverride?: (
@@ -161,6 +162,7 @@ export async function setupCoreWithFiles(
   });
   const effectiveFolder = options.folderOverride ? options.folderOverride(folderFor) : folderFor;
   adapter.folder = effectiveFolder;
+  if (options.status) adapter.status = options.status;
   const baseStore = createConversationFilesStore({
     folderOf: effectiveFolder,
     conversationsRoot: () => conversationsDir,

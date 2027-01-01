@@ -1,19 +1,17 @@
 .calculated-figure {
+  position: relative;
   display: inline;
   color: inherit;
 }
 .calculated-figure > .citation-marker {
   margin-left: 3px;
 }
+/* Out of sight like `.citation-menu-anchor`, so it leaves no inline gap after `=1`. */
 .calculated-figure-more {
-  display: inline-flex;
-  vertical-align: middle;
+  position: absolute;
+  inset: 0;
   opacity: 0;
-  width: 18px;
-  height: 18px;
-}
-.calculated-figure:is(:hover, :focus-within) .calculated-figure-more {
-  opacity: 1;
+  pointer-events: none;
 }
 .calculated-figure-card {
   width: 372px;

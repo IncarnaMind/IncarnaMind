@@ -7,7 +7,9 @@ import { createAgentAsk } from "../agents/ask";
 import type { CoreApi } from "../api";
 import { contentKindOf } from "../documents/formats/sniff";
 import { InvalidInputError, NotFoundError } from "../errors";
+import { createLibraryCopies } from "../libraryCopies";
 import { writeupPlan } from "../meetings/writeupTemplates";
+import { createNoteConversationSearch } from "../noteConversationSearch";
 import { keepLastPickInNotes } from "../providers/lastPick";
 import { createNoteModelPicks } from "../providers/noteModelPicks";
 import { addedCounts } from "../usageTracking";
@@ -18,7 +20,9 @@ export function setupFinalWiring(ctx: Stage35) {
     adapters,
     agents,
     agentSetup,
+    allowDocumentQuote,
     allowFixQuote,
+    sentenceGateFor,
     batches,
     bind,
     candidateReviews,
@@ -28,8 +32,11 @@ export function setupFinalWiring(ctx: Stage35) {
     content,
     db,
     documents,
+    events,
+    gatedAutoTitle,
     handedFiles,
     handedMarks,
+    late,
     leftEmptyNotes,
     library,
     lifetime,
@@ -39,6 +46,7 @@ export function setupFinalWiring(ctx: Stage35) {
     mindIndex,
     minds,
     now,
+    ownAiConversations,
     scopeItemName,
     settings,
     usageData,
@@ -109,7 +117,12 @@ export function setupFinalWiring(ctx: Stage35) {
       };
     },
     allowFixQuote,
-    mind: (mindId) => minds.list().find((each) => each.id === mindId) ?? checkTargets.mind(mindId),
+    allowDocumentQuote,
+    sentenceGateFor,
+    mind: (mindId) => {
+      const mind = minds.list().find((each) => each.id === mindId);
+      return mind ? { ...mind, autoTitle: gatedAutoTitle(mind) } : checkTargets.mind(mindId);
+    },
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),
     openLink: adapters.agents?.openLink ?? null,
@@ -241,9 +254,24 @@ export function setupFinalWiring(ctx: Stage35) {
     },
     log: adapters.log ?? silentLogger,
   });
+  const noteConversationSearch = createNoteConversationSearch({
+    db,
+    conversations: () => ownAiConversations.list(),
+    reportError: (error) => console.error(error),
+  });
+  noteConversationSearch.start();
   mindIndex.start();
   citedIn.start();
   leftEmptyNotes.purge();
+  const libraryCopies = createLibraryCopies({
+    adapter: adapters.libraryCopies,
+    db,
+    settings,
+    now,
+    checkRunning: () => late.checkRunning(),
+    damaged: (damage) => events.emit("library.damaged", damage),
+    reportError: (error) => console.error("libraryCopies: the daily copy failed", error),
+  });
   return {
     CONVERTIBLE,
     addDocuments,
@@ -251,6 +279,8 @@ export function setupFinalWiring(ctx: Stage35) {
     convertedCopy,
     discardWordCopy,
     filePathOf,
+    libraryCopies,
+    noteConversationSearch,
     noteModelPicks,
     olderOfficeTarget,
     skippedForShowing,

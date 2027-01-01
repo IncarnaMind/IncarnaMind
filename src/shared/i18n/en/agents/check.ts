@@ -148,6 +148,9 @@ export const messages = {
     "Deleted while you worked: {documents}. This note has no Documents left to check it against; tell the User.",
   "agents.check.documentsUnshared":
     "No longer shared with you: {documents}. This note has no Documents left to check it against; tell the User.",
+  "agents.check.monthMissing":
+    "There is no workbook to read for {months}, so a figure of the whole period can’t be worked out from the other months, and they don’t show it to be wrong. If a Document states the period’s own figure, report it again with that quote alone; otherwise report it as not found, and name the missing month in the explanation.",
+  "agents.check.monthUnread": "{month} (“{name}” is there but couldn’t be read)",
   "agents.check.noDocuments": "The note’s Folder has no Documents to check it against.",
   "agents.check.noDocuments.unfiled":
     "There are no Documents to check this note against yet. The User can add some in IncarnaMind.",
@@ -174,7 +177,9 @@ export const messages = {
   "agents.check.runGives":
     "the run doesn’t give {figures}. Let a run give the figure that decides the sentence, and cites hold the quote of each number its code writes; or, if it does give it, in another unit, report it again as it is.",
   "agents.check.runShared":
-    "a run that read more than one sheet backs one sentence. Give each its own run, over only the sheets it needs, the one its figure comes from first, all sent together. The run gives the figure that decides the sentence, and cites hold the quote of each number its code writes.",
+    "a run that read more than one sheet backs one sentence, or several where the sheets are one kind and each result names the inputs it used with of=. Give each its own run, over only the sheets it needs, the one its figure comes from first, all sent together, or run it once more with of=. The run gives the figure that decides the sentence, and cites hold the quote of each number its code writes.",
+  "agents.check.runMistaken":
+    "the figure taken from the run, {given}, looks like another item’s: the run also gives {own}. Judge the sentence by its own figure and name that result in figure; or, if this is its own, report it again as it is.",
   "agents.check.runShared.too": "a run of its own, too.",
   "agents.check.offLatestPage":
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
@@ -182,6 +187,8 @@ export const messages = {
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
   "agents.check.offerTaken":
     "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
+  "agents.check.onlyGone":
+    "The sentences asked for with only are no longer in the note, so there is nothing to judge or report. Don’t check others unless the User asks.",
   "agents.check.onlyInvalid":
     "only must be a non-empty list of sentence texts copied from the note.",
   "agents.check.onlyNoMatch.one":
@@ -204,7 +211,7 @@ export const messages = {
   "agents.check.redoUnreported.other":
     "Sentences {sentences} come first: your report gave them no result.",
   "agents.check.references":
-    "references lists paragraphs of the file’s reference list. In report_check, give references: the b of each that holds nothing but an entry, which says who wrote a work, its title and where it appeared, or part of one, such as a line that belongs to the entry above it, or [] for none. One that says what happened or what someone found is a sentence of the file, not an entry, even when it starts with a name and a year. Those are looked up as references; a sentence you are given is judged as usual, even one listed here.",
+    "references lists paragraphs of the file’s reference list, a paragraph that holds several entries one entry at a time. In report_check, give references: the b of each that holds nothing but an entry, which says who wrote a work, its title and where it appeared, or part of one, such as a line that belongs to the entry above it, or [] for none. One that says what happened or what someone found is a sentence of the file, not an entry, even when it starts with a name and a year. Those are looked up as references; a sentence you are given is judged as usual, even one listed here.",
   "agents.check.replyExplainInChinese":
     "Marked with an explanation in English, and the reply is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.replyExplainInEnglish":

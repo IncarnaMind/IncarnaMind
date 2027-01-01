@@ -3,18 +3,23 @@
  * (`plotVisOnly`), unsupported-chart placeholder with keyboard-reachable "Select source cells",
  * English & Simplified Chinese, light & dark themes, and narrow (900 px) layout.
  */
-import { copyFile, realpath, writeFile } from "node:fs/promises";
+import { copyFile, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
+import { part, unzip } from "../tests/helpers/docx";
 import { xlsxPackage } from "../tests/helpers/office";
+import { buildZip } from "../tests/helpers/zip";
 import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
+  addDocuments,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   linkFolderFromSidebar,
   motionSettled,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -27,6 +32,37 @@ async function snap(window: Page, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
   await motionSettled(window);
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
+}
+
+/**
+ * Sizes the window so that the sheet's rows and columns fill it to within 2px, less than a
+ * scrollbar takes, where the grid once filled and emptied itself without end (#5185).
+ */
+async function gridAlmostFits(app: ElectronApplication, window: Page): Promise<void> {
+  const grid = window.getByTestId("viewer-grid");
+  const at = await grid.evaluate((element: HTMLElement) => ({
+    width: innerWidth - ((element.offsetWidth - 48) % 64) + 2,
+    height: innerHeight - ((element.offsetHeight - 24) % 20) + 2,
+  }));
+  await setWindowSize(app, window, at.width, at.height);
+  await expect
+    .poll(() =>
+      grid.evaluate((element: HTMLElement) => [
+        element.offsetWidth % 64,
+        element.offsetHeight % 20,
+      ]),
+    )
+    .toEqual([(48 + 2) % 64, (24 + 2) % 20]);
+  const sizesDrawn = () =>
+    grid.evaluate(async (element) => {
+      const seen = new Set<string>();
+      for (let left = 20; left > 0; left--) {
+        await new Promise((next) => requestAnimationFrame(next));
+        seen.add(`${element.clientWidth} × ${element.clientHeight}`);
+      }
+      return seen.size;
+    });
+  await expect.poll(sizesDrawn).toBe(1);
 }
 
 async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
@@ -421,3 +457,38 @@ test("draws Field Station Budget and multi-chart workbooks with accessible label
     await app.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a chart alone on its sheet that can't be drawn still leads to its figures, whatever the window's size; fails_when=the button on a chart sheet does nothing, or a grid that almost fits the window never settles
+  test(`a chart sheet that can’t be drawn leads to its cells on the other sheet (${language})`, async () => {
+    const path = join(sources, "Radar.xlsx");
+    const files = unzip(await readFile(join(FIXTURES, "chartsheet01.xlsx")));
+    const chart = "xl/charts/chart1.xml";
+    files.set(chart, Buffer.from(part(files, chart).replaceAll("c:barChart", "c:radarChart")));
+    await writeFile(path, buildZip([...files].map(([name, data]) => ({ name, data }))));
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1280, 860);
+      await setLanguage(window, language);
+      await addDocuments(window, [path]);
+      await openDocumentFromAll(window, "Radar");
+      const viewer = window.getByTestId("viewer");
+      const tabs = viewer.getByTestId("viewer-sheet-tab");
+      await pointAndClick(window, tabs.filter({ hasText: "Sheet1" }));
+      await gridAlmostFits(app, window);
+      await pointAndClick(window, tabs.filter({ hasText: "Chart1" }));
+      const alone = viewer.getByTestId("viewer-chart-sheet");
+      await expect(alone).toContainText(translate(language, "viewer.sheet.chart"));
+      await pointAndClick(
+        window,
+        alone.getByRole("button", { name: translate(language, "viewer.sheet.chart.showSource") }),
+      );
+      await expect(alone).toHaveCount(0);
+      await expect(viewer.locator('td[data-ref="A1"]')).toHaveAttribute("data-selected", "");
+      await expect(viewer.locator('td[data-ref="C5"]')).toHaveAttribute("data-selected", "");
+    } finally {
+      await app.close();
+    }
+  });
+}

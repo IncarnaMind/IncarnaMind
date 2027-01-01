@@ -91,8 +91,8 @@ export function eachOwnAiReplyCitation(
         `SELECT document_id, content_hash, page_from, page_to, location
          FROM agent_citations
          WHERE pairing_id = ? AND deleted_at IS NULL
-           AND token IN (${batch.map(() => "?").join(", ")})`,
-        [pairingId, ...batch],
+           AND token IN (SELECT value FROM json_each(?))`,
+        [pairingId, JSON.stringify(batch)],
       );
       for (const row of cited) {
         let location: unknown = null;

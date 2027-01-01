@@ -9,12 +9,17 @@
 import { defaultDeleteFilter, defaultProtectedNodes, ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, type WindowLayout } from "../../core/api";
+import { withProposalUndo } from "../../shared/proposalUndo";
+import { isRecord } from "../../shared/record";
 import { core } from "./core";
 import { takeAgentOwnChanges } from "./editor/agentOwnUndo";
 import { historyEditor, keepHistory } from "./editor/keptHistories";
 import { keepOthersWords } from "./editor/othersWords";
+import { relinkRedoneBlocks } from "./editor/relinkRedoneBlocks";
 import { type OpenedCopy, openMindCopy } from "./mindCopies";
+import { showMindSaveNotice } from "./mindSaveRetry";
 import { useAppStore } from "./store";
+import { keepTabPlace, keptTabPlace } from "./tabPlaces";
 import { useUndo } from "./undo";
 
 export interface TabCopy {
@@ -60,6 +65,27 @@ export function onTabCopyEnd(listener: (tabId: string, mindId: string) => void):
 /** The tab's copy of the Note once its state has arrived: an editor shown again draws it at once. */
 export const tabCopyNow = (tabId: string, mindId: string): TabCopy | null =>
   kept.get(keyOf(tabId, mindId))?.ready ?? null;
+
+/**
+ * Opens the tab's copy ahead of its first mount so the editor and its footer slots render on the
+ * first frame instead of popping in once the Yjs read resolves (#5269).
+ */
+export function preloadTabCopy(tabId: string, mindId: string, timeoutMs = 1500): Promise<void> {
+  if (tabCopyNow(tabId, mindId)) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    let stop: (() => void) | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      stop?.();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    stop = holdTabCopy(tabId, mindId, finish, finish);
+  });
+}
 
 /** An open tab's editable copy and kept Undo history for `mindId`, preferring `preferredTabId`. */
 export function keptTabCopy(
@@ -121,6 +147,11 @@ function open(tabId: string, mindId: string): Kept {
     endHistory: () => undefined,
   };
   kept.set(keyOf(tabId, mindId), entry);
+  let clearNotice: (() => void) | null = null;
+  const clearSaveNotice = () => {
+    clearNotice?.();
+    clearNotice = null;
+  };
   entry.close = openMindCopy(
     mindId,
     (copy) => {
@@ -129,10 +160,12 @@ function open(tabId: string, mindId: string): Kept {
       if (history && copy.doc) {
         const end = keepHistory(history, tabId, mindId);
         const unguard = keepOthersWords(copy.doc, history);
+        const stopRelink = relinkRedoneBlocks(copy.doc, history);
         const stopAgentOwn = takeAgentOwnChanges(mindId, copy.doc, history);
         endAppRedoOnNewStep(history);
         entry.endHistory = () => {
           stopAgentOwn();
+          stopRelink();
           unguard();
           end();
           history.destroy();
@@ -143,31 +176,59 @@ function open(tabId: string, mindId: string): Kept {
     },
     (error) => {
       // One that never opened is opened again when its tab next shows the Note.
-      if (!entry.ready) end(entry);
-      const holders = [...entry.holders];
-      if (holders.length === 0) useAppStore.getState().reportError(error);
-      for (const holder of holders) holder.failed(error);
+      if (!entry.ready) {
+        end(entry);
+        const holders = [...entry.holders];
+        if (holders.length === 0) useAppStore.getState().reportError(error);
+        for (const holder of holders) holder.failed(error);
+        return;
+      }
+      // Once open, save failures show one notice until a later send lands (`onRecovered`).
+      clearSaveNotice();
+      clearNotice = showMindSaveNotice(error);
     },
+    { onRecovered: clearSaveNotice },
   );
   return entry;
 }
 
-/** Keeps where the User was in the tab's Note, for when it shows there again. */
+/** Keeps where the User was in the tab's Note, for when it shows there again, after a restart too. */
 export function rememberPlace(tabId: string, mindId: string, place: NotePlace): void {
   const entry = kept.get(keyOf(tabId, mindId));
-  if (entry) entry.place = place;
+  if (!entry) return;
+  entry.place = place;
+  keepTabPlace(tabId, `mind:${mindId}`, place);
 }
 
-export const placeIn = (tabId: string, mindId: string): NotePlace | null =>
-  kept.get(keyOf(tabId, mindId))?.place ?? null;
+export function placeIn(tabId: string, mindId: string): NotePlace | null {
+  const entry = kept.get(keyOf(tabId, mindId));
+  return entry ? (entry.place ?? storedNotePlace(keptTabPlace(tabId, `mind:${mindId}`))) : null;
+}
+
+/** A place as JSON keeps it: a position is the ids Yjs knows it by. */
+function storedNotePlace(kept: unknown): NotePlace | null {
+  if (!isRecord(kept) || !isRecord(kept.anchor) || !isRecord(kept.head)) return null;
+  const { top } = kept;
+  return {
+    anchor: Y.createRelativePositionFromJSON(kept.anchor),
+    head: Y.createRelativePositionFromJSON(kept.head),
+    scrollTop: Number(kept.scrollTop) || 0,
+    top:
+      isRecord(top) && typeof top.blockId === "string"
+        ? { blockId: top.blockId, into: Number(top.into) || 0 }
+        : null,
+  };
+}
 
 /** The history y-tiptap would make for one editor, made once for the tab (`yUndoPlugin`). */
 const historyOf = (doc: Y.Doc) =>
-  new Y.UndoManager(doc.getXmlFragment(MIND_CONTENT_FIELD), {
-    trackedOrigins: new Set([ySyncPluginKey]),
-    deleteFilter: (item) => defaultDeleteFilter(item, defaultProtectedNodes),
-    captureTransaction: (transaction) => transaction.meta.get("addToHistory") !== false,
-  });
+  withProposalUndo(
+    new Y.UndoManager(doc.getXmlFragment(MIND_CONTENT_FIELD), {
+      trackedOrigins: new Set([ySyncPluginKey]),
+      deleteFilter: (item) => defaultDeleteFilter(item, defaultProtectedNodes),
+      captureTransaction: (transaction) => transaction.meta.get("addToHistory") !== false,
+    }),
+  );
 
 /**
  * A step the User makes in the Note ends what the app's Redo would do again, as any new change

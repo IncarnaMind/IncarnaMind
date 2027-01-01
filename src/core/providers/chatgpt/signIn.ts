@@ -25,15 +25,14 @@ import type { Browser } from "../../adapters";
 import { nonEmptyText, type OAuthPage, refreshOAuthTokens } from "../../oauth";
 import {
   createOAuthAccount,
-  isSignInUnreadable,
   type OAuthAccountRecord,
   parseAccountRecord,
   type RefreshLock,
   revokeRefreshToken,
   type SignInFlows,
-  SignInRecordUnreadableError,
 } from "../../oauthAccount";
 import type { Secrets } from "../../secrets";
+import { isSignInUnreadable, SignInRecordUnreadableError } from "../../signInUnreadable";
 import {
   ChatGptOtherAccountError,
   ChatGptPlanNotAllowedError,

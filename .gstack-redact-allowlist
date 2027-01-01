@@ -9,3 +9,5 @@ sk-0123456789abcdef0123456789abcdef
 sk-abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv
 sk-aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3aZ3
 sk-proj-another-not-a-real-key
+# The made-up key the log's and the problem report's tests look for (tests/main/log.test.ts).
+sk-proj-4f9b2c7e1d8a6053b2e9f4c1a7d0e3b5

@@ -135,6 +135,7 @@ const sameAmounts = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && a.every((value, index) => sameAmount(value, b[index] ?? Number.NaN));
 
 export interface ExplanationAsk {
+  mayRestate?: boolean;
   language: Language;
   model: PreparedChatModel;
   signal: AbortSignal;
@@ -156,6 +157,7 @@ export function readRestated(reply: string, said: string, language: Language): s
 
 /** The explanation asked for once in the interface's language; null when the reply won't do. */
 async function restated(said: string, ask: ExplanationAsk): Promise<string | null> {
+  if (ask.mayRestate === false) return null;
   const judged = await judge({
     model: ask.model.model,
     question: { id: "restate", instructions: restateInstructions(ask.language) },

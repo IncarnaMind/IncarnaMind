@@ -1,4 +1,5 @@
 import { translate } from "../../shared/i18n";
+import { mindName } from "../../shared/naming";
 import { silentLogger } from "../activityLog";
 import { replyTurnIdOf } from "../agents/askedChecks";
 import { createChecks } from "../answers/checks";
@@ -9,6 +10,7 @@ import { createReplyContent } from "../answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "../answers/checks/runCheck";
 import { AFTER_NEW_VERSION_MS } from "../answers/checks/watch";
 import { recheckCitation } from "../answers/citations";
+import { picturesReadSince } from "../documents/pictures/readSince";
 import { NotFoundError } from "../errors";
 import { callOfTranscript } from "../meetings";
 import { hasPendingMindChanges } from "../mindContent";
@@ -34,6 +36,7 @@ export function setupChecks(ctx: Stage10) {
     evidence,
     fileChecks,
     folderOfNote,
+    gatedAutoTitle,
     late,
     libraryListsOf,
     lifetime,
@@ -156,10 +159,18 @@ export function setupChecks(ctx: Stage10) {
     }),
     mindFolder: (mindId) =>
       fileCheckIdOf(mindId) === null ? minds.get(mindId).folderId : folderOfNote(mindId),
-    mindTitle: checkTargets.title,
+    mindTitle: (targetId) => {
+      if (replyTurnIdOf(targetId) !== null || fileCheckIdOf(targetId) !== null)
+        return checkTargets.title(targetId);
+      const mind = minds.get(targetId);
+      return mindName({ ...mind, autoTitle: gatedAutoTitle(mind) });
+    },
     walledFolder,
     walledDocument,
     walledFolderName,
+    hasWallOutside: ctx.hasWallOutside,
+    mayRecheckIn: ctx.mayRecheckIn,
+    blockedDocuments: ctx.wall.blockedDocuments,
     searchedScope,
     originalOf: (mindId) =>
       checkTargets.originalOf(
@@ -189,16 +200,13 @@ export function setupChecks(ctx: Stage10) {
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
       joinedAfter: (documentIds, since, folderIds) =>
         documents.searchableJoinedAfter(documentIds ?? undefined, since, folderIds),
-      sharing: (documentId, others) => {
-        const [document] = documents.getMany([documentId]);
-        return document
-          ? documents.textCopies.sharing(
-              [{ documentId, contentHash: document.contentHash }],
-              others,
-              new Set(),
-            )
-          : [];
+      picturesReadSince: (documentIds, since) => {
+        const read = picturesReadSince(db, documentIds, since);
+        const ids = new Set(documents.searchableIds(read.map(({ documentId }) => documentId)));
+        return read.filter(({ documentId }) => ids.has(documentId));
       },
+      sharingAmong: documents.textCopies.sharingAmong,
+      sharingAmongInSlices: documents.textCopies.sharingAmongInSlices,
       names: () => documents.names(),
       stillReading: () => documents.stillReadingIds(),
       live: (documentIds) => documents.getMany(documentIds),

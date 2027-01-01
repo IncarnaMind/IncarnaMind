@@ -73,6 +73,7 @@ import {
 } from "../shared/markKeys";
 import { cutTitle } from "../shared/naming";
 import { type NumberingScheme, nextNumbers } from "../shared/numbering";
+import { type TableColumnState, tableColumnState } from "../shared/omittedColumns";
 import {
   readParagraphFormat,
   readTextColor,
@@ -80,12 +81,14 @@ import {
   readTextSize,
 } from "../shared/paragraphFormat";
 import {
+  addOnlyTargets,
   outOfDateProposals,
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
 } from "../shared/proposals";
 import { comparisonCellTarget } from "../shared/signOffs";
+import { keepsTypedWords } from "../shared/typedWords";
 import { readWordAtom, wordAtomText, wordNoteNumberingOf } from "../shared/wordFiles";
 import { DEFAULT_NOTE_NUMBERING } from "../shared/wordNotes";
 import {
@@ -142,8 +145,10 @@ import {
   type WordLook,
   type WordNoteNumbering,
 } from "./api";
-import { detectLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
+import { detectOwnLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
 import { isRecord } from "./errors";
+import { leftOut } from "./leftOut";
+import { readTableRows } from "./mindTableRead";
 import { type TableDimensions, tableBlock, withWordLook } from "./tableDimensions";
 
 const endnoteNumbering = (element: Y.XmlElement): WordNoteNumbering["endnote"] =>
@@ -228,8 +233,10 @@ export type FailedSentence = {
   sums?: CheckedSum[];
   /** A verified document's table row checked as one claim: its comment covers the whole row. */
   row?: true;
-  /** A footnote's: its comment is on the footnote's number, so it says these words of it. */
+  /** A footnote's or endnote's: its comment is on its number, so it says these words of it. */
   inNote?: string;
+  /** True when `inNote` comes from an endnote rather than a footnote. */
+  inEndnote?: true;
   /** What to write instead, and the sentence it is written in. */
   change?: { sentence: string; change: ClaimChange };
   /** The User's Documents its comment names; one kept inside a Folder is never named (#4050). */
@@ -277,6 +284,8 @@ export interface Pending {
   at: string | null;
   /** Who made it: someone in a Word file (#108), or an outside agent (#352); else IncarnaMind. */
   by?: string;
+  /** The words the User typed in a Block it adds whole aren't part of it (`keepsTypedWords`, #5192). */
+  keepsTyped?: true;
 }
 
 /**
@@ -376,7 +385,8 @@ export interface BibliographyItem {
   checked?: readonly string[];
 }
 
-export interface TableCell {
+/** A cell, with what a change still waiting that adds or takes out its row or column does to it. */
+export interface TableCell extends Pendings {
   header: boolean;
   /** How many columns the cell spans, from 1. */
   colspan: number;
@@ -385,6 +395,8 @@ export interface TableCell {
   /** How its text is aligned; null: as the text flows. */
   align: TableAlign;
   content: Block[];
+  /** Cell-level tracked change when different from its row's (column insertion/deletion, #5192). */
+  cellChange?: Pendings;
 }
 
 /**
@@ -464,6 +476,8 @@ export type Block = (
 
 export interface ReadOptions {
   includeQuestions: boolean;
+  /** For an AI: what stands in place of a Block the User left out of what it is given, or of several in a row. */
+  leftOutText?(several: boolean): string;
   /**
    * For a file that leaves the app: an outside agent's inert brackets read as written (#352), and a
    * link to a Note, which opens nothing elsewhere, as its words (#5062).
@@ -483,6 +497,8 @@ export interface ReadOptions {
   withheldFootnote?(element: Y.XmlElement): string | null;
   /** Optional wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s displayed Document name (#4915). */
   withheldDocumentChip?(element: Y.XmlElement): string | null;
+  /** Optional wall-gated replacement for a whole Analysis-bound table. */
+  withheldAnalysisTable?(table: Y.XmlElement): string | null;
   /**
    * Drop the space the editor keeps before a Citation, or the User left before
    * a footnote, so that a footnote's number goes right after the word it
@@ -536,6 +552,8 @@ export interface ReadOptions {
   tableNote?(run: RetainedFigureAnalysis, table: Y.XmlElement): string | null;
   /** Set by the reader in an Answer from before AI text was marked, which is the AI's as a whole. */
   wholeAnswerAi?: boolean;
+  /** Omits `GENERATED_MARK` runs when keeping User words from an older mixed-merged suggested cell. */
+  omitGenerated?: boolean;
   /**
    * The words the mark where a figure couldn't be calculated reads as, in the language the figure
    * footnotes use (#2577). Absent: it is read as nothing.
@@ -598,11 +616,14 @@ export function madeBy(made: ProposalRequest | null): Omit<Pending, "id"> {
   return { at: made?.createdAt ?? null };
 }
 
+const ADD_ONLY = addOnlyTargets();
+
 /** The change a mark's or an attribute's value is part of, read for review; none if it is out of date. */
 export function pendingOf(value: unknown, review: ReviewReading | undefined): Pending | undefined {
   const ref = review ? readProposalRef(value) : null;
   if (!review || !ref || review.skips(ref.id)) return undefined;
-  return { id: ref.id, ...review.made(ref.request) };
+  const keepsTyped = keepsTypedWords(ref, ADD_ONLY, () => false);
+  return { id: ref.id, ...review.made(ref.request), ...(keepsTyped && { keepsTyped }) };
 }
 
 /** Whether two things have the same changes still waiting. */
@@ -671,10 +692,14 @@ export function readBlock(element: Y.XmlElement, options: ReadOptions): Block[] 
 }
 
 export interface PlainTextOptions {
+  /** For an AI: without the Blocks the User left out of what it is given. */
+  forAi?: true;
   /** Optional wall-gated text for a `CALCULATED_FIGURE_NODE` (#4059). */
   figureText?(element: Y.XmlElement): string;
   /** Wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s name; null shows the name (#4936). */
   withheldDocumentChip?(element: Y.XmlElement): string | null;
+  withheldWhole?(element: Y.XmlElement): boolean;
+  withheldWholeLabel?: string;
 }
 
 const hasTextChild = (children: readonly unknown[]): boolean =>
@@ -686,10 +711,11 @@ const hasTextChild = (children: readonly unknown[]): boolean =>
 
 /** The first stretch of text in an element: a list's first item, not all its items run together. */
 function firstText(element: Y.XmlElement, options?: PlainTextOptions): string {
+  if (options?.withheldWhole?.(element)) return "";
   const children = element.toArray();
   if (hasTextChild(children)) return plainText(element, false, options);
   for (const child of children) {
-    if (!(child instanceof Y.XmlElement)) continue;
+    if (!(child instanceof Y.XmlElement) || (options?.forAi && leftOut(child))) continue;
     const text = firstText(child, options);
     if (text.trim() !== "") return text;
   }
@@ -703,18 +729,30 @@ function firstText(element: Y.XmlElement, options?: PlainTextOptions): string {
  * An Answer's text, or a comparison table's, is not the User's, so it isn't read.
  */
 export function firstLineOf(blocks: Y.XmlFragment, options?: PlainTextOptions): string {
+  let withheld = false;
+  const reading = options?.withheldWhole
+    ? {
+        ...options,
+        withheldWhole: (element: Y.XmlElement) => {
+          const omitted = options.withheldWhole?.(element) ?? false;
+          withheld ||= omitted;
+          return omitted;
+        },
+      }
+    : options;
   for (const block of blocks.toArray()) {
     if (
       !(block instanceof Y.XmlElement) ||
+      (options?.forAi && leftOut(block)) ||
       block.nodeName === ANSWER_BLOCK ||
       block.nodeName === COMPARISON_TABLE_NODE
     ) {
       continue;
     }
-    const written = cutTitle(firstText(block, options));
-    if (written !== "") return written;
+    const written = cutTitle(firstText(block, reading));
+    if (written !== "" && !/^\/[^\s/]*$/u.test(written)) return written;
   }
-  return "";
+  return withheld ? (options?.withheldWholeLabel ?? "") : "";
 }
 
 export { footnotesIn, type HeadingEntry, headingEntries } from "./mindBlockWalk";
@@ -726,6 +764,28 @@ export function countQuestions(blocks: Y.XmlFragment): number {
     .filter((child) => child instanceof Y.XmlElement && child.nodeName === QUESTION_BLOCK).length;
 }
 
+/** What a Block left out reads as: a line for all in a row where the first is, none for an empty one or without words. */
+function leftOutLine(
+  children: readonly unknown[],
+  index: number,
+  textOf: (several: boolean) => string,
+): Block[] | undefined {
+  const holds = (at: number) => {
+    const child = children[at];
+    if (!(child instanceof Y.XmlElement) || !leftOut(child)) return undefined;
+    return child.nodeName !== "paragraph" || child.length > 0;
+  };
+  if (holds(index) === undefined) return undefined;
+  let before = index - 1;
+  while (holds(before) === false) before -= 1;
+  if (!holds(index) || holds(before)) return [];
+  let after = index + 1;
+  while (holds(after) === false) after += 1;
+  const text = textOf(holds(after) === true);
+  if (text === "") return [];
+  return [{ kind: "paragraph", content: [{ kind: "text", text, marks: NO_MARKS }] }];
+}
+
 function readChildren(
   children: readonly (Y.XmlElement | Y.XmlText | Y.XmlHook)[],
   options: ReadOptions,
@@ -733,8 +793,10 @@ function readChildren(
 ): Block[] {
   const childOptions = withBlockIds ? { ...options, blockIds: false } : options;
   const blocks: Block[] = [];
-  for (const child of children) {
-    if (child instanceof Y.XmlElement) {
+  for (const [index, child] of children.entries()) {
+    const said = options.leftOutText && leftOutLine(children, index, options.leftOutText);
+    if (said !== undefined) blocks.push(...said);
+    else if (child instanceof Y.XmlElement) {
       const change = changeOf(child, childOptions);
       if (!change) continue;
       const read = withChange(readBlockElement(child, childOptions), change);
@@ -864,8 +926,29 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
       return [{ kind: "toc" }];
     case NOTE_TAB_NODE:
       return [{ kind: "tab", title: stringAttribute(element, NOTE_TAB_TITLE_ATTRIBUTE).trim() }];
-    case "table":
-      return [tableBlock(element, readTable(element, options), options.wordLook)];
+    case "table": {
+      const withheld = options.withheldAnalysisTable?.(element) ?? null;
+      if (withheld !== null) {
+        return [
+          { kind: "paragraph", content: [{ kind: "text", text: withheld, marks: NO_MARKS }] },
+        ];
+      }
+      const state = tableColumnState(
+        element,
+        (ref) => !pendingOf(ref, options.review),
+        (ref) => changeReading(ref, options.review) === "waiting",
+      );
+      return [
+        tableBlock(
+          element,
+          readTable(element, options, state),
+          options.wordLook,
+          (part) =>
+            !state.dropped.has(part) &&
+            (state.keptUserCells.has(part) || changeOf(part, options) !== null),
+        ),
+      ];
+    }
     case COMPARISON_TABLE_NODE: {
       const { rows, widths } = readComparison(element, options);
       return [{ kind: "table", rows, ...(widths && { widths }) }];
@@ -906,28 +989,18 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
   }
 }
 
-function readTable(table: Y.XmlElement, options: ReadOptions): TableCell[][] {
-  const rows: TableCell[][] = [];
-  const span = (cell: Y.XmlElement, name: string) =>
-    Math.max(Math.trunc(Number(cell.getAttribute(name))) || 1, 1);
-  for (const row of table.toArray()) {
-    if (!(row instanceof Y.XmlElement)) continue;
-    const cells: TableCell[] = [];
-    for (const cell of row.toArray()) {
-      if (!(cell instanceof Y.XmlElement)) continue;
-      const align = cell.getAttribute("align");
-      cells.push({
-        header: cell.nodeName === "tableHeader",
-        colspan: span(cell, "colspan"),
-        rowspan: span(cell, "rowspan"),
-        align: align === "left" || align === "center" || align === "right" ? align : null,
-        content: readChildren(cell.toArray(), options),
-      });
-    }
-    spreadRowCheck(cells.flatMap((cell) => textOfBlocks(cell.content)));
-    if (cells.length > 0) rows.push(cells);
-  }
-  return rows;
+function readTable(
+  table: Y.XmlElement,
+  options: ReadOptions,
+  state: TableColumnState,
+): TableCell[][] {
+  return readTableRows(table, state, {
+    changeOf: (el) => changeOf(el, options),
+    pendingOf: (value) => pendingOf(value, options.review),
+    readChildren: (cell, omitGenerated) =>
+      readChildren(cell.toArray(), omitGenerated ? { ...options, omitGenerated: true } : options),
+    spreadRowCheck: (cells) => spreadRowCheck(cells.flatMap((cell) => textOfBlocks(cell.content))),
+  });
 }
 
 type TextInline = Extract<Inline, { kind: "text" }>;
@@ -982,10 +1055,15 @@ export function readComparisonTable(
     const documentId = stringAttribute(row, "documentId");
     if (!keepsRow(documentId)) continue;
     const gatedName = options.comparisonRowName?.(documentId);
-    const removed =
-      documentId !== "" &&
-      gatedName === undefined &&
-      (options.documentRemoved?.(documentId) ?? false);
+    if (gatedName !== undefined) {
+      rows.push({
+        documentId,
+        name: gatedName,
+        cells: questions.map((): ComparisonCellReading => ({ kind: "empty" })),
+      });
+      continue;
+    }
+    const removed = documentId !== "" && (options.documentRemoved?.(documentId) ?? false);
     const cells = new Map<string, Y.XmlElement>();
     for (const each of row.toArray()) {
       if (each instanceof Y.XmlElement) cells.set(stringAttribute(each, "questionId"), each);
@@ -1129,7 +1207,7 @@ export function tableLayout(rows: readonly (readonly TableCell[])[]): {
   return { rows: laidOut, columns };
 }
 
-function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
+export function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
   const chart = readChart(element.getAttributes() as Record<string, unknown>);
   const drawn = chosenSeries(chart);
   const cell = (text: string, header: boolean, align: TableAlign): TableCell => ({
@@ -1141,16 +1219,18 @@ function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
       { kind: "paragraph", content: text ? [{ kind: "text", text, marks: NO_MARKS }] : [] },
     ],
   });
-  const table: TableCell[][] = [
-    [
-      cell(chart.data.labelHeading, true, null),
-      ...drawn.map((series) => cell(chart.data.series[series] ?? "", true, "right")),
-    ],
-    ...chart.data.rows.map((row) => [
-      cell(row.label, false, null),
-      ...drawn.map((series) => cell(row.values[series]?.shown ?? "", false, "right")),
-    ]),
-  ];
+  const table: TableCell[][] = chart.data.rows.length
+    ? [
+        [
+          cell(chart.data.labelHeading, true, null),
+          ...drawn.map((series) => cell(chart.data.series[series] ?? "", true, "right")),
+        ],
+        ...chart.data.rows.map((row) => [
+          cell(row.label, false, null),
+          ...drawn.map((series) => cell(row.values[series]?.shown ?? "", false, "right")),
+        ]),
+      ]
+    : [];
   const counted = chartSources(chart);
   const { uncited, calculated } = counted;
   const sources: Inline[] = everyPlace(counted).map(({ citation }) => {
@@ -1165,7 +1245,7 @@ function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
   return tableInMind(element, chart.source) ? { ...read, ofTable: true } : read;
 }
 
-function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): boolean {
+export function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): boolean {
   if (source.kind !== "table" || source.blockId === null) return false;
   let top: Y.XmlElement = element;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
@@ -1180,7 +1260,7 @@ function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): 
   return !found.next().done;
 }
 
-function readImage(element: Y.XmlElement): Image {
+export function readImage(element: Y.XmlElement): Image {
   const size = (name: string) => {
     const value: unknown = element.getAttribute(name);
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
@@ -1277,6 +1357,7 @@ function readInline(
         if (insertion !== undefined && added !== "waiting" && added !== "applied") {
           continue;
         }
+        if (options.omitGenerated && GENERATED_MARK in attributes) continue;
         if (typeof run.insert === "string" && run.insert !== "") {
           const removed = changeReading(removal, options.review);
           if (removed === "applied") continue;
@@ -1296,13 +1377,15 @@ function readInline(
             ...(added === "waiting" && {
               inserted: pendingIn(insertion, options),
             }),
-            ...(removed === "waiting" && {
-              deleted: pendingIn(removal, options),
-            }),
+            ...(removed === "waiting" &&
+              added !== "waiting" && {
+                deleted: pendingIn(removal, options),
+              }),
           });
         }
       }
     } else if (child instanceof Y.XmlElement) {
+      if (options.omitGenerated) continue;
       const change = changeOf(child, options);
       if (change) readInlineElement(child, options, inFootnote, content, change);
     }
@@ -1480,12 +1563,12 @@ function stringAttribute(element: Y.XmlElement, name: string): string {
  * A Block's words, as search reads them: each paragraph, heading, list item or
  * cell on a line of its own, so words of two lines never run together, and a
  * footnote's text on the line after the one its marker is in. What a Proposal
- * adds is left out, as everywhere.
+ * adds is left out, as everywhere; `isGiven`, what the User left out of what an AI is given too.
  */
-export function blockText(element: Y.XmlElement): string {
+export function blockText(element: Y.XmlElement, isGiven = false): string {
   const lines: string[] = [];
   const visit = (node: Y.XmlElement) => {
-    if (proposedOnly(node)) return;
+    if (proposedOnly(node) || (isGiven && leftOut(node))) return;
     const children = node.toArray();
     if (!hasTextChild(children)) {
       for (const child of children) if (child instanceof Y.XmlElement) visit(child);
@@ -1565,7 +1648,7 @@ export function textStart(blocks: Y.XmlFragment, length: number): string {
 
 /** The language a Mind is written in, told from its start as a Document's is. */
 export const mindTextLanguage = (blocks: Y.XmlFragment): TextLanguage | null =>
-  detectLanguage(textStart(blocks, LANGUAGE_SAMPLE).slice(0, LANGUAGE_SAMPLE));
+  detectOwnLanguage(textStart(blocks, LANGUAGE_SAMPLE).slice(0, LANGUAGE_SAMPLE));
 
 /**
  * All the text in an element, without marks or structure. A footnote's text

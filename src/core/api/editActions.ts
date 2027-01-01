@@ -21,6 +21,8 @@ export interface SuggestionRequest {
   /** Chosen by the caller, so it can cancel the request (`cancelSuggestion`). */
   requestId: string;
   mindId: string;
+  /** The paragraph the User paused in, when the caller can identify it. */
+  blockId?: string;
   /** The paragraph's text, up to the caret at its end. */
   paragraph: string;
   /** What the Mind's next Question would search: the composer's Search scope. */
@@ -102,21 +104,6 @@ export interface EditWithAiInput {
 }
 
 /**
- * Regenerate of a change from Edit with AI (#94), usually one out of date:
- * the same request is made again from the text the change covers as it is
- * now, and its new changes replace it.
- */
-export interface RegenerateProposalInput {
-  /** Chosen by the caller, so it can stop the request (`cancelEdit`). */
-  requestId: string;
-  mindId: string;
-  /** The Proposal to make again (`ProposalRef.id`). */
-  proposalId: string;
-  /** The model to use: the Mind's own; none, or null, the default chat model. */
-  model?: ChatModelChoice | null;
-}
-
-/**
  * Why a model's change to a Note was refused, whichever feature wrote it (#2796), in the order
  * they are checked: nothing of the change stays in the Note.
  * - "not-placed": it would hold a Citation, footnote or figure its text didn't place, or change
@@ -191,6 +178,8 @@ export type EditWithAiResult =
   | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
   /** Nothing was sent: local mode is on, and the model isn't on this computer. */
   | { kind: "local-mode" }
+  /** A source needed for the edit is kept inside another Folder; nothing was sent. */
+  | { kind: "kept-inside"; detail: string }
   /**
    * The selected text isn't in the Mind any more (its paragraphs were deleted
    * meanwhile), or the change to regenerate has gone: nothing was written.

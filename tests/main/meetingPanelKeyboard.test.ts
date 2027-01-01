@@ -164,7 +164,10 @@ beforeEach(() => {
   electron.listeners.clear();
   electron.registered.clear();
   electron.made.length = 0;
+  quitting = false;
 });
+
+let quitting = false;
 
 /** What the panel logged, for the test that just served it. */
 let recorded = recordingLog();
@@ -200,6 +203,7 @@ async function recording(
     rendererUrl: undefined,
     appWindows: () => (front ? [front as never] : []),
     trusted: () => true,
+    quitting: () => quitting,
     mac,
     linux,
     log: recorded.log,
@@ -457,4 +461,17 @@ describe("A line left unsent in the panel's field when it closes (#2925)", () =>
       atMs: 1000,
     });
   });
+});
+
+test("the panel a quit closed stays closed, though its Meeting goes on until the app has quit (#1741)", async () => {
+  const { core, meetingId } = await recording(true);
+  const panel = await shownPanel();
+  quitting = true;
+  panel.destroy();
+  await core.setMeetingMicrophone({ meetingId, paused: true });
+  await core.setMeetingMicrophone({ meetingId, paused: false });
+  expect(electron.made).toHaveLength(1);
+  quitting = false;
+  await core.setMeetingMicrophone({ meetingId, paused: true });
+  expect(electron.made).toHaveLength(2);
 });

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { SettingsPatch } from "../../src/core/api";
-import { readCheckpointsFromDb, readSkillNamesFromDb } from "./inspect";
+import { readCheckpointsFromDb, readLiveMindIdsFromDb, readSkillNamesFromDb } from "./inspect";
 import { viaCore } from "./layout";
 import { type NoteRead, readNote } from "./notes";
 
@@ -35,14 +35,17 @@ export interface Manifest {
   }[];
   tags: string[];
   folders: string[];
+  folderItems: { id: string; name: string; parentId: string | null; keepInside: boolean }[];
   deleted: { kind: string; id: string; name: string }[];
   linkedFolders: { id: string; path: string; status: string }[];
   settings: Record<string, unknown>;
   meetings: {
     id: string;
     mindId: string;
+    transcriptDocumentId: string | null;
     transcriptLines: number;
     transcriptState: string | null;
+    transcriptText: string | null;
     audioKept: boolean;
     recordedMs: number;
     speakers: Record<string, string>;
@@ -56,7 +59,7 @@ export interface Manifest {
   }[];
   skills: string[];
   canvases: string[];
-  annotations: { documentId: string; quote: string; note: string | null }[];
+  annotations: { documentId: string; colour: string; quote: string; note: string | null }[];
   fileChecks: {
     documentId: string;
     contentHash: string;
@@ -145,15 +148,36 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         });
       }
       const canvases = (await core.listCanvases()).map((canvas) => canvas.title);
-      const annotations: { documentId: string; quote: string; note: string | null }[] = [];
+      const annotations: {
+        documentId: string;
+        colour: string;
+        quote: string;
+        note: string | null;
+      }[] = [];
       for (const document of documents) {
         for (const annotation of await core.listAnnotations(document.id)) {
           annotations.push({
             documentId: document.id,
+            colour: annotation.colour,
             quote: annotation.quote,
             note: annotation.note ?? null,
           });
         }
+      }
+      const meetingTexts: Record<string, string | null> = {};
+      for (const meeting of meetings) {
+        const transcriptId = meeting.transcript?.documentId;
+        if (!transcriptId) {
+          meetingTexts[meeting.id] = null;
+          continue;
+        }
+        const read = await core.readDocumentText(transcriptId).catch(() => null);
+        meetingTexts[meeting.id] = read
+          ? read.pages
+              .map((page) => page.text)
+              .join("\n")
+              .trim()
+          : null;
       }
       const states = await core.checkStates(
         documents.map((document) => ({ kind: "file" as const, documentId: document.id })),
@@ -184,6 +208,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         settings,
         groups: library.groups,
         meetings,
+        meetingTexts,
         conversations: turns,
         canvases,
         annotations,
@@ -224,6 +249,21 @@ export async function takeManifest(window: Page): Promise<Manifest> {
       .sort((a, b) => a.id.localeCompare(b.id)),
     tags: raw.tags.map((tag) => tag.name).sort(),
     folders: (raw.groups as { name: string }[]).map((group) => group.name).sort(),
+    folderItems: (
+      raw.groups as {
+        id: string;
+        name: string;
+        parentId?: string | null;
+        keepInside?: boolean;
+      }[]
+    )
+      .map((group) => ({
+        id: group.id,
+        name: group.name,
+        parentId: group.parentId ?? null,
+        keepInside: Boolean(group.keepInside),
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
     deleted: raw.deleted
       .map((item) => ({ kind: item.kind, id: item.id, name: item.name }))
       .sort((a, b) => a.id.localeCompare(b.id)),
@@ -243,20 +283,24 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         return {
           id: meeting.id,
           mindId: meeting.mindId,
+          transcriptDocumentId: meeting.transcript?.documentId ?? null,
           transcriptLines: meeting.transcript?.lines ?? 0,
           transcriptState: meeting.transcript?.state ?? null,
+          transcriptText: raw.meetingTexts[meeting.id] ?? null,
           audioKept: meeting.audio.kept,
           recordedMs: meeting.recordedMs,
           speakers,
         };
       })
       .sort((a, b) => a.id.localeCompare(b.id)),
-    conversations: raw.conversations.sort((a, b) => a.mindId.localeCompare(b.mindId)),
+    conversations: raw.conversations.sort((a, b) =>
+      `${a.mindId}:${a.conversationId}`.localeCompare(`${b.mindId}:${b.conversationId}`),
+    ),
     skills: [],
     canvases: raw.canvases.sort(),
     annotations: raw.annotations.sort((a, b) =>
-      `${a.documentId}:${a.quote}:${a.note ?? ""}`.localeCompare(
-        `${b.documentId}:${b.quote}:${b.note ?? ""}`,
+      `${a.documentId}:${a.colour}:${a.quote}:${a.note ?? ""}`.localeCompare(
+        `${b.documentId}:${b.colour}:${b.quote}:${b.note ?? ""}`,
       ),
     ),
     fileChecks: raw.fileChecks
@@ -281,10 +325,49 @@ export async function attachCheckpoints(manifest: Manifest, dataDir: string): Pr
   ]);
   for (const note of manifest.notes) {
     for (const checkpoint of note.checkpoints) {
-      checkpoint.read = byId.get(checkpoint.id) ?? null;
+      checkpoint.read = byId.get(checkpoint.id)?.read ?? null;
     }
   }
   manifest.skills = skills;
+}
+
+/**
+ * Adds the History versions the earlier release saved as it quit, after `takeManifest`: since
+ * alpha.10 it keeps one of each Note changed since its last. Any other is this version's doing.
+ */
+export async function addCheckpointsOfQuit(manifest: Manifest, dataDir: string): Promise<void> {
+  const saved = await readCheckpointsFromDb(dataDir);
+  for (const note of manifest.notes) {
+    const listed = new Set(note.checkpoints.map(({ id }) => id));
+    for (const [id, { mindId, reason, read }] of saved)
+      if (mindId === note.id && !listed.has(id))
+        note.checkpoints.push({ id, reason, current: true, read });
+  }
+}
+
+/**
+ * Drops untouched empty Notes that the earlier release itself discarded during `app.close()`
+ * (`leftEmptyNotes.quitting()`, #1337), after `takeManifest` ran. Any Note with a title, words,
+ * marks, pictures, citations, comments, blocks or checkpoints stays so a real loss still fails.
+ */
+export async function dropEmptyNotesDiscardedOnQuit(
+  manifest: Manifest,
+  dataDir: string,
+): Promise<void> {
+  const liveIds = await readLiveMindIdsFromDb(dataDir);
+  manifest.notes = manifest.notes.filter((note) => {
+    if (liveIds.has(note.id)) return true;
+    const isUntouchedEmpty =
+      note.title === "" &&
+      note.read.text === "" &&
+      note.read.pictures.length === 0 &&
+      note.read.citations.length === 0 &&
+      note.read.marks.length === 0 &&
+      note.read.comments.length === 0 &&
+      Object.keys(note.read.others).length === 0 &&
+      note.checkpoints.length === 0;
+    return !isUntouchedEmpty;
+  });
 }
 
 /** Counts of every kind of item in `manifest`, for before-and-after reporting. */

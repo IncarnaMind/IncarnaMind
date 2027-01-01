@@ -16,10 +16,12 @@ import { documentInAll, watchFolderAnnouncements } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
+  capture,
   createDataFolder,
   dismissChatSetup,
   interceptOpenExternal,
   launchApp,
+  pointAndClick,
   removeDataFolder,
   setWindowSize,
   urlsOpened,
@@ -77,6 +79,29 @@ async function allowProviders(
     await window.getByTestId("consent-allow").click();
   }
 }
+
+test("an exact title is the first Find sources result", async () => {
+  const { app, window } = await launchApp(dataDir, { sources: services.url });
+  try {
+    await dismissChatSetup(window);
+    await window.getByTestId("plus-menu").click();
+    await window.getByTestId("plus-more").click();
+    await window.getByTestId("plus-find-sources").click();
+    const panel = window.getByTestId("find-sources");
+    const title = "Off-target effects in CRISPR/Cas9 gene editing";
+    await panel.getByTestId("find-sources-query").fill(title);
+    await panel.getByTestId("find-sources-query").press("Enter");
+    await allowProviders(
+      window,
+      ["OpenAlex", "arXiv", "PubMed"],
+      "What you search for: the words and filters, such as years",
+    );
+    await expect(panel.getByTestId("find-sources-result").first()).toContainText(title);
+    await capture(window, "find-sources-exact-title");
+  } finally {
+    await app.close();
+  }
+});
 
 test("+ → More → Find sources… asks each provider once, then adds an open-access paper as a Document in the Folder, a paywalled one as a reference and one open as a web page as a web page", async () => {
   // The source stand-in serves the open copy as the site's page too, so it is the web stand-in.
@@ -204,7 +229,26 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
     await panel.getByTestId("find-sources-search").click();
     await expect(panel.getByTestId("find-sources-count")).toHaveText("9 results");
     await expect(window.getByTestId("consent-dialog")).toBeHidden();
+
+    // Open access only: the paywalled paper goes, and OpenAlex is asked for open ones alone.
+    const openOnly = panel.getByTestId("find-sources-open-only");
+    await pointAndClick(window, openOnly);
+    await expect(openOnly).toBeChecked();
+    await panel.getByTestId("find-sources-search").click();
+    await expect(result(panel, "Advances in Off-Target Detection")).toHaveCount(0);
+    await expect(result(panel, "Improving the sensitivity of in vivo CRISPR")).toBeVisible();
+    const filters = () =>
+      services.requests
+        .filter((request) => request.path.startsWith("/openalex/"))
+        .map((request) => new URL(request.path, services.url).searchParams.get("filter") ?? "");
+    expect(filters().at(-1)).toContain("is_oa:true");
+
     await panel.getByTestId("find-sources-query").press("Escape");
+    await expect(panel).toBeHidden();
+    await window.getByTestId("plus-menu").click();
+    await window.getByTestId("plus-more").click();
+    await window.getByTestId("plus-find-sources").click();
+    await pointAndClick(window, panel.getByTestId("find-sources-close"));
     await expect(panel).toBeHidden();
   } finally {
     await app.close();
@@ -371,6 +415,8 @@ test("choosing the eCFR finds a regulation marked as an unofficial compilation; 
       "href",
       "https://www.govinfo.gov/api-signup",
     );
+    await pointAndClick(window, govinfoKey.getByTestId("find-sources-key-sign-up"));
+    await expect.poll(() => urlsOpened(app)).toEqual(["https://www.govinfo.gov/api-signup"]);
     await key.fill("not-a-real-govinfo-key-42");
     await key.press("Enter");
     await allowProviders(window, ["GovInfo"], "Your own key for this service");
@@ -412,6 +458,18 @@ test("choosing the eCFR finds a regulation marked as an unofficial compilation; 
       await unofficial.scrollIntoViewIfNeeded();
       await window.screenshot({ path: join(SCREENSHOTS, "us-law-regulation-zh-900.png") });
     }
+
+    // Removed, the key goes to nobody: GovInfo is off again, and says so.
+    await pointAndClick(window, govinfoKey.getByTestId("find-sources-key-open"));
+    await pointAndClick(window, govinfoKey.getByTestId("find-sources-key-remove"));
+    await expect(govinfoKey.getByTestId("find-sources-key-set")).toHaveCount(0);
+    const before = services.requests.filter((each) => each.path.startsWith("/govinfo/")).length;
+    await panel.getByTestId("find-sources-query").fill("42 U.S.C. § 1985");
+    await panel.getByTestId("find-sources-query").press("Enter");
+    await expect(problem).toBeVisible();
+    expect(services.requests.filter((each) => each.path.startsWith("/govinfo/"))).toHaveLength(
+      before,
+    );
   } finally {
     await app.close();
   }

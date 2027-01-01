@@ -1,6 +1,7 @@
 import { parseQuotedWords, quoteNotAtItsPlace } from "../../shared/citations";
 import { parseLocation } from "../../shared/locations";
 import { citeSelection } from "../answers/citations";
+import { captureSelectionAround } from "../answers/selectionAnchor";
 import type { AnnotationColour } from "../api";
 import { parseCheckedDocument, passageResult } from "../documents/evidence";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
@@ -98,7 +99,6 @@ export function apiCitations(
       const around = parseAround(input.around);
       const documentId = parseDocumentId(input.documentId);
       if (input.mindId !== undefined) {
-        // One in Recently deleted is behind no wall `walledDocument` sees, so none may be cited.
         if (documents.getMany([documentId]).length === 0) {
           throw new NotFoundError({ key: "error.document.gone" });
         }
@@ -155,6 +155,10 @@ export function apiCitations(
                   : "error.annotation.refused",
         });
       }
+      const storedAround =
+        cited.check === "found" || unsure
+          ? captureSelectionAround(documents, documentId, cited, parts, around)
+          : around;
       const saved = annotations.create({
         documentId,
         parts,
@@ -162,7 +166,7 @@ export function apiCitations(
         note: typeof input.note === "string" ? input.note : null,
         ...(area && { area }),
         unit,
-        ...(around && { around }),
+        ...(storedAround && { around: storedAround }),
         ...cited,
       });
       annotationsChanged(documentId);
@@ -247,8 +251,7 @@ export function apiCitations(
         throw new InvalidInputError({ key: "error.cite.passage" });
       }
       const text = typeof input.text === "string" ? input.text : "";
-      const quote = citing.quoteFor(input.passageId, text);
-      return quote === null ? null : citing.citeQuote(input.passageId, quote);
+      return citing.citeBest(input.passageId, text);
     },
     searchEvidence: async (query, options) => {
       if (typeof query !== "string") throw new InvalidInputError("A search query must be text.");

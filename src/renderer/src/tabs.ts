@@ -2,6 +2,7 @@ import type { LayoutTab, TabItem, WindowLayout } from "../../core/api";
 import { displayName } from "../../shared/documentNames";
 import { mindName } from "../../shared/naming";
 import { canvasOf } from "./canvases";
+import { foldersAmongAlike, nameWithPlace } from "./documentPlaces";
 import type { Translate } from "./objects";
 import type { useAppStore } from "./store";
 
@@ -17,7 +18,9 @@ export function tabTitle(state: AppState, item: TabItem, t: Translate): string {
   }
   if (item.kind === "canvas") return canvasOf(item.canvasId)?.title || t("canvas.untitled");
   const document = state.documents.find((each) => each.id === item.documentId);
-  return document ? displayName(document) : t("viewer.label");
+  if (!document) return t("viewer.label");
+  const folder = foldersAmongAlike(state.documents, state.linkedFolders).get(document.id);
+  return nameWithPlace(displayName(document), folder ?? null);
 }
 
 export function findTab(layout: WindowLayout | null, tabId: string): LayoutTab | null {

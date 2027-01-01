@@ -24,7 +24,7 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     why: "Sent to the User's own AI, as a request it reads or a Tool's result: a change to one is an AI change",
     pattern:
-      /^agents\.(ask|check|write|written|read|propose|handOver|cite|canvas|sorting|problem|mind|create|deck|search|request|analysis|list)\.|^agents\.notShared$/,
+      /^agents\.(ask|check|write|written|read|propose|handOver|cite|canvas|sorting|problem|mind|create|deck|search|request|analysis|list|result)\.|^agents\.notShared$/,
   },
   {
     why: "Read by a model: an instruction, a command's purpose, or a command's refusal as its Tool result",
@@ -48,8 +48,11 @@ const EXCEPTIONS: readonly Exception[] = [
       "answer.error.window-too-small.assistant",
       "error.meeting.briefTooLong",
       "ai.jobs.checks.tip",
-      "claim.reason.number-unquoted",
     ],
+  },
+  {
+    why: "Says what a problem report holds, before the User attaches it and at its head (ADR-0014)",
+    keys: ["feedback.report.note", "problemReport.log"],
   },
   {
     why: "Says what leaves the computer, to whom and when: ADR-0022 keeps every fact, and only repetition goes",
@@ -59,6 +62,7 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     why: "Says what leaves the computer, to whom and when: ADR-0022 keeps every fact, and only repetition goes",
     keys: [
+      "agents.pairing.readsAll.walled",
       "ai.jobs.checks.sends",
       "ai.jobs.checks.sendsByDefault",
       "copilot.notice.sends",

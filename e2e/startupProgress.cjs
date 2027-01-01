@@ -1,6 +1,6 @@
 const { appendFileSync, existsSync, watch } = require("node:fs");
 const { basename, join } = require("node:path");
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, shell } = require("electron");
 const { createVisibilitySampler } = require("./lifecycleVisibility.cjs");
 
 const folder = process.env.INCARNAMIND_TEST_STARTUP_DIR;
@@ -33,9 +33,16 @@ app.whenReady().then(() => {
 });
 
 const choice = process.env.INCARNAMIND_TEST_STARTUP_CHOICE;
-if (choice === "relaunch") {
+if (["relaunch", "start-empty", "restore", "open-anyway"].includes(choice)) {
   app.relaunch = (options) => record("relaunch", { options: options ?? null });
 }
+let reports = choice === "report" ? 1 : 0;
+dialog.showSaveDialog = async () => ({ canceled: false, filePath: join(folder, "report.txt") });
+shell.openPath = async (path) => {
+  record("shown", { path });
+  return "";
+};
+shell.showItemInFolder = (path) => record("shown", { path });
 app.getPreferredSystemLanguages = () => [process.env.INCARNAMIND_TEST_STARTUP_LANGUAGE || "en"];
 dialog.showErrorBox = (title, content) =>
   record("problem", {
@@ -51,8 +58,16 @@ dialog.showMessageBox = async (...args) => {
     buttons: options?.buttons ?? [],
     visibleWindows: BrowserWindow.getAllWindows().filter((window) => window.isVisible()).length,
   });
+  if (reports-- > 0) return { response: 2, checkboxChecked: false };
+  const chosen = {
+    relaunch: 0,
+    "show-folder": 0,
+    "start-empty": 3,
+    restore: 0,
+    "open-anyway": 4,
+  }[choice];
   return {
-    response: choice === "relaunch" ? 0 : (options?.cancelId ?? 1),
+    response: chosen ?? options?.cancelId ?? 1,
     checkboxChecked: false,
   };
 };

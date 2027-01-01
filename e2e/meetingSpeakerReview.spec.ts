@@ -520,6 +520,8 @@ test("a saved room meeting with silent computer audio offers local review and pl
     await expect(start).toBeEnabled();
     await panel.getByRole("button", { name: "Download and check speakers" }).click();
     await expect(panel).toContainText("couldn’t tell these speakers apart reliably");
+    await pointAndClick(window, panel.getByRole("button", { name: "Close speaker review" }));
+    await expect(panel).toHaveCount(0);
     expect(await readFile(savedPath)).toEqual(original);
   } finally {
     await app.close();

@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
+  closeSettings,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -223,6 +224,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(service).toHaveCount(1);
       await capture(window, `privacy-anthropic-${language}`);
       await expect(service.getByTestId("provider-training-data-use")).toHaveCount(0);
+
+      // Declined, it isn't asked again until the User says so here.
+      await expect(service).toHaveAttribute("data-consent", "declined");
+      await pointAndClick(window, service.getByTestId("data-service-ask-again"));
+      await expect(service).toHaveAttribute("data-consent", "not-asked");
+      await expect(service.getByTestId("data-service-ask-again")).toHaveCount(0);
+      await closeSettings(window);
+      await triggerConsentFromTest(window);
+      await expect(dialog).toBeVisible();
     } finally {
       await app.close();
     }

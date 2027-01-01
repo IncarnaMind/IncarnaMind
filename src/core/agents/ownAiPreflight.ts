@@ -12,6 +12,8 @@ import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } fr
 /** Failure reasons that indicate the program's sign-in or binary may have changed. */
 const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "signed-out",
+  "git-bash",
+  "no-answer",
   "billing",
   "org-plan-off",
   "update",
@@ -30,6 +32,7 @@ export type OwnAiAskPreflightProblem =
   | "missing"
   | "unreachable"
   | "signed-out"
+  | "git-bash"
   | "restricted-mode"
   | "no-answer"
   | "too-old";
@@ -38,6 +41,7 @@ export type OwnAiCheckPreflightProblem =
   | "missing"
   | "unreachable"
   | "signed-out"
+  | "git-bash"
   | "no-answer"
   | "too-old"
   | "check-unsupported"
@@ -98,8 +102,13 @@ export function decideOwnAiPreflight(
     }
     return { kind: "link" };
   }
+  if (status.kind === "git-bash") return { kind: "problem", problem: "git-bash" };
   // Its app may be signed in and up to date where its command line isn't.
-  if (mode === "ask" && hasLink && (status.kind === "signed-out" || status.kind === "too-old")) {
+  if (
+    mode === "ask" &&
+    hasLink &&
+    (status.kind === "signed-out" || status.kind === "too-old" || status.kind === "unknown")
+  ) {
     return { kind: "link" };
   }
   if (status.kind === "signed-out") return { kind: "problem", problem: "signed-out" };
@@ -178,11 +187,11 @@ export interface OwnAiPreflightCache<TClient extends string = OwnAiClient> {
 /**
  * Deduplicates concurrent probes per program and remembers positive binary/readiness/version facts
  * until invalidated, using per-program generations so stale in-flight probes never repopulate a
- * cleared entry.
+ * cleared entry. `checked` hears what each probe found.
  */
-export function createOwnAiPreflightCache<
-  TClient extends string = OwnAiClient,
->(): OwnAiPreflightCache<TClient> {
+export function createOwnAiPreflightCache<TClient extends string = OwnAiClient>(
+  checked?: (client: TClient, result: OwnAiStatusProbeResult) => void,
+): OwnAiPreflightCache<TClient> {
   const generations = new Map<TClient, number>();
   const paths = new Map<TClient, string>();
   const finding = new Map<TClient, { gen: number; promise: Promise<string | null> }>();
@@ -231,6 +240,7 @@ export function createOwnAiPreflightCache<
       if (inFlight && inFlight.gen === gen) return inFlight.promise;
       const promise = probe()
         .then((result) => {
+          checked?.(client, result);
           if (result.status.kind === "ready" && generationOf(client) === gen) {
             ready.add(client);
             if (result.version) versions.set(client, result.version);

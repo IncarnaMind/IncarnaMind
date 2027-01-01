@@ -69,7 +69,7 @@ const hasSurname = (name: string) =>
   SURNAMES.has(name[0] ?? "") || COMPOUND_SURNAMES.has(name.slice(0, 2));
 
 /** Words in a heading or a sentence that no person's name has. */
-const NOT_A_NAME = /\b(?:of|the|for|in|on|to|with|from|at)\b/iu;
+const NOT_A_NAME = /(?<!\p{L})(?:of|the|for|in|on|to|with|from|at)(?!\p{L})/iu;
 /** Words that end a heading under a title, never a name: "文献综述", "研究进展". */
 const NOT_A_CHINESE_NAME =
   /(?:综述|研究|进展|分析|报告|论文|摘要|引言|概述|简介|绪论|目录|前言|要点|专论|述评|评论)$/u;
@@ -111,6 +111,15 @@ const YEAR_IN_DATE = new RegExp(
   ].join("|"),
   "giu",
 );
+/**
+ * The year beside a volume in a running header: "14 (2021) 101–104", "Vol. 14, No. 2, 2021",
+ * "14(4), 2021", "2021, 45(3)". A number a dash follows is a page: "114(4), 2021–2035".
+ */
+const YEAR_BY_VOLUME = [
+  /\d\s*[,，]?\s*[(（]((?:19|20)\d{2})[)）]/u,
+  /(?:\bvol(?:ume)?\.?\s*\d+(?:\s*,?\s*(?:no\.|issue)\s*\d+)?|\d\s*[(（]\d+[)）])\s*[,，]?\s*((?:19|20)\d{2})(?!\d|\s*[—–\-~～:：])/iu,
+  /(?<!\d|[—–\-~～]\s*)((?:19|20)\d{2})\s*[,，]\s*(?:vol\.?\s*)?\d+\s*[(（]\d+[)）]/iu,
+];
 /** The end of a range of years before a date's year: "2020—" in "2020—2024 年". */
 const RANGE_BEFORE = /(?:19|20)\d{2}\s*年?\s*[—–\-~～至到]\s*$/u;
 const CHINESE_DIGITS: Readonly<Record<string, string>> = {
@@ -286,6 +295,14 @@ function institutionOf(lines: readonly PageLine[]): string | null {
   return university ?? (unit ? tidy(unit) : null) ?? named[0] ?? null;
 }
 
+function yearByVolume(text: string): string | null {
+  for (const pattern of YEAR_BY_VOLUME) {
+    const year = pattern.exec(text)?.[1];
+    if (year) return year;
+  }
+  return null;
+}
+
 /**
  * The year from a cover's or a running header's date, a labelled one first: a date on a line
  * that is mostly the date, or at the top of the page. Not a date in a sentence of the abstract,
@@ -305,7 +322,7 @@ function yearOf(lines: readonly PageLine[]): string | null {
         .replace(/[\d\s月日.,，]/gu, "");
       if (line.top < TOP || rest.length <= 12 || DATE_LABEL.test(line.text)) return year;
     }
-    return null;
+    return line.top < TOP ? yearByVolume(line.text) : null;
   };
   const labelled = lines.filter((line) => DATE_LABEL.test(line.text));
   for (const line of [...labelled, ...lines]) {

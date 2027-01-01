@@ -2,14 +2,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import { withMissingMarkers } from "../../core/answers/markerPlacement";
 import type { Citation, CitationAttributes, ComparisonCellRef, SignOffNow } from "../../core/api";
-import { gateCitation, isWallBlocked } from "../../core/checkRecord/wallGate";
-import { withheldDocumentLabel } from "../../core/checkRecord/withheldLabel";
 import { citationNode, type NodeJSON, withCitations } from "../../shared/blockJson";
-import {
-  comparisonCellOf,
-  comparisonLabelOf,
-  comparisonQuestionsOf,
-} from "../../shared/comparisons";
+import { comparisonCellOf } from "../../shared/comparisons";
 import {
   addSignOff,
   checkedByMe,
@@ -20,8 +14,8 @@ import {
   removeSignOff,
   signOffsOf,
 } from "../../shared/signOffs";
-import { sourceText } from "../../shared/sources";
 import { writeClipboardNote } from "./clipboard";
+import { copyComparisonTable } from "./comparisonCellCopy";
 import type { ComparisonCellHandle, ComparisonCellTarget } from "./comparisonCellHandle";
 import { comparisonCellKey, comparisonCellRef } from "./comparisonCellHandle";
 import { useComparisonCells } from "./comparisonCellState";
@@ -29,7 +23,7 @@ import { comparisonCellSelection } from "./comparisonSelection";
 import type { ComparisonTableHandle } from "./comparisonTableState";
 import { core } from "./core";
 import { comparisonCellInRow, comparisonTableIn } from "./editor/comparisonCommands";
-import { reportCopyNotice, sourceContext, takeCopyNotice } from "./editor/copyCitations";
+import { reportCopyNotice, takeCopyNotice } from "./editor/copyCitations";
 import { citationsIn } from "./editor/copyNotes";
 import { asOneStep, offerEditorUndo, undoStackOf } from "./editor/editorUndo";
 import {
@@ -44,7 +38,6 @@ import {
 import { translateNow } from "./i18n";
 import { useNotices } from "./notices";
 import { useAppStore } from "./store";
-import { rendererWallGate } from "./walls";
 
 export interface ComparisonCellLocation {
   pos: number;
@@ -335,70 +328,11 @@ export async function editComparisonCell(
   }
 }
 
-function copyTable(
-  handle: ComparisonCellHandle,
-  targets: readonly ComparisonCellRef[],
-): ProseMirrorNode | null {
-  const found = comparisonTableIn(handle.editor, handle.tableId);
-  const { table, tableRow, tableCell, tableHeader, paragraph } = handle.editor.state.schema.nodes;
-  if (!found || !table || !tableRow || !tableCell || !tableHeader || !paragraph) return null;
-  const wanted = new Set(targets.map((target) => `${target.documentId}\n${target.questionId}`));
-  const questions = comparisonQuestionsOf(found.table.attrs).filter(
-    (question) => !question.hidden && targets.some((target) => target.questionId === question.id),
-  );
-  const textBlock = (text: string) =>
-    paragraph.create(null, text ? handle.editor.state.schema.text(text) : null);
-  const context = sourceContext();
-  const store = useAppStore.getState();
-  const folderId = store.minds?.find((each) => each.id === handle.mindId)?.folderId ?? null;
-  const gate = rendererWallGate(store.library ?? null, store.documents, folderId);
-  const header = tableRow.create(null, [
-    tableHeader.create(null, textBlock(translateNow("comparison.document"))),
-    ...questions.map((question) =>
-      tableHeader.create(null, textBlock(comparisonLabelOf(question))),
-    ),
-    tableHeader.create(null, textBlock(translateNow("comparison.cell.sources"))),
-  ]);
-  const rows: ProseMirrorNode[] = [];
-  found.table.forEach((row) => {
-    const documentId = String(row.attrs.documentId ?? "");
-    if (!targets.some((target) => target.documentId === documentId)) return;
-    const rowOutcome = documentId !== "" ? gate.checkId(documentId) : null;
-    const rowLabel =
-      rowOutcome && isWallBlocked(rowOutcome)
-        ? withheldDocumentLabel(translateNow)
-        : String(row.attrs.documentName ?? "");
-    const cells: ProseMirrorNode[] = [tableCell.create(null, textBlock(rowLabel))];
-    const cited: string[] = [];
-    for (const question of questions) {
-      const at = comparisonCellInRow(row, question.id);
-      const source = at && wanted.has(`${documentId}\n${question.id}`) ? row.child(at.index) : null;
-      cells.push(tableCell.create(null, source?.content ?? textBlock("")));
-      if (!source) continue;
-      for (const citation of citationsIn(source.content)) {
-        const gated = gateCitation(citation, gate);
-        if (gated.ownBlocked) {
-          const withheld = withheldDocumentLabel(translateNow);
-          cited.push(`${comparisonLabelOf(question)}: ${withheld}`);
-          continue;
-        }
-        const sourceName = sourceText(citation, context).text;
-        cited.push(
-          `${comparisonLabelOf(question)}: ${sourceName}${citation.quote ? ` · “${citation.quote}”` : ""}`,
-        );
-      }
-    }
-    cells.push(tableCell.create(null, textBlock(cited.join("; "))));
-    rows.push(tableRow.create(null, cells));
-  });
-  return rows.length > 0 ? table.create(null, [header, ...rows]) : null;
-}
-
 export function comparisonCellCopySlice(
   handle: ComparisonCellHandle,
   fallbackToCurrent = true,
 ): Slice | null {
-  const table = copyTable(handle, comparisonCellsSelected(handle, fallbackToCurrent));
+  const table = copyComparisonTable(handle, comparisonCellsSelected(handle, fallbackToCurrent));
   return table ? new Slice(Fragment.from(table), 0, 0) : null;
 }
 

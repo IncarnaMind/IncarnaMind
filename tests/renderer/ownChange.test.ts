@@ -13,6 +13,7 @@ import {
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_INSERT_MARK,
+  WORD_ATOM_NODE,
 } from "../../src/core/api";
 import { useChecks } from "../../src/renderer/src/checks";
 import { placeChange } from "../../src/renderer/src/editor/changePlacement";
@@ -20,6 +21,7 @@ import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
 import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
+import { changeOnCard } from "../../src/renderer/src/editor/rowResults";
 import { useNotices } from "../../src/renderer/src/notices";
 import { acceptChange, changeAt, changeToMake } from "../../src/renderer/src/ownChange";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
@@ -143,8 +145,10 @@ const figure = calculatedFigureNode(
   "run-1",
 );
 
-function editorWith(content: JSONContent[]): { editor: Editor; doc: Y.Doc } {
-  const blocks = [{ type: "paragraph", attrs: { id: "block" }, content }];
+const editorWith = (content: JSONContent[]) =>
+  editorOf([{ type: "paragraph", attrs: { id: "block" }, content }]);
+
+function editorOf(blocks: JSONContent[]): { editor: Editor; doc: Y.Doc } {
   const seed = new Editor({
     element: null,
     extensions: noteExtensions(),
@@ -457,6 +461,29 @@ describe("a change that can't be written is never offered", () => {
     },
   );
 
+  // protects=a wrong answer in a drop-down is shown with the right one, and never written over the control; fails_when=the card shows no change at all, or Accept takes the drop-down out of the form
+  test("one in a drop-down: refused, with the change to choose in Word", () => {
+    const change = { replace: "Yes", with: "No" };
+    const text = "Lone working permitted: Yes";
+    const attrs = overstated(text, change);
+    const chosen = (info: object | null): JSONContent => ({
+      type: WORD_ATOM_NODE,
+      attrs: { kind: "control", label: "Yes", source: "w:sdt#1", info },
+      marks: [{ type: CLAIM_CHECK_MARK, attrs: { ...attrs } }],
+    });
+    const line = [marked("Lone working permitted: ", attrs)];
+    const { editor, doc } = editorWith([...line, chosen({ choice: true })]);
+    const before = editor.state.doc.toJSON();
+    expect(changeToMake(editor, MIND, claim(editor))).toEqual({ ok: false, why: "choice", change });
+    expect(changeAt(editor, MIND)).toBeNull();
+    expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(false);
+    expect(editor.state.doc.toJSON()).toEqual(before);
+    expect(errors()).toEqual(["claim.change.dropDown"]);
+
+    const other = editorWith([...line, chosen(null)]).editor;
+    expect(changeToMake(other, MIND, claim(other))).toEqual({ ok: false, why: "inside" });
+  });
+
   test("words written right after a waiting change stay apart from it", () => {
     const text = "The pontoon takes two boats at a time.";
     const attrs = overstated(text, {
@@ -549,5 +576,46 @@ describe("a change that can't be written is never offered", () => {
         agent: "Claude Code",
       }),
     ]);
+  });
+
+  // protects=a checked form's wrong answer is corrected in its own cell, and the row is no longer said to be checked; fails_when=是 is changed in the question, the answer's cell takes the check of the row's first cell, or Accept isn't offered
+  test.each([
+    ["Is lone working permitted? (Yes or No)", "Yes", "No"],
+    ["是否允许单独作业？", "是", "否"],
+  ])("a row's change is written in the cell it is of: %s", (question, wrong, right) => {
+    const cell = (id: string, content: JSONContent): JSONContent => ({
+      type: "tableCell",
+      content: [{ type: "paragraph", attrs: { id }, content: [content] }],
+    });
+    const check: ClaimCheckAttributes = {
+      ...overstated(question, { replace: wrong, with: right }),
+      state: "contradicted",
+      judgedWith: { file: "file", table: "table" },
+    };
+    const { editor, doc } = editorOf([
+      {
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              cell("question", marked(question, check)),
+              cell("answer", { type: "text", text: wrong }),
+            ],
+          },
+        ],
+      },
+    ]);
+
+    const shown = changeOnCard(editor.state.doc, claim(editor), { replace: wrong, with: right });
+    expect(shown).toEqual({ kind: "anew", was: wrong, now: right });
+    expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(true);
+
+    const cells: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isTextblock) cells.push(node.textContent);
+    });
+    expect(cells).toEqual([question, right]);
+    expect(shownClaims(editor.state).map(({ sentence }) => sentence.text)).toEqual([question]);
   });
 });

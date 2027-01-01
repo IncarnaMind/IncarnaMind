@@ -3,7 +3,7 @@ import { INCARNAMIND } from "../../../shared/checkComments";
 import { translate } from "../../../shared/i18n";
 import { COMMENT_MARK } from "../../api";
 import { LANGUAGES } from "../../language";
-import { textIn } from "./docx";
+import { textIn } from "./docxRuns";
 import type { XmlElement } from "./xml";
 
 /**

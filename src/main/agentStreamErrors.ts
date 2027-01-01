@@ -1,6 +1,12 @@
+import type { OwnAiFailure } from "../core/adapters";
+
 /** The run got nowhere for as long as `stallMs`, and was stopped. */
 export class StalledError extends Error {
-  constructor(agent: string) {
+  constructor(
+    agent: string,
+    /** Why, where the program said what it tried again for. */
+    readonly reason: OwnAiFailure = "stalled",
+  ) {
     super(`${agent} made no progress for too long, so the request was stopped.`);
     this.name = "StalledError";
   }

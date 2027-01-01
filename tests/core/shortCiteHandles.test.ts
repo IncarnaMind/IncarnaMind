@@ -48,7 +48,7 @@ import { createMemoryKeychain, createTempDataFolder, startCore } from "../helper
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { handOver } from "../helpers/handedFiles";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
@@ -549,6 +549,7 @@ describe("short Citation handles (#4065)", () => {
       await core2.renameDocument(tides.id, "Sea tides");
 
       // report_check accepts both legacy and short handles (in cites and otherwise).
+      await removeCreatedTitle(core2, created.mindId, "Legacy Note");
       const checkTask = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({
           name: "check_mind_yourself",
@@ -931,7 +932,7 @@ describe("short Citation handles (#4065)", () => {
       );
       const revokeHandle = read1.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
       const notCitedHandle = read2.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-      const unknownHandle = "[:999.1aa]";
+      const unknownHandle = "[:9999.99aa]";
       expect(revokeHandle).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
       expect(notCitedHandle).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
 
@@ -996,21 +997,21 @@ describe("short Citation handles (#4065)", () => {
             title: "Prose Handle Limit",
             folderId: shared.id,
             markdown: [
-              "Prose token [:42.7ka] and lookalike [:42.7] outside code.",
-              "Inline code `[:42.7ka]` and `[:42.7]` stay literal.",
-              "```txt\n[:42.7ka]\n[:42.7]\n```",
+              "Prose token [:4200.77ka] and lookalike [:4200.77] outside code.",
+              "Inline code `[:4200.77ka]` and `[:4200.77]` stay literal.",
+              "```txt\n[:4200.77ka]\n[:4200.77]\n```",
             ].join("\n\n"),
           },
         }),
       );
       expect(proseCreated.citations).toEqual([
         expect.objectContaining({
-          cite: "[:42.7ka]",
+          cite: "[:4200.77ka]",
           check: "unknown",
           text: translate("en", "agents.propose.citationUnknownHandle"),
         }),
         expect.objectContaining({
-          cite: "[:42.7]",
+          cite: "[:4200.77]",
           check: "unknown",
           text: translate("en", "agents.propose.citationMalformed"),
         }),
@@ -1019,8 +1020,8 @@ describe("short Citation handles (#4065)", () => {
         (await inspectCitations(core, proseCreated.mindId)).text,
       );
       expect(proseBody).toContain("Prose token and lookalike outside code.");
-      expect(proseBody).toContain("Inline code [:42.7ka] and [:42.7] stay literal.");
-      expect(proseBody).toContain("[:42.7ka]\n[:42.7]");
+      expect(proseBody).toContain("Inline code [:4200.77ka] and [:4200.77] stay literal.");
+      expect(proseBody).toContain("[:4200.77ka]\n[:4200.77]");
 
       // 3. Revoke docRevoke and mark docNotCited as not-cited; both must answer identically to unknownHandle.
       await core.assignDocumentGroup(docRevoke.id, privateFolder.id);

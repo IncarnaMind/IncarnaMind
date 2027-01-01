@@ -583,6 +583,27 @@ describe("selection apply inside nested Blocks (#4921)", () => {
     });
     assertAppliedAndUndone(taskInside);
     expect(JSON.stringify(taskInside.afterApply)).toContain('"checked":true');
+    // Sent back with the box it is read with, it is the same change; another tick is beside the words.
+    const selected = {
+      blocks: taskBlocks,
+      select: (b: ProseMirrorNode) => textSelection(b, "north crane", "t1"),
+    };
+    const boxed = await runAsk({
+      ...selected,
+      propose: (md) => [
+        { paragraph: nameHolding(md, "north crane"), text: "- [x] Inspect west crane" },
+      ],
+    });
+    assertAppliedAndUndone(boxed);
+    expect(JSON.stringify(boxed.afterApply)).toContain('"checked":true');
+    assertWaits(
+      await runAsk({
+        ...selected,
+        propose: (md) => [
+          { paragraph: nameHolding(md, "north crane"), text: "- [ ] Inspect west crane" },
+        ],
+      }),
+    );
     assertWaits(
       await runAsk({
         blocks: taskBlocks,

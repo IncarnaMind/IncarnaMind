@@ -213,13 +213,13 @@ export function ownCheckCoreFeedback(
 /** Seeds initial `0 / total` progress, notifies callers/events, and triggers sibling workers (#4036). */
 export function startOwnCheckFeedback(
   deps: {
-    readonly toJudge?: (mindId: string) => number;
     readonly started?: (event: OwnAiCheckStarted) => void;
   },
   args: {
     readonly mindId: string;
     readonly wholeNote: boolean;
-    readonly hasShare: boolean;
+    /** The sentences it is to judge, where they are counted. */
+    readonly total: number | undefined;
     readonly pairing: AgentPairing;
     readonly at: string;
     readonly feedback?: OwnCheckFeedback;
@@ -227,8 +227,7 @@ export function startOwnCheckFeedback(
     readonly runsFor: (total: number) => void;
   },
 ): void {
-  const total =
-    args.wholeNote && args.hasShare && deps.toJudge ? deps.toJudge(args.mindId) : undefined;
+  const { total } = args;
   const progress = total !== undefined && total > 0 ? { done: 0, total } : undefined;
   args.told({ kind: "started", pairing: args.pairing, ...(progress && { progress }) });
   if (args.wholeNote) {
@@ -254,13 +253,14 @@ export function collectRunningOwnChecks(
     readonly mindId: string;
     readonly pairing: AgentPairing;
     readonly at: string;
+    stopping?(): boolean;
     progress(): { done: number; total: number } | undefined;
     early?(): MindCheckEarly | undefined;
   }>,
 ): OwnAiCheckStarted[] {
   const list: OwnAiCheckStarted[] = [];
   for (const entry of entries) {
-    if (entry.kind !== "note" || entry.narrow || !entry.begun) continue;
+    if (entry.kind !== "note" || entry.narrow || !entry.begun || entry.stopping?.()) continue;
     const progress = entry.progress();
     const early = entry.early?.();
     list.push({

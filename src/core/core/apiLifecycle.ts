@@ -61,6 +61,7 @@ export function apiLifecycle(
     keepUnsentLine,
     layouts,
     leftEmptyNotes,
+    libraryCopies,
     lifetime,
     liveSummaries,
     meetingFill,
@@ -68,6 +69,7 @@ export function apiLifecycle(
     meetings,
     mindIndex,
     modelSpend,
+    noteConversationSearch,
     outputs,
     ownAiConversations,
     privacy,
@@ -92,7 +94,11 @@ export function apiLifecycle(
   return {
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
-    reconcileDocuments: () => documents.linkedFolders.sync(),
+    reconcileDocuments: async () => {
+      await documents.linkedFolders.sync();
+      documents.awake();
+      citedPages.retryOutOfReach();
+    },
     systemSleeping: () => meetings.sleeping(),
     sessionEnding: () => {
       content.storeWaiting();
@@ -105,6 +111,15 @@ export function apiLifecycle(
           reason: unsavedReason(error),
         });
       }
+      try {
+        documents.endReading();
+        wordImports.sessionEnding();
+      } catch (error) {
+        (adapters.log ?? silentLogger).error("documents.sessionEndSaveFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+          reason: unsavedReason(error),
+        });
+      }
       return unsaved.atEnd();
     },
     systemAwake: () => {
@@ -112,8 +127,13 @@ export function apiLifecycle(
       calendars.awake();
       meetingOffers.refresh();
       documents.linkedFolders.checkWatchedFolders();
+      documents.awake();
+      citedPages.awake();
     },
-    checkWatchedFolders: () => documents.linkedFolders.checkWatchedFolders(),
+    checkWatchedFolders: () => {
+      documents.linkedFolders.checkWatchedFolders();
+      documents.awake();
+    },
     windowCalled: (window, method, input) => windows.called(window, method, input),
     windowGone: (window) => windows.gone(window),
     windowReloaded: (window) => windows.reloaded(window),
@@ -129,7 +149,9 @@ export function apiLifecycle(
       if (closing) return closing;
       // As if each tab closed, before anything below stops (#1337).
       leftEmptyNotes.quitting();
+      layouts.close();
       lifetime.abort();
+      libraryCopies.close();
       // First, so no layout reads a Document after the database below has closed.
       const filesDone = filesClosing.closingFiles();
       checkItems.close();
@@ -179,6 +201,7 @@ export function apiLifecycle(
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      noteConversationSearch.close();
       citedIn.close();
       reframed.close();
       events.clear();

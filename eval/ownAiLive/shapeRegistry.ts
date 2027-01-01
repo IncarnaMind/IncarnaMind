@@ -60,6 +60,7 @@ export interface NoteRepeatShapeContext {
 export interface DryRunSetupContext {
   spec: ProgramSpec;
   workspaceDir: string;
+  again?: boolean;
 }
 
 export interface DryRunSetupResult {
@@ -74,11 +75,14 @@ export interface OpenHostOptions {
   sourceOnly?: boolean;
   sourceOnlyReason?: string;
   enableSeededMeetings?: boolean;
+  tellSpeakersApart?: boolean;
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
   checkFirstDrawFirstSessionOnly?: boolean;
   scanScript?: FakeScanScript;
 }
+
+export type CheckTargetKind = "note" | "file";
 
 export interface DedicatedShapeContext {
   spec: ProgramSpec;
@@ -97,8 +101,14 @@ export interface DedicatedShapeContext {
   workbookCells?: readonly (100 | 500)[];
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
+  sentenceCounts?: readonly number[];
+  checkTargets?: readonly CheckTargetKind[];
   conversationFiles?: boolean;
   checkAfter?: boolean;
+  /** Of `meeting-tasks`: which calls, Write notes pressed again, the Transcript as a file. */
+  calls?: readonly string[];
+  again?: boolean;
+  transcriptAsFile?: boolean;
   keepData?: boolean;
   baseDataDir?: string;
   workbookCols?: number;
@@ -222,6 +232,8 @@ export interface LiveShape {
   defaultIncluded?: boolean;
   requires?: readonly LiveShapeRequirement[];
   supportsStandalone?: boolean;
+  /** Records each reply's own output tokens, for runs of Claude Code the app may end itself. */
+  recordsReplyTokens?: boolean;
   cases?: readonly LiveShapeCase[];
   extraFixtureDocs?: {
     inFolder?: readonly FixtureDocument[];

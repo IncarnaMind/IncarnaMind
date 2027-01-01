@@ -3,7 +3,9 @@ import { DataFromNewerVersionError } from "../core/errors";
 import type { Language } from "../core/language";
 import { heldByAnotherProcess } from "../core/storage";
 import { unsavedReason } from "../core/unsavedChanges";
-import { translate } from "../shared/i18n";
+import { formatShortDateTime } from "../shared/dates";
+import { type MessageKey, translate } from "../shared/i18n";
+import type { LibraryLoss } from "./libraryAside";
 
 export const RELEASES_PAGE = "https://github.com/IncarnaMind/IncarnaMind/releases";
 
@@ -12,6 +14,9 @@ export const DOWNLOAD_BUTTON = 0;
 
 /** Index of "Relaunch" in the buttons of a startup-error dialog (#3756). */
 export const RELAUNCH_BUTTON = 0;
+
+/** Index of "Save a problem report…" there: with the app closed, nothing else in it can be reached. */
+export const REPORT_BUTTON = 2;
 
 export interface StartupDialog {
   title: string;
@@ -70,7 +75,7 @@ export function folderRefused(
     : null;
 }
 
-function freeBytesAt(folder: string): number {
+export function freeBytesAt(folder: string): number {
   try {
     const { bavail, bsize } = statfsSync(folder);
     return bavail * bsize;
@@ -87,6 +92,64 @@ function writable(folder: string): boolean {
   } catch (error) {
     return !["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "");
   }
+}
+
+/** What the User can choose about a Library that can't be opened as it is. */
+export type LibraryChoice =
+  | "restore"
+  | "showFolder"
+  | "quit"
+  | "report"
+  | "startEmpty"
+  | "openAnyway";
+
+const CHOICES: Record<LibraryChoice, MessageKey> = {
+  restore: "error.startup.library.restore",
+  showFolder: "error.startup.library.show",
+  quit: "error.startup.newer.quit",
+  report: "feedback.report",
+  startEmpty: "error.startup.library.startEmpty",
+  openAnyway: "error.startup.library.openAnyway",
+};
+
+/**
+ * What the User sees when the file that holds their Notes is lost or damaged, or (`asked`) after
+ * they restarted to restore it: with a copy made at `copyMadeAt`, restoring comes first. `choices`
+ * says what each button does.
+ */
+export function libraryDialog(
+  loss: LibraryLoss | "asked",
+  language: Language,
+  folder: string,
+  copyMadeAt?: string,
+): StartupDialog & { choices: LibraryChoice[] } {
+  const asked = loss === "asked";
+  const when = copyMadeAt === undefined ? "" : formatShortDateTime(copyMadeAt, language);
+  const title = translate(
+    language,
+    asked ? "error.startup.library.restoreTitle" : "error.startup.title",
+  );
+  const last = asked ? "openAnyway" : "startEmpty";
+  const choices: LibraryChoice[] = when
+    ? ["restore", "quit", "report", "showFolder", last]
+    : ["showFolder", "quit", "report", last];
+  return {
+    title,
+    message: title,
+    detail: [
+      translate(language, `error.startup.library.${asked ? "damaged" : loss}`),
+      folder,
+      when
+        ? translate(language, "error.startup.library.copy", { when })
+        : translate(language, "error.startup.library.backup"),
+      ...(when ? [translate(language, "error.startup.library.restoreMoves")] : []),
+      ...(asked ? [] : [translate(language, "error.startup.library.startEmptyMoves")]),
+    ].join("\n\n"),
+    buttons: choices.map((choice) => translate(language, CHOICES[choice], { when })),
+    choices,
+    defaultId: 0,
+    cancelId: 1,
+  };
 }
 
 /** What the User sees when start-up fails, with the data `folder` when it was being opened. */
@@ -120,6 +183,7 @@ export function startupDialog(error: unknown, language: Language, folder?: strin
     buttons: [
       translate(language, "error.startup.relaunch"),
       translate(language, "error.startup.newer.quit"),
+      translate(language, "feedback.report"),
     ],
     defaultId: RELAUNCH_BUTTON,
     cancelId: 1,

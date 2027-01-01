@@ -1,7 +1,6 @@
 import type { messages as english } from "../en/suggestions";
 
 export const messages = {
-  "suggestions.settings.allow": "允许…",
   "suggestions.settings.paused.consent": "已暂停：需要你允许向 {service} 发送正在写的内容。",
   "suggestions.settings.paused.local-mode": "已暂停：已开启“所有内容都留在这台电脑上”。",
   "suggestions.settings.paused.no-model": "已暂停：先在“设置 › AI”中设置 AI 模型。",

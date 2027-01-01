@@ -74,26 +74,44 @@ const signed = (line: string): string =>
     .replace(/(?<=\p{L})-\s*(?=\p{L})|\s+/gu, "")
     .toLowerCase();
 
-/** A line's words without its page's number, and whether it had it. */
-function withoutPageMark(line: string, page: DocumentPage): { words: string; marked: boolean } {
-  const named = page.label?.printed ?? String(page.page);
-  const mark = PAGE_MARKS.map((each) => each.exec(line)).find((found) =>
-    found?.slice(1).includes(named),
-  );
-  return { words: signed(mark ? line.replace(mark[0], "") : line), marked: Boolean(mark) };
-}
-
-/** Whether it gives a figure with a unit, a currency or a scale: a number that counts something. */
 const givesAFigure = (line: string): boolean =>
   readFigures(line).some(
     ({ unit, currency, scale }) => unit.kind !== "plain" || currency !== null || scale !== 1,
   );
 
+/** A line's words without its page's number, and whether it had it. */
+function withoutPageMark(
+  line: string,
+  page: DocumentPage,
+): { words: string; rest: string; marked: boolean } {
+  const named = page.label?.printed ?? String(page.page);
+  const mark = PAGE_MARKS.map((each) => each.exec(line)).find((found) =>
+    found?.slice(1).includes(named),
+  );
+  const rest = mark ? line.replace(mark[0], "") : line;
+  return { words: signed(rest), rest, marked: Boolean(mark) };
+}
+
+/** A repeated line is read once unless it only names this page or the Document. */
+function firstStanding(
+  line: string,
+  page: DocumentPage | undefined,
+  titles: readonly string[],
+): "first" | "again" {
+  const rest = page ? withoutPageMark(line, page).rest : line;
+  const key = signed(rest);
+  return key === "" || titles.some((title) => signed(title) === key) ? "again" : "first";
+}
+
 /**
  * The running lines of two pages, too few for a line's repeating alone to tell: one in the same
  * place on both, word for word, or with each page's own number, which is the page's (#5023).
  */
-function runningOverTwo(first: DocumentPage, second: DocumentPage): Running {
+function runningOverTwo(
+  first: DocumentPage,
+  second: DocumentPage,
+  titles: readonly string[],
+): Running {
   const said = new Map<string, "first" | "again">();
   const linesOf = [filledLines(first.text), filledLines(second.text)] as const;
   for (const at of [0, 1, -1, -2]) {
@@ -102,18 +120,27 @@ function runningOverTwo(first: DocumentPage, second: DocumentPage): Running {
     const [here, there] = [withoutPageMark(one, first), withoutPageMark(other, second)];
     if (here.words === "" || here.words !== there.words || here.marked !== there.marked) continue;
     if (!here.marked && !isClaim(one)) continue;
-    said.set(`${first.page} ${signed(one)}`, here.marked && !givesAFigure(one) ? "again" : "first");
+    said.set(`${first.page} ${signed(one)}`, firstStanding(one, first, titles));
     said.set(`${second.page} ${signed(other)}`, "again");
   }
   return (line, page) => said.get(`${page} ${signed(line)}`) ?? null;
 }
 
 /** The lines that stand at the edge of page after page: a chapter's title, a report's name and its page. */
-export function runningLines(pages: readonly DocumentPage[]): Running {
+export function runningLines(
+  pages: readonly DocumentPage[],
+  titles: readonly string[] = [],
+): Running {
   const [one, other, ...more] = pages;
   if (one?.kind === "page" && other?.kind === "page" && more.length === 0)
-    return runningOverTwo(one, other);
+    return runningOverTwo(one, other, titles);
   const stands = new Map<string, Set<number>>();
+  const firstLabel = new Map<string, number>();
+  for (const page of pages)
+    for (const line of page.label?.running ?? []) {
+      const key = squeezed(withoutPageMark(line, page).rest);
+      if (!firstLabel.has(key)) firstLabel.set(key, page.page);
+    }
   for (const { page, text, kind } of pages) {
     if (kind !== "page") continue;
     const lines = filledLines(text);
@@ -123,13 +150,19 @@ export function runningLines(pages: readonly DocumentPage[]): Running {
       }
     }
   }
+  const byPage = new Map(pages.map((each) => [each.page, each]));
   return (line, page) => {
+    const own = byPage.get(page);
+    if (own?.label?.running?.includes(line.trim())) {
+      const key = squeezed(withoutPageMark(line, own).rest);
+      return firstLabel.get(key) === page ? firstStanding(line, own, titles) : "again";
+    }
     const on = readings(line, page).flatMap((key) => {
       const each = stands.get(key);
       return each && each.size >= RUNS_OVER ? [Math.min(...each)] : [];
     });
     if (on.length === 0) return null;
-    return Math.min(...on) === page ? "first" : "again";
+    return Math.min(...on) === page ? firstStanding(line, own, titles) : "again";
   };
 }
 
@@ -167,7 +200,11 @@ export function withoutPageLines(
         (stored !== "" && !stored.includes(squeezed(line)));
       if (!isOwn) break;
       drop();
-      if (runs === "first" && !isPageNumber(normaliseText(line))) kept.push(line);
+      const { rest, marked } = withoutPageMark(line, page);
+      if (runs === "first" && !isPageNumber(normaliseText(line))) {
+        if (at === 0) kept.push(rest.trim());
+        else if (!marked || givesAFigure(rest)) kept.push(line);
+      }
     }
     return kept;
   };

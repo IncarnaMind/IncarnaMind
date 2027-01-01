@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task1>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -70,6 +70,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -147,6 +148,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -205,7 +207,7 @@
       "stop": null,
       "skipped": [],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {
@@ -222,7 +224,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -282,6 +284,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -359,6 +362,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -417,7 +421,7 @@
       "stop": null,
       "skipped": [],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {
@@ -434,7 +438,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -494,6 +498,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -571,6 +576,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -629,7 +635,7 @@
       "stop": null,
       "skipped": [],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {
@@ -646,7 +652,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,

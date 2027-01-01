@@ -252,13 +252,25 @@ export type ClaimJudgment =
       readBeyondEvidence?: readonly string[];
     };
 
-/** A total in a table, as written, and what the rows above it add to, written alike (#2994). */
+/**
+ * A figure as written, and what the figures it is made of come to, written alike: the rows above a
+ * total (#2994), a quantity and a price, or a tax's rate and the total it is on (#5150).
+ */
 export interface CheckedSum {
   column: string;
   says: string;
   adds: string;
-  /** They differ, and the User's own AI said those rows are all of the total's parts. */
+  /** They differ, and the User's own AI said the figure is meant to be exactly that. */
   differs?: true;
+  /** How it is worked out, "30 × 64.00"; absent for a total of the rows above it. */
+  of?: string;
+  /** `says` is an amount in words, in figures; `adds` is the total it is of. */
+  words?: true;
+  /**
+   * They agree, the User's own AI said the figure is meant to be exactly that, and the line says
+   * nothing else, so it needs no source.
+   */
+  meant?: true;
 }
 
 /**
@@ -418,6 +430,7 @@ export interface FigureSchedule {
     checking: number;
     kept: number;
     ownViews: number;
+    worksOut: number;
   };
   checkedAt: string | null;
   model: FigureScheduleModel | null;

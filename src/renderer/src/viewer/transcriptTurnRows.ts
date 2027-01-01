@@ -143,7 +143,46 @@ export type TranscriptRow =
   | { kind: "gap"; gap: TranscriptGap }
   | { kind: "microphone"; fromMs: number };
 
-/** Builds memoized line parts, turns (preserving unchanged identities), and ordered rows. */
+/** Rows per containment group (#4351): keeps DisplayLock count low while bounding live layout. */
+export const TRANSCRIPT_GROUP_SIZE = 50;
+
+function sameRow(a: TranscriptRow, b: TranscriptRow): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "turn" && b.kind === "turn") return a.turn === b.turn;
+  if (a.kind === "gap" && b.kind === "gap") {
+    return (
+      a.gap.fromMs === b.gap.fromMs && a.gap.toMs === b.gap.toMs && a.gap.reason === b.gap.reason
+    );
+  }
+  return a.kind === "microphone" && b.kind === "microphone" && a.fromMs === b.fromMs;
+}
+
+function reuseUnchangedGroups(
+  prev: readonly (readonly TranscriptRow[])[],
+  rows: readonly TranscriptRow[],
+): (readonly TranscriptRow[])[] {
+  const groups: (readonly TranscriptRow[])[] = [];
+  for (let i = 0; i < rows.length; i += TRANSCRIPT_GROUP_SIZE) {
+    const slice = rows.slice(i, i + TRANSCRIPT_GROUP_SIZE);
+    const old = prev[groups.length];
+    if (
+      old &&
+      old.length === slice.length &&
+      old.every((row, at) => sameRow(row, slice[at] as TranscriptRow))
+    ) {
+      groups.push(old);
+    } else {
+      groups.push(slice);
+    }
+  }
+  return groups;
+}
+
+export function groupHasLine(group: readonly TranscriptRow[], id: string | undefined): boolean {
+  return id !== undefined && group.some((row) => row.kind === "turn" && turnHasLine(row.turn, id));
+}
+
+/** Builds memoized line parts, turns (preserving unchanged identities), ordered rows, and groups. */
 export function useTranscriptRows(
   transcript: Transcript,
   speakers: TranscriptSpeakers | null,
@@ -212,5 +251,11 @@ export function useTranscriptRows(
       ].sort((a, b) => a.at - b.at),
     [turns, transcript, microphonePausedAtMs],
   );
-  return { parts, turns, rows };
+  const prevGroups = useRef<(readonly TranscriptRow[])[]>([]);
+  const groups = useMemo(() => {
+    const next = reuseUnchangedGroups(prevGroups.current, rows);
+    prevGroups.current = next;
+    return next;
+  }, [rows]);
+  return { parts, turns, rows, groups };
 }

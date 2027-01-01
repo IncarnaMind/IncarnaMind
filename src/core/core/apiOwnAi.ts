@@ -37,7 +37,7 @@ export function apiOwnAi(
   | "ownAiRunsHere"
   | "frontAgent"
 > {
-  const { adapters, agentAsk, everInstalledOwnAi, late, ownAiConversations } = ctx;
+  const { adapters, agentAsk, everInstalledOwnAi, late, libraryCopies, ownAiConversations } = ctx;
   return {
     askInNote: (input) => late.acpNarrowChecks?.ask(input) ?? ownAiConversations.ask(input),
     typedInNote: (input) => ownAiConversations.typed(input),
@@ -141,6 +141,7 @@ export function apiOwnAi(
       if (typeof conversationId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       await ownAiConversations.remove(conversationId);
+      libraryCopies.deletedForGood();
     },
     noteModels: async (mindId, conversationId, pairingId) => {
       if (

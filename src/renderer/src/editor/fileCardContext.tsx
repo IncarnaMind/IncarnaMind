@@ -25,6 +25,8 @@ export interface FileCard {
   openIn: { label: string; run(): void } | null;
   /** The sentence, for a source opened from its card; null when nothing of it can be put right. */
   lineOf(checkId: string): CheckedLine | null;
+  /** Whether the sentence's cell has a list without what the change makes of `text`, its words (#5137). */
+  isOffList(checkId: string, text: string, change: ClaimChange): boolean;
   /** The Folder a Document is kept inside; null when the card may show what it says. */
   keptInside(documentId: string | null): string | null;
 }

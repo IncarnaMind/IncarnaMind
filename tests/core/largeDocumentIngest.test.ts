@@ -105,12 +105,15 @@ test("partial staged Passages of an unindexed extracting Document stay hidden fr
   await waitForProcessing(core1, [docId]);
   await core1.close();
 
-  // Simulate an ungraceful crash mid-staging: status='extracting', processing_version=0, partial Passages present.
+  // Simulate a second ungraceful crash mid-staging (#5195), so it isn't read again by itself:
+  // status='extracting', processing_version=0, partial Passages present.
   const db = openDatabase(join(dir, "incarnamind.db"));
   try {
-    db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
-      docId,
-    ]);
+    db.run(
+      `UPDATE documents SET status = 'extracting', processing_version = 0,
+         stops = 1 WHERE id = ?`,
+      [docId],
+    );
   } finally {
     db.close();
   }
@@ -765,7 +768,8 @@ test("staged Document stays hidden from textCopies, fingerprints, scanned/cell r
 });
 
 test("direct search paths and direct Passage readers exclude staged Documents before ranking and limiting (PRRT_kwDOKLbEUc7GrYbp)", async () => {
-  const { keywordSearch, textSearch } = await import("../../src/core/documents/search");
+  const { keywordSearch } = await import("../../src/core/documents/search");
+  const { textSearch } = await import("../../src/core/documents/textSearch");
   const { createLanguageScanner } = await import("../../src/core/documents/languageScan");
   const dir = await createTempDataFolder();
   const folder = await createSourceFolder();

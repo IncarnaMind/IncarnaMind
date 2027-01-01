@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Document, LibraryGroup } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import type { UnitCount } from "./fileInfo";
 import { folderIdOfDocument } from "./meetingTranscript";
 import { useAppStore } from "./store";
@@ -30,7 +31,7 @@ export function useUnitCount(document: Document | null): UnitCount | null {
             : new Set(pages.map((page) => page.label?.sheet ?? "")).size,
         );
       })
-      .catch((error: unknown) => console.error(error));
+      .catch(logCaught);
     return () => {
       current = false;
     };

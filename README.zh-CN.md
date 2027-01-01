@@ -45,7 +45,7 @@
 
 不支持 Intel 处理器的 Mac。测试版更新频繁，暂未签名，第一次打开时系统会提示风险。Windows 版将通过 SignPath Foundation 签名（[代码签名政策](docs/code-signing-policy.md)）。
 
-第一次使用 IncarnaMind？可以先看[快速上手](docs/quick-start.zh-CN.md)、[连接你的 AI](docs/connect-your-ai.zh-CN.md)、[快捷键](docs/keyboard-shortcuts.zh-CN.md)、[换到新电脑](docs/new-computer.zh-CN.md)和[常见问题排查](docs/troubleshooting.zh-CN.md)。
+第一次使用 IncarnaMind？可以先看[快速上手](docs/quick-start.zh-CN.md)、[连接你的 AI](docs/connect-your-ai.zh-CN.md)、[快捷键](docs/keyboard-shortcuts.zh-CN.md)、[换到新电脑](docs/new-computer.zh-CN.md)、[常见问题排查](docs/troubleshooting.zh-CN.md)和[出现问题时](docs/when-something-goes-wrong.zh-CN.md)。
 
 <details>
 <summary>系统不让打开时</summary>
@@ -97,7 +97,7 @@ npm install && npm run dev
 | 桌面应用，不需要账号 | ✓ | ✗ | ◐ | ✓ |
 | 在原处读取本地文件夹 | ✓ | ✗ | ✗ | ◐ |
 | 核对你的 AI 智能体写的内容 | ✓ | ✗ | ✗ | ✗ |
-| 用 ChatGPT 订阅或你的密钥 | ✓ | ✗ | ◐ | ◐ |
+| 用你自己的 AI 订阅或密钥 | ✓ | ✗ | ◐ | ◐ |
 | 点开引用到原文那一页，引文高亮 | ✓ | ◐ | ✗ | ✗ |
 | 核对你自己写的草稿 | ✓ | ✗ | ✗ | ✗ |
 | 编辑 Word 文件，没改的部分原样保留 | ✓ | ✗ | ✗ | ✗ |

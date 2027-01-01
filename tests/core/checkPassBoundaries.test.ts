@@ -17,7 +17,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { editMind, readMind, takeResultOff } from "../helpers/minds";
 import { type Agent, called, mindIdOf, runner } from "../helpers/ownRunShared";
 
@@ -65,6 +65,7 @@ async function library(sentences: readonly string[], ownAi?: OwnAiRunner) {
     markdown: sentences.join("\n\n"),
   });
   const { mindId } = created.given as { mindId: string };
+  await removeCreatedTitle(core, mindId, "Harbour notes");
   const press = () => core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
   const states = async () => {
     const client = await connectToMind(core, mindId);

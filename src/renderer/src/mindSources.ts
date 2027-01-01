@@ -4,11 +4,11 @@
  * with Undo. The core holds the snapshot and its versions; these only say
  * what the User asked for and put it back.
  */
-import type { Document, Mind, MindSourceUpdate } from "../../core/api";
+import type { Document, Mind, MindSourceSaved, MindSourceUpdate } from "../../core/api";
 import { translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import { core } from "./core";
-import type { Undoable } from "./objects";
+import type { Translate, Undoable } from "./objects";
 import { useAppStore } from "./store";
 
 /** The live Document that is this Mind's snapshot, if it has one. */
@@ -31,16 +31,28 @@ const nameOf = (mind: Pick<Mind, "title" | "autoTitle">): string => {
   return translate(useAppStore.getState().settings?.language ?? "en", "mind.untitled");
 };
 
+/** What was done, and how many parts the User left out of what an AI is given it left out too. */
+const saidOf =
+  (done: (t: Translate) => string, saved: readonly { leftOut: number }[]) => (t: Translate) => {
+    const count = saved.reduce((sum, each) => sum + each.leftOut, 0);
+    if (count === 0) return done(t);
+    const key = count === 1 ? "mind.source.without.one" : "mind.source.without.other";
+    return t(key, { done: done(t), count });
+  };
+
 /** Saves each Mind's snapshot as a source, with one Undo: its Document goes again. */
 export async function saveAsSources(minds: readonly Mind[]): Promise<Undoable> {
-  const documents: Document[] = [];
+  const documents: MindSourceSaved[] = [];
   for (const mind of minds) documents.push(await core.saveMindAsSource(mind.id));
   const [only] = minds;
   return {
-    said: (t) =>
-      minds.length === 1 && only
-        ? t("mind.source.saved", { name: nameOf(only) })
-        : t("mind.source.savedMany", { count: minds.length }),
+    said: saidOf(
+      (t) =>
+        minds.length === 1 && only
+          ? t("mind.source.saved", { name: nameOf(only) })
+          : t("mind.source.savedMany", { count: minds.length }),
+      documents,
+    ),
     undo: async () => {
       for (const document of documents) await core.deleteDocument(document.id);
     },
@@ -57,10 +69,13 @@ export async function updateSnapshots(minds: readonly Mind[]): Promise<Undoable>
   for (const mind of minds) updates.push(await core.updateMindSourceSnapshot(mind.id));
   const [only] = minds;
   return {
-    said: (t) =>
-      minds.length === 1 && only
-        ? t("mind.source.updated", { name: nameOf(only) })
-        : t("mind.source.updatedMany", { count: minds.length }),
+    said: saidOf(
+      (t) =>
+        minds.length === 1 && only
+          ? t("mind.source.updated", { name: nameOf(only) })
+          : t("mind.source.updatedMany", { count: minds.length }),
+      updates,
+    ),
     undo: async () => {
       for (const update of updates) {
         await core.restoreMindSourceSnapshot(update.document.id, {

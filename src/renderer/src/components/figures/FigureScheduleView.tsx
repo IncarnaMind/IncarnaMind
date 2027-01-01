@@ -5,6 +5,7 @@ import { gateFigureScheduleRow } from "../../../../core/checkRecord/figureSchedu
 import { isWallBlocked } from "../../../../core/checkRecord/wallGate";
 import { withheldDocumentLabel } from "../../../../core/checkRecord/withheldLabel";
 import { formatDateTime } from "../../../../shared/dates";
+import { figureCountParts } from "../../../../shared/figureCountsText";
 import {
   checkedByText,
   childrenOf,
@@ -38,7 +39,9 @@ export interface FigureScheduleViewProps {
   onShowFigure(row: FigureScheduleRow): void;
   onOpenSource(citation: Citation): void;
   onExport(): void;
-  onStop?(): void;
+  /** What a running check of the note says, since the User's own AI marks nothing until its results land. */
+  checking: string | null;
+  onStop(): void;
   onKeep(ids: string[]): void;
   onCheckAgain(ids: string[]): void;
   /** "Checked by me" (#1933): marks the figures, or, `off`, takes the User's marks off. */
@@ -319,18 +322,15 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
   const toCheck = schedule.rows
     .filter((row) => row.shown.state === "not-checked" || row.shown.state === "needs-recheck")
     .map((row) => row.id);
-  const when = schedule.progress ? (
+  const progress = schedule.progress ? t("figures.progress", schedule.progress) : props.checking;
+  const when = progress ? (
     <>
       <span className="figure-live" aria-hidden="true" />
-      <span>{t("figures.progress", schedule.progress)}</span>
-      {props.onStop && (
-        <>
-          <span className="figure-sep">·</span>
-          <button type="button" className="figure-text-button" onClick={() => props.onStop?.()}>
-            {t("figures.stop")}
-          </button>
-        </>
-      )}
+      <span>{progress}</span>
+      <span className="figure-sep">·</span>
+      <button type="button" className="figure-text-button" onClick={() => props.onStop()}>
+        {t("figures.stop")}
+      </button>
     </>
   ) : toCheck.length > 0 ? (
     <>
@@ -355,15 +355,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
       </time>
     )
   );
-  const look = counts.needsLook;
-  const countLine = [
-    counts.total === 1 ? t("figures.count.one") : t("figures.count", { count: counts.total }),
-    t("figures.supported", { count: counts.supported }),
-    look === 1 ? t("figures.look.one") : t("figures.look", { count: look }),
-    t("figures.notChecked", { count: counts.notChecked + counts.checking }),
-    ...(counts.kept > 0 ? [t("figures.yourView", { count: counts.kept })] : []),
-    ...(counts.ownViews > 0 ? [t("figures.ownView", { count: counts.ownViews })] : []),
-  ].join(" · ");
+  const countLine = figureCountParts(counts, t, true).join(" · ");
   return (
     <section
       ref={root}
@@ -384,7 +376,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
           <button
             type="button"
             className={`${buttonStyle("secondary", "sm")} figure-export`}
-            disabled={schedule.progress !== null}
+            disabled={Boolean(progress)}
             data-testid="figure-export"
             onClick={() => props.onExport()}
           >

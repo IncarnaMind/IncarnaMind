@@ -101,7 +101,8 @@ function allSupported(health: NoteHealth, state: NoteState, problem: boolean): b
     state.unread === 0 &&
     health.kept.length === 0 &&
     health.keptCharts.length === 0 &&
-    health.ownViews.length === 0
+    health.ownViews.length === 0 &&
+    health.worksOut.length === 0
   );
 }
 

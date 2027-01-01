@@ -18,6 +18,7 @@ import {
   setLanguage,
   setWindowSize,
   showSettingsPage,
+  urlsOpened,
 } from "./app";
 import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
@@ -251,6 +252,11 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
     "opencode",
   );
   await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+  const install = settings.getByTestId("agent-program-install");
+  const href = await install.getAttribute("href");
+  expect(href).toMatch(/^https:\/\//);
+  await install.click();
+  await expect.poll(async () => (await urlsOpened(app as ElectronApplication)).at(-1)).toBe(href);
   await search.press("Escape");
   await expect(settings.getByTestId("ai-use-model")).toHaveCount(0);
   for (const row of MODEL_ROWS) await expect(settings.getByTestId(row), row).toHaveCount(0);

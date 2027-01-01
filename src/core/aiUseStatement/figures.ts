@@ -9,7 +9,7 @@
  */
 import * as Y from "yjs";
 import { citationState, type LiveDocument } from "../../shared/citations";
-import { type SentenceResult, sentenceResultOf, withPageConfirmed } from "../../shared/claimChecks";
+import { type SentenceResult, sentenceResultOf } from "../../shared/claimChecks";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import { mindScopeOf } from "../../shared/mindScope";
 import { readProposalAttribute } from "../../shared/proposals";
@@ -99,15 +99,7 @@ export interface CitationCounts {
   checking: number;
 }
 
-export interface SentenceCounts {
-  supported: number;
-  unsupported: number;
-  notFound: number;
-  contradicted: number;
-  ownView: number;
-  needsRecheck: number;
-  notChecked: number;
-}
+export type SentenceCounts = Record<Exclude<SentenceResult, "changed">, number>;
 
 export const SENTENCE_WORDS = 12;
 
@@ -338,6 +330,7 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     notFound: 0,
     contradicted: 0,
     ownView: 0,
+    worksOut: 0,
     needsRecheck: 0,
     notChecked: 0,
   });
@@ -358,7 +351,7 @@ export function readFigures(sources: FigureSources): AiUseFigures {
   const checkedForCount: ownAi.CheckedMarkForCount[] = [];
   const requests: string[] = [];
   for (const marked of checkedSentences(fragment)) {
-    const check = withPageConfirmed(marked.check);
+    const check = reading.asNow(marked.check);
     requests.push(check.request);
     const shown = reading.ofMarked(marked, check);
     const result = sentenceResultOf(shown, check, marked.cited.length);

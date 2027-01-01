@@ -2,9 +2,10 @@
  * What a row of a file's check card shows of a sentence (#5040): two lines at most, cut around the
  * words its result is about, so that the wrong figure is always among them.
  */
-import type { ClaimCheckAttributes } from "../../../core/api";
+import type { ClaimChange, ClaimCheckAttributes } from "../../../core/api";
 import { readClaimChange } from "../../../shared/claimChange";
 import { askedWords } from "../../../shared/raisedWords";
+import { cellChange } from "../../../shared/rowChange";
 
 interface Stretch {
   start: number;
@@ -41,10 +42,30 @@ function changedPart(replace: string, written: string): Stretch {
   return end > start ? { start, end } : { start: 0, end: replace.length };
 }
 
-/** Where `words` say what the check's result is about; null where it is about all of them. */
-export function lookedAt(words: string, check: ClaimCheckAttributes): Stretch | null {
+/** What parts a row's cells on the card. */
+export const BETWEEN_CELLS = " · ";
+
+const stretchInCells = (cells: readonly string[], change: ClaimChange): Stretch | null => {
+  const found = cellChange(cells, change);
+  const at = found && stretchOf(found.cell, found.change.replace);
+  if (!at) return null;
+  const before = cells.slice(0, found.at).reduce((sum, cell) => sum + cell.length, 0);
+  const start = before + found.at * BETWEEN_CELLS.length;
+  return { start: start + at.start, end: start + at.end };
+};
+
+/**
+ * Where `words` say what the check's result is about, `cells` where they are a table row's; null
+ * where it is about all of them.
+ */
+export function lookedAt(
+  words: string,
+  check: ClaimCheckAttributes,
+  cells?: readonly string[] | null,
+): Stretch | null {
   const change = readClaimChange(check.change);
-  const replaced = change && stretchOf(words, change.replace);
+  const replaced =
+    change && (cells ? stretchInCells(cells, change) : stretchOf(words, change.replace));
   if (change && replaced) {
     const part = changedPart(change.replace, change.with);
     return { start: replaced.start + part.start, end: replaced.start + part.end };

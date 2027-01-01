@@ -1,8 +1,22 @@
 /** Content controls around paragraphs, as the text in them changes (#4978): they keep theirs until all of it goes. */
 import type { WordDocument } from "../../documents/formats/docxImport";
 import { takesOneParagraph } from "../../documents/formats/wordControls";
-import { child, elements, type XmlElement } from "../../documents/formats/xml";
-import { appendInside, endOf, type Splice, startOf } from "../packagePatch/text";
+import {
+  child,
+  descendants,
+  elements,
+  parseXml,
+  walk,
+  type XmlElement,
+} from "../../documents/formats/xml";
+import {
+  appendInside,
+  applySplices,
+  endOf,
+  parentsOf,
+  type Splice,
+  startOf,
+} from "../packagePatch/text";
 import type { AtomPlan } from "./atoms";
 
 /** Where what follows a paragraph of `container` is written: past the end of a control that takes only one. */
@@ -75,4 +89,32 @@ export function withoutEmptyControls(
     ...gone.map((each) => ({ from: startOf(each), to: endOf(each), text: "" })),
     ...added,
   ];
+}
+
+const PICTURES = new Set(["w:drawing", "w:pict", "w:object"]);
+
+/** Whether a control in a line can be written twice: a picture's, a note's or a bookmark's id can't be. */
+export const holdsOnlyText = (control: XmlElement): boolean =>
+  ![...walk(contentOf(control))].some(
+    (each) => PICTURES.has(each.name) || each.attrs["w:id"] !== undefined,
+  );
+
+/** A control moved with its line is also where it was, as deleted (#5192): there without its id, which must be unique. */
+export function withoutCopiedIds(text: string): string {
+  if (!text.includes("<w:sdt>") || !text.includes("<w:del ")) return text;
+  const root = parseXml(text);
+  const parents = parentsOf(root);
+  const isDeleted = (element: XmlElement) => {
+    let at = parents.get(element);
+    while (at && at.name !== "w:del") at = parents.get(at);
+    return at !== undefined;
+  };
+  const ids = descendants(root, "w:sdtPr").flatMap((each) => child(each, "w:id") ?? []);
+  const standing = new Set(ids.filter((id) => !isDeleted(id)).map((id) => id.attrs["w:val"]));
+  return applySplices(
+    text,
+    ids
+      .filter((id) => standing.has(id.attrs["w:val"]) && isDeleted(id))
+      .map((id) => ({ from: startOf(id), to: endOf(id), text: "" })),
+  );
 }

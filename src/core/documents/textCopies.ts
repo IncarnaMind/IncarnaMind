@@ -22,6 +22,7 @@ import { ownPart } from "../../shared/pictureText";
 import type { UnitText } from "../../shared/units";
 import type { Database } from "../storage";
 import { earliestReadAlike } from "./readAlike";
+import { createSharedTexts } from "./sharedTexts";
 import { heldShare, sampleBytes, sampleFrom, sampleOf, shinglesOf } from "./textShingles";
 
 /** #2216's measured pairs: copies hold 94.7% of the checked text and more, other Documents 84.7% and less. */
@@ -35,7 +36,7 @@ export const SAME_TEXT_SHARE = 0.9;
 export const SAME_TEXT_SHORTEST = 200;
 
 /** How one Document's text counts as holding the checked text. */
-interface HoldingRule {
+export interface HoldingRule {
   /** The least share of the checked text's shingles the Document holds. */
   share: number;
   /** The fewest shingles of a checked text the rule applies to. */
@@ -94,7 +95,7 @@ export interface TextVersion {
   contentHash: string;
 }
 
-interface Fingerprint {
+export interface Fingerprint {
   shingles: number;
   sample: Uint32Array;
 }
@@ -156,6 +157,7 @@ export function createTextCopies(db: Database, now: () => string) {
     digest: string | null = null,
   ): Fingerprint {
     answers.clear();
+    shared.forget(version);
     const shingles = keep(version, precomputed ?? shinglesOf(units.map(ownPart)));
     const sample = sampleOf(shingles);
     const at = now();
@@ -220,6 +222,14 @@ export function createTextCopies(db: Database, now: () => string) {
       ? { shingles: Number(row.shingles), sample: sampleFrom(row.sample) }
       : record(version, unitsOf(version));
   }
+
+  const shared = createSharedTexts({
+    db,
+    rule: SHARED,
+    keyOf,
+    fingerprintOf,
+    read: (version) => kept.get(keyOf(version)) ?? shinglesOf(unitsOf(version)),
+  });
 
   function holdingBy(
     rule: HoldingRule,
@@ -297,6 +307,7 @@ export function createTextCopies(db: Database, now: () => string) {
     forget(version: TextVersion): void {
       answers.clear();
       kept.delete(keyOf(version));
+      shared.forget(version);
       db.run("DELETE FROM text_fingerprints WHERE document_id = ? AND content_hash = ?", [
         version.documentId,
         version.contentHash,
@@ -363,6 +374,10 @@ export function createTextCopies(db: Database, now: () => string) {
       skip: ReadonlySet<string>,
       importedFiles: readonly string[] = [],
     ): string[] => holdingBy(SHARED, checked, candidates, skip, importedFiles),
+
+    /** As `sharing`, for many Documents at once (./sharedTexts). */
+    sharingAmong: shared.among,
+    sharingAmongInSlices: shared.amongInSlices,
 
     /** Those of `candidates` that share a text as `sharing` says, the one that holds the most of it first, then the newest. */
     closest(checked: TextVersion, candidates: readonly string[]): string[] {

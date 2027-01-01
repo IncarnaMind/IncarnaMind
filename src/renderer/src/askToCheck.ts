@@ -75,6 +75,7 @@ export async function askToCheck(
   mindId: string,
   mode?: CheckMindMode,
   allDocuments = false,
+  figureIds?: string[],
 ): Promise<boolean> {
   try {
     if (mode === "added" && !allDocuments && (await recheckAddedOnOwnAi(mindId))) return true;
@@ -82,6 +83,7 @@ export async function askToCheck(
       item: { kind: "note", mindId },
       ...(mode === "all" && { again: true }),
       ...(allDocuments && { allDocuments: true }),
+      ...(figureIds && { figureIds }),
     });
     if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start)) {
       showInConversation(mindId, start.start);

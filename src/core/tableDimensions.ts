@@ -26,9 +26,10 @@ export interface TableDimensions {
 export function tableBlock<Row>(
   element: Y.XmlElement,
   rows: Row[],
-  look?: WordLook | null,
+  look: WordLook | null | undefined,
+  isRead: (part: Y.XmlElement) => boolean,
 ): { kind: "table"; rows: Row[] } & TableDimensions {
-  return { kind: "table", rows, ...readTableDimensions(element, look) };
+  return { kind: "table", rows, ...readTableDimensions(element, look, isRead) };
 }
 
 export function withWordLook<T extends { wordLook?: WordLook | null }>(
@@ -44,14 +45,18 @@ export function withWordLook<T extends { wordLook?: WordLook | null }>(
  * Reads explicit column widths (canonical 96-DPI px), row heights, row height rules and table
  * alignment from a Yjs `table` element, falling back to `wordLook` when an imported table hasn't
  * been resized by hand yet (#4045). Pass a pre-read `look` when scanning a whole Note so the Word
- * look map is decoded once per pass.
+ * look map is decoded once per pass, and `isRead` when some of its rows or cells aren't read.
  */
-export function readTableDimensions(table: Y.XmlElement, look?: WordLook | null): TableDimensions {
+export function readTableDimensions(
+  table: Y.XmlElement,
+  look?: WordLook | null,
+  isRead: (part: Y.XmlElement) => boolean = () => true,
+): TableDimensions {
   const rowElements = table
     .toArray()
     .filter(
       (child): child is Y.XmlElement =>
-        child instanceof Y.XmlElement && child.nodeName === "tableRow",
+        child instanceof Y.XmlElement && child.nodeName === "tableRow" && isRead(child),
     );
   if (rowElements.length === 0) return {};
 
@@ -63,7 +68,7 @@ export function readTableDimensions(table: Y.XmlElement, look?: WordLook | null)
   rowElements.forEach((row, r) => {
     let col = 0;
     for (const child of row.toArray()) {
-      if (!(child instanceof Y.XmlElement)) continue;
+      if (!(child instanceof Y.XmlElement) || !isRead(child)) continue;
       while (occupied[r]?.[col]) col++;
       const colspan = Math.max(Math.trunc(Number(child.getAttribute("colspan"))) || 1, 1);
       const rowspan = Math.max(Math.trunc(Number(child.getAttribute("rowspan"))) || 1, 1);
@@ -307,11 +312,12 @@ export function docxTableCellXml(
   colspan: number,
   header: boolean,
   merge: string,
+  tracking = "",
 ): string {
   const widthTwips = sizes.slice(at, at + colspan).reduce((sum, size) => sum + size, 0);
   const span = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
   const shd = header ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : "";
-  return `<w:tc><w:tcPr><w:tcW w:w="${widthTwips}" w:type="dxa"/>${span}${merge}${shd}</w:tcPr>${content}</w:tc>`;
+  return `<w:tc><w:tcPr><w:tcW w:w="${widthTwips}" w:type="dxa"/>${span}${merge}${shd}${tracking}</w:tcPr>${content}</w:tc>`;
 }
 
 /** Builds a new column's cell look from its closest existing neighbours in `columns`. */

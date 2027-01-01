@@ -43,7 +43,6 @@ import type {
   NoteSuggested,
   OpenAtLogin,
   SandboxLevel,
-  SandboxProblem,
   SavedFile,
   SecretProtection,
   ShareableWindow,
@@ -826,6 +825,11 @@ export interface AudioCapture {
    * writes its start in the same transaction, and nothing rolled back may have heard anything.
    */
   start(request: { systemAudio: boolean }, sink: AudioSink): CaptureSession;
+  /**
+   * Milliseconds that go on evenly whatever the computer's clock is set to: a Meeting's time counts
+   * on it. Without one, the clock is taken to be never set while a Meeting records.
+   */
+  elapsed?(): number;
   /** Opens the system's settings where the User allows IncarnaMind to record this source. */
   openSettings(source: AudioSource): Promise<void>;
 }
@@ -1336,24 +1340,11 @@ export interface CoreAdapters {
   web?: PublicFetchOptions;
   processes: ProcessLauncher;
   /**
-   * Runs the programs Tools start, such as Skill scripts (see `Executor`).
-   * Defaults to the local one at sandbox level "none", starting them through
-   * `processes`, with working folders in `paths.tempDir`. The desktop app
-   * passes the OS sandbox's where it can start.
-   */
-  executor?: Executor;
-  /**
    * Facts laid over every source's for a model, `provider` as the catalog names it: a test's, to
    * turn a Tool on or off for a model whatever the catalog says. The app passes
    * none.
    */
   modelFacts?(provider: string, modelId: string): ModelFactsLayer | undefined;
-  /**
-   * Why the OS sandbox can't start on this computer, when it can't and the User can fix it:
-   * Linux without bubblewrap, socat or ripgrep, or one that doesn't let apps start a sandbox.
-   * Settings says so, with how to fix it; absent: it starts, or there is none to start (Windows).
-   */
-  sandboxProblem?: SandboxProblem;
   /**
    * Outside agents (#351): how an agent starts the shim that reaches this app
    * (the desktop app's own binary, run as Node, with its shim script), where
@@ -1386,7 +1377,7 @@ export interface CoreAdapters {
      * The folders on the PATH a terminal of the User's has, where agents' commands are. None when
      * not given.
      */
-    commandFolders?(): Promise<readonly string[]>;
+    commandFolders?(options?: { refresh?: boolean }): Promise<readonly string[]>;
     /** Opens a link in an agent's app: Cursor's install link, or one with a request typed (#3373). */
     openLink?(url: string): Promise<void>;
     /** Whether an app on this computer takes the link, asked of the system without opening it. */
@@ -1675,6 +1666,8 @@ export interface CoreAdapters {
    */
   ownAi?: OwnAiRunner;
   requestTraces?: import("./agents/requestTrace").RequestTraceStore;
+  /** Absent (tests that aren't about it): no copy of the Library's database is made. */
+  libraryCopies?: import("./libraryCopies").LibraryCopiesAdapter;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
   traceAllOwnAiPrograms?: boolean;
   /** Eval-only: override the workbook typed-cell page cap (`eval/ownAiLive`, #4232). */
@@ -1758,14 +1751,17 @@ export type OwnAiStatus =
   | { kind: "unknown" }
   | { kind: "settings-invalid" }
   | { kind: "settings-unreadable" }
+  | { kind: "git-bash" }
   | { kind: "unsupported" };
 
 /** Why a run of the User's own AI ended before it finished. */
 export type OwnAiFailure =
   | "signed-out"
+  | "git-bash"
   | "plan-limit"
   | "billing"
   | "timeout"
+  | "no-answer"
   | "isolation"
   /** A kept conversation Claude Code no longer has: its own sweep or the User removed it. */
   | "lost-conversation"
@@ -1989,6 +1985,12 @@ export interface OwnAiRunner {
    * `client` (leaving it to Note conversations only), without starting the program (#4049).
    */
   sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
+  /**
+   * Whether aborting a run of `client` ends its program, and every process it started, while it
+   * waits for a Tool's answer, with nothing more sent to its AI (#4036). Absent or false: a
+   * check's every report is answered.
+   */
+  endsWhileWaiting?(client: OwnAiClient): boolean;
   /** Updates the active command for the User's custom ACP v1 program ("Another program…"; #4049). */
   setCustomAcpCommand?(command: string | null): void;
   /** Probes `command` via ACP `initialize` to verify ACP v1 & per-session server support. */

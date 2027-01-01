@@ -23,7 +23,7 @@ export const messages = {
   "answer.error.chooseModel": "Choose another model",
   "answer.error.consent-declined": "Nothing was sent: you chose not to send data to this service",
   "answer.error.consent-revoked": "Stopped: you turned off sending to {service}",
-  "answer.error.cost-cap": "Could pass your monthly cap",
+  "answer.error.cost-cap": "Stopped: this could go over your monthly cap",
   "answer.error.cut-short": "The model’s reply reached its length limit and was cut short",
   "answer.error.cut-short-small-window":
     "{model} has little room to write on this computer, so its reply was cut short.",
@@ -35,6 +35,8 @@ export const messages = {
   "answer.error.manageUsage": "Manage usage",
   "answer.error.model": "{service} doesn’t know {model}",
   "answer.error.network": "Couldn’t reach {service}. Check your internet connection",
+  "answer.error.network.local":
+    "Couldn’t reach {service}. The server isn’t running or the address is wrong",
   "answer.error.no-answer": "The model sent no Answer",
   "answer.error.not-signed-in": "You’re not signed in to ChatGPT",
   "answer.error.ollama-not-running": "Ollama isn’t running on this computer",
@@ -77,7 +79,6 @@ export const messages = {
   "answer.figures.uncalculated.named.one": "1 figure couldn’t be calculated: {figures}",
   "answer.figures.uncalculated.one": "1 figure couldn’t be calculated",
   "answer.found": "Matches in your Documents:",
-
   "answer.label": "Answer",
   "answer.more": "More for this Answer",
   "answer.offline.line": "You’re offline, so the model can’t answer yet.",
@@ -90,7 +91,6 @@ export const messages = {
   "answer.phase.searching": "Searching your Documents…",
   "answer.phase.waiting-for-consent": "Waiting for your permission to send",
   "answer.phase.writing": "Writing…",
-  "answer.regenerate": "Regenerate",
   "answer.setAsideHidden": "(hidden in the file)",
   "answer.setAsideStruck": "(struck through in the file)",
   "answer.sourceNotKept": "(source couldn’t be kept)",

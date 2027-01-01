@@ -5,7 +5,7 @@ import type {
   NoteTurnStepsEvent,
 } from "../../core/api";
 import type { ChangedNote } from "./changeFacts";
-import { describeError } from "./errors";
+import { errorMessage } from "./errors";
 import type { Words } from "./lineNames";
 import { useAppStore } from "./store";
 
@@ -208,12 +208,11 @@ export function restoreRefusalOf(
   error: unknown,
   retried: boolean,
 ): { reason: Words; keep: boolean } {
-  const { message, wording } = describeError(error);
   return {
     keep: !retried,
     reason: (t) =>
       t("noteColumn.discarded.couldNotBringBack", {
-        reason: wording ? t(wording.key, wording.values) : message,
+        reason: errorMessage(error, t),
       }),
   };
 }

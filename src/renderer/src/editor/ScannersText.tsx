@@ -3,6 +3,7 @@ import type { CitationAttributes } from "../../../core/api";
 import { citationLocation, openKind } from "../../../shared/locations";
 import { MetaLine } from "../components/MetaLine";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 import { ScanLine, type useScannedQuote } from "./citationScan";
 import { QuoteLink } from "./QuoteLink";
@@ -26,7 +27,7 @@ function useScannersText(citation: CitationAttributes): boolean {
         (answer) => {
           if (current) setFound(answer === true);
         },
-        (error: unknown) => console.error(error),
+        (error: unknown) => logCaught(error),
       );
     return () => {
       current = false;

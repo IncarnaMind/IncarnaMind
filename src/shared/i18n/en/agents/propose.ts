@@ -18,6 +18,9 @@ export const messages = {
     "IncarnaMind can’t find the paragraph where your last change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddWaiting":
     "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.chartKeptInside": "{name} can’t be changed here.",
+  "agents.propose.chartOwnFigures":
+    "{name} holds its own figures and can’t be changed by a rewrite. To change a figure, take {name} out (remove: true) and add a table of the figures with a new chart right under it ({name}+), or say so to the User.",
   "agents.propose.citationClosest":
     "Not attached: {typed} isn’t a handle given here. Closest given: {closest}. Put the right one in its place; no search is needed.",
   "agents.propose.citationClosestItem": "{cite} (“{quote}”, “{document}”)",
@@ -70,6 +73,8 @@ export const messages = {
     "The User changed other parts of this note after you read it; read them again if you need them.",
   "agents.propose.keptTyping":
     "A paragraph your last change took out of this note is back: the User was typing in it. Don’t tell them it was removed.",
+  "agents.propose.checklist":
+    "{name} is one item of a list, and a list becomes a checklist whole: send every item of it as - [ ] or - [x] in one call, or each item without a box.",
   "agents.propose.emptyTab":
     "In {name}, a tab holds nothing: write what it holds after its ```tab block, so the User sees it to decide on.",
   "agents.propose.figureHandle":
@@ -128,12 +133,18 @@ export const messages = {
   "agents.propose.namesFromTo": "{from} to {to}",
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",
+  "agents.propose.removedShown.one":
+    "{names} is removed; it stays struck out in the note and keeps its name until the User keeps the change.",
+  "agents.propose.removedShown.other":
+    "{names} are removed; they stay struck out in the note and keep their names until the User keeps the change.",
   "agents.propose.namesNoRecord":
     "IncarnaMind has no record of which paragraph names you read on this note: read it first with read_mind (named: true).",
   "agents.propose.namesNoRecordFrom":
     "IncarnaMind has no record of which paragraph names you read on this note: read there first with read_mind (named: true, from: {from}, to: {to}).",
   "agents.propose.noParagraphs":
     "{name} isn’t in the note: it has no paragraphs to name. Write into it with ¶0+.",
+  "agents.propose.leftOut":
+    "The User left {name} out of what an AI is given, so it can’t be changed here. Leave it where it is. If they want it changed, they can turn on “{command}” in the paragraph’s menu, or select the words and ask.",
   "agents.propose.outOfRange": "{name} isn’t in the note: its paragraphs are ¶1 to ¶{count}.",
   "agents.propose.outOfRange.titleOnly":
     "{name} isn’t in the note: ¶0 is its title (the last name), and it has no paragraphs yet. Write after it with ¶0+.",
@@ -221,6 +232,8 @@ export const messages = {
   // After an agent's change to a note it wrote, what is left to check (#3378).
   "agents.propose.unchecked.one":
     "1 sentence of the note holds no check result now: check it before you finish, with check_mind_yourself, which gives only that one.",
+  "agents.propose.keptMoved":
+    "{handle} belongs to the sentence it stands on. Keep it with that sentence’s words, then send the changes again.",
   "agents.propose.unplaced":
     "These changes would add a Citation, footnote or figure IncarnaMind didn’t place, so nothing was written. Cite only with [:…] handles or [cite:…] tokens.",
   "agents.propose.unreadName":

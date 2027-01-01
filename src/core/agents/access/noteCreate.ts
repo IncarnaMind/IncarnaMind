@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { mindName } from "../../../shared/naming";
 import { recordNoteWriter } from "../../../shared/noteWriter";
 import { setTextOrigin } from "../../../shared/textOrigins";
+import { uncheckedCount } from "../../answers/checks/checkTask";
 import { BLOCK_ID_ATTRIBUTE, type Effect } from "../../api";
 import { shownWithUserName, type UserNameOptions } from "../../meetings/userName";
 import { insertBlocks } from "../../noteAdding";
@@ -183,7 +184,7 @@ export function createNoteCreate(
           ...[...tokens.values()].map((each) => each.report),
           ...inline.extraReports,
         ];
-        const nextToCheck = leftToCheck(left?.ok ? left.value.sentences.length : 0, true);
+        const nextToCheck = leftToCheck(left?.ok ? uncheckedCount(left.value) : 0, true);
         const done =
           conversationFiles &&
           grant?.kind === "conversation" &&

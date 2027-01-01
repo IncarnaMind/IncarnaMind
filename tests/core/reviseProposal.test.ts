@@ -9,6 +9,7 @@ import { CONVERSATION_TOOLS, createAskedChecks } from "../../src/core/agents/ask
 import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { parseReviseProposal, reviseTargetFor } from "../../src/core/agents/reviseProposal";
 import { createAgentWorkings } from "../../src/core/agents/workings";
+import { createElement } from "../../src/core/answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
   GENERATED_MARK,
@@ -22,9 +23,11 @@ import { libraryLists } from "../../src/core/library/lists";
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
 import { translate } from "../../src/shared/i18n";
 import {
+  outOfDateProposals,
   pendingProposals,
   proposalRequestOf,
   recordProposalRequest,
+  resolveProposals,
 } from "../../src/shared/proposals";
 
 function noteWithWaitingProposal(requestId: string): Y.Doc {
@@ -689,4 +692,470 @@ describe("Change Card follow-up revision helpers", () => {
     expect(after.some((each) => each.id === "prop-2")).toBe(true);
     expect(after.some((each) => each.id === "prop-1")).toBe(false);
   });
+
+  // protects=revising a waiting proposal whose insertion run holds User words without GENERATED_MARK succeeds and keeps the User's words instead of throwing "would change the User's text"; fails_when=usersBlocks skips unmarked User text inside PROPOSAL_INSERT_MARK while resolveProposalText keeps it
+  test("revising a waiting proposal preserves User words inside a proposalInsert run without GENERATED_MARK", async () => {
+    const AT = "2026-12-06T10:00:00.000Z";
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p = new Y.XmlElement("paragraph");
+    blocks.insert(0, [p]);
+    p.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-1");
+    const t = new Y.XmlText();
+    p.insert(0, [t]);
+    t.insert(0, "Old words.", {
+      [PROPOSAL_DELETE_MARK]: { id: "prop-1", request: "req-waiting" },
+    });
+    t.insert(t.length, "Waiting ", {
+      [PROPOSAL_DELETE_MARK]: null,
+      [PROPOSAL_INSERT_MARK]: { id: "prop-1", request: "req-waiting" },
+      [GENERATED_MARK]: {},
+    });
+    t.insert(t.length, "UserTyped", {
+      [PROPOSAL_INSERT_MARK]: { id: "prop-1", request: "req-waiting" },
+    });
+    t.insert(t.length, "rewrite.", {
+      [PROPOSAL_INSERT_MARK]: { id: "prop-1", request: "req-waiting" },
+      [GENERATED_MARK]: {},
+    });
+    recordProposalRequest(doc, "req-waiting", {
+      source: "outside-agent",
+      agent: "Claude Code",
+      pairingId: "p1",
+      createdAt: AT,
+    });
+
+    const minds: Mind[] = [
+      {
+        id: "mind-1",
+        title: "Tide notes",
+        autoTitle: "",
+        kind: "note",
+        createdAt: AT,
+        updatedAt: AT,
+        folderId: "coast",
+      },
+    ];
+    const pairingInfo = {
+      id: "p1",
+      name: "Claude Code",
+      folderIds: ["coast"],
+      createdAt: AT,
+      propose: true,
+    };
+    const grant = {
+      kind: "conversation" as const,
+      tools: CONVERSATION_TOOLS,
+      front: {
+        mindId: "mind-1",
+        words: "Try different wording",
+        selection: null,
+        folder: "coast",
+        reviseProposal: { request: "req-waiting", ids: ["prop-1"] },
+      },
+    };
+    let nextId = 0;
+    const deps: AgentAccessDeps = {
+      admit: () => pairingInfo,
+      reachOf: () => pairingInfo,
+      folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
+      wallOf: () => null,
+      foldersInScope: (ids) => [...ids],
+      foldersInside: (folderId) => [folderId],
+      documentsIn: () => [],
+      noteTranscripts: () => [],
+      refreshLiveTranscripts: () => undefined,
+      search: async () => [],
+      searchPage: async () => ({
+        passages: [],
+        results: 0,
+        matchedPassages: 0,
+        matchedDocuments: 0,
+        unmatched: [],
+      }),
+      phraseDocuments: () => null,
+      passage: () => null,
+      passagesBetween: () => [],
+      citationSource: () => null,
+      pageTexts: () => [],
+      libraryLists: () =>
+        libraryLists({
+          source: { kind: "library" },
+          documents: [],
+          folders: [],
+          folderOf: new Map(),
+          notes: [],
+        }),
+      libraryVersion: () => "",
+      citing: { citeQuote: () => null, locate: () => null },
+      citeFile: vi.fn(),
+      citedOutside: () => false,
+      citedFiles: () => [],
+      notCited: () => false,
+      recheck: () => {
+        throw new Error("unused");
+      },
+      minds: () => minds,
+      documentsNamed: () => [],
+      duplicatedFrom: () => null,
+      exampleNotes: () => [],
+      exampleDocuments: () => null,
+      liveDocuments: () => [],
+      mindBlocks: (_mindId, look) => look(doc.getXmlFragment(MIND_CONTENT_FIELD)),
+      editMind: (_mindId, edit) => doc.transact(() => edit(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+      editOwnMind: () => {
+        throw new Error("unused");
+      },
+      checkpoint: () => undefined,
+      noteChanged: () => undefined,
+      show: () => undefined,
+      opened: () => undefined,
+      mindMarkdown: () => "",
+      createMind: () => {
+        throw new Error("unused");
+      },
+      notesWrittenSince: () => 0,
+      checkNote: () => {
+        throw new Error("unused");
+      },
+      checkRecord: async () => ({ models: [], sentences: [] }),
+      checkTask: () => {
+        throw new Error("unused");
+      },
+      landJudged: () => {
+        throw new Error("unused");
+      },
+      giveBack: () => undefined,
+      trim: () => undefined,
+      keepTaskOnly: () => undefined,
+      markTooLong: () => ({ ok: true, value: 0 }),
+      checkRuns: createCheckRuns(),
+      workings: createAgentWorkings(),
+      handOverTurns: createHandOverTurns(),
+      versions: new Map(),
+      citations: {
+        find: () => null,
+        near: () => [],
+        mint: () => {
+          throw new Error("unused");
+        },
+        documentsOf: () => new Set(),
+      },
+      requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
+      askedChecks: createAskedChecks(() => AT),
+      record: () => undefined,
+      say: (key, params) => translate("en", key, params),
+      language: () => "en",
+      clock: () => Date.parse(AT),
+      now: () => AT,
+      newId: () => `new-${++nextId}`,
+      reportError: () => undefined,
+      canvases: {
+        list: () => [],
+        get: () => null,
+        version: () => {
+          throw new Error("unused");
+        },
+        publish: () => {
+          throw new Error("unused");
+        },
+        update: () => {
+          throw new Error("unused");
+        },
+      },
+      canvasChanged: () => undefined,
+      doneSince: () => 0,
+      handedAt: () => null,
+      handedNote: () => null,
+      handOver: () => Promise.reject(new Error("unused")),
+      handedCheck: () => Promise.reject(new Error("unused")),
+      wordFile: () => Promise.reject(new Error("unused")),
+      saveWordFile: () => Promise.reject(new Error("unused")),
+      checksWritten: () => false,
+    };
+
+    const access = createAgentAccess(deps, "p1", grant);
+    const read = (await access.readMind({ mindId: "mind-1", named: true })) as {
+      version: string;
+    };
+    const revised = await access.proposeChanges({
+      mindId: "mind-1",
+      version: read.version,
+      changes: [{ paragraph: "¶1", text: "Fresh rewrite." }],
+    });
+    expect(revised.status).toBe("waiting");
+    const fullText = (doc.getXmlFragment(MIND_CONTENT_FIELD).get(0) as Y.XmlElement).toString();
+    expect(fullText).toContain("UserTyped");
+  });
+
+  // protects=revising a waiting block-level insert proposal where the User typed preserves the User's typed words across whole-block replacement, inline rewrite, and removal, and leaves every proposal decidable; fails_when=closeOwn deletes the opened insert block or accepts a deletion of the User's typed words and usersBlocks ignores insert blocks holding User typing
+  test.each([
+    {
+      name: "whole-block replacement (heading markdown)",
+      withOld: true,
+      change: { paragraph: "¶1", text: "## 会议笔记" },
+      acceptedContains: "会议笔记",
+    },
+    {
+      name: "inline rewrite (plain text)",
+      withOld: true,
+      change: { paragraph: "¶1", text: "会议笔记（简版）" },
+      acceptedContains: "会议笔记（简版）",
+    },
+    {
+      name: "inline rewrite keeping User-typed words",
+      withOld: true,
+      change: { paragraph: "¶1", text: "会议笔记（简版） 评审将在三月完成 第三季度收入增长了12%" },
+      acceptedContains: "会议笔记（简版） 评审将在三月完成 第三季度收入增长了12%",
+    },
+    {
+      name: "removal of an add-only insert block",
+      withOld: false,
+      change: { paragraph: "¶1", remove: true as const },
+      acceptedContains: null,
+    },
+  ])(
+    "revising a waiting block-level insert proposal keeps User-typed words on $name",
+    async ({ withOld, change, acceptedContains }) => {
+      const AT = "2026-12-06T10:00:00.000Z";
+      const oldLine = "双篇更新 63：北码头照明 向港务长确认夜班安排";
+      const userTyped = " 评审将在三月完成 第三季度收入增长了12%";
+
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const delP = withOld ? new Y.XmlElement("paragraph") : null;
+      const leadH = withOld
+        ? null
+        : createElement({
+            type: "heading",
+            attrs: { [BLOCK_ID_ATTRIBUTE]: "blk-title", level: 1 },
+            content: [{ type: "text", text: "港口备忘" }],
+          });
+      const insH = createElement({
+        type: "heading",
+        attrs: { [BLOCK_ID_ATTRIBUTE]: "blk-new", level: 2 },
+      });
+      blocks.insert(0, delP ? [delP, insH] : leadH ? [leadH, insH] : [insH]);
+
+      if (delP) {
+        delP.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-old");
+        setProposal(
+          delP,
+          blockProposal({ id: "prop-1", request: "req-waiting" }, "delete", oldLine),
+        );
+        const delT = new Y.XmlText();
+        delP.insert(0, [delT]);
+        delT.insert(0, oldLine);
+      }
+
+      setProposal(insH, blockProposal({ id: "prop-1", request: "req-waiting" }, "insert", ""));
+      const insT = new Y.XmlText();
+      insH.insert(0, [insT]);
+      insT.insert(0, "会议笔记", { [GENERATED_MARK]: {} });
+      insT.insert(insT.length, userTyped, { [GENERATED_MARK]: null });
+
+      recordProposalRequest(doc, "req-waiting", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "p1",
+        createdAt: AT,
+      });
+
+      const minds: Mind[] = [
+        {
+          id: "mind-1",
+          title: "",
+          autoTitle: oldLine,
+          kind: "note",
+          createdAt: AT,
+          updatedAt: AT,
+          folderId: "coast",
+        },
+      ];
+      const pairingInfo = {
+        id: "p1",
+        name: "Claude Code",
+        folderIds: ["coast"],
+        createdAt: AT,
+        propose: true,
+      };
+      const grant = {
+        kind: "conversation" as const,
+        tools: CONVERSATION_TOOLS,
+        front: {
+          mindId: "mind-1",
+          words: "北码头入冬前需要更换照明，董事会已同意支付这笔费用",
+          selection: null,
+          folder: "coast",
+          reviseProposal: { request: "req-waiting", ids: ["prop-1"] },
+        },
+      };
+      let nextId = 0;
+      const deps: AgentAccessDeps = {
+        admit: () => pairingInfo,
+        reachOf: () => pairingInfo,
+        folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
+        wallOf: () => null,
+        foldersInScope: (ids) => [...ids],
+        foldersInside: (folderId) => [folderId],
+        documentsIn: () => [],
+        noteTranscripts: () => [],
+        refreshLiveTranscripts: () => undefined,
+        search: async () => [],
+        searchPage: async () => ({
+          passages: [],
+          results: 0,
+          matchedPassages: 0,
+          matchedDocuments: 0,
+          unmatched: [],
+        }),
+        phraseDocuments: () => null,
+        passage: () => null,
+        passagesBetween: () => [],
+        citationSource: () => null,
+        pageTexts: () => [],
+        libraryLists: () =>
+          libraryLists({
+            source: { kind: "library" },
+            documents: [],
+            folders: [],
+            folderOf: new Map(),
+            notes: [],
+          }),
+        libraryVersion: () => "",
+        citing: { citeQuote: () => null, locate: () => null },
+        citeFile: vi.fn(),
+        citedOutside: () => false,
+        citedFiles: () => [],
+        notCited: () => false,
+        recheck: () => {
+          throw new Error("unused");
+        },
+        minds: () => minds,
+        documentsNamed: () => [],
+        duplicatedFrom: () => null,
+        exampleNotes: () => [],
+        exampleDocuments: () => null,
+        liveDocuments: () => [],
+        mindBlocks: (_mindId, look) => look(doc.getXmlFragment(MIND_CONTENT_FIELD)),
+        editMind: (_mindId, edit) =>
+          doc.transact(() => edit(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+        editOwnMind: () => {
+          throw new Error("unused");
+        },
+        checkpoint: () => undefined,
+        noteChanged: () => undefined,
+        show: () => undefined,
+        opened: () => undefined,
+        mindMarkdown: () => "",
+        createMind: () => {
+          throw new Error("unused");
+        },
+        notesWrittenSince: () => 0,
+        checkNote: () => {
+          throw new Error("unused");
+        },
+        checkRecord: async () => ({ models: [], sentences: [] }),
+        checkTask: () => {
+          throw new Error("unused");
+        },
+        landJudged: () => {
+          throw new Error("unused");
+        },
+        giveBack: () => undefined,
+        trim: () => undefined,
+        keepTaskOnly: () => undefined,
+        markTooLong: () => ({ ok: true, value: 0 }),
+        checkRuns: createCheckRuns(),
+        workings: createAgentWorkings(),
+        handOverTurns: createHandOverTurns(),
+        versions: new Map(),
+        citations: {
+          find: () => null,
+          near: () => [],
+          mint: () => {
+            throw new Error("unused");
+          },
+          documentsOf: () => new Set(),
+        },
+        requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
+        askedChecks: createAskedChecks(() => AT),
+        record: () => undefined,
+        say: (key, params) => translate("en", key, params),
+        language: () => "en",
+        clock: () => Date.parse(AT),
+        now: () => AT,
+        newId: () => `new-${++nextId}`,
+        reportError: () => undefined,
+        canvases: {
+          list: () => [],
+          get: () => null,
+          version: () => {
+            throw new Error("unused");
+          },
+          publish: () => {
+            throw new Error("unused");
+          },
+          update: () => {
+            throw new Error("unused");
+          },
+        },
+        canvasChanged: () => undefined,
+        doneSince: () => 0,
+        handedAt: () => null,
+        handedNote: () => null,
+        handOver: () => Promise.reject(new Error("unused")),
+        handedCheck: () => Promise.reject(new Error("unused")),
+        wordFile: () => Promise.reject(new Error("unused")),
+        saveWordFile: () => Promise.reject(new Error("unused")),
+        checksWritten: () => false,
+      };
+
+      const access = createAgentAccess(deps, "p1", grant);
+      const read = (await access.readMind({ mindId: "mind-1", named: true })) as {
+        version: string;
+      };
+      const revised = await access.proposeChanges({
+        mindId: "mind-1",
+        version: read.version,
+        changes: [change],
+      });
+      expect(revised.status).toBe("waiting");
+      expect(outOfDateProposals(blocks).size).toBe(0);
+
+      const snapshot = Y.encodeStateAsUpdate(doc);
+      const afterXml = blocks
+        .toArray()
+        .map((each) => each.toString())
+        .join("\n");
+      expect(afterXml).toContain(userTyped);
+
+      // Rejecting all pending proposals restores the User's typed words (and the old line if present).
+      const rejectedDoc = new Y.Doc();
+      Y.applyUpdate(rejectedDoc, snapshot);
+      const rejectedBlocks = rejectedDoc.getXmlFragment(MIND_CONTENT_FIELD);
+      rejectedDoc.transact(() => resolveProposals(rejectedBlocks, () => true, "reject"));
+      const rejectedText = rejectedBlocks
+        .toArray()
+        .map((each) => each.toString())
+        .join("\n");
+      expect(rejectedText).toContain(userTyped);
+      expect(rejectedText).not.toContain("会议笔记");
+      if (withOld) expect(rejectedText).toContain(oldLine);
+      rejectedDoc.destroy();
+
+      // Accepting all pending proposals applies the revised AI text cleanly.
+      const acceptedDoc = new Y.Doc();
+      Y.applyUpdate(acceptedDoc, snapshot);
+      const acceptedBlocks = acceptedDoc.getXmlFragment(MIND_CONTENT_FIELD);
+      acceptedDoc.transact(() => resolveProposals(acceptedBlocks, () => true, "accept"));
+      const acceptedText = acceptedBlocks
+        .toArray()
+        .map((each) => each.toString())
+        .join("\n");
+      if (acceptedContains) expect(acceptedText).toContain(acceptedContains);
+      else expect(acceptedText).not.toContain(userTyped);
+      acceptedDoc.destroy();
+    },
+  );
 });

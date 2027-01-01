@@ -12,6 +12,7 @@ import {
   launchApp,
   linkFolderFromSidebar,
   openLinkedFolder,
+  pointAndClick,
   previewLink,
   removeDataFolder,
 } from "./app";
@@ -111,5 +112,27 @@ test("a Linked folder that is suddenly empty asks whether its drive is connected
   await cp(join(sources, "Drive, unplugged"), drive, { recursive: true });
   await expectDocumentFileStatus(window, "Tides", "available", { timeout: 15_000 });
   await expectDocumentCount(window, 2);
+  const kept = await documentIds(window);
   await app.close();
+
+  // Moved somewhere else: Locate folder… on the same line finds the files, each the one it was.
+  await rename(drive, join(sources, "Drive, moved"));
+  await mkdir(drive);
+  const again = await launchApp(dataDir);
+  await openLinkedFolder(again.window, "Drive");
+  await interceptOpenDialog(again.app, join(sources, "Drive, moved"));
+  await pointAndClick(again.window, again.window.getByTestId("linked-folder-emptied-locate"));
+  await expect(again.window.getByTestId("linked-folder-emptied")).toHaveCount(0);
+  await expectDocumentFileStatus(again.window, "Tides", "available", { timeout: 15_000 });
+  expect(await documentIds(again.window)).toEqual(kept);
+
+  // Moved while IncarnaMind is open: a Document's own page offers the same.
+  await rename(join(sources, "Drive, moved"), join(sources, "Drive, moved again"));
+  await expectDocumentFileStatus(again.window, "Tides", "unavailable", { timeout: 15_000 });
+  await openDocumentFromAll(again.window, "Tides");
+  await interceptOpenDialog(again.app, join(sources, "Drive, moved again"));
+  await pointAndClick(again.window, again.window.getByTestId("viewer-locate-folder"));
+  await expect(again.window.getByTestId("viewer-text")).toContainText("Spring tides");
+  expect(await documentIds(again.window)).toEqual(kept);
+  await again.app.close();
 });

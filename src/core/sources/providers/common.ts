@@ -22,9 +22,11 @@ export function plainTitle(title: string): string {
 }
 
 /** A PDF file starts with "%PDF-"; a sign-in or paywall page sent instead doesn't. */
+export const isPdf = (bytes: Uint8Array): boolean =>
+  new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-");
+
 export function checkPdf(bytes: Uint8Array, url: string): void {
-  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
-  if (!head.includes("%PDF-")) {
+  if (!isPdf(bytes)) {
     throw new SourceError("not-open", `${url} didn't give a PDF.`);
   }
 }

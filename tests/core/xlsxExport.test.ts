@@ -40,6 +40,7 @@ describe("An Answer as a cell", () => {
     ["$1.2m", 1_200_000, '"$"#,##0.0,,"m"'],
     ["(3,400)", -3_400, "#,##0;(#,##0)"],
     ["12.5%", 0.125, "0.0%"],
+    ["1.5‰", 0.0015, "0.00%"],
     ["1,2 Mio. €", 1_200_000, '#,##0.0,," Mio. €"'],
     ["(£12.3m)", -12_300_000, '"£"#,##0.0,,"m";("£"#,##0.0,,"m")'],
     ["1.2亿元", 120_000_000, '#,##0"元"'],
@@ -206,6 +207,37 @@ describe("The .xlsx writer", () => {
     expect(part(files, "xl/worksheets/sheet2.xml")).toContain(
       `<hyperlink ref="A1" location="'Table  Q3  draft'!B2" display="B2"/>`,
     );
+  });
+
+  // protects=a book whose words hold characters XML forbids, as text copied from a PDF can, opens, and its other words, "_x0041_" among them, read as they were; fails_when=one of those characters is written, or leaving it out makes a code Excel reads as a letter; no_claim=Excel itself.
+  test("leaves out the characters XML forbids", async () => {
+    const words = "Fee\u0001 £41\uFFFE 费用_\u000Bx0041_";
+    const forbidden = write({
+      sheets: [
+        {
+          id: "t",
+          name: "Fees\u0002",
+          columns: [{ id: "fee" }],
+          rows: [
+            {
+              id: "one",
+              cells: [
+                {
+                  column: "fee",
+                  value: { kind: "text", text: words },
+                  note: "As written\u0003: £41",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const files = unzip(forbidden);
+    for (const [name] of files) expect(part(files, name)).toMatch(/^[\t\n\r\u0020-\uFFFD]*$/);
+    const [sheet] = await shown(forbidden);
+    expect(sheet?.name).toBe("Fees");
+    expect(sheet?.shown("A1")).toBe("Fee £41 费用_x0041_");
   });
 
   // protects=a sheet with more notes than a block of 1,024 shape ids lists every block its notes use, and the next sheet's notes start after them; fails_when=two drawings share a shape id or one falls outside its drawing's blocks, which Excel repairs by dropping notes; no_claim=Excel itself (a person, with the 1,000-row table).

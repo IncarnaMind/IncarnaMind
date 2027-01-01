@@ -25,8 +25,7 @@ import { readFigures } from "../../shared/figures";
 import { helpLayout, helpReplyRead } from "../../shared/helpReplyRead";
 import { translate } from "../../shared/i18n";
 import { type CallHelpKind, HELP_SHAPE, type MeetingHelpKind } from "../../shared/meetingHelp";
-import { missingNumberWords, withMissingNumbers } from "../../shared/missingNumbers";
-import { decisionsOn, waitingChanges } from "../../shared/proposals";
+import { withMissingNumbers } from "../../shared/missingNumbers";
 import { moneyOf } from "../../shared/readBudget";
 import { folderScope, hasSearchScope, NO_SCOPE } from "../../shared/searchScope";
 import { comparableSentence } from "../../shared/sentences";
@@ -66,7 +65,7 @@ import {
 } from "../api";
 import type { AddedTurn, AnswerRead, AnswerWrite, QuestionInput, Turn } from "../conversations";
 import type { WindowedPassage } from "../documents/search";
-import { ChatNotReadyError, InvalidInputError, isRecord } from "../errors";
+import { InvalidInputError, isRecord } from "../errors";
 import type { createEventHub } from "../events";
 import type { Language } from "../language";
 import type { MindContent } from "../mindContent";
@@ -90,6 +89,7 @@ import { inFlow } from "../timing/flows";
 import { DOCUMENT_TOOLS, type ToolProviderKind } from "../tools";
 import type { AnswerUnreadPlace } from "../unreadFilesRule";
 import type { WorkWall } from "../workWall";
+import { failureOf, inScope } from "./answerScope";
 import { contentHash, type NodeJSON, textAttribute, topLevelBlocks } from "./blocks";
 import { answerLanguage, whole } from "./calculations";
 import {
@@ -101,11 +101,11 @@ import {
   type UncitedSentence,
   uncitedSentences,
 } from "./checks/answerCheck";
+import type { OutsideWallGate } from "./checks/outsideWall";
 import { waitLine } from "./checks/waitLine";
 import {
   type AnswerDocuments,
   createCitationSession,
-  documentNamedAmong,
   type QuoteInput,
   withoutDeadMarkers,
   withoutFootnoteDefinitions,
@@ -120,7 +120,6 @@ import {
   QUESTION_CONTEXT_TOKEN_BUDGET,
   type QuestionContext,
   type RequestMind,
-  readMind,
   withLineBefore,
 } from "./context";
 import {
@@ -170,6 +169,11 @@ import {
 import { markdownToBlocks } from "./markdown";
 import { withFigureCitations } from "./markerPlacement";
 import {
+  modelTranscriptNames,
+  nameContextDocuments,
+  nameMeetingPassages,
+} from "./meetingFillSources";
+import {
   anewInItsLanguage,
   FOUND_TOKEN_LIMIT,
   foundWithin,
@@ -180,6 +184,7 @@ import {
   withFound,
   withHelp,
 } from "./meetingHelp";
+import { readMindForModel } from "./mindForModel";
 import { createPlainCalculator } from "./plainCalculator";
 import {
   answerInstructions,
@@ -198,7 +203,6 @@ import {
 import { quotedWordsIn, withoutQuotationMarks } from "./quotedWords";
 import { withSharedScreenPicture } from "./sharedScreenPicture";
 import { setAsideMarksInWords } from "./sheetRows";
-import type { ChangeStates } from "./toolRecord";
 import type { TurnCheck } from "./turnChecks";
 
 export type { AnswerDocuments } from "./citations";
@@ -265,6 +269,7 @@ interface MindToRead {
   ids: ContextCitations;
   /** What of it the Question context holds, before the model is known: at most `MIND_TOKEN_LIMIT` tokens. */
   section: MindSection;
+  transcriptNameForModel?: string;
 }
 
 /**
@@ -354,6 +359,7 @@ const noDocumentsNote = (examples: boolean, library: number) =>
 
 export interface AnswersOptions {
   content: MindContent;
+  wallGateFor?(mindId: string): OutsideWallGate | null;
   events: ReturnType<typeof createEventHub>;
   engine: AnswerEngine;
   /**
@@ -578,30 +584,6 @@ export interface DocumentsForAnswers
 const checkedAgain = (citation: MarkedCitation) =>
   citation.check === "not-checked" && citation.checkReason !== "other-call";
 
-/** The Documents one Answer searches: those of its Question's Search scope, or all of them (null). */
-function inScope(
-  documents: DocumentsForAnswers,
-  documentIds: readonly string[] | null,
-): AnswerDocuments {
-  return {
-    searchableCount: () => documents.searchableCount(documentIds),
-    search: (query, signal, within, options) =>
-      documents.search(query, within ?? documentIds, signal, options),
-    citationSource: (passageId) => documents.citationSource(passageId),
-    pageTexts: (documentId, contentHash, from, to) =>
-      documents.pageTexts(documentId, contentHash, from, to),
-    documentDate: (documentId) => documents.documentDate(documentId),
-    speakers: (documentId) => documents.speakers?.(documentId) ?? null,
-    callOf: (documentId) => documents.callOf?.(documentId) ?? null,
-    passage: (passageId) => documents.passage(passageId),
-    passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
-    passagesCovering: (documentId, from, to, overlapping) =>
-      documents.passagesCovering(documentId, from, to, overlapping),
-    documentNamed: (name) => documentNamedAmong(documents.searchableBySize(documentIds), name),
-    annotationText: (query, within) => documents.highlightText(within ?? documentIds, query),
-  };
-}
-
 function parseId(value: unknown, what: string): string {
   if (typeof value !== "string" || value === "")
     throw new InvalidInputError(`${what} must be text.`);
@@ -631,23 +613,6 @@ function startingSupport(
 ): CitationSupport | undefined {
   if (!known || !learnt) return learnt ?? known;
   return CITING_ORDER.indexOf(learnt) > CITING_ORDER.indexOf(known) ? learnt : known;
-}
-
-/** Why a model couldn't be prepared, as the kind of error the Answer shows. */
-function failureOf(error: unknown): ProviderError {
-  if (error instanceof ChatNotReadyError) {
-    const { reason } = error.readiness;
-    const kind =
-      reason === "consent-declined" || reason === "local-mode"
-        ? reason
-        : reason === "api-key-unreadable"
-          ? "api-key-unreadable"
-          : reason === "missing-api-key"
-            ? "auth"
-            : "model";
-    return { kind, message: error.message };
-  }
-  return classifyProviderError(error);
 }
 
 /** The button a call's help is pressed with: a question typed in its panel is no press (#2925). */
@@ -1058,6 +1023,7 @@ export function createAnswers(options: AnswersOptions) {
     callIn?: string;
     /** The Transcript of a Meeting, shown with the Question as context (see `answerMeetingFill`). */
     transcript?: readonly WindowedPassage[];
+    transcriptNameForModel?: string;
     /** Which help during a call this Question is (see ../meetingHelp). */
     help?: CallHelpKind;
     /** The Note the conversation Question was asked from, and its wall, for reading Passages and scope. */
@@ -1068,6 +1034,14 @@ export function createAnswers(options: AnswersOptions) {
   }) {
     const { home, answerId, model, context } = input;
     const outside = input.outside === true;
+    const transcriptId =
+      input.transcript?.[0]?.documentId ??
+      (input.callIn ? options.noteCall?.(input.callIn)?.transcript : null);
+    const modelNames = modelTranscriptNames(
+      transcriptId,
+      input.transcriptNameForModel,
+      options.documents.names,
+    );
     const { help } = input;
     const helpDocuments = help ? HELP_DOCUMENTS[help] : undefined;
     // Call help that answers from the call alone (What should I say, Recap) searches only the
@@ -1079,7 +1053,9 @@ export function createAnswers(options: AnswersOptions) {
       ? undefined
       : { total: docs.libraryCount(), unread: docs.unread(null, input.conversation ?? home.place) };
     const coverageSized =
-      outside || callDocuments !== null ? [] : docs.searchableBySize(input.documentIds);
+      outside || callDocuments !== null
+        ? []
+        : docs.searchableBySize(input.documentIds).map(modelNames.sized);
     const asked =
       outside || callDocuments !== null
         ? { each: false, main: null }
@@ -1244,10 +1220,10 @@ export function createAnswers(options: AnswersOptions) {
         ...(finishedAt !== null && inConversation && readPassages()),
       };
     };
-    const searched = inScope(options.documents, documentIds);
+    const searched = modelNames.scoped(inScope(options.documents, documentIds));
     const mindIn = input.conversation?.mindId ?? null;
     const passagesOf = (documentId: string) =>
-      options.documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+      searched.passagesBetween?.(documentId, 0, Number.MAX_SAFE_INTEGER) ?? [];
     const ids = input.ids ?? contextCitationsFor(mindIn, input.conversation?.wallId);
     const notKept = translate(answerLanguage(context.question), "answer.sourceNotKept");
     const setAsideWords = {
@@ -1728,7 +1704,7 @@ export function createAnswers(options: AnswersOptions) {
           listenedTokens(prepared.window),
           help,
           context.question,
-          session.show,
+          (passages) => session.show(passages.map(modelNames.passage)),
         );
         staleTranscriptId = live.staleDocumentId;
         // Known before they are shown, so this call's lines are marked as this call's (#3005).
@@ -1819,6 +1795,7 @@ export function createAnswers(options: AnswersOptions) {
           options.documents.searchableCount(documentIds) <= SMALL_SCOPE_DOCUMENTS
             ? options.documents
                 .searchableBySize(documentIds)
+                .map(modelNames.sized)
                 .filter((document) => document.id !== staleTranscriptId)
             : [];
         const given = givenUpFront(
@@ -1907,8 +1884,8 @@ export function createAnswers(options: AnswersOptions) {
         },
         // So the model can search again in the Documents' language (see the search Tool).
         documentLanguages: options.documents.searchableLanguages(documentIds),
-        unreadDocuments: () => options.documents.unread(documentIds),
-        readingDocuments: () => options.documents.reading(documentIds),
+        unreadDocuments: () => modelNames.named(options.documents.unread(documentIds)),
+        readingDocuments: () => modelNames.named(options.documents.reading(documentIds)),
         searchDocuments: (query, signal, searchOptions) =>
           session.tools.searchDocuments(query, signal, searchOptions),
         readDocument: (request) =>
@@ -1995,7 +1972,9 @@ export function createAnswers(options: AnswersOptions) {
                 : noDocumentsNote(input.emptyScope, library?.total ?? 0)
               : documentInstructions(
                   mode,
-                  options.documents.searchableNames(documentIds, LISTED_DOCUMENTS),
+                  modelNames.listed(
+                    options.documents.searchableNames(documentIds, LISTED_DOCUMENTS),
+                  ),
                   passages,
                   scoped,
                   calculating,
@@ -2008,7 +1987,7 @@ export function createAnswers(options: AnswersOptions) {
                     oneReply,
                   },
                 ),
-            stillReadingNote(options.documents.reading(documentIds)),
+            stillReadingNote(documents.readingDocuments?.() ?? []),
             coverageInstructions(coverage, asked.each, coverageSized),
             meetingInstructions(heard !== null, unmarked, Boolean(heard?.screen?.readings.length)),
             help ? "" : language,
@@ -2271,19 +2250,24 @@ export function createAnswers(options: AnswersOptions) {
     if (name === null) return null;
     const ids = contextCitationsFor(mindId);
     const readsPictures = model === null || options.readsImages?.(model) !== false;
-    const reading = content.peek(mindId, (blocks) =>
-      readMind(
-        blocks,
+    const { reading, transcriptNameForModel } = content.peek(mindId, (blocks) =>
+      readMindForModel(blocks, {
         name,
         focus,
-        blocksNeedDocuments(blocks) ? options.documents.names() : [],
         ids,
         readsPictures,
-        undefined,
-        missingNumberWords(options.interfaceLanguage()),
-      ),
+        gate: options.wallGateFor?.(mindId) ?? null,
+        documents: blocksNeedDocuments(blocks) ? options.documents.names() : [],
+        language: options.interfaceLanguage(),
+      }),
     );
-    return { mindId, reading, ids, section: reading.section(MIND_TOKEN_LIMIT, question) };
+    return {
+      mindId,
+      reading,
+      ids,
+      section: reading.section(MIND_TOKEN_LIMIT, question),
+      ...(transcriptNameForModel && { transcriptNameForModel }),
+    };
   }
 
   /** What an Answer records of the Mind it reads; null when none of it fits. */
@@ -2291,16 +2275,6 @@ export function createAnswers(options: AnswersOptions) {
     mind?.section.text
       ? { mindId: mind.mindId, version: mind.reading.version, partial: mind.section.partial }
       : null;
-
-  const changeStatesOf: ChangeStates = (change) => {
-    if (options.readableMindName(change.mindId) === null) {
-      return { waiting: 0, accepted: 0, rejected: 0, gone: true };
-    }
-    return options.content.read(change.mindId, (blocks) => ({
-      waiting: waitingChanges(blocks, (each) => each.request === change.request),
-      ...(blocks.doc ? decisionsOn(blocks.doc, change.request) : { accepted: 0, rejected: 0 }),
-    }));
-  };
 
   /**
    * A help button's Search scope (#3005): its Note's, without another call's Transcript, since a
@@ -2405,18 +2379,21 @@ export function createAnswers(options: AnswersOptions) {
             message.kind === "answer" ? { ...message, citations: [] } : message,
           )
         : earlier;
+    const transcriptId = mind?.transcriptNameForModel
+      ? options.noteCall?.(mind.mindId)?.transcript
+      : null;
     const contextDocuments = messagesNeedDocuments(read)
-      ? options.documents.names().filter((document) => !otherSide(document.id))
+      ? nameContextDocuments(
+          options.documents.names().filter((document) => !otherSide(document.id)),
+          transcriptId,
+          mind?.transcriptNameForModel,
+        )
       : [];
     const { context, origins } = conversationContextOf(read, question.text, {
       mind: section,
       documents: contextDocuments,
       mindNames: options.readableMindName,
-      changeStates: changeStatesOf,
-      onScreen: [],
-      scopeLine: "",
       ids,
-      pictures: [],
     });
     const requestOf = (reading: MindReading, kept: MindCut): RequestMind => ({
       text: kept.text,
@@ -2454,11 +2431,7 @@ export function createAnswers(options: AnswersOptions) {
                   mind: smaller,
                   documents: contextDocuments,
                   mindNames: options.readableMindName,
-                  changeStates: changeStatesOf,
-                  onScreen: [],
-                  scopeLine: "",
                   ids,
-                  pictures: [],
                 }).context,
                 request: requestOf(mind.reading, smaller),
                 share: smaller.share,
@@ -2473,6 +2446,7 @@ export function createAnswers(options: AnswersOptions) {
       toolSet: "documents",
       ...(mind && { listening: () => options.liveTranscript(mind.mindId, question.text) }),
       ...(mind && options.noteCall?.(mind.mindId)?.live && { callIn: mind.mindId }),
+      ...(mind?.transcriptNameForModel && { transcriptNameForModel: mind.transcriptNameForModel }),
       ...(help && { help }),
       conversation: { mindId: mind?.mindId ?? null, wallId },
     });
@@ -2697,10 +2671,12 @@ export function createAnswers(options: AnswersOptions) {
       context: QuestionContext;
       passages: WindowedPassage[];
       documentIds: string[];
+      transcriptNameForModel?: string;
       model: ChatModelChoice;
       signal: AbortSignal;
     }): Promise<CellAnswer> {
       const answerId = randomUUID();
+      const { transcriptNameForModel } = input;
       return new Promise<CellAnswer>((resolve) => {
         start({
           home: {
@@ -2731,7 +2707,8 @@ export function createAnswers(options: AnswersOptions) {
           outputKind: "meeting-fill",
           thinking: "answer",
           task: true,
-          transcript: input.passages,
+          transcript: nameMeetingPassages(input.passages, transcriptNameForModel),
+          ...(transcriptNameForModel && { transcriptNameForModel }),
         });
         const stop = () => active.get(answerId)?.finish({ status: "stopped" });
         if (input.signal.aborted) stop();

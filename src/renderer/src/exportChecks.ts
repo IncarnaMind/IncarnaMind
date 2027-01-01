@@ -177,6 +177,7 @@ const LEFT_IN = [
   "textBox",
   "control",
   "table",
+  "total",
   "chart",
   "diagram",
   "description",

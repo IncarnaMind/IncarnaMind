@@ -174,11 +174,9 @@ function useLate(waiting: boolean): boolean {
  */
 export function ChatGptSignInState({
   sign,
-  retry = false,
   quiet = false,
 }: {
   sign: ReturnType<typeof useContinueWithChatGpt>;
-  retry?: boolean;
   /** While it waits: one line and Cancel, the ways out of trouble behind one more press. */
   quiet?: boolean;
 }) {
@@ -265,9 +263,7 @@ export function ChatGptSignInState({
             label: t("chatgpt.signInAgain"),
             run: { replaceUnreadable: true },
           }
-        : retry && failure.kind !== "secret-storage" && failure.kind !== "store-unreadable"
-          ? { testId: "chatgpt-retry", label: t("chatgpt.signInAgain"), run: {} }
-          : null;
+        : null;
   return (
     <div role="alert" data-testid="chatgpt-error" className="text-ui leading-5 break-words">
       <p className="text-ink">

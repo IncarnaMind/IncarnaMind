@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   type AgentActivity,
   type AgentPairing,
+  type AgentSettings,
   ALL_SHARED_ID,
   type AskAgentInput,
   type AskedCheckEnd,
@@ -53,10 +54,12 @@ const bridge = {
   /** What the core tells the windows when that check's program goes silent (#4995). */
   silences: [] as ((event: OwnAiCheckQuiet) => void)[],
   /** What the core tells the windows when the agents change. */
-  changed: [] as (() => void)[],
+  changed: [] as ((settings?: AgentSettings) => void)[],
   on: (event: string, listener: (activity: AgentActivity) => void) => {
     if (event === "agents.activity") bridge.calls.push(listener);
-    if (event === "agents.changed") bridge.changed.push(listener as unknown as () => void);
+    if (event === "agents.changed") {
+      bridge.changed.push(listener as unknown as (settings?: AgentSettings) => void);
+    }
     // Each event's listeners are kept by the type the core hands them.
     if (event === "agents.ownCheck") {
       bridge.ends.push(listener as unknown as (end: OwnAiCheckEnd) => void);
@@ -126,6 +129,7 @@ const bridge = {
   listConversations: async () => [],
   listNoteConversations: async () => [],
   noteConversation: async () => [],
+  noteUnseenTurns: async () => [],
   listChatProviders: async () => [],
   askAgent: async (input: AskAgentInput) => {
     bridge.asked.push(input);
@@ -144,6 +148,12 @@ const bridge = {
     const layout = bridge.layout as WindowLayout;
     bridge.layout = { ...layout, assistant: { ...layout.assistant, ...change.place } };
     return bridge.layout;
+  },
+  /** How many Notes were created through the core bridge during a test. */
+  createdMinds: 0,
+  createMind: async () => {
+    bridge.createdMinds += 1;
+    return { id: `mind-${bridge.createdMinds}`, title: "" };
   },
   askInConversation: async () => ({
     asked: false,
@@ -189,9 +199,11 @@ const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useAnswers } = await import("../../src/renderer/src/answers");
 const {
+  agentsToAsk,
   askAgent,
   askedAbout,
   askFirstAgent,
+  askNoteByLink,
   askOwnAiAbout,
   loadConnectedAgents,
   preloadAgentsToAsk,
@@ -718,6 +730,247 @@ describe("the agents read again as they were (#3943)", () => {
     } finally {
       bridge.listNoteAgents = realListNoteAgents;
       useAppStore.setState({ reportError: realReportError });
+    }
+  });
+
+  test("agents.changed prunes disconnected AIs immediately even when follow-up reads fail or a stale read resolves late", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    const realListNoteAgents = bridge.listNoteAgents;
+    const realListAgentsToAsk = bridge.listAgentsToAsk;
+    const realReportError = useAppStore.getState().reportError;
+    useAppStore.setState({ reportError: () => undefined });
+    const seen: {
+      hosted: readonly AgentPairing[] | undefined;
+      connected: readonly AgentPairing[] | undefined;
+    } = { hosted: undefined, connected: undefined };
+
+    function Probe() {
+      useReadAgentsToAsk(MIND);
+      seen.hosted = useNoteAgentsRead(MIND) ?? [];
+      seen.connected = useConnectedAgentsRead(MIND) ?? [];
+      return null;
+    }
+
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+
+    try {
+      bridge.agents = [claude];
+      bridge.listAgentsToAsk = async () => [claude];
+      bridge.listNoteAgents = async () => [claude];
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      expect(seen.hosted?.map((each) => each.id)).toEqual([claude.id]);
+      expect(seen.connected?.map((each) => each.id)).toEqual([claude.id]);
+
+      // Start an in-flight read before Disconnect so we verify stale results cannot bring it back.
+      let resolveStale!: (list: AgentPairing[]) => void;
+      bridge.listNoteAgents = () =>
+        new Promise<AgentPairing[]>((resolve) => {
+          resolveStale = resolve;
+        });
+      void preloadAgentsToAsk(MIND);
+
+      // Disconnect emits agents.changed with pairings: []; subsequent reads all fail (SQLITE_FULL).
+      bridge.listAgentsToAsk = async () => {
+        throw new Error("SQLITE_FULL");
+      };
+      bridge.listNoteAgents = async () => {
+        throw new Error("SQLITE_FULL");
+      };
+      await act(async () => {
+        for (const listener of bridge.changed) {
+          listener({
+            enabled: true,
+            paused: null,
+            pairings: [],
+            skills: [],
+            skillsOutOfDate: [],
+            awaitingInstall: [],
+            shimsOutOfDate: [],
+          });
+        }
+      });
+      expect(seen.hosted).toEqual([]);
+      expect(seen.connected).toEqual([]);
+
+      // Even after the pre-disconnect read resolves with the old pairing, it must not return.
+      await act(async () => {
+        resolveStale([claude]);
+        await Promise.resolve();
+      });
+      expect(seen.hosted).toEqual([]);
+      expect(seen.connected).toEqual([]);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+      bridge.listAgentsToAsk = realListAgentsToAsk;
+      useAppStore.setState({ reportError: realReportError });
+    }
+  });
+
+  test("agents.changed prunes once so two mounted read hooks both receive their refreshed lists", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    const codex = pairing("Codex", "codex");
+    const realListNoteAgents = bridge.listNoteAgents;
+    const realListAgentsToAsk = bridge.listAgentsToAsk;
+    const mindA = "mind-multi-a";
+    const mindB = "mind-multi-b";
+    const seen: { a: readonly AgentPairing[] | null; b: readonly AgentPairing[] | null } = {
+      a: null,
+      b: null,
+    };
+
+    function Probe() {
+      useReadAgentsToAsk(mindA);
+      useReadAgentsToAsk(mindB);
+      seen.a = useNoteAgentsRead(mindA);
+      seen.b = useNoteAgentsRead(mindB);
+      return null;
+    }
+
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+
+    try {
+      bridge.listAgentsToAsk = async () => [claude];
+      bridge.listNoteAgents = async () => [claude];
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      expect(seen.a?.map((each) => each.id)).toEqual([claude.id]);
+      expect(seen.b?.map((each) => each.id)).toEqual([claude.id]);
+
+      bridge.listAgentsToAsk = async () => [codex];
+      bridge.listNoteAgents = async () => [codex];
+      // Clone the payload per bridge listener, as Electron's contextBridge does across worlds.
+      await act(async () => {
+        for (const listener of bridge.changed) {
+          listener({
+            enabled: true,
+            paused: null,
+            pairings: [codex],
+            skills: [],
+            skillsOutOfDate: [],
+            awaitingInstall: [],
+            shimsOutOfDate: [],
+          });
+        }
+      });
+      await act(async () => undefined);
+      expect(seen.a?.map((each) => each.id)).toEqual([codex.id]);
+      expect(seen.b?.map((each) => each.id)).toEqual([codex.id]);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+      bridge.listAgentsToAsk = realListAgentsToAsk;
+    }
+  });
+
+  test("agents.changed with enabled false keeps hosted Note candidates while clearing non-hosted askable and external connected lists", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    const desktop = pairing("Claude Desktop", "claude-desktop");
+    const realListNoteAgents = bridge.listNoteAgents;
+    const realListAgentsToAsk = bridge.listAgentsToAsk;
+    const realReportError = useAppStore.getState().reportError;
+    useAppStore.setState({ reportError: () => undefined });
+    const seen: {
+      askable: readonly AgentPairing[] | null;
+      hosted: readonly AgentPairing[] | null;
+      connected: readonly AgentPairing[] | null;
+    } = { askable: null, hosted: null, connected: null };
+
+    function Probe() {
+      useReadAgentsToAsk(MIND);
+      seen.askable = useAgentsToAskRead(MIND);
+      seen.hosted = useNoteAgentsRead(MIND);
+      seen.connected = useConnectedAgentsRead(MIND);
+      return null;
+    }
+
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+
+    try {
+      bridge.listAgentsToAsk = async () => [desktop, claude];
+      bridge.listNoteAgents = async () => [claude];
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      expect(seen.askable?.map((each) => each.id)).toEqual([desktop.id, claude.id]);
+      expect(seen.hosted?.map((each) => each.id)).toEqual([claude.id]);
+      expect(seen.connected?.map((each) => each.id)).toEqual([claude.id, desktop.id]);
+
+      bridge.listAgentsToAsk = async () => {
+        throw new Error("SQLITE_FULL");
+      };
+      bridge.listNoteAgents = async () => {
+        throw new Error("SQLITE_FULL");
+      };
+      await act(async () => {
+        const event: AgentSettings = {
+          enabled: false,
+          paused: null,
+          pairings: [desktop, claude],
+          skills: [],
+          skillsOutOfDate: [],
+          awaitingInstall: [],
+          shimsOutOfDate: [],
+        };
+        for (const listener of bridge.changed) listener(event);
+      });
+      expect(seen.askable).toEqual([]);
+      expect(seen.hosted?.map((each) => each.id)).toEqual([claude.id]);
+      expect(seen.connected?.map((each) => each.id)).toEqual([claude.id]);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+      bridge.listAgentsToAsk = realListAgentsToAsk;
+      useAppStore.setState({ reportError: realReportError });
+    }
+  });
+
+  test("an in-flight standalone loadConnectedAgents invalidated by agents.changed restarts and populates fresh agents", async () => {
+    const { pruneOnAgentsChanged } = await import("../../src/renderer/src/askYourAiPrune");
+    const oldAi = pairing("Old AI", "claude-code");
+    const newAi = pairing("New AI", "codex");
+    const realListNoteAgents = bridge.listNoteAgents;
+    const realListAgentsToAsk = bridge.listAgentsToAsk;
+
+    try {
+      let resolveFirst!: (list: AgentPairing[]) => void;
+      let calls = 0;
+      bridge.listAgentsToAsk = () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<AgentPairing[]>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve([newAi]);
+      };
+      bridge.listNoteAgents = async () => (calls === 1 ? [oldAi] : [newAi]);
+
+      const firstLoad = loadConnectedAgents();
+      pruneOnAgentsChanged({ enabled: true, pairings: [newAi] });
+      resolveFirst([oldAi]);
+      await firstLoad;
+      await vi.waitFor(() => {
+        expect(agentsToAsk(null).map((each) => each.id)).toEqual([newAi.id]);
+      });
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+      bridge.listAgentsToAsk = realListAgentsToAsk;
     }
   });
 });
@@ -1527,6 +1780,23 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
 });
 
 describe("asks with no connected AI say Asking needs your AI · Connect your AI (#4255)", () => {
+  test("a Note's unsent request explains when there is no AI, but keeps a declined consent quiet", async () => {
+    user(NO_MODEL, []);
+    useNotices.setState({ errors: [], confirmation: null });
+    expect(await askNoteByLink(MIND, "Summarize this.")).toBe("none");
+    expect(useNotices.getState().errors[0]?.wording).toEqual({ key: "noteAsk.noAi" });
+
+    useNotices.setState({ errors: [], confirmation: null });
+    const original = bridge.listNoteAgents;
+    bridge.listNoteAgents = async () => [pairing("Codex", "codex")];
+    try {
+      expect(await askNoteByLink(MIND, "Summarize this.")).toBe("none");
+      expect(useNotices.getState().errors).toEqual([]);
+    } finally {
+      bridge.listNoteAgents = original;
+    }
+  });
+
   test.each([
     ["with a model and no AI", MODEL],
     ["with neither model nor AI", NO_MODEL],
@@ -2590,5 +2860,49 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
       "disk-folder-1",
     );
     expect(agentReachesScopeForNote(linkedAgent, unboundLinkedScope, groups, emptyDocs)).toBe(true);
+  });
+
+  // protects=#1930: Ask about this Folder never creates an empty Untitled Note, whether a hosted AI opens Home, an external AI takes the handoff, or no AI is connected; fails_when=askOwnAiAbout calls createMind and leaves an empty Note in the Folder
+  test("Ask about this Folder creates no empty Note in any AI state", async () => {
+    const scope: SearchScope = { folderIds: ["folder-a"], documentIds: [], tagIds: [] };
+    const hosted: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const external: AgentPairing = {
+      ...pairing("Claude", "claude-desktop"),
+      folderIds: ["folder-a"],
+    };
+    const openHome = vi.fn(async () => {});
+    user(NO_MODEL, []);
+    useAppStore.setState({
+      openHome,
+      library: {
+        groups: [{ id: "folder-a", name: "Folder A", parentId: null, keepInside: false }],
+        assignments: [],
+      },
+    } as never);
+    bridge.createdMinds = 0;
+
+    // Hosted AI: opens Home with scope, no Note created.
+    bridge.noteAgents = [hosted];
+    await askOwnAiAbout(scope);
+    expect(openHome).toHaveBeenCalledTimes(1);
+    expect(bridge.createdMinds).toBe(0);
+
+    // External AI: hands off via askAgent, no Note created.
+    bridge.noteAgents = [];
+    bridge.agents = [external];
+    bridge.asked = [];
+    await askOwnAiAbout(scope);
+    expect(bridge.asked).toHaveLength(1);
+    expect(bridge.createdMinds).toBe(0);
+
+    // No AI connected: shows notice, no Note created.
+    bridge.agents = [];
+    useNotices.setState({ errors: [], confirmation: null });
+    await askOwnAiAbout(scope);
+    expect(useNotices.getState().errors).toHaveLength(1);
+    expect(bridge.createdMinds).toBe(0);
   });
 });

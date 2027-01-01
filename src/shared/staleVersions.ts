@@ -3,16 +3,20 @@ import type { ClaimCheckNow, RecheckReason } from "./claimChecks";
 import { GRANT_LIBRARY_FACTS, LIBRARY_FACTS, readLibraryVersion } from "./libraryFacts";
 import {
   citesProperty,
+  isNotCited,
   type Quoted,
   quotedReadsOtherwise,
   readsOtherwise,
   stillRecording,
 } from "./readAlike";
+import { rewordedSince } from "./restated";
 
 interface StaleHow {
   quoted: boolean;
   fromAnswer: boolean;
   grantLibrary: boolean;
+  /** When the result was given, as far as it is known. */
+  checkedAt: string | undefined;
 }
 
 /**
@@ -24,7 +28,7 @@ export function staleVersions(
   versions: ClaimCheckBasis["versions"],
   relied: () => readonly (Quoted & { documentId: string | null })[],
   now: Pick<ClaimCheckNow, "versions" | "reach">,
-  { quoted, fromAnswer, grantLibrary }: StaleHow,
+  { quoted, fromAnswer, grantLibrary, checkedAt = "" }: StaleHow,
 ): RecheckReason | null {
   const known = now.versions;
   if (!known) return null;
@@ -57,6 +61,8 @@ export function staleVersions(
     // A carried check relied on every Citation its Answer judged, not only the one that decided.
     if (current === undefined && (restsOnIds.has(version.documentId) || fromAnswer))
       return "document-removed";
+    if (isNotCited(known, version.documentId) && (restsOnIds.has(version.documentId) || fromAnswer))
+      return "document-not-cited";
     if (!readsOtherwise(known, version.documentId, version.contentHash)) continue;
     // A Transcript changes with each line said: a quote stands with its own lines, and what was
     // found nowhere is asked again once, when the Meeting has ended (#5048).
@@ -68,7 +74,11 @@ export function staleVersions(
       ((quoted && quotes.length > 0) || stillRecording(known, version.documentId));
     if (!standing) return "new-version";
   }
+  if (sources.some((each) => each.documentId != null && isNotCited(known, each.documentId)))
+    return "document-not-cited";
   if (sources.some((each) => citesProperty(each) && quotedReadsOtherwise(known, each)))
     return "new-version";
+  // The same file, read again since, gives a quote in other words (#5198).
+  if (sources.some((each) => rewordedSince(known, each, checkedAt))) return "new-version";
   return null;
 }

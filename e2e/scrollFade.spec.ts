@@ -1,17 +1,23 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { part, unzip } from "../tests/helpers/docx";
 import { openFromAll } from "./all";
 import {
   createDataFolder,
   cutALineAtFoot,
   dismissChatSetup,
+  exportFromMenu,
   footFadeOf,
   launchApp,
   mindWrittenBefore,
   openExportOptions,
+  pointAndClick,
   removeDataFolder,
+  savedLine,
   setLanguage,
   setWindowSize,
+  useOutputLocation,
 } from "./app";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
@@ -25,11 +31,14 @@ import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
+let out: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  out = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(out);
 });
 
 const READING = "p, label";
@@ -38,6 +47,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the scrolling sheet fades the line its foot cuts, whole, and nothing at its end (${language}, 900 and 1,440 px)`, async () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir);
+    await useOutputLocation(window, out);
     try {
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
@@ -182,6 +192,21 @@ for (const language of ["en", "zh-CN"] as const) {
         return height;
       });
       expect(sized).toBe("60px");
+
+      // Include questions, off to begin with, puts the Question asked before into the file.
+      await setWindowSize(app, window, 1440, 900);
+      const questions = dialog.getByTestId("export-include-questions");
+      await expect(questions).not.toBeChecked();
+      await pointAndClick(window, questions);
+      await expect(questions).toBeChecked();
+      await pointAndClick(window, dialog.getByTestId("export-save"));
+      await expect(dialog).toBeHidden();
+      await exportFromMenu(window);
+      await expect(window.getByTestId("export-done")).toContainText(
+        savedLine("Tides notes.docx", out, language),
+      );
+      const file = unzip(await readFile(join(out, "Tides notes.docx")));
+      expect(part(file, "word/document.xml")).toContain("When do spring tides happen?");
     } finally {
       await app.close();
     }

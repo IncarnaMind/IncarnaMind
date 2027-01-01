@@ -335,6 +335,29 @@ describe("an outside agent's proposed changes (#352)", () => {
     expect(await asItReads(agent, mind.id)).not.toContain("Spring tides");
   });
 
+  // protects=a paragraph that holds a no-break space, as text pasted from Word does, is changed only where the agent's words differ (#5175); fails_when=each such space reads as a change of its own
+  it("changes only the words of a paragraph whose spaces are no-break ones", async () => {
+    const { agent, mind, client } = await pairedWithNote([
+      paragraph("Tides\u00a0rise twice a\u00a0day in the\u00a0harbour."),
+      paragraph("Neap tides are small."),
+    ]);
+    const { version } = await readNamed(agent, mind.id);
+    structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version,
+          changes: [{ paragraph: "¶1", text: "Tides fall twice a day in the harbour." }],
+        },
+      }),
+    );
+    await client.settled();
+    expect(readMind(client).firstChild?.textContent).toBe(
+      "Tides\u00a0fall twice a\u00a0day in the\u00a0harbour.",
+    );
+  });
+
   it("read the Note with each paragraph named, Citations as tokens and a version", async () => {
     const { agent, mind } = await pairedWithNote([
       heading("Tides"),

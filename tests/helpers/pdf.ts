@@ -79,6 +79,8 @@ export interface PdfPage {
    * lines, as a scanner makes it.
    */
   scan?: Uint8Array;
+  /** Its `scan` is the page's before it again: one picture of the file, on both. */
+  sameScan?: boolean;
   /** Where `scan` stands instead, as [width, height, x, y] in points: a picture in a page of text. */
   scanAt?: readonly [number, number, number, number];
   /** A landscape A4 scan, for a sideways source picture on an unrotated page. */
@@ -575,12 +577,15 @@ export function buildPdf(pages: readonly PdfPage[], options: PdfOptions = {}): U
   objects[5] =
     "<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [-25 -254 1000 880] " +
     "/ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 880 /StemV 93 >>";
+  let lastScan = 0;
   pages.forEach((page, index) => {
     const pageId = 6 + index * 2;
     const content = contentStream(page, symbols);
     let scan = "";
-    if (page.scan) {
+    if (page.scan && page.sameScan) scan = ` /XObject << /Scan ${lastScan} 0 R >>`;
+    else if (page.scan) {
       const id = nextId++;
+      lastScan = id;
       const { width, height, components } = jpegSize(page.scan);
       const data = Buffer.from(page.scan).toString("latin1");
       objects[id] =

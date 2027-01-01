@@ -21,6 +21,7 @@ const held = vi.hoisted(() => {
     plainTextAllowed: false,
     plainTextAllowedAtEncrypt: null as boolean | null,
     onBattery: false,
+    opened: [] as string[],
     get availability() {
       return availability;
     },
@@ -121,6 +122,7 @@ vi.mock("electron", () => {
   ]) {
     module[name] = deep();
   }
+  module.shell = { openExternal: async (url: string) => void held.opened.push(url) };
   return { ...module, default: module };
 });
 
@@ -319,4 +321,14 @@ test("startup schedules background removal of leftover runtimes/python-<hex> fol
   await vi.waitFor(() => {
     expect(existsSync(join(held.dataDir, "runtimes"))).toBe(false);
   });
+});
+
+test("a pressed link opens the browser, or the mail app with the address alone", async () => {
+  held.opened.length = 0;
+  const { openLink } = await import("../../src/main/openLink");
+  await openLink("https://example.com/a?b=c");
+  await openLink("mailto:ada@example.com?subject=Hi&body=Text&attach=/etc/hosts");
+  await expect(openLink("mailto:?to=ada@example.com")).rejects.toThrow("Refusing to open");
+  await expect(openLink("file:///etc/hosts")).rejects.toThrow("Refusing to open");
+  expect(held.opened).toEqual(["https://example.com/a?b=c", "mailto:ada@example.com"]);
 });

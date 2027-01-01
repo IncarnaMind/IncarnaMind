@@ -1,4 +1,4 @@
-import { anchorsOf, parseCellRef, type UnitText } from "./units";
+import { anchorsOf, parseCellRef, repeatedLines, type UnitText } from "./units";
 
 /** A Citation's Location on rows of a sheet, with optional 0-based column bounds (#3963). */
 export interface RowLocation {
@@ -47,7 +47,7 @@ export function parseRowsLocation(location: Record<string, unknown>): RowLocatio
 
 /**
  * The rows and 0-based columns of a sheet a quote covers, by the cells its parts of each Unit
- * hold: the heading row only when it covers no other. `hidden` when every row is one the workbook
+ * hold: a row the Unit only repeats when it covers no other. `hidden` when every row is one the workbook
  * hides by hand, for the Citation's place to say so (#3963).
  */
 export function rowsCited(
@@ -60,12 +60,12 @@ export function rowsCited(
   for (const part of parts) {
     const unit = units[part.unit] as UnitText;
     for (const row of unit.label?.hiddenRows ?? []) hiddenRows.add(row);
-    const headerRow = unit.label?.header ? unit.label.rows?.[0] : undefined;
+    const repeated = (unit.label?.rows ?? []).slice(0, repeatedLines(unit.label));
     for (const anchor of anchorsOf(unit)) {
       if (anchor.start >= part.end || anchor.end <= part.start) continue;
       const cell = parseCellRef(anchor.target);
       if (!cell) continue;
-      (cell.row === headerRow ? headerCells : cells).push(cell);
+      (repeated.includes(cell.row) ? headerCells : cells).push(cell);
     }
   }
   const cited = cells.length > 0 ? cells : headerCells;

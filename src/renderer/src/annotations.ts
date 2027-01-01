@@ -8,6 +8,7 @@ import { create } from "zustand";
 import type { Annotation, AnnotationColour } from "../../core/api";
 import { ANNOTATION_COLOURS } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 
 const COLOUR_KEY = "incarnamind.annotationColour";
 
@@ -90,7 +91,7 @@ export const useAnnotations = create<AnnotationsState>()((set) => ({
       const list = await core.listAnnotations(documentId);
       set((state) => ({ byDocument: { ...state.byDocument, [documentId]: list } }));
     } catch (error) {
-      console.error(`The highlights of Document ${documentId} couldn't be read.`, error);
+      logCaught(error);
     } finally {
       loading.delete(documentId);
       if (loadingAgain.delete(documentId)) void useAnnotations.getState().load(documentId);
@@ -100,7 +101,7 @@ export const useAnnotations = create<AnnotationsState>()((set) => ({
     try {
       set({ counts: await core.annotationCounts() });
     } catch (error) {
-      console.error("How many highlights each Document has couldn't be read.", error);
+      logCaught(error);
     }
   },
   chooseColour: (colour) => {

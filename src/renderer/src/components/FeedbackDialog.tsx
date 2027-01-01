@@ -1,7 +1,9 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { files } from "../core";
 import { feedbackUrl, ISSUES_URL, useFeedback } from "../feedback";
 import { useGap, useLanguage, useT } from "../i18n";
+import { useNotices } from "../notices";
+import { useAppStore } from "../store";
 import {
   buttonClass,
   dialogActionsClass,
@@ -21,6 +23,18 @@ export function FeedbackDialog() {
   const open = useFeedback((state) => state.open);
   const close = useFeedback((state) => state.close);
   const dialog = useModal(open);
+  const [saving, setSaving] = useState(false);
+
+  const saveReport = async () => {
+    setSaving(true);
+    try {
+      if (await files.saveProblemReport()) useNotices.getState().confirm("feedback.report.saved");
+    } catch (error) {
+      useAppStore.getState().reportError(error);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <dialog
@@ -40,6 +54,7 @@ export function FeedbackDialog() {
             system: t(`feedback.system.${files.titleBar}`),
           })}
         </p>
+        <p className={dialogTextClass}>{t("feedback.report.note")}</p>
         <p className={dialogTextClass}>
           {t("feedback.bug.lead")}
           {gap(t("feedback.bug.lead"), t("feedback.bug.link"))}
@@ -55,6 +70,15 @@ export function FeedbackDialog() {
         <div className={dialogActionsClass}>
           <button type="button" onClick={close} className={buttonClass}>
             {t("feedback.cancel")}
+          </button>
+          <button
+            type="button"
+            data-testid="feedback-report"
+            disabled={saving}
+            onClick={() => void saveReport()}
+            className={buttonClass}
+          >
+            {t("feedback.report")}
           </button>
           <button
             type="button"

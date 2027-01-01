@@ -142,7 +142,9 @@ export function readTotals(state: Uint8Array, cases: readonly TotalCase[]): Tota
       .filter((node) => isElement(node, "table"))
       .map((table) =>
         [...table.createTreeWalker((node) => isElement(node, "paragraph"))].flatMap((block) =>
-          (sumsOf(block as Y.XmlElement)?.gaps ?? []).map((gap) => gap.total),
+          (sumsOf({ element: block as Y.XmlElement, text: "" })?.gaps ?? []).map(
+            (gap) => gap.total,
+          ),
         ),
       );
     if (checks.length !== cases.length || asked.length !== cases.length) return [];

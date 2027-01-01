@@ -1,6 +1,6 @@
 import type { VirtualElement } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
-import type { Transaction } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { CITATION_NODE, type FoundPassage, type TextRange } from "../../../core/api";
@@ -12,12 +12,14 @@ import { INLINE_NODE } from "../../../shared/sentences";
 import { DocumentLineIcon } from "../components/icons";
 import { Marked } from "../components/Marked";
 import { core } from "../core";
+import { foldersAmongAlike, nameWithPlace } from "../documentPlaces";
 import { useT } from "../i18n";
 import { useMindScope } from "../keptScope";
 import { scopeWithin } from "../scope";
 import { useFolderHoldsDocuments, useScopeName } from "../scopeDocuments";
 import { useAppStore } from "../store";
 import { useTurnWall } from "../turnWall";
+import { citationInsertionPoint } from "./citationInsertion";
 import type { CitePlace } from "./citeRequest";
 import { asOneStep } from "./editorUndo";
 import { Popover } from "./Popover";
@@ -146,6 +148,7 @@ export function CiteSearch({
   );
   const named = useScopeName(hasSearchScope(scope) ? scope : null);
   const documents = useAppStore((state) => state.documents);
+  const alike = useAppStore((state) => foldersAmongAlike(state.documents, state.linkedFolders));
   const scopeLabel = !named
     ? t("composer.scope.all")
     : named.more > 0
@@ -257,7 +260,23 @@ export function CiteSearch({
         return;
       }
       asOneStep(editor, () => {
-        editor.commands.insertContentAt(range, type.create({ ...cited }));
+        editor
+          .chain()
+          .command(({ tr }) => {
+            tr.delete(range.from, range.to);
+            const end = tr.mapping.map(range.from);
+            const $end = tr.doc.resolve(end);
+            let lineStart = $end.start();
+            $end.parent.forEach((child, offset) => {
+              const after = $end.start() + offset + child.nodeSize;
+              if (child.type.name === "hardBreak" && after <= end) lineStart = after;
+            });
+            const at = citationInsertionPoint(tr.doc, lineStart, end);
+            tr.insert(at, type.create({ ...cited }));
+            tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(end)));
+            return true;
+          })
+          .run();
       });
       editor.view.focus();
       editor.commands.scrollIntoView();
@@ -366,7 +385,9 @@ export function CiteSearch({
                   <DocumentLineIcon kind={passage.documentKind} className="cite-result-icon" />
                   <span className="cite-result-body">
                     <span className="cite-result-head">
-                      <b>{passage.documentName}</b>
+                      <b>
+                        {nameWithPlace(passage.documentName, alike.get(passage.documentId) ?? null)}
+                      </b>
                       {where && <span data-testid="cite-result-where"> · {where}</span>}
                     </span>
                     <span data-testid="cite-result-text" className="cite-result-text">

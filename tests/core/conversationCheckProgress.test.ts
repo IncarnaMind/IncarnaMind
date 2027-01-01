@@ -2,7 +2,7 @@
  * Note-conversation Check progress, one-page-at-a-time guard, 10-sentence prose cap, and `only`
  * narrowing (#4036).
  */
-import { realpath } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
@@ -12,6 +12,7 @@ import type { NoteConversationClientId } from "../../src/core/agents/clients";
 import { ANTIGRAVITY_RESULT_BYTES } from "../../src/core/agents/hostResultLimits";
 import type { AgentLaunch, NoteRequestStart, NoteTurnEvent } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { drawPastRuleParts } from "../helpers/checkRuleParts";
 import { checkingModel } from "../helpers/checks";
@@ -19,7 +20,7 @@ import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversa
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { columnLetters, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, note, writeMind } from "../helpers/minds";
+import { editMind, note, readMind, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 import { called } from "../helpers/ownRunShared";
 
@@ -107,12 +108,12 @@ function makeRunner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>)
   return { adapter, failure: () => failure };
 }
 
-async function reportAllSupported(
+async function sendAllSupported(
   agent: Agent,
   mindId: string,
   task: string,
   sentences: readonly DrawnSentence[],
-): Promise<ReportResult> {
+) {
   const req = requestOfAgent.get(agent);
   const folder = req ? filesFolderOf(req) : null;
   if (!folder) throw new Error("Expected conversation files folder");
@@ -122,10 +123,16 @@ async function reportAllSupported(
     if (!cited) throw new Error(`No file citation found for: ${s.text}`);
     results.push({ n: s.n, verdict: "supported", cites: [cited] });
   }
-  const reported = await agent.callTool({
-    name: "report_check",
-    arguments: { mindId, task, results },
-  });
+  return agent.callTool({ name: "report_check", arguments: { mindId, task, results } });
+}
+
+async function reportAllSupported(
+  agent: Agent,
+  mindId: string,
+  task: string,
+  sentences: readonly DrawnSentence[],
+): Promise<ReportResult> {
+  const reported = await sendAllSupported(agent, mindId, task, sentences);
   if ((reported as { isError?: boolean }).isError) {
     throw new Error(`report_check failed: ${JSON.stringify(reported)}`);
   }
@@ -572,6 +579,210 @@ describe("Note-conversation Check progress, one-page-at-a-time, and only (#4036)
       const final = await ctx.counts();
       expect(final.supported).toBe(10);
       expect(final.notChecked).toBe(0);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 60_000);
+
+  const nowReads = (i: number) => `Harbour crossing ${i} carried ${88_000 + i} passengers in 2025.`;
+
+  /** Types new figures into the Note's lines, each staying in its block. */
+  const editLines = async (client: Parameters<typeof editMind>[0], lines: readonly number[]) => {
+    editMind(client, (blocks) =>
+      blocks.map((block, index) =>
+        lines.includes(index + 1)
+          ? { ...block, content: note(nowReads(index + 1)).content ?? [] }
+          : block,
+      ),
+    );
+    await client.settled();
+  };
+
+  /** Asks for `only`, then does what each result says until none hands or names more sentences. */
+  async function checkOnly(
+    agent: Agent,
+    mindId: string,
+    only: readonly string[],
+    beforeReport: (report: number) => Promise<void> = async () => {},
+  ) {
+    const given: string[][] = [];
+    const said: string[] = [];
+    let result = await agent.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId, only: [...only] },
+    });
+    for (let calls = 0; calls < 12; calls += 1) {
+      const words = JSON.stringify(result);
+      said.push(words);
+      const page = structured<Partial<DrawnTaskResult> | undefined>(result);
+      if (page?.task && page.sentences && page.sentences.length > 0) {
+        given.push(page.sentences.map((each) => each.text));
+        await beforeReport(given.length);
+        result = await sendAllSupported(agent, mindId, page.task, page.sentences);
+      } else if (
+        /[Cc]all check_mind_yourself/.test(words) &&
+        !words.includes("This check is done")
+      ) {
+        const task = words.includes("with this task") ? page?.task : undefined;
+        result = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId, ...(task && { task }) },
+        });
+      } else {
+        break;
+      }
+    }
+    return { given, said };
+  }
+
+  // protects=a check of only some sentences judges those and no others when the User edits them while they are out: an edited one comes again as it reads now; fails_when=the edited one is dropped, or the AI is handed the rest of the Note
+  it.each([
+    { edited: "one of them", lines: [2] },
+    { edited: "every one of them", lines: [2, 3] },
+  ])(
+    "stays with the sentences asked for when $edited changes while out",
+    async ({ lines }) => {
+      const out = gate();
+      const editDone = gate();
+      const nowReads = (i: number) =>
+        `Harbour crossing ${i} carried ${88_000 + i} passengers in 2025.`;
+      let given: string[][] = [];
+      const run = makeRunner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        ({ given } = await checkOnly(
+          agent,
+          mindId,
+          [sentenceEn(2), sentenceEn(3)],
+          async (report) => {
+            if (report > 1) return;
+            out.reached();
+            await editDone.shut;
+          },
+        ));
+        return { kind: "finished", reply: "Checked." };
+      });
+      const sentences = Array.from({ length: 12 }, (_, i) => sentenceEn(i + 1));
+      const ctx = await setupNote(run.adapter, {
+        sentences,
+        docBody: `# Harbour Report\n\n${[...sentences, ...lines.map(nowReads)].join("\n\n")}\n`,
+      });
+      try {
+        await ctx.core.askInNote({
+          mindId: ctx.mindId,
+          pairingId: ctx.pairingId,
+          words: "Are the figures for crossings 2 and 3 right?",
+        });
+        await out.at;
+        await editLines(ctx.mindClient, lines);
+        editDone.open();
+        const end = await ctx.ended(1, 60_000);
+        expect(run.failure()).toBeNull();
+        expect(end?.state).toBe("landed");
+        expect(given).toEqual([[sentenceEn(2), sentenceEn(3)], lines.map(nowReads)]);
+        const final = await ctx.counts();
+        expect(final.supported).toBe(2);
+        expect(final.notChecked).toBe(10);
+      } finally {
+        ctx.cleanup();
+      }
+    },
+    60_000,
+  );
+
+  // protects=a check of only some sentences judges those and no others when the next one is too long to come with a report; fails_when=the call for it hands the rest of the Note
+  it("stays with the sentences asked for when the next one waits for its own call", async () => {
+    const long = `Harbour crossing 5 carried 10,005 passengers in 2025, ${"counted at the gate on the north quay each morning and each evening ".repeat(400)}by the keeper.`;
+    const sentences = Array.from({ length: 12 }, (_, i) => (i === 4 ? long : sentenceEn(i + 1)));
+    let given: string[][] = [];
+    let said: string[] = [];
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      ({ given, said } = await checkOnly(agent, mindId, [sentenceEn(2), long]));
+      return { kind: "finished", reply: "Checked." };
+    });
+    const ctx = await setupNote(run.adapter, { sentences });
+    try {
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        pairingId: ctx.pairingId,
+        words: "Are the figures for crossings 2 and 5 right?",
+      });
+      const end = await ctx.ended(1, 60_000);
+      expect(run.failure()).toBeNull();
+      expect(end?.state).toBe("landed");
+      expect(said.some((each) => each.includes("too long to come with"))).toBe(true);
+      expect(given).toEqual([[sentenceEn(2)], [long]]);
+      expect((await ctx.counts()).supported).toBe(2);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 60_000);
+
+  // protects=a check of only some sentences ends for those alone when a wider check begun before it still waits for a sentence's evidence; fails_when=that sentence is marked not checked as the few end, or is handed with them
+  it("stays with the sentences asked for when a wider check still waits for evidence", async () => {
+    let refused = "";
+    let given: string[][] = [];
+    let marked: string[][] = [];
+    let markedNow: () => Promise<string[][]> = async () => [];
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const folder = filesFolderOf(request);
+      if (!folder) throw new Error("Expected conversation files folder");
+      const files = await readdir(join(folder, "library"), { recursive: true });
+      const snapshot = files.find((each) => each.includes("Harbour crossings"));
+      if (!snapshot) throw new Error(`No snapshot among: ${files.join(", ")}`);
+      const first = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const [itself] = first.sentences;
+      if (!itself) throw new Error("Expected a first sentence");
+      const file = `library/${snapshot.replaceAll("\\", "/")}`;
+      refused = JSON.stringify(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: first.task,
+            results: [{ n: itself.n, verdict: "supported", cites: [{ file, quote: itself.text }] }],
+          },
+        }),
+      );
+      ({ given } = await checkOnly(agent, mindId, [nowReads(6)]));
+      marked = await markedNow();
+      return { kind: "finished", reply: "Checked." };
+    });
+    const sentences = Array.from({ length: 12 }, (_, i) => sentenceEn(i + 1));
+    const ctx = await setupNote(run.adapter, {
+      sentences,
+      docBody: `# Harbour Report\n\n${[...sentences, nowReads(6)].join("\n\n")}\n`,
+    });
+    markedNow = async () => {
+      await ctx.mindClient.settled();
+      return claimSpans(readMind(ctx.mindClient), null).map(({ from, to, check }) => [
+        readMind(ctx.mindClient).textBetween(from, to),
+        check.state,
+      ]);
+    };
+    try {
+      const snapshot = await ctx.core.saveMindAsSource(ctx.mindId);
+      await ctx.core.assignDocumentGroup(snapshot.id, ctx.folderId);
+      await expect
+        .poll(async () => (await ctx.core.listDocuments()).map(({ status }) => status), {
+          timeout: 30_000,
+        })
+        .toEqual(["ready", "ready"]);
+      await editLines(ctx.mindClient, [6]);
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        pairingId: ctx.pairingId,
+        words: "Check this, but first: is the figure for crossing 6 right?",
+      });
+      const end = await ctx.ended(1, 60_000);
+      expect(run.failure()).toBeNull();
+      expect(end?.state).toBe("landed");
+      expect(refused).toContain("can’t support itself");
+      expect(given).toEqual([[nowReads(6)]]);
+      expect(marked).toEqual([[nowReads(6), "supported"]]);
     } finally {
       ctx.cleanup();
     }

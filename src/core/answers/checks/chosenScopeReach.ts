@@ -252,11 +252,13 @@ export interface CountedCheckSummary {
   notChecked?: number;
   canBeCited?: number;
   ownViews?: number;
+  worksOut?: number;
 }
 
 interface CountedItem {
   scope: ClaimCheckScope;
   userLibrary?: true;
+  leftOut?: true;
   row: CheckRow | null;
 }
 
@@ -279,12 +281,14 @@ export function countNoteCheckRows(
   const notChecked = counted("toCheck") + counted("cantCheck") + unmarked;
   const canBeCited = counted("notYetCited");
   const ownViews = counted("ownViews");
+  const worksOut = counted("worksOut");
   return {
     ...(supported > 0 && { supported }),
     ...(needLook > 0 && { needLook }),
     ...(notChecked > 0 && { notChecked }),
     ...(canBeCited > 0 && { canBeCited }),
     ...(ownViews > 0 && { ownViews }),
+    ...(worksOut > 0 && { worksOut }),
   };
 }
 
@@ -318,7 +322,7 @@ export function summarizeCheckEnd<
   lookListed: number,
 ) {
   const look = record.sentences.flatMap((item, at) =>
-    toldCheckRow(item, chosenCovered) === "look"
+    !item.leftOut && toldCheckRow(item, chosenCovered) === "look"
       ? [
           {
             n: at + 1,
@@ -329,9 +333,10 @@ export function summarizeCheckEnd<
       : [],
   );
   const toLook = look.slice(0, lookListed);
-  const toLookMore = look.length + (record.unlisted?.look ?? 0) - toLook.length;
+  const counts = countNoteCheckRows(record, chosenCovered);
+  const toLookMore = (counts.needLook ?? 0) - toLook.length;
   return {
-    counts: countNoteCheckRows(record, chosenCovered),
+    counts,
     toLook,
     ...(toLookMore > 0 && { toLookMore }),
   };

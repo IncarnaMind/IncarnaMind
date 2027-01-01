@@ -21,7 +21,7 @@ import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
 import { clearHomeAskFocus, setHomeAskScope, useHomeView } from "../../home";
 import { useLanguage, useT } from "../../i18n";
-import { askInNote } from "../../ownAiInNote";
+import { askInNote, setNoteDraft } from "../../ownAiInNote";
 import { runsInBackground } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskScopeChips, useResolvedScopeItems } from "../AskScopeChips";
@@ -141,9 +141,10 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
         // Nothing went: the empty Note goes, and the words stay here to send again. Why is said
         // here: no AI may read the new note, or the failure's own notice.
         await discardNote(mindId);
-        if (asked === "none") setRefused(true);
+        if (asked === "none" && went === "link") setRefused(true);
         return;
       }
+      if (went === "problem") setNoteDraft(mindId, typed);
       store.openMind(mindId);
       useHomeView.setState((state) =>
         state.askWords === words && state.askScope === askScope

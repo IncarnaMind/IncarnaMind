@@ -15,6 +15,12 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
   let encodings = 0;
   let inside = 0;
   let damaged = 0;
+  let chartSheets = 0;
+  let notWorked = 0;
+  let hiddenText = 0;
+  let headers = 0;
+  let footers = 0;
+  let slideFooters = 0;
   for (const file of files) {
     if (!file.parts) continue;
     hidden += file.parts.hiddenSheets.length;
@@ -24,6 +30,12 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
     }
     sheetCut += file.parts.sheetsNotRead.length;
     damaged += file.parts.damagedSheets?.length ?? 0;
+    chartSheets += file.parts.chartSheets?.length ?? 0;
+    if ((file.parts.notWorkedFormulas ?? 0) > 0) notWorked += 1;
+    if (file.parts.hiddenText) hiddenText += 1;
+    if (file.parts.headers) headers += 1;
+    if (file.parts.footers) footers += 1;
+    if (file.parts.slideFooters) slideFooters += 1;
     if (file.parts.characters) characters += 1;
     else if (file.parts.encoding) encodings += 1;
     inside += (file.parts.attachments?.length ?? 0) + (file.parts.embedded?.length ?? 0);
@@ -54,11 +66,65 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
           }),
         ]
       : []),
+    ...(hiddenText > 0
+      ? [
+          t(
+            hiddenText === 1
+              ? "unread.parts.hiddenTextCount.one"
+              : "unread.parts.hiddenTextCount.other",
+            { count: hiddenText },
+          ),
+        ]
+      : []),
+    ...(headers > 0
+      ? [
+          t(headers === 1 ? "unread.parts.headersCount.one" : "unread.parts.headersCount.other", {
+            count: headers,
+          }),
+        ]
+      : []),
+    ...(footers > 0
+      ? [
+          t(footers === 1 ? "unread.parts.footersCount.one" : "unread.parts.footersCount.other", {
+            count: footers,
+          }),
+        ]
+      : []),
+    ...(slideFooters > 0
+      ? [
+          t(
+            slideFooters === 1
+              ? "unread.parts.slideFootersCount.one"
+              : "unread.parts.slideFootersCount.other",
+            { count: slideFooters },
+          ),
+        ]
+      : []),
+    ...(notWorked > 0
+      ? [
+          t(
+            notWorked === 1
+              ? "unread.parts.notWorkedCount.one"
+              : "unread.parts.notWorkedCount.other",
+            { count: notWorked },
+          ),
+        ]
+      : []),
     ...(hidden > 0
       ? [
           t(hidden === 1 ? "unread.parts.hidden.one" : "unread.parts.hidden.other", {
             count: hidden,
           }),
+        ]
+      : []),
+    ...(chartSheets > 0
+      ? [
+          t(
+            chartSheets === 1
+              ? "unread.parts.chartSheetsCount.one"
+              : "unread.parts.chartSheetsCount.other",
+            { count: chartSheets },
+          ),
         ]
       : []),
     ...(sheetCut > 0

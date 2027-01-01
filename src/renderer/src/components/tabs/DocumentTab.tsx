@@ -11,12 +11,14 @@ import { useT } from "../../i18n";
 import { useNoAiConnected } from "../../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../../store";
 import { takeContentFocus } from "../../tabFocus";
+import { keepTabPlace, keptTabPlace } from "../../tabPlaces";
 import { AnnotationAreas } from "../../viewer/AnnotationAreas";
 import { AnnotationExportLine } from "../../viewer/AnnotationExportLine";
 import { AreaModeContext, AreaOverlay, RegionHighlight } from "../../viewer/areaSelection";
 import { CitationPickLine } from "../../viewer/CitationPickLine";
 import { CitedVersionView } from "../../viewer/CitedVersionView";
 import { DocumentView } from "../../viewer/DocumentView";
+import { useKeptScroll } from "../../viewer/keptScroll";
 import { LostHighlightsLine } from "../../viewer/LostHighlightsLine";
 import { useSettledTarget } from "../../viewer/openedForLine";
 import { type PlaceMemory, PlaceMemoryContext, type ViewPlace } from "../../viewer/place";
@@ -27,6 +29,7 @@ import { steadyVersion, useHandVersions, wroteByHand } from "../../viewer/slides
 import { DocumentToolbar, type ViewerFrame, ViewerFrameContext } from "../../viewer/ViewerHeader";
 import { DocumentRemoved } from "../../viewer/ViewerMessage";
 import { ActionProblemLine } from "../ActionProblemLine";
+import { DrawnItemGate } from "./DrawnItemGate";
 
 /** How far the User scrolls a preview, at least, to keep it: the jump to the quote doesn't count. */
 const KEEP_AFTER_SCROLL_PX = 120;
@@ -69,19 +72,16 @@ function useFileKey(document: Document | undefined): string {
   return `${id}:${version}:${returns}`;
 }
 
-/** Keeps a view's place for the open request, while its file is read again (see `PlaceMemory`). */
-function usePlaceMemory(target: ViewerTarget): PlaceMemory {
-  const kept = useRef<{ key: string; place: ViewPlace } | null>(null);
-  const key = `${target.documentId}#${target.request}`;
-  return useMemo(
-    () => ({
-      recall: () => (kept.current?.key === key ? kept.current.place : null),
-      remember: (place) => {
-        kept.current = { key, place };
-      },
-    }),
-    [key],
-  );
+/** Keeps a view's place for the open request (see `PlaceMemory`). */
+function usePlaceMemory(target: ViewerTarget, tabId: string): PlaceMemory {
+  const of = `document:${target.documentId}#${target.request}`;
+  return useMemo(() => {
+    const recall = () => keptTabPlace(tabId, of) as ViewPlace | null;
+    return {
+      recall,
+      remember: (place) => keepTabPlace(tabId, of, { ...recall(), ...place }),
+    };
+  }, [of, tabId]);
 }
 
 /** Keys that scroll a page, not type in it. */
@@ -205,7 +205,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
     [document, tabId, preview, target],
   );
   const fileKey = useFileKey(document);
-  const places = usePlaceMemory(target);
+  const places = usePlaceMemory(target, tab.id);
   const [section, setSection] = useState<HTMLElement | null>(null);
   const [viewerWidth, setViewerWidth] = useState(0);
   const setRoom = useAnnotations((state) => state.setRoom);
@@ -228,6 +228,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   // A reader is a function: kept as one, not called as an update.
   const lendReader = useCallback((lent: SelectionReader | null) => setReader(() => lent), []);
   useKeepOnReading(section, tab.id, tab.preview);
+  useKeptScroll(document?.kind === "pdf" ? null : section, places, fileKey);
   useEffect(() => {
     if (!section) return;
     return takeContentFocus(tab.id, () => section.focus({ preventScroll: true }));
@@ -361,11 +362,13 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                     ) : (
                       <Suspense key={fileKey} fallback={null}>
                         <SelectionReaderContext.Provider value={lendReader}>
-                          {showingCited ? (
-                            <CitedVersionView document={document} target={target} />
-                          ) : (
-                            <DocumentView document={document} target={target} />
-                          )}
+                          <DrawnItemGate kind="document" id={documentId}>
+                            {showingCited ? (
+                              <CitedVersionView document={document} target={target} />
+                            ) : (
+                              <DocumentView document={document} target={target} />
+                            )}
+                          </DrawnItemGate>
                         </SelectionReaderContext.Provider>
                       </Suspense>
                     )}

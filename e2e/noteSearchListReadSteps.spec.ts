@@ -211,6 +211,15 @@ test("shows listing, search, and Document read steps distinctly at 1440 and 900 
       ]);
     await capture(window, "steps-en-1440");
 
+    // A step that came back with something opens to it, and closes again.
+    const listed = list.getByTestId("note-column-tool-row").first();
+    await pointAndClick(window, listed);
+    await expect(listed).toHaveAttribute("aria-expanded", "true");
+    await expect(list.locator(".note-column-step-output")).toHaveText("Alpha.txt\nBeta.txt");
+    await capture(window, "step-output-en-1440");
+    await pointAndClick(window, listed);
+    await expect(list.locator(".note-column-step-output")).toHaveCount(0);
+
     await setWindowSize(app, window, 900, 760);
     await expect(list).toBeVisible();
     await capture(window, "steps-en-900");

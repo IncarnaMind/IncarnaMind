@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FileWriteRequest } from "../../../core/api";
 import { core } from "../core";
 import { errorMessage } from "../errors";
 import { useT } from "../i18n";
 import { folderName } from "../linkedFolders";
 import { chooseOutputLocation, defaultFolderLabel } from "../outputFiles";
+import { repeatedClick } from "../repeatedClick";
 import { useAppStore } from "../store";
 import { PathText } from "./PathText";
 import { ProblemLine } from "./ProblemLine";
@@ -31,7 +32,8 @@ import { useModal } from "./useModal";
 export function FileWriteDialog() {
   const t = useT();
   const [queue, setQueue] = useState<FileWriteRequest[]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ requestId: string; words: string } | null>(null);
+  const resolved = useRef(new Set<string>());
 
   useEffect(() => {
     const add = (requests: readonly FileWriteRequest[]) =>
@@ -42,9 +44,11 @@ export function FileWriteDialog() {
         ),
       ]);
     const stopRequested = core.on("fileWrite.requested", (request) => add([request]));
-    const stopResolved = core.on("fileWrite.resolved", ({ requestId }) =>
-      setQueue((current) => current.filter((request) => request.requestId !== requestId)),
-    );
+    const stopResolved = core.on("fileWrite.resolved", ({ requestId }) => {
+      resolved.current.add(requestId);
+      setQueue((current) => current.filter((request) => request.requestId !== requestId));
+      setFailed((current) => (current?.requestId === requestId ? null : current));
+    });
     // Questions raised before this window was listening.
     core.listFileWriteRequests().then(add, () => undefined);
     return () => {
@@ -54,29 +58,45 @@ export function FileWriteDialog() {
   }, []);
 
   const request = queue[0];
-  const dialog = useModal(request !== undefined);
+  const problem = failed && failed.requestId === request?.requestId ? failed.words : null;
+  const decline = useRef<HTMLButtonElement>(null);
+  const dialog = useModal(request !== undefined, { initialFocus: decline });
+  // As in ConsentDialog: a second press never allows the next question unread (#5175).
+  const asked = request?.requestId;
+  useLayoutEffect(() => {
+    if (asked) decline.current?.focus();
+  }, [asked]);
 
   // Closes at once, before the save goes on, so the focus is back where the save was asked from.
   const respond = async (accept: boolean) => {
     if (!request) return;
-    setProblem(null);
+    setFailed(null);
     setQueue((current) => current.filter((queued) => queued.requestId !== request.requestId));
     try {
       await core.respondToFileWrite(request.requestId, accept);
     } catch (failure) {
-      useAppStore.getState().reportError(failure);
+      // The core ends the request on a No, kept or not, and on a Yes it could keep.
+      if (!accept || resolved.current.has(request.requestId)) {
+        useAppStore.getState().reportError(failure);
+        return;
+      }
+      setQueue((current) => [
+        request,
+        ...current.filter((queued) => queued.requestId !== request.requestId),
+      ]);
+      setFailed({ requestId: request.requestId, words: errorMessage(failure, t) });
     }
   };
 
   const chooseAnother = async () => {
     if (!request) return;
-    setProblem(null);
+    setFailed(null);
     try {
       if (await chooseOutputLocation()) {
         setQueue((current) => current.filter((queued) => queued.requestId !== request.requestId));
       }
     } catch (failure) {
-      setProblem(errorMessage(failure, t));
+      setFailed({ requestId: request.requestId, words: errorMessage(failure, t) });
     }
   };
 
@@ -112,6 +132,7 @@ export function FileWriteDialog() {
           )}
           <div className={dialogActionsClass}>
             <button
+              ref={decline}
               type="button"
               data-testid="file-write-cancel"
               onClick={() => void respond(false)}
@@ -144,8 +165,10 @@ export function FileWriteDialog() {
           <p className={dialogTextClass}>{t("fileWrite.linked.safe")}</p>
           <FolderPath path={request.linkedFolderPath} testId="file-write-linked-folder" />
           <p className={hintClass}>{t("fileWrite.linked.note")}</p>
+          {problem && <ProblemLine testId="file-write-problem">{problem}</ProblemLine>}
           <div className={dialogActionsClass}>
             <button
+              ref={decline}
               type="button"
               data-testid="file-write-deny"
               onClick={() => void respond(false)}
@@ -156,7 +179,9 @@ export function FileWriteDialog() {
             <button
               type="button"
               data-testid="file-write-allow"
-              onClick={() => void respond(true)}
+              onClick={(event) => {
+                if (!repeatedClick(event)) void respond(true);
+              }}
               className={primaryButtonClass}
             >
               {t("fileWrite.linked.allow")}

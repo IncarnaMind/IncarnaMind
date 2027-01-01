@@ -46,6 +46,7 @@ import { messages as pictureViewerMessages } from "./pictureViewer";
 import { messages as plansMessages } from "./plans";
 import { messages as printMessages } from "./print";
 import { messages as privacyMessages } from "./privacy";
+import { messages as problemReportMessages } from "./problemReport";
 import { messages as proposalMessages } from "./proposal";
 import { messages as providersMessages } from "./providers";
 
@@ -98,6 +99,7 @@ export const messages = {
   ...plansMessages,
   ...printMessages,
   ...privacyMessages,
+  ...problemReportMessages,
   ...proposalMessages,
   ...providersMessages,
 };

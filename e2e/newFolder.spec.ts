@@ -1,7 +1,14 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { allItem, allPage, fromAllItemMenu, openAll, openAllItemMenu } from "./all";
+import {
+  allItem,
+  allPage,
+  fromAllItemMenu,
+  openAll,
+  openAllItemMenu,
+  wordsPastTheirRow,
+} from "./all";
 import {
   addDocuments,
   coreOf,
@@ -647,9 +654,8 @@ for (const { width, language } of [
           ? /^New Folder with 2 Documents(⌃⌘N)?$/
           : /^新建文件夹并放入 2 个文档(⌃⌘N)?$/,
       );
-      const box = await entry.boundingBox();
-      expect(box?.height).toBeLessThan(40);
       await motionSettled(window);
+      expect(await wordsPastTheirRow(menu)).toEqual([]);
       await screenshot(window, `new-folder-selection-menu-${language}-${width}`);
       await pointAndClick(window, entry);
       await expect(field).toBeFocused();

@@ -99,7 +99,6 @@ export const messages = {
   "commands.value.zh": "中文",
   "commands.window.alreadyChecking": "Already checking “{name}”",
   "commands.window.closed": "The window closed before “{command}” finished.",
-  "commands.window.notOffered": "“{command}” doesn’t apply here now",
   "commands.window.unanswered": "The window didn’t answer: “{command}” wasn’t done.",
   "commands.window.unfinished": "Didn’t finish: IncarnaMind closed while “{command}” was going on",
   "commands.yours.approvals":

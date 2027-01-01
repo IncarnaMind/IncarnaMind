@@ -1,5 +1,5 @@
 export const messages = {
-  "meetings.views.besideCommand": "Open the Transcript in a split on the right",
+  "meetings.views.besideCommand": "Open the Transcript in a split on the left",
   "meetings.views.label": "Meeting views",
   "meetings.views.mine": "My notes",
   "meetings.views.notes": "Notes",

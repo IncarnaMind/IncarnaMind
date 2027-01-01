@@ -17,10 +17,17 @@ describe("Find in Document matches as the User reads (#1464)", () => {
     expect(findInText("anything", "   ")).toEqual([]);
   });
 
-  test("a folded text keeps its offsets, so a match maps back to the words drawn", () => {
-    for (const text of ["ＡＢＣ", "ﬁne", "Ǆemal", "①②", "tide"]) {
-      expect(foldText(text)).toHaveLength(text.length);
-    }
+  test("a match maps back to exact original offsets even when folding changes length, accents, or script", () => {
+    expect(findInText("ﬁne cafe\u0301 bar", "fine")).toEqual([{ start: 0, end: 3 }]);
+    expect(findInText("ﬁne cafe\u0301 bar", "ne")).toEqual([{ start: 1, end: 3 }]);
+    expect(findInText("ﬁne cafe\u0301 bar", "cafe")).toEqual([{ start: 4, end: 9 }]);
+    expect(findInText("ﬁne cafe\u0301 bar", "bar")).toEqual([{ start: 10, end: 13 }]);
+    expect(findInText("İstanbul café 財務報表", "istanbul cafe 财务报表")).toEqual([
+      { start: 0, end: 18 },
+    ]);
+    // Expanded ligatures do not double-count the same original character.
+    expect(findInText("ﬀ", "f")).toEqual([{ start: 0, end: 1 }]);
+    expect(foldText("ＡＢＣ")).toBe("abc");
   });
 
   test("white space in a query matches any run of white space, as the page draws it", () => {
@@ -28,6 +35,7 @@ describe("Find in Document matches as the User reads (#1464)", () => {
       { start: 5, end: 26 },
     ]);
     expect(findInText("the tide", "the   tide")).toHaveLength(1);
+    expect(findInText("the\u00a0tide", "the tide")).toHaveLength(1);
     expect(findInText("the.tide", "the tide")).toEqual([]);
     expect(findInText("a (b) c", "(b) c")).toEqual([{ start: 2, end: 7 }]);
   });
@@ -103,10 +111,28 @@ describe("Find in the words a viewer draws (#1464)", () => {
     expect(found(root, "SLIDE")).toEqual(["slide"]);
   });
 
-  test("full-width words drawn are found by a half-width query, and Chinese by Chinese", () => {
-    const root = host("<p>ＲＥＶＥＮＵＥ 收入</p><p>revenue，收入</p>");
+  test("a picture's words laid unseen over a slide are found, a row at a time", () => {
+    const root = host(
+      `<div aria-hidden="true" data-quote-skip data-picture-words><span>Crane hire\t</span><span>$315</span><br><span>Pilotage</span></div>`,
+    );
+    expect(found(root, "crane hire $315")).toEqual(["Crane hire\t$315"]);
+    expect(found(root, "$315 pilotage")).toEqual(["$315Pilotage"]);
+    expect(found(root, "315pilotage")).toEqual([]);
+  });
+
+  test("full-width, accented, ligature, and traditional/simplified words map back to the exact letters drawn", () => {
+    const root = host("<p>ＲＥＶＥＮＵＥ 收入 ﬁne cafe\u0301 財務報表</p><p>revenue，收入</p>");
     expect(found(root, "revenue")).toEqual(["ＲＥＶＥＮＵＥ", "revenue"]);
     expect(found(root, "收入")).toEqual(["收入", "收入"]);
+    expect(found(root, "fine")).toEqual(["ﬁne"]);
+    expect(found(root, "cafe")).toEqual(["cafe\u0301"]);
+    expect(found(root, "财务报表")).toEqual(["財務報表"]);
+
+    // Mutating a DOM text node invalidates its cached folded form.
+    const textNode = root.firstChild?.firstChild as Text;
+    textNode.data = "Updated 財務報表";
+    expect(found(root, "updated")).toEqual(["Updated"]);
+    expect(found(root, "revenue")).toEqual(["revenue"]);
   });
 });
 
@@ -189,5 +215,38 @@ describe("Find in a spreadsheet searches its sheets, not the cells drawn (#1464)
       shown: new Map([[cellIndex(1, 0), { text: "" }]]),
     } as Sheet["layout"];
     expect(sheetMatches(foldWorkbook([hiddenSheet]), "secret")).toEqual([]);
+  });
+
+  test("searches worked-out formula values in row/column order and skips cells drawn as a dash", () => {
+    const ledger = sheet("Ledger", [
+      [1, 0, "Total"],
+      [3, 0, "250"],
+    ]);
+    ledger.layout = {
+      shown: new Map(),
+      noValue: new Set([cellIndex(1, 1), cellIndex(2, 0), cellIndex(2, 1)]),
+    } as unknown as Sheet["layout"];
+    const worked = new Map([
+      [
+        "Ledger",
+        {
+          cells: new Map([
+            [cellIndex(1, 1), "250"],
+            [cellIndex(2, 0), "250"],
+          ]),
+          numbers: new Map(),
+          // B2 could not be worked out (drawn as "—"): must never match.
+          notWorked: new Set([cellIndex(2, 1)]),
+        },
+      ],
+    ]);
+
+    const folded = foldWorkbook([ledger], worked);
+    expect(sheetMatches(folded, "250")).toEqual([
+      { sheet: 0, row: 1, column: 1, nth: 0 },
+      { sheet: 0, row: 2, column: 0, nth: 0 },
+      { sheet: 0, row: 3, column: 0, nth: 0 },
+    ]);
+    expect(sheetMatches(folded, "\u2014")).toEqual([]);
   });
 });

@@ -21,7 +21,7 @@
 // "long" reads the ferry interviews step by step, each step waiting until the number in the mode
 // file's ".step" file reaches it, then answers with Citations; "page" streams its thinking, a read,
 // a quote and a change as partial messages do, held the same way, and writes the change; "lost" finds no conversation to resume, then changes as "change" does; "make" writes
-// a new Note, proposes a change to the Note the mode file's ".other" file names, and makes a page.
+// a new Note, proposes a change to the Note the mode file's ".other" file names, and makes a page; "make-quiet" does it with no words.
 // The init event names the model `--model` asked for, as Claude Code's does, and an `initialize`
 // control request is answered with the models it offers, only in a run started with a Note
 // conversation's own flags: asked anywhere else, it answers with an error, so a spec sees no list.
@@ -106,6 +106,8 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { laidOutFile, laidOutFiles } from "./laidOutFile.mjs";
+import { plainHeading } from "./plainHeading.mjs";
+import { whileHeld } from "./whileHeld.mjs";
 
 const args = process.argv.slice(2);
 /** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
@@ -231,6 +233,11 @@ const gate = async (n) => {
 
 /** A Note's conversation, with its own abilities: the host answers its questions (#3653). */
 const own = args[args.indexOf("--permission-prompt-tool") + 1] === "stdio";
+// A sealed run's instructions, whole as they reached it.
+if (!own && modeFile !== "" && args.includes("--system-prompt-file")) {
+  const file = args[args.indexOf("--system-prompt-file") + 1] ?? "";
+  writeAtomic(`${modeFile}.instructions`, readFileSync(file, "utf8"));
+}
 // The mode chosen by IncarnaMind's input starts the run (#3765); else the User's own settings.
 const chosenMode = args.includes("--permission-mode")
   ? args[args.indexOf("--permission-mode") + 1]
@@ -1120,23 +1127,23 @@ async function run(message) {
     );
     return;
   }
-  if (inNote && mode === "make") {
+  if (inNote && (mode === "make" || mode === "make-quiet")) {
     // Writes a new Note, proposes a change to another Note the spec names, and makes a page.
     const other = readOr(`${modeFile}.other`, "");
-    sayText("Writing up the delays as a new note.");
+    if (mode === "make") sayText("Writing up the delays as a new note.");
     await use("create_mind", {
       title: "Ferry delays: what the interviews say",
       markdown:
         "# Ferry delays: what the interviews say\n\nThe 07:40 crossing from Kestrel Bay leaves late most weekdays, because the freight vans load first.\n",
     });
-    sayText("Fixing the departure time in the timetable note.");
+    if (mode === "make") sayText("Fixing the departure time in the timetable note.");
     const read = await use("read_mind", { mindId: other, named: true });
     await use("propose_changes", {
       mindId: other,
       version: read?.version,
       changes: [{ paragraph: "¶1", text: "The 07:40 crossing leaves at about 07:55 on weekdays." }],
     });
-    sayText("Making a page for the harbour board.");
+    if (mode === "make") sayText("Making a page for the harbour board.");
     await use("publish_canvas", {
       title: "Kestrel Bay ferry delays",
       html: "<!doctype html><html><body><h1>Kestrel Bay ferry delays</h1><p>The 07:40 crossing leaves late most weekdays.</p></body></html>",
@@ -1147,7 +1154,9 @@ async function run(message) {
       subtype: "success",
       is_error: false,
       result:
-        "I wrote a new note on the delays, proposed one change to “Ferry timetable”, and made a page for the harbour board.",
+        mode === "make-quiet"
+          ? ""
+          : "I wrote a new note on the delays, proposed one change to “Ferry timetable”, and made a page for the harbour board.",
     });
     return;
   }
@@ -1833,12 +1842,18 @@ async function run(message) {
     do {
       const sentences = batch.sentences ?? [];
       if (mode === "check-bare") slip("report_check");
+      await whileHeld(modeFile);
+      let judged = 0;
       batch = await use("report_check", {
         mindId,
         task: batch.task,
-        results: sentences.map((sentence, index) => resultOf(sentence, at + index)),
+        results: sentences.map((sentence) =>
+          !sentence.cell && plainHeading(sentence.text)
+            ? { n: sentence.n, verdict: "nothing to check" }
+            : resultOf(sentence, at + judged++),
+        ),
       });
-      at += sentences.length;
+      at += judged;
     } while (batch?.task && (batch.sentences ?? []).length > 0);
   };
   if (mode === "check-reply-good" || mode === "check-reply-mixed") {

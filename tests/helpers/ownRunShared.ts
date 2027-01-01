@@ -6,6 +6,7 @@
 
 import { expect } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
+import type { GivenWorking, SumGap } from "../../src/core/answers/checks/tableTotals";
 import type { OwnAiCheckEnd, OwnAiCheckProgress } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { connectLegacyAgent, startAgentsCore } from "./agents";
@@ -26,12 +27,30 @@ export interface Given {
   sentences?: {
     n: number;
     text: string;
+    frame?: number;
     cell?: string;
+    row?: string;
+    column?: string;
+    takesOnly?: string[];
+    rowText?: string;
+    sums?: SumGap[];
+    workings?: GivenWorking[];
+    links?: { on: string; document: string }[];
     clauses?: string[];
     passages?: string[];
     cited?: string[];
   }[];
-  passages?: { ref: string; passageId: string; location?: string | null; text: string }[];
+  citedNumbers?: { number: number; entry: string }[];
+  references?: { b: number; text: string }[];
+  passages?: {
+    ref: string;
+    passageId: string;
+    document: string;
+    folder?: string;
+    location?: string | null;
+    text: string;
+  }[];
+  frames?: { id: number; above?: string; headers?: string; rowLine?: string }[];
   left?: number;
   next?: string | null;
   marked?: number;
@@ -121,6 +140,7 @@ export function judging(log: {
     let call = await called(agent, "check_mind_yourself", { mindId });
     log.bytes.push(call.bytes);
     let given = call.given;
+    let refusedInRow = 0;
     while ((given.sentences ?? []).length > 0 && given.task) {
       log.drawn.push((given.sentences ?? []).map((each) => each.text));
       await log.before?.();
@@ -130,7 +150,14 @@ export function judging(log: {
         results: supportedFrom(given),
       });
       if (call.refused) {
+        refusedInRow += 1;
+        if (refusedInRow >= 3) {
+          log.bytes.push(call.bytes);
+          break;
+        }
         call = await called(agent, "check_mind_yourself", { mindId });
+      } else {
+        refusedInRow = 0;
       }
       log.bytes.push(call.bytes);
       given = call.given;
@@ -139,7 +166,21 @@ export function judging(log: {
   };
 }
 
-export function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>) {
+/** A program's run, over at once when it is ended, whatever it waits for. */
+async function whileRunning(signal: AbortSignal, act: () => Promise<RunEnd>): Promise<RunEnd> {
+  signal.throwIfAborted();
+  const acting = act();
+  acting.catch(() => undefined);
+  return new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    acting.then(resolve, reject);
+  });
+}
+
+export function runner(
+  act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
+  { rulesOnPages = false, endsWhileWaiting = false } = {},
+) {
   const runs: RunRequest[] = [];
   const adapter: OwnAiRunner = {
     installed: async () => true,
@@ -148,12 +189,20 @@ export function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEn
     status: async () => ({ kind: "ready" }),
     async run(request) {
       runs.push(request);
+      // As the app's own runner does for the programs that keep a session's instructions (#4036).
+      if (!rulesOnPages) request.rules?.held();
       request.started?.();
-      return act(await connectLegacyAgent(request.server), request);
+      const acting = async () => act(await connectLegacyAgent(request.server), request);
+      return endsWhileWaiting ? whileRunning(request.signal, acting) : acting();
     },
+    endsWhileWaiting: () => endsWhileWaiting,
   };
   return { adapter, runs };
 }
+
+/** A program that didn't take a check's rules into its instructions, so each page brings them. */
+export const pagedRulesRunner = (act: Parameters<typeof runner>[0]) =>
+  runner(act, { rulesOnPages: true });
 
 /**
  * A User with no model set up, the stations' log in "Coast", Claude Code or `program` (Codex

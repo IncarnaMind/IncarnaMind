@@ -226,7 +226,7 @@ describe("A Canvas deleted", () => {
     ).toEqual([{ purged: 1 }]);
     expect(await core.listDeleted()).toEqual([]);
     await expect(core.restore([{ kind: "canvas", id: gone }])).rejects.toThrow(
-      "“Tide report” was deleted permanently, so it can’t be restored.",
+      "It was deleted permanently, so it can’t be restored.",
     );
     // Coast, which this agent wasn't given, is more than it reaches (#3544).
     expect(await reads(agent, gone)).toBe(`${NOT_REACHED} ${translate("en", "agents.notShared")}`);
@@ -287,7 +287,7 @@ describe("A Canvas deleted", () => {
 
     await vi.waitFor(async () => expect(await keptFiles(canvasFiles)).toEqual([sha256(FERRY)]));
     await expect(reopened.restore([{ kind: "canvas", id: old }])).rejects.toThrow(
-      "“Old” was deleted permanently, so it can’t be restored.",
+      "It was deleted permanently, so it can’t be restored.",
     );
     await reopened.restore([{ kind: "canvas", id: recent }]);
     expect((await reopened.listCanvases()).map((canvas) => canvas.id)).toEqual([recent]);

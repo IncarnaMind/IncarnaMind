@@ -3,11 +3,9 @@
  * instead of staying "being read", and is read again by itself, less and less often, until its
  * text is kept. The refusal may be all a full disk lets us say, so it is held here too.
  */
+import { createWriteRest } from "../refusedWrites";
 import type { Database } from "../storage";
 import { unsavedReason } from "../unsavedChanges";
-
-const FIRST_WAIT_MS = 30_000;
-const LONGEST_WAIT_MS = 10 * 60_000;
 
 interface Row {
   id: string;
@@ -15,6 +13,9 @@ interface Row {
   failure_reason: string | null;
   failure_message: string | null;
 }
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 export function createRefusedReads(deps: {
   db: Database;
@@ -25,29 +26,35 @@ export function createRefusedReads(deps: {
   readAgain(documentId: string): void;
   reportError(error: unknown): void;
 }) {
-  const refused = new Map<string, string>();
-  let wait = FIRST_WAIT_MS;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  /** What each is told to have failed with; null while the refusal may pass in a moment. */
+  const refused = new Map<string, string | null>();
+  const rest = createWriteRest(() => {
+    try {
+      for (const id of [...refused.keys()]) deps.db.background(() => deps.readAgain(id));
+    } catch (error) {
+      if (!rest.passing()) sayFailed(error);
+      throw error;
+    }
+  }, deps.reportError);
 
-  const plan = () => {
-    if (timer !== null || refused.size === 0) return;
-    timer = setTimeout(() => {
-      timer = null;
-      wait = Math.min(wait * 2, LONGEST_WAIT_MS);
-      try {
-        for (const id of [...refused.keys()]) deps.readAgain(id);
-      } catch (error) {
-        if (unsavedReason(error) === "other") deps.reportError(error);
-        plan();
-      }
-    }, wait);
-    timer.unref?.();
-  };
+  /** The refusal didn't pass in a moment: each it was held back for says so now. */
+  function sayFailed(error: unknown): void {
+    for (const [id, told] of refused) {
+      if (told !== null) continue;
+      refused.set(id, messageOf(error));
+      deps.announce(id);
+    }
+  }
 
   return {
     add(documentId: string, error: unknown): void {
       deps.reportError(error);
-      const message = error instanceof Error ? error.message : String(error);
+      if (unsavedReason(error) === "busy" && rest.passing()) {
+        refused.set(documentId, null);
+        rest.begin();
+        return;
+      }
+      const message = messageOf(error);
       try {
         deps.db.run(
           `UPDATE documents SET status = ?, failure_reason = 'processing-error',
@@ -60,7 +67,7 @@ export function createRefusedReads(deps: {
       }
       refused.set(documentId, message);
       deps.announce(documentId);
-      if (unsavedReason(error) !== "other") plan();
+      if (unsavedReason(error) !== "other") rest.begin();
     },
     /** It is queued again, or gone. */
     forget(documentId: string): void {
@@ -68,12 +75,12 @@ export function createRefusedReads(deps: {
     },
     stored(documentId: string): void {
       refused.delete(documentId);
-      wait = FIRST_WAIT_MS;
+      rest.written();
     },
     /** The row as it is told: failed, when the failure itself couldn't be written. */
     shown<T extends Row>(row: T): T {
       const message = refused.get(row.id);
-      return message === undefined || (row.status !== "extracting" && row.status !== "queued")
+      return message == null || (row.status !== "extracting" && row.status !== "queued")
         ? row
         : {
             ...row,
@@ -83,7 +90,7 @@ export function createRefusedReads(deps: {
           };
     },
     close(): void {
-      if (timer !== null) clearTimeout(timer);
+      rest.end();
       refused.clear();
     },
   };

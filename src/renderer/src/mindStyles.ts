@@ -24,25 +24,50 @@ import { core } from "./core";
 import { logCaught } from "./errorLog";
 import { translateNow } from "./i18n";
 import type { Words } from "./lineNames";
+import { useMindStylePanel } from "./mindStylePanel";
 import type { Translate } from "./objects";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
 interface MindStylesState {
   byMind: Readonly<Record<string, MindStyle>>;
+  problems: Readonly<Record<string, unknown>>;
   know(mindId: string, style: MindStyle): void;
+  setProblem(mindId: string, error: unknown): void;
+  clearProblem(mindId: string): void;
 }
 
 const useMindStyles = create<MindStylesState>()((set) => ({
   byMind: {},
+  problems: {},
   know: (mindId, style) =>
     set((state) => {
       const known = state.byMind[mindId];
-      return known && sameStyle(known, style)
-        ? state
-        : { byMind: { ...state.byMind, [mindId]: style } };
+      const hasProblem = mindId in state.problems;
+      if (known && sameStyle(known, style) && !hasProblem) return state;
+      const { [mindId]: _gone, ...problems } = state.problems;
+      return {
+        ...(known && sameStyle(known, style)
+          ? {}
+          : { byMind: { ...state.byMind, [mindId]: style } }),
+        ...(hasProblem ? { problems } : {}),
+      };
+    }),
+  setProblem: (mindId, error) =>
+    set((state) => ({ problems: { ...state.problems, [mindId]: error } })),
+  clearProblem: (mindId) =>
+    set((state) => {
+      if (!(mindId in state.problems)) return state;
+      const { [mindId]: _gone, ...problems } = state.problems;
+      return { problems };
     }),
 }));
+
+export const useMindStyleProblem = (mindId: string): unknown =>
+  useMindStyles((state) => state.problems[mindId] ?? null);
+
+export const clearMindStyleProblem = (mindId: string): void =>
+  useMindStyles.getState().clearProblem(mindId);
 
 /** The Mind's style as the window has it: the default until the core has said. */
 export function useMindStyle(mindId: string): MindStyle {
@@ -100,43 +125,80 @@ async function apply(mindId: string, style: MindStyle): Promise<void> {
   useMindStyles.getState().know(mindId, await core.setMindStyle(mindId, style));
 }
 
+const mountedStyleMenus = new Map<string, number>();
+
+export function registerStyleMenu(mindId: string): () => void {
+  mountedStyleMenus.set(mindId, (mountedStyleMenus.get(mindId) ?? 0) + 1);
+  return () => {
+    const left = (mountedStyleMenus.get(mindId) ?? 0) - 1;
+    if (left > 0) mountedStyleMenus.set(mindId, left);
+    else mountedStyleMenus.delete(mindId);
+  };
+}
+
+function reportStyleProblem(mindId: string, error: unknown): void {
+  if (
+    useMindStylePanel.getState().open?.mindId === mindId ||
+    (mountedStyleMenus.get(mindId) ?? 0) > 0
+  ) {
+    useMindStyles.getState().setProblem(mindId, error);
+  } else {
+    useAppStore.getState().reportError(error);
+  }
+}
+
 async function change(
   mindId: string,
   update: (style: MindStyle) => MindStyle,
   said: Words,
-): Promise<void> {
-  const before = await currentStyle(mindId);
+  onError?: (error: unknown) => void,
+): Promise<boolean> {
+  const { clearProblem, know } = useMindStyles.getState();
+  const report = (error: unknown) => (onError ? onError(error) : reportStyleProblem(mindId, error));
+  clearProblem(mindId);
+  let before: MindStyle;
+  try {
+    before = await currentStyle(mindId);
+  } catch (error) {
+    report(error);
+    return false;
+  }
   const next = update(before);
-  if (sameStyle(before, next)) return;
-  const { know } = useMindStyles.getState();
+  if (sameStyle(before, next)) return true;
   know(mindId, next);
   try {
     await apply(mindId, next);
   } catch (error) {
     know(mindId, before);
-    useAppStore.getState().reportError(error);
-    return;
+    report(error);
+    return false;
   }
   useUndo.getState().push({
     said,
     undo: () => apply(mindId, before),
     redo: () => apply(mindId, next),
   });
+  return true;
 }
 
-export const chooseFont = (mindId: string, font: MindFont) =>
+export const chooseFont = (
+  mindId: string,
+  font: MindFont,
+  options?: { onError?: (error: unknown) => void },
+) =>
   change(
     mindId,
     (style) => ({ ...style, font }),
     (t) => t("mindStyle.fontChanged", { font: fontLabel(font, t) }),
+    options?.onError,
   );
 
-export const chooseSize = (mindId: string, size: TextSize) =>
+export const chooseSize = (mindId: string, size: TextSize): Promise<void> =>
   change(
     mindId,
     (style) => ({ ...style, size }),
     (t) => t("mindStyle.sizeChanged", { size: t(SIZE_LABELS[size]) }),
-  );
+  ).then(() => undefined);
 
 /** A line spacing as menus say it: Default, Single, 1.15, 1.5, Double, or the multiple typed. */
 export function lineSpacingLabel(lineSpacing: LineSpacing): string {
@@ -146,28 +208,28 @@ export function lineSpacingLabel(lineSpacing: LineSpacing): string {
   return String(lineSpacing);
 }
 
-export const chooseLineSpacing = (mindId: string, lineSpacing: LineSpacing) =>
+export const chooseLineSpacing = (mindId: string, lineSpacing: LineSpacing): Promise<void> =>
   change(
     mindId,
     (style) => ({ ...style, lineSpacing }),
     (t) => t("mindStyle.lineSpacingChanged", { spacing: lineSpacingLabel(lineSpacing) }),
-  );
+  ).then(() => undefined);
 
 /** Makes `style` the one new Minds start in; Undo puts the one before back. */
 export async function makeDefaultForNewMinds(style: MindStyle): Promise<void> {
-  const { settings, updateSettings, reportError } = useAppStore.getState();
+  const { settings, saveSettings, reportError } = useAppStore.getState();
   const before = settings?.user.newMindStyle ?? DEFAULT_MIND_STYLE;
   if (sameStyle(before, style)) return;
   try {
-    await updateSettings({ user: { newMindStyle: style } });
+    await saveSettings({ user: { newMindStyle: style } });
   } catch (error) {
     reportError(error);
     return;
   }
   useUndo.getState().push({
     said: (t) => t("mindStyle.defaultSet"),
-    undo: () => updateSettings({ user: { newMindStyle: before } }),
-    redo: () => updateSettings({ user: { newMindStyle: style } }),
+    undo: () => saveSettings({ user: { newMindStyle: before } }),
+    redo: () => saveSettings({ user: { newMindStyle: style } }),
   });
 }
 

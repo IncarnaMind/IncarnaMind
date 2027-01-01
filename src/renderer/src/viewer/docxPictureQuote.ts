@@ -6,10 +6,11 @@ import { type RefObject, useEffect, useState } from "react";
 import type { Document, ScannedText } from "../../../core/api";
 import { quoteInUnits } from "../../../shared/locations";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import type { ViewerTarget } from "../store";
 import { quotesOf } from "./citedPlace";
 import type { DrawnWord } from "./docxDraw";
-import { startOf } from "./quoteSteps";
+import { addQuote, quoteSelector, startOf } from "./quoteSteps";
 import { scrollToElement } from "./viewScroll";
 
 interface ReadPicture {
@@ -92,7 +93,7 @@ export function useQuotedPictures({
         if (current) setPictures((before) => (before.length + read.length === 0 ? before : read));
       },
       // Without them, the Citation opens at its section, as before they were read.
-      (error: unknown) => console.error(error),
+      logCaught,
     );
     return () => {
       current = false;
@@ -112,12 +113,12 @@ export function useQuotedPictures({
     let opening: HTMLElement | null = null;
     let found = false;
     for (const [index, quote] of quotesOf(target).entries()) {
-      if (root.querySelector(`[data-quote-index="${index}"]`)) continue;
+      if (root.querySelector(quoteSelector(index))) continue;
       const picture = pictureOf(root, section()?.range ?? null, pictures, target, quote);
       if (!picture) continue;
       picture.dataset.cited = "";
       picture.dataset.quoteHighlight = "";
-      picture.dataset.quoteIndex = String(index);
+      addQuote(picture, index);
       found = true;
       if (index === startOf(target)) opening = picture;
     }

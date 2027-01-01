@@ -70,7 +70,10 @@ export function isInText(on: Y.XmlElement | Record<string, unknown> | undefined)
 export const isRemoved = (element: Y.XmlElement): boolean =>
   changeForChecks(changesAround(element)) === "removed";
 
-export function inlinePieces(element: Y.XmlElement): InlineTextPiece[] {
+export function inlinePieces(
+  element: Y.XmlElement,
+  options: { documentChipWords?: boolean } = {},
+): InlineTextPiece[] {
   const gone = isRemoved(element);
   const pieces: InlineTextPiece[] = [];
   for (const { text, said, node, from, to, changes } of stretchesOf(element)) {
@@ -78,7 +81,7 @@ export function inlinePieces(element: Y.XmlElement): InlineTextPiece[] {
     if (gone || changeForChecks(changes) === "removed")
       pieces.push({ kind: "removed", text: text ?? INLINE_NODE, from, to });
     else if (node instanceof Y.XmlElement)
-      pieces.push(nodePiece(node.nodeName, node.getAttributes(), { from, to }));
+      pieces.push(nodePiece(node.nodeName, node.getAttributes(), { from, to }, options));
     else if (last?.kind === "text" && last.to === from)
       pieces.splice(-1, 1, {
         ...last,

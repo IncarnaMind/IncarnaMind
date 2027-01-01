@@ -151,7 +151,7 @@ export function AllHeader({
         {t("all.title")}
       </h1>
       <div className="flex flex-wrap items-center gap-x-4 border-b border-rule">
-        <div role="tablist" aria-label={t("all.filters")} className="flex gap-4">
+        <div role="tablist" aria-label={t("all.filters")} className="flex flex-wrap gap-x-4">
           {ALL_FILTERS.map((each) => (
             <button
               key={each}

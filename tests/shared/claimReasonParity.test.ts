@@ -263,9 +263,9 @@ const PART_GOLDEN: readonly (readonly [
   [
     "not-checked-no-evidence",
     "Not checked",
-    "Verdict hidden: the model’s quote isn’t in that Document.",
+    "Couldn’t confirm: your AI’s quote isn’t in that Document.",
     "未核对",
-    "不显示结论：模型给出的引文不在那个文档中。",
+    "未能确认：你的 AI 给出的引文不在那个文档中。",
     0,
   ],
   [
@@ -978,7 +978,7 @@ const PART_GOLDEN: readonly (readonly [
     "Not found",
     "I read all of “Harbour” and didn’t find this.",
     "未找到",
-    "我已通读“Harbour”，没有找到。",
+    "已通读“Harbour”，未找到相关内容。",
     0,
   ],
   [

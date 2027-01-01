@@ -83,6 +83,29 @@ export function detectLanguage(text: string, minimumWords = MIN_COMMON_WORDS): T
   return bestCount >= minimumWords ? best : null;
 }
 
+/** What a text quotes or adds in brackets, on one line. */
+const SET_APART =
+  /“[^”\n]*”|"[^"\n]*"|「[^」\n]*」|『[^』\n]*』|‘[^’\n]*’|《[^》\n]*》|\([^()\n]*\)|（[^（）\n]*）/gu;
+
+/**
+ * The language a text's own words are in: an English report that quotes a Chinese contract's
+ * clauses is English, though most of its characters are the contract's (#5125).
+ */
+export const detectOwnLanguage = (text: string): TextLanguage | null =>
+  detectLanguage(text.replace(SET_APART, " ")) ?? detectLanguage(text);
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/** Whether two texts are in different languages; one too short to tell is told by its script. */
+export function inDifferentLanguages(one: string, other: string): boolean {
+  if (!/\p{L}/u.test(one) || !/\p{L}/u.test(other)) return false;
+  const [first, second] = [detectOwnLanguage(one), detectOwnLanguage(other)];
+  if (first !== null && second !== null) return first !== second;
+  const inCjk = (text: string) =>
+    count(text, CJK) > 0 && count(text, CJK) >= count(text, /\p{Script=Latin}+/gu);
+  return inCjk(one) !== inCjk(other);
+}
+
 /** A language holds a fair part of a text from this share of it: two halves of a call, not a quotation. */
 const FAIR_PART = 0.25;
 /** About a paragraph, so each half of a text that changes language is told by itself. */

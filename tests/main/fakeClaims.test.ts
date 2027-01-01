@@ -54,3 +54,17 @@ test("the scripted sorter can leave the last sentence undecided", () => {
   const reply = fakeClaims(options(findClaimsPrompt(sentences)), { undecidedLast: true });
   expect(readSortWords(reply ?? "", [1, 2])).toEqual(new Map([[1, "claim"]]));
 });
+
+test("the scripted sorter sets a plain title aside while keeping a factual line", () => {
+  const sentences = [
+    { number: 1, text: "Ships and boats" },
+    { number: 2, text: "Revenue fell 12% in Q3." },
+  ];
+  const reply = fakeClaims(options(findClaimsPrompt(sentences)));
+  expect(readSortWords(reply ?? "", [1, 2])).toEqual(
+    new Map([
+      [1, "no"],
+      [2, "claim"],
+    ]),
+  );
+});

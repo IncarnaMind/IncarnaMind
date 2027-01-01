@@ -21,7 +21,6 @@ import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   type ConversationMessage,
-  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MIND_TEXT_ORIGINS_FIELD,
   type MindFocus,
   PICTURE_NODE,
@@ -30,16 +29,17 @@ import {
   type ThirdPartySource,
 } from "../api";
 import { keywordTerms, keywordText } from "../documents/keywords";
+import { leftOut } from "../leftOut";
 import { type ReviewReading, reviewReading } from "../mindText";
 import { asData } from "../promptData";
 import type { RunPicture } from "../runs/engine";
-import { attribute, contentMarkdown, textAttribute, toMarkdown } from "./blocks";
+import { contentMarkdown, textAttribute, toMarkdown } from "./blocks";
 import type { ContextCitations } from "./contextCitations";
 import { answerMarkdown } from "./contextText";
+import type { ContextWall } from "./contextWall";
 import type { AnswerMessage } from "./engine";
-import { askedAbout, CALL_TAGS, onScreenLine } from "./prompt";
+import { askedAbout, CALL_TAGS } from "./prompt";
 import {
-  type ChangeStates,
   type MindNames,
   RECORD_BLOCK,
   TOOL_RECORD,
@@ -181,19 +181,20 @@ function pieceOf(
   review?: ReviewReading,
   ids?: ContextCitations,
   missingNumber?: string,
+  wall?: ContextWall,
 ): Piece | null {
   if (block.nodeName === QUESTION_BLOCK) {
-    const text = toMarkdown(block, documents, review, ids, missingNumber);
+    const text = toMarkdown(block, documents, review, ids, missingNumber, false, wall);
     return text ? { role: "user", text } : null;
   }
   if (block.nodeName === ANSWER_BLOCK) {
     if (textAttribute(block, "status") === "failed") return null;
-    const text = contentMarkdown(block, documents, review, ids, missingNumber);
+    const text = contentMarkdown(block, documents, review, ids, missingNumber, wall);
     return text ? { role: "assistant", text } : null;
   }
   // A Note.
-  if (attribute(block, INCLUDE_IN_CONTEXT_ATTRIBUTE) === false) return null;
-  const text = toMarkdown(block, documents, review, ids, missingNumber);
+  if (leftOut(block)) return null;
+  const text = toMarkdown(block, documents, review, ids, missingNumber, true, wall);
   return text ? { role: "user", text } : null;
 }
 
@@ -348,6 +349,7 @@ export function readMind(
   applied: ReadonlySet<string> = new Set(),
   /** The words the mark where a figure couldn't be calculated reads as (#2577). */
   missingNumber?: string,
+  wall?: ContextWall,
 ): MindReading {
   const recordedOrigins = blocks.doc?.getMap<unknown>(MIND_TEXT_ORIGINS_FIELD);
   const recorded = recordedOrigins && recordedOrigins.size > 0 ? recordedOrigins : null;
@@ -361,12 +363,12 @@ export function readMind(
   const review = reviewReading(blocks, applied);
   for (const block of blocks.toArray()) {
     if (!(block instanceof Y.XmlElement)) continue;
-    const piece = pieceOf(block, documents, review, ids, missingNumber);
+    const piece = pieceOf(block, documents, review, ids, missingNumber, wall);
     const id = textAttribute(block, BLOCK_ID_ATTRIBUTE);
     if (id) {
       byId.set(id, {
         index: piece ? read.length : read.length - 1,
-        excluded: attribute(block, INCLUDE_IN_CONTEXT_ATTRIBUTE) === false,
+        excluded: leftOut(block),
       });
       if (block.nodeName === PICTURE_NODE) picturesById.set(id, block);
     }
@@ -642,15 +644,7 @@ interface ConversationContextOptions {
   budget?: number;
   documents?: Documents;
   mindNames?: MindNames;
-  /** What became of the changes the earlier Answers made: waiting, accepted or rejected. */
-  changeStates?: ChangeStates;
-  /** The names of the Documents open on screen, the focused group's first. */
-  onScreen?: readonly string[];
-  /** What the Question's Search scope and the Folder in front are named, just before the Question (#2529). */
-  scopeLine?: string;
   ids?: ContextCitations;
-  /** The pictures the User picked on pages to ask about (#118), sent with the Question. */
-  pictures?: readonly AskedPicture[];
 }
 
 /**
@@ -668,11 +662,7 @@ export function conversationContextOf(
     budget = QUESTION_CONTEXT_TOKEN_BUDGET,
     documents = null,
     mindNames = () => null,
-    changeStates,
-    onScreen = [],
-    scopeLine = "",
     ids,
-    pictures = [],
   }: ConversationContextOptions = {},
 ): QuestionContextWithOrigins {
   const pieces: Piece[] = earlier.flatMap((message): Piece[] => {
@@ -683,7 +673,7 @@ export function conversationContextOf(
       );
       return message.text ? [{ role: "user", text: askedAbout({ ...message, quotes }) }] : [];
     }
-    const record = toolRecord(message.toolCalls, mindNames, message.citations.length, changeStates);
+    const record = toolRecord(message.toolCalls, mindNames, message.citations.length);
     const text =
       message.status === "failed"
         ? ""
@@ -708,9 +698,9 @@ export function conversationContextOf(
       ...recorded,
     ];
   });
-  const asked = askedText(onScreen, mind?.selection ?? "", question, scopeLine);
+  const asked = askedText(mind?.selection ?? "", question);
   const kept = keptWithinBudget(pieces.reverse(), budget - estimateTokens(asked));
-  const withPictures = [...(mind?.pictures ?? []), ...pictures];
+  const withPictures = mind?.pictures ?? [];
   return {
     context: {
       messages: withMind(
@@ -726,19 +716,10 @@ export function conversationContextOf(
 }
 
 /**
- * The end of the Question's message: the Documents on screen, the selection, the Search scope,
- * then the Question. With the Question, not the Mind: opening another Document then never
- * changes what a prompt cache keeps.
+ * The end of the Question's message: the selection, then the Question.
  */
-export function askedText(
-  onScreen: readonly string[],
-  selection: string,
-  question: string,
-  scopeLine = "",
-): string {
-  return [onScreenLine(onScreen), selection, scopeLine, question]
-    .filter((part) => part !== "")
-    .join("\n\n");
+export function askedText(selection: string, question: string): string {
+  return [selection, question].filter((part) => part !== "").join("\n\n");
 }
 
 /**
@@ -919,15 +900,14 @@ export function fitQuestionContext(
   budget: number,
   mind?: RequestMind,
   onCut?: (kept: MindCut) => void,
-  keep: { onScreen?: string; selection?: boolean; turn?: boolean } = {},
+  keep: { selection?: boolean; turn?: boolean } = {},
 ): AnswerMessage[] | null {
-  const parts = questionParts(messages, question, mind, keep.onScreen);
-  const { above, withText, pictures, onScreen } = parts;
+  const parts = questionParts(messages, question, mind);
+  const { above, withText, pictures } = parts;
   let { asked } = parts;
   const withQuestion = keep.selection === true && parts.selected && mind !== undefined;
   if (withQuestion) asked = `${mind.selection}\n\n${asked}`;
-  const lead = onScreen ? `${onScreen}\n\n` : "";
-  let remaining = budget - estimateTokens(lead) - estimateTokens(asked);
+  let remaining = budget - estimateTokens(asked);
   if (remaining < 0) return null;
   const range = keep.turn ? turnRange(above) : null;
   const turn = range ? above.slice(range[0], range[1]) : [];
@@ -955,30 +935,27 @@ export function fitQuestionContext(
   }
   if (!range) {
     const kept = keptWithinBudget(above.reverse(), remaining);
-    return withMind(mindText, kept, `${lead}${asked}`, pictures);
+    return withMind(mindText, kept, asked, pictures);
   }
   // What comes after the turn (Notes in front of the Question) and before it share what is left.
   const after = keptWithinBudget(above.slice(range[1]).reverse(), remaining);
   remaining -= after.reduce((sum, piece) => sum + pieceCost(piece), 0);
   const before = keptWithinBudget(above.slice(0, range[0]).reverse(), remaining);
-  return withMind(mindText, [...before, ...turn, ...after], `${lead}${asked}`, pictures);
+  return withMind(mindText, [...before, ...turn, ...after], asked, pictures);
 }
 
 /**
- * The pieces above the Question, and the Question, as `fitQuestionContext` cuts them; with
- * `onScreen`, the line naming the Documents on screen apart, where the message holds it.
+ * The pieces above the Question, and the Question, as `fitQuestionContext` cuts them.
  */
 function questionParts(
   messages: readonly AnswerMessage[],
   question: string,
   mind?: RequestMind,
-  onScreen?: string,
 ): {
   above: Piece[];
   asked: string;
   withText: boolean;
   selected: boolean;
-  onScreen: string;
   pictures: AnswerMessage["pictures"];
 } {
   const above = piecesOf(messages);
@@ -995,12 +972,9 @@ function questionParts(
   // it; if it doesn't, it is kept whole as the Question.
   let asked = question;
   let selected = false;
-  let shown = "";
   const last = above.pop();
   if (last?.role === "user" && last.text.endsWith(question)) {
     let before = last.text.slice(0, last.text.length - question.length).trim();
-    // What `askedText` puts between the selection, or the on-screen line, and the Question (the
-    // Search scope) stays with the Question, in its place (#3045).
     const apart = (part: string) => {
       const at = part ? before.lastIndexOf(part) : -1;
       if (at < 0) return false;
@@ -1010,14 +984,13 @@ function questionParts(
       return true;
     };
     selected = !!mind && apart(mind.selection);
-    if (onScreen && apart(onScreen)) shown = onScreen;
     if (before) above.push({ role: "user", text: before });
   } else if (last?.role === "user") {
     asked = last.text;
   } else if (last) {
     above.push(last);
   }
-  return { above, asked, withText, selected, onScreen: shown, pictures };
+  return { above, asked, withText, selected, pictures };
 }
 
 /**
@@ -1050,14 +1023,12 @@ export function keptWhole(
   messages: readonly AnswerMessage[],
   question: string,
   mind?: RequestMind,
-  onScreen?: string,
-): { asked: number; onScreen: number; selection: number; turn: number } {
-  const parts = questionParts(messages, question, mind, onScreen);
+): { asked: number; selection: number; turn: number } {
+  const parts = questionParts(messages, question, mind);
   const { above, asked, selected } = parts;
   const range = turnRange(above);
   return {
     asked: estimateTokens(asked),
-    onScreen: parts.onScreen ? estimateTokens(`${parts.onScreen}\n\n`) : 0,
     selection:
       selected && mind
         ? estimateTokens(`${mind.selection}\n\n${asked}`) - estimateTokens(asked)

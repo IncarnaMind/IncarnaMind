@@ -26,6 +26,7 @@ import {
   runAcpSealedCheck,
   sweepAcpRuns,
 } from "./acpAdapter";
+import { opencodeTries } from "./acpTries";
 import { object, realPathOf } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
@@ -284,6 +285,7 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   permissionModes: { actsModes: new Set(["never"]), inspectsActsMode: true },
   conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
   classifyError: classifyOpenCodeError,
+  tries: opencodeTries,
   isMissingSession: isMissingOpenCodeSession,
   asks: {
     mergeToolCall: mergeOpenCodeToolCall,
@@ -367,7 +369,10 @@ async function prepareOpenCodeSealedCheck(
     const version = await opencodeVersion(run.path, run.signal, { work, env: isolatedEnv });
     if (version.kind !== "ok") {
       await cleanup();
-      return { kind: "failed", reason: "check-unsupported" };
+      return {
+        kind: "failed",
+        reason: version.kind === "no-answer" ? "no-answer" : "check-unsupported",
+      };
     }
     const scratchReal = await realPathOf(scratch);
     const allowedRoots = scratchReal === scratch ? [scratch] : [scratch, scratchReal];
@@ -433,7 +438,10 @@ async function prepareOpenCodeSealedCheck(
         "OpenCode check stopped: installed OpenCode could not be isolated to a temporary config home.",
       );
       await cleanup();
-      return { kind: "failed", reason: "managed-settings" };
+      return {
+        kind: "failed",
+        reason: isolated === "no-answer" ? "no-answer" : "managed-settings",
+      };
     }
 
     const verified = await verifyOpenCodeSealedPermissions(
@@ -451,7 +459,12 @@ async function prepareOpenCodeSealedCheck(
       await cleanup();
       return {
         kind: "failed",
-        reason: verified === "isolation" ? "isolation" : "check-unsupported",
+        reason:
+          verified === "no-answer"
+            ? "no-answer"
+            : verified === "isolation"
+              ? "isolation"
+              : "check-unsupported",
       };
     }
 
@@ -481,6 +494,7 @@ export const OPENCODE_SEALED_CHECK_PROGRAM: AcpSealedCheckProgram = {
   serverName: SERVER,
   asks: OPENCODE_ACP_PROGRAM.asks,
   classifyError: classifyOpenCodeError,
+  tries: opencodeTries,
   isMissingSession: isMissingOpenCodeSession,
   prepareCheck: prepareOpenCodeSealedCheck,
 };

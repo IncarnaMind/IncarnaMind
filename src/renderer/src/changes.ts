@@ -178,6 +178,25 @@ export function folderLinked(
   };
 }
 
+/** A folder unlinked: undone by linking it again, which brings back what its files had, done again by unlinking it. */
+export function folderUnlinked(
+  name: string,
+  link: () => Promise<unknown>,
+  unlink: () => Promise<unknown>,
+): Undoable {
+  return {
+    said: (t) => t("undo.folderUnlinked", { name }),
+    name: (t) => t("undo.name.unlinkFolder", { name }),
+    takenBack: () => (t) => t("undo.folderLinked", { name }),
+    undo: async () => {
+      await link();
+    },
+    redo: async () => {
+      await unlink();
+    },
+  };
+}
+
 /** A Linked folder paused or resumed: undone and done again by setting it as it was and as it is. */
 export function linkedFolderPaused(
   shown: string,

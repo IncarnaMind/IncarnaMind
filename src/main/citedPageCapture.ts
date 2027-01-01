@@ -222,6 +222,9 @@ export function createCitedPageCapture({
             return;
           }
           drawnMs = Date.now() - started;
+          // The frame that shows the area can still be on its way on a slow computer: the quiet
+          // moment starts here, not at a paint before the area was drawn (#5185).
+          painted = Date.now();
           // A page that grew draws on new surfaces, and a picture asked for before the first frame
           // of its new size is dropped ("UnknownVizError", #2161); the quiet moment below doesn't
           // wait for a frame when none was painted yet. That frame holds the cited area the page

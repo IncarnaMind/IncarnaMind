@@ -47,7 +47,7 @@ export const ROW_ORDER = [
 ];
 
 /** CT_TcPr's children, in OOXML schema order (ECMA-376 §17.4.67). */
-const CELL_ORDER = [
+export const CELL_ORDER = [
   "w:cnfStyle",
   "w:tcW",
   "w:gridSpan",
@@ -235,9 +235,12 @@ export function rebuiltRowProperties(
   row: NodeJSON,
   baseRow: NodeJSON | undefined,
   header: boolean,
+  stripMarks?: ReadonlySet<"w:ins" | "w:del">,
 ): string {
   const trPr = tr ? child(tr, "w:trPr") : undefined;
   const props = Properties.ofOrder("w:trPr", trPr ? sliceOf(text, trPr) : "", ROW_ORDER);
+  props.remove("w:gridBefore", "w:gridAfter", "w:wBefore", "w:wAfter");
+  if (stripMarks && stripMarks.size > 0) props.remove(...stripMarks);
   if (header) props.set("w:tblHeader", "<w:tblHeader/>");
   else props.remove("w:tblHeader");
   const heightPx = rowHeightOf(row);
@@ -253,6 +256,25 @@ export function rebuiltRowProperties(
     }
   }
   return props.toXml();
+}
+
+/** Whether a table has the rows, cells and merges it had. */
+export function sameTableShape(baseRows: readonly NodeJSON[], rows: readonly NodeJSON[]): boolean {
+  const span = (cell: NodeJSON | undefined, name: string) =>
+    Math.max(Math.trunc(Number(cell?.attrs?.[name])) || 1, 1);
+  return (
+    rows.length === baseRows.length &&
+    rows.every((row, r) => {
+      const baseCells = baseRows[r]?.content ?? [];
+      const cells = row.content ?? [];
+      return (
+        cells.length === baseCells.length &&
+        cells.every((cell, c) =>
+          ["colspan", "rowspan"].every((name) => span(cell, name) === span(baseCells[c], name)),
+        )
+      );
+    })
+  );
 }
 
 /**

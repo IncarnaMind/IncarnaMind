@@ -297,7 +297,15 @@ async function ownTranscriptRoundTrip(
     const cue = viewer.getByTestId("transcript-line").first();
     await expect(cue).toBeVisible();
     await expect(cue).toHaveAttribute("data-start", /^\d+$/);
-    expect(speech).toContain((await cue.innerText()).trim());
+    await cue.scrollIntoViewIfNeeded();
+    let cueWords = "";
+    await expect
+      .poll(async () => {
+        cueWords = (await cue.innerText()).trim();
+        return cueWords;
+      })
+      .not.toBe("");
+    expect(speech).toContain(cueWords);
     // The sheet lies over the notes, which stay where they were under it.
     expect(
       await transcript.evaluate((sheet) => {

@@ -8,7 +8,13 @@ import {
   type SystemCalendarFixture,
 } from "../../src/core/calendars/fakeSystem";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
-import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
+import {
+  createMemoryKeychain,
+  createTempDataFolder,
+  manualClock,
+  queryDatabase,
+  startCore,
+} from "../helpers/core";
 import {
   createFakeCalendarBrowser,
   createFakeCalendars,
@@ -557,6 +563,39 @@ describe("Calendars: consent, Local mode and being offline (#190)", () => {
     await vi.waitFor(async () =>
       expect(accountOf(await core.getCalendars(), "google")?.problem).toBeNull(),
     );
+  });
+
+  // protects=a calendar read while another program has the file of saved sign-ins open keeps its sign-in and is read again by itself (#5195); fails_when=the User is told to sign in again, and the calendar isn't read until they do
+  test("a sign-in that is in use for one read isn't asked for again, and the next try reads the events", async () => {
+    const keychain = createMemoryKeychain();
+    const kept = keychain.get;
+    const { core, fake, browser } = await setUp({
+      google: googleAccount(),
+      adapters: { keychain, calendarSync: { retryMs: [50] } },
+    });
+    await core.connectCalendar("google");
+    const pages = browser.opened.length;
+    const problems = new Set<unknown>();
+    core.on("calendars.changed", (state) => problems.add(accountOf(state, "google")?.problem));
+    fake.google.account.calendars[0]?.events.push({
+      ...standup,
+      id: "tides",
+      title: "Tide review",
+    });
+
+    keychain.get = async () => {
+      keychain.get = kept;
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    };
+    expect(accountOf(await core.syncCalendars(), "google")?.problem).toBe("failed");
+    expect(await titles(core)).toEqual(["Standup"]);
+
+    await vi.waitFor(async () => {
+      expect(accountOf(await core.getCalendars(), "google")?.problem).toBeNull();
+      expect((await titles(core)).sort()).toEqual(["Standup", "Tide review"]);
+    });
+    expect(problems).not.toContain("sign-in");
+    expect(browser.opened).toHaveLength(pages);
   });
 
   test("a service that keeps failing is asked less and less often", async () => {

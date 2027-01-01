@@ -138,18 +138,38 @@ export interface ClaimCheckScope {
  * table row of a file was given beside its claim, the column headings of a table that marks none and
  * the row whole (`rowGivenWith`); it keeps "file" too. "footnote": a footnote's sentence, judged as
  * one of its own; a check without it on a footnote's words is of the sentence around it (#4978).
- * "clauses": what stood in the text at each clause the sentence names (#5090).
+ * "clauses": what stood in the text at each clause the sentence names (#5090). "question": what a
+ * form asks above a short answer, which its words alone don't say. "numbers": the entries of the
+ * text's own reference list that the numbers the sentence cites stood for (#5143). "links": the
+ * web pages the sentence links to and the Documents saved from each, readable (`recordedPages`),
+ * so that a page added since asks for a new check (#5152). "work": the figures worked out from
+ * others that the check confirmed, which stands while they still work out (`WorkedFigures`).
+ * "units": unit or scale lines standing above a figure-bearing sentence in its own section (or a
+ * headingless Note/file), recorded only on results made with it so older results don't go stale.
+ * "firstRow": the leading rows a file's table row was given in `firstRow` (`rowGivenWith`),
+ * recorded only on results made with it so older results don't go stale.
+ * "context": the surrounding `tableNote`, `notes`, or `slide` text a sentence was given
+ * (`contextGiven`), recorded only when present so older results don't go stale.
+ * "sectionOpening": the `sectionOpening` delivered in a sentence's frame, recorded only when given.
  */
 export type JudgedWithKind =
   | "file"
   | "framing"
   | "frame"
   | "opening"
+  | "units"
   | "rows"
   | "sum"
   | "table"
+  | "firstRow"
+  | "context"
+  | "sectionOpening"
   | "footnote"
-  | "clauses";
+  | "clauses"
+  | "question"
+  | "numbers"
+  | "links"
+  | "work";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;
@@ -230,6 +250,8 @@ export interface DocumentsAddedSince {
   documentIds: string[];
   /** Those there before that have a newer version since, with none of it read by the check. */
   changed?: string[];
+  /** Those there before, with words of its sentence in a picture read since. */
+  pictures?: string[];
 }
 
 export interface CheckMindInput {

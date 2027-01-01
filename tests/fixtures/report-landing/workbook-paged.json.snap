@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task1>",
-      "how": "#8e16b0c35a0ac429 (17847)",
+      "how": "#fe8160420bb5ff7e (17801)",
       "sentences": [
         {
           "n": 1,
@@ -203,9 +203,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#3501eb9866edb07f (6369)"
+        "#2472967e32df9bb3 (6476)"
       ],
-      "sheetsNext": 61,
+      "sheetsNext": 62,
       "more": "139 of 166 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -246,7 +246,7 @@
         26,
         27
       ],
-      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 61 (and follow each sheetsNext), then call report_check again."
+      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 62 (and follow each sheetsNext), then call report_check again."
     }
   },
   {
@@ -265,7 +265,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#6f29c3d747370d67 (10943)"
+        "#0be48775f3d2258e (10836)"
       ]
     }
   },
@@ -280,7 +280,7 @@
       "unreported": [],
       "next": "#343e32992ddb7164 (586)",
       "task": "<task2>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -810,7 +810,7 @@
         "cell:<id30>:0:1h7v7lsghtj"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -821,7 +821,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task2>",
-      "how": "#34d08cb0997faea6 (18434)",
+      "how": "#b60a07e78d2c748f (18388)",
       "sentences": [
         {
           "n": 1,
@@ -980,9 +980,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#3501eb9866edb07f (6369)"
+        "#2472967e32df9bb3 (6476)"
       ],
-      "sheetsNext": 61,
+      "sheetsNext": 62,
       "more": "117 of 139 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -996,7 +996,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#6f29c3d747370d67 (10943)"
+        "#0be48775f3d2258e (10836)"
       ]
     }
   },
@@ -1207,7 +1207,7 @@
         "cell:<id30>:0:1h7v7lsghtj"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -1218,7 +1218,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task3>",
-      "how": "#33879d8553bc662c (18412)",
+      "how": "#c149f8b6e6d6232b (18366)",
       "sentences": [
         {
           "n": 1,
@@ -1397,9 +1397,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#bc0e009fbc5c24fd (6368)"
+        "#e4f429ebf531b12a (6475)"
       ],
-      "sheetsNext": 61,
+      "sheetsNext": 62,
       "more": "141 of 165 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -1413,7 +1413,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#6f29c3d747370d67 (10943)"
+        "#0be48775f3d2258e (10836)"
       ]
     }
   },
@@ -1428,7 +1428,7 @@
       "unreported": [],
       "next": "#dc85e3bb56e5b474 (605)",
       "task": "<task4>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -1956,7 +1956,7 @@
         "cell:<id28>:0:2cve9vzay7s"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -1967,7 +1967,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task4>",
-      "how": "#5fbbe330e8dfff8c (18453)",
+      "how": "#3e2a6767402bfbbe (18407)",
       "sentences": [
         {
           "n": 1,
@@ -2157,7 +2157,7 @@
       "unreported": [],
       "next": "#f04951383fd1d055 (627)",
       "task": "<task5>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -2707,7 +2707,7 @@
         "cell:<id51>:0:1ivg8acnazj"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -2718,7 +2718,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task5>",
-      "how": "#282d5a9d630fdb8a (18475)",
+      "how": "#c0e4aee88b419124 (18429)",
       "sentences": [
         {
           "n": 1,
@@ -2908,7 +2908,7 @@
       "unreported": [],
       "next": "#c7d966175b28e6a8 (649)",
       "task": "<task6>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -3473,7 +3473,7 @@
         "cell:<id73>:0:27uynfllvti"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -3484,7 +3484,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task6>",
-      "how": "#ca555010ac6d65d4 (18497)",
+      "how": "#ed73416dd3c674af (18451)",
       "sentences": [
         {
           "n": 1,
@@ -3643,9 +3643,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#121e60739afbc86d (6261)"
+        "#bc0e009fbc5c24fd (6368)"
       ],
-      "sheetsNext": 60,
+      "sheetsNext": 61,
       "more": "75 of 97 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -3659,7 +3659,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#59080673e9b1d666 (11050)"
+        "#6f29c3d747370d67 (10943)"
       ]
     }
   },
@@ -3674,7 +3674,7 @@
       "unreported": [],
       "next": "#599b5a322e45e6a7 (671)",
       "task": "<task7>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -4261,7 +4261,7 @@
         "cell:<id95>:0:1qxvhuzgbm3"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -4272,7 +4272,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task7>",
-      "how": "#5ecdc4162b58a472 (18519)",
+      "how": "#482e5b85c8724206 (18473)",
       "sentences": [
         {
           "n": 1,
@@ -4462,7 +4462,7 @@
       "unreported": [],
       "next": "#a0be92f703740127 (694)",
       "task": "<task8>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -5071,7 +5071,7 @@
         "cell:<id117>:0:gbnlj7pjpo"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -5082,7 +5082,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task8>",
-      "how": "#8e046c78057fda61 (18542)",
+      "how": "#6ec9b85211921ef7 (18496)",
       "sentences": [
         {
           "n": 1,
@@ -5272,7 +5272,7 @@
       "unreported": [],
       "next": "#7d3b3962379f6b88 (716)",
       "task": "<task9>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -5805,7 +5805,7 @@
         "cell:<id139>:0:1ii0qbzqd92"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -5816,7 +5816,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task9>",
-      "how": "#899df7c4eec15303 (18564)",
+      "how": "#03a14560d9dfeba9 (18518)",
       "sentences": [
         {
           "n": 1,
@@ -6006,7 +6006,7 @@
       "unreported": [],
       "next": "#960b29813575314e (737)",
       "task": "<task10>",
-      "how": "#8d2a430318ce4d04 (17755)",
+      "how": "#4da3347297ffcf23 (17709)",
       "sentences": [
         {
           "n": 1,
@@ -6407,7 +6407,7 @@
         "cell:<id161>:0:zhe6fl024k"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },
@@ -6418,7 +6418,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task10>",
-      "how": "#5f077470bfcfcad7 (18585)",
+      "how": "#c6140f7dc6362b8d (18539)",
       "sentences": [
         {
           "n": 1,
@@ -6870,7 +6870,7 @@
         "cell:<id170>:0:269v5y404by"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": null
   },

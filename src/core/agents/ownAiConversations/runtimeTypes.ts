@@ -82,8 +82,8 @@ export interface Live {
   takeBack(turnId: string, write: () => boolean): boolean | null;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
-  /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
-  unsent(): boolean;
+  /** Keeps each request sent meanwhile (or those of `mindId`) that its AI hadn't taken as never sent. */
+  unsent(mindId?: string): boolean;
   /** Finalized steps, active duration, and reading coverage for the active turn if the run throws. */
   runRecord(): TurnRunRecord | undefined;
   /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */

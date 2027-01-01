@@ -59,6 +59,7 @@ import {
   ownThenAll,
   type PagePieces,
   pagePieces,
+  sourceForPieces,
   type TextRuns,
   withPictureLines,
 } from "./pdfPageText";
@@ -325,7 +326,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   const scanned = useScannedPages(viewingHistory ? null : document);
   const places = useContext(PlaceMemoryContext);
   // Where the view was, if its file was read again: it comes back at the same zoom and page.
-  const [recalled] = useState(() => places.recall());
+  const [recalled] = useState(() => places.recall()?.pdf);
   // Every page starts at the first page's size; each is corrected once it loads.
   const [sizes, setSizes] = useState<readonly PageSize[]>(() =>
     Array.from({ length: pageCount }, () => firstPage),
@@ -710,7 +711,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   }, [target.request, target.pageFrom, target.quote, goToPage, jumpToPage, cancelJump, recalled]);
 
   useEffect(() => {
-    places.remember({ page: currentPage, zoom: zoom.fit ? null : zoom.zoom });
+    places.remember({ pdf: { page: currentPage, zoom: zoom.fit ? null : zoom.zoom } });
   }, [places, currentPage, zoom]);
 
   // A cited page past the end opens at the last page, which isn't the place cited: its text is
@@ -990,8 +991,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
           if (cancelled) return;
           const { all } = await pagePieces(pdf, page, scanned.get(page), signatures);
           if (cancelled) return;
-          const items = all.map((piece) => ({ str: piece.text, hasEOL: piece.breakAfter }));
-          const pageMatches = findInPageText(page, { items }, findQuery, found.length);
+          const pageMatches = findInPageText(page, sourceForPieces(all), findQuery, found.length);
           for (const match of pageMatches) found.push(match);
         }
         if (cancelled) return;
@@ -1140,7 +1140,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       {banner}
       <UnreadPagesLine document={document} />
       <QuoteStepsLine stepper={stepper} />
-      <div className="relative flex min-h-0 flex-1">
+      <div className="outline-row relative flex min-h-0 flex-1">
         {findOpen && (
           <PdfFindBar
             query={findQuery}

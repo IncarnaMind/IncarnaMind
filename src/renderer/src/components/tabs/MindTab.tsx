@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
@@ -12,7 +12,12 @@ import { stopEditing } from "../../editWithAi";
 import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
 import { useWritingProperties } from "../../mindStyles";
-import { useActiveConversation } from "../../ownAiInNote";
+import {
+  useActiveConversation,
+  useColumnOpen,
+  useNoteAskShown,
+  useNoteColumns,
+} from "../../ownAiInNote";
 import { useReviewPanes, useRoomBeside } from "../../reviewPane";
 import { useAppStore } from "../../store";
 import { undoBandFor, useUndoPillBands } from "../../undoPill";
@@ -38,6 +43,7 @@ import { useVersionView } from "../versions/useVersions";
 import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
+import { publishScrollbarRoom, WindowColumnContext } from "./windowColumn";
 
 /**
  * A Mind's tab: its page, which holds only its text (#908), with the ⋯
@@ -56,7 +62,7 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [foot, setFoot] = useState<HTMLDivElement | null>(null);
   const [fade, setFade] = useState<HTMLDivElement | null>(null);
-  const scrollbar = useScrollbarRoom(scroller);
+  useScrollbarRoom(scroller, foot);
   const { showGoToWriting, goToWriting } = useDraftScrollFollow(scroller, mindId);
   const t = useT();
   const [outlineButton, setOutlineButton] = useState<HTMLElement | null>(null);
@@ -73,6 +79,12 @@ export function MindTab({ mindId }: { mindId: string }) {
   const writing = useWritingProperties(mindId);
   const meetingFoot = useMeetingFootShown(mindId);
   const meetingSheetOpen = useSheetOpen(tabId, mindId);
+  const noteAskShown = useNoteAskShown(mindId);
+  const columnOpen = useColumnOpen();
+  const columnPlace = useNoteColumns((state) => state.place);
+  const columnSlot = useContext(WindowColumnContext).slot;
+  const askInFoot =
+    meetingFoot && noteAskShown && (columnPlace === "upward" || !columnOpen || columnSlot === null);
   const review = useReviewShown(mindId);
   // The finished change is said once (#3762): where the active conversation shows its Undo for
   // this Note, the page draws no line of that change's own.
@@ -253,8 +265,8 @@ export function MindTab({ mindId }: { mindId: string }) {
           <div
             ref={setFoot}
             data-page-foot=""
+            data-ask-in-foot={askInFoot ? "" : undefined}
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
-            style={{ paddingRight: scrollbar }}
           >
             {isExample && (
               <div ref={setExample} data-mind-id={mind.id} className="mind-measure example-line" />
@@ -262,7 +274,11 @@ export function MindTab({ mindId }: { mindId: string }) {
             {meetingFoot ? (
               <div className="mind-measure meeting-foot-row">
                 <MeetingFoot mindId={mind.id} />
-                <div ref={setAsk} className="meeting-foot-ask" />
+                <div
+                  ref={setAsk}
+                  data-expected={askInFoot ? "" : undefined}
+                  className="meeting-foot-ask"
+                />
               </div>
             ) : (
               <div ref={setAsk} className="mind-measure" />
@@ -288,25 +304,31 @@ export function saidInConversation(turnId: string): string {
 
 /**
  * The room the Note's scrollbar keeps at its right, where scrollbars take room: the input at the
- * Note's foot keeps it too, so it stands on the text's edges. Measured by ResizeObserver (which
- * fires before paint) so mounting a long Note never forces an extra synchronous layout (#3188).
+ * Note's foot keeps it too, so it stands on the text's edges. Registered in useLayoutEffect and
+ * applied directly inside ResizeObserver (which runs before first paint) so mounting a Note never
+ * forces an extra synchronous layout (#3188) and never shifts the foot on frame two (#5269).
  */
-function useScrollbarRoom(scroller: HTMLElement | null): number {
-  const [room, setRoom] = useState(0);
-  useEffect(() => {
-    if (!scroller) return;
-    const measure = () => setRoom(scroller.offsetWidth - scroller.clientWidth);
+function useScrollbarRoom(scroller: HTMLElement | null, foot: HTMLDivElement | null): void {
+  useLayoutEffect(() => {
+    if (!scroller || !foot) return;
+    const apply = (room: number) => {
+      publishScrollbarRoom(room);
+      const next = `${room}px`;
+      if (foot.style.paddingRight !== next) foot.style.paddingRight = next;
+    };
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       const border = entry?.borderBoxSize?.[0]?.inlineSize;
       const content = entry?.contentBoxSize?.[0]?.inlineSize;
-      if (border !== undefined && content !== undefined) setRoom(Math.round(border - content));
-      else measure();
+      if (border !== undefined && content !== undefined) apply(Math.round(border - content));
+      else apply(scroller.offsetWidth - scroller.clientWidth);
     });
     observer.observe(scroller);
-    return () => observer.disconnect();
-  }, [scroller]);
-  return room;
+    return () => {
+      observer.disconnect();
+      foot.style.paddingRight = "";
+    };
+  }, [scroller, foot]);
 }
 
 function useReviewShown(mindId: string) {

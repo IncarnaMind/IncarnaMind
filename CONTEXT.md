@@ -254,6 +254,10 @@ _Avoid_: snapshot, version, backup, undo
 The hand edits of one deck made in one go, from the first gesture on its slides until no tab of the window shows the deck any more, the deck changes elsewhere or is put back, or the window closes (#149); one whose change waits to be written goes on until it is. Each gesture of a sitting is one step of Undo. Before a deck of the User's own takes its first, IncarnaMind keeps the file as it stood (ADR-0010), which Put back as it was writes back; a deck an agent handed over takes one new version for the sitting. The interface doesn't name it.
 _Avoid_: session, editing session
 
+**Library copy**:
+A copy of the database that IncarnaMind makes by itself in the data folder, for at most 7 days, to restore the User's Notes from when the database is damaged or lost. Never a backup, which the User makes and keeps elsewhere.
+_Avoid_: backup, snapshot, Checkpoint
+
 **Recently deleted**:
 Where a deleted Note, Conversation, Document, Folder or Canvas waits for 30 days, from where it can be restored or deleted permanently. Deleting never touches the User's files.
 _Avoid_: trash, bin, archive
@@ -303,6 +307,10 @@ _Avoid_: opinion left out (words a check didn't read), unsupported, unverified, 
 **Worked out**:
 A Supported or Contradicted sentence that no Passage states as it stands, which the check reached from the Documents' facts for certain: a sum, a difference, a comparison of two figures, a step of plain logic. Its card shows the quotes used and one line of working ("412 + 388 = 800", 推算得出). Never a likelihood: what the facts leave open is the Writer's own view.
 _Avoid_: inferred, likely, estimated, Calculated figure (the app's own recorded arithmetic)
+
+**Adds up**:
+The result for a figure no Document states but its own table works out, once the check confirmed that it is meant to be exactly that: a line's total from its quantity and price, a tax or a discount from the total it is taken on, a total from its rows, an amount in words from the figure (计算无误). Its card shows the working. It is quiet, isn't counted as needing a look, and is never Supported: it says nothing of the figures it rests on. Where the working gives something else and the check confirms it, the figure Doesn't add up (计算有误).
+_Avoid_: correct, verified, Worked out (which rests on the Documents)
 
 **Not examined**:
 A sentence the check couldn't tell is a Claim or not, because the model said nothing of it when the check named the Claims, even when asked again. The Note says "Couldn’t tell whether 1 sentence needs checking". A sentence with a figure, a Citation, a record cite or a court decision never ends here: it is checked. The next Check asks about it again.

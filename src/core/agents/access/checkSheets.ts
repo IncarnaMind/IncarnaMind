@@ -10,15 +10,19 @@ import { keywordTerms } from "../../documents/keywords";
 import { notReadSummary } from "../../documents/notRead";
 import type { WindowedPassage } from "../../documents/search";
 import type { CallHears } from "../askedChecks";
+import { resolveCheckTaskPassages } from "../checkTaskPassages";
 import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
+import { createMonthGaps } from "../monthGaps";
+import { otherFiguresIn } from "../otherLanguageSearch";
 import { RULES_GIVEN } from "../ownCheck";
+import { isSheetFile, textPeriods } from "../ownPeriodPassages";
 import { PassageStatements } from "../passageStatements";
 import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
 import type { SheetFramingPlan } from "../sheetParts";
-import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../workbookRowPassages";
+import type { WorkbookSentencePassages } from "../workbookRowPassages";
 import type { AccessStage3 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCheckTargets } from "./checkTargets";
@@ -26,8 +30,6 @@ import type { AgentCheckTask, CheckAside, DrawnPart } from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
-
-const isSheetFile = (kind: string) => kind === "xlsx" || kind === "csv";
 
 /** What the runs that share a check have read, so each Passage is split once for all of them (#4232). */
 const statementsByShare = new WeakMap<object, PassageStatements<WindowedPassage>>();
@@ -75,7 +77,14 @@ export function createCheckSheets(
       return citation?.check === "found" ? citeTag(mint(pairing, citation).token) : null;
     },
   });
+  /** The Documents of the Folder `mind` is checked against, those that couldn't be read too. */
+  const folderScope = (pairing: AdmittedPairing, mind: Mind) =>
+    scopeOf(
+      pairing,
+      mind.folderId !== null && !allDocumentsOfGrant(grant) ? [mind.folderId] : undefined,
+    );
   const statements = statementsOfRun(grant);
+  const monthGaps = createMonthGaps(t);
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
    * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
@@ -89,10 +98,15 @@ export function createCheckSheets(
     const scope = task.drawn?.documentIds ?? [];
     const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
     const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
-    return resolveCheckTaskPassages(publicSentences, {
+    const admitted = deps.admit(pairingId);
+    const checked = noteToCheck(admitted, mindId);
+    const found = await resolveCheckTaskPassages(publicSentences, {
       scope,
+      rowNames: task.drawn?.rowNames,
       frameById,
+      ...(task.drawn?.linked && { linked: task.drawn.linked }),
       search: (query, ids, params) => deps.search(query, ids, params),
+      otherFigures: otherFiguresIn(deps.searchableLanguages?.(scope) ?? []),
       windowFor: batchWindowFor(),
       sheets: {
         among: (ids) =>
@@ -107,6 +121,7 @@ export function createCheckSheets(
         unitsOf: ({ documentId, contentHash, pageFrom, pageTo }) =>
           deps.pageTexts(documentId, contentHash, pageFrom, pageTo),
       },
+      periods: textPeriods(deps, checked, () => folderScope(admitted, checked)),
       locationOf,
       passagesOf: (documentId) => deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
       statements,
@@ -124,6 +139,8 @@ export function createCheckSheets(
         };
       },
     });
+    monthGaps.given(task.task, found);
+    return found;
   };
   const searching = (mindId: string, task: CheckTask) =>
     deps.searching?.(mindId, task.task, new Set(task.drawn?.documentIds));
@@ -213,10 +230,7 @@ export function createCheckSheets(
     pairing: AdmittedPairing,
     mind: Mind,
   ): { aside: CheckAside; notReadIds: string[] } => {
-    const scopedIds =
-      mind.folderId !== null && !allDocumentsOfGrant(grant)
-        ? scopeOf(pairing, [mind.folderId])
-        : scopeOf(pairing, undefined);
+    const scopedIds = folderScope(pairing, mind);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
     const notRead = notReadSummary(partials);
     const textEnds = narrowOf(grant) ? null : deps.textEnds?.(mind.id);
@@ -225,6 +239,14 @@ export function createCheckSheets(
       notReadIds: partials.map((each) => each.id),
     };
   };
+  /** What the numbers `sentences` cite stand for, as a page of them holds it (#5143). */
+  const citedNumbersIn = (mindId: string, sentences: readonly { text: string }[]) => {
+    const citedNumbers = deps.citedNumbers?.(
+      mindId,
+      sentences.map(({ text }) => text),
+    );
+    return citedNumbers?.length ? { citedNumbers } : {};
+  };
   /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
   const drawnTask = (mind: Mind, part: DrawnPart, aside: CheckAside): AgentCheckTask => ({
     mindId: mind.id,
@@ -232,10 +254,12 @@ export function createCheckSheets(
     task: part.task,
     ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
     sentences: part.sentences,
+    ...citedNumbersIn(mind.id, part.sentences),
     ...(part.references && { references: part.references }),
     ...(part.passages !== undefined && { passages: part.passages }),
     left: part.left,
     how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + refs.ask(part),
+    ...(part.slides && { slides: part.slides }),
     ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
     ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
     ...(part.sentences.length > 0 ? aside : aside.notRead && { notRead: aside.notRead }),
@@ -270,6 +294,7 @@ export function createCheckSheets(
   };
   return {
     citedResolverFor,
+    monthGaps,
     withPassages,
     offerPassages,
     fitted,
@@ -277,6 +302,7 @@ export function createCheckSheets(
     omittedSheetLines,
     withSheetNotes,
     besideCheck,
+    citedNumbersIn,
     drawnTask,
     planOfDelivery,
     sentencesBesideSheets,

@@ -55,6 +55,17 @@ export function selectCard(
   if (scroll) scrollMindTo(editor, item.from, item.to);
 }
 
+/** After changes were decided together, the card to go on from: the selected one, or the first left when the filter hid it. */
+export function selectedAfterDeciding(editor: Editor, mindId: string): string | null {
+  const pane = useReviewPanes.getState().panes[mindId];
+  if (!pane?.selected) return null;
+  const shown = shownIn(itemsOf(editor), pane);
+  if (shown.some((each) => each.id === pane.selected)) return pane.selected;
+  const next = shown[0]?.id ?? null;
+  if (next) selectCard(editor, mindId, next, { scroll: true });
+  return next;
+}
+
 export function selectedChange(editor: Editor, mindId: string): ChangeItem | null {
   const pane = useReviewPanes.getState().panes[mindId];
   if (!pane?.selected) return null;

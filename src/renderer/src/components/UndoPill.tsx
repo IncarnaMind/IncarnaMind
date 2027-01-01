@@ -61,7 +61,7 @@ function usePillBands(
     const card = anchor?.parentElement;
     if (!shown || lineId === null || !anchor || !card) {
       if (anchor) anchor.style.bottom = "";
-      setUndoPillBands({});
+      setUndoPillBands({}, null);
       return;
     }
     const measure = () => {
@@ -96,7 +96,12 @@ function usePillBands(
           applied: kept[groupId] ?? 0,
         });
       }
-      setUndoPillBands(bandsUnderPill(pill, cardLeft, pages));
+      // As laid out: a sidebar's slide moves the pill by a transform, which must not count.
+      setUndoPillBands(bandsUnderPill(pill, cardLeft, pages), {
+        left: anchor.offsetLeft,
+        right: anchor.offsetLeft + anchor.offsetWidth,
+        top: card.getBoundingClientRect().bottom - pill.top,
+      });
     };
     const stop = watchPageFeet(card, measure, () => [
       anchor,

@@ -358,12 +358,13 @@ async function handleUserMessage(message) {
           : "Supported by the added harbour documents.",
       };
     });
+    // Before the report, as the app ends a check's program at its last one.
+    if (isMeetingCheck && modeFile && results.length > 0) {
+      writeFileSync(`${modeFile}.meeting-checked`, "checked\n");
+    }
     batch = await use("report_check", { mindId, task: batch.task, results });
   } while (batch?.task && (batch.sentences ?? []).length > 0);
 
-  if (isMeetingCheck && modeFile) {
-    writeFileSync(`${modeFile}.meeting-checked`, "checked\n");
-  }
   await finish("Checked.");
 }
 

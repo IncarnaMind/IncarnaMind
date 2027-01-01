@@ -1,6 +1,7 @@
 import { expect, type Locator, test } from "@playwright/test";
 import type { EmbeddingModelStatus } from "../src/core/api";
 import {
+  closeSettings,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -8,6 +9,8 @@ import {
   lastLineBoxOf,
   launchApp,
   newMind,
+  openSettings,
+  pointAndClick,
   pointAt,
   removeDataFolder,
   renameInTab,
@@ -322,6 +325,69 @@ test("at the narrowest sidebar a downloading model's figure is whole beside +1, 
       await window.keyboard.press("Escape");
       await expect(others).toBeHidden();
       await downloads[0]?.stop();
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a failed download of the reranking model or the text recognition model says so in the sidebar with a Retry that downloads it again, as does the reranking row in Settings, in English and Chinese; fails_when=a Retry is missing, does nothing, or leaves the failure standing once the model is there; no_claim=the real hosts and the search model's own row, which modelSources covers.
+test("Retry on a failed model download, in the sidebar and in Settings, downloads it again and the failure goes", async () => {
+  test.setTimeout(90_000);
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1024, 700);
+    const core = await coreOf(window);
+    const model = await core.evaluate((bridge) => bridge.getEmbeddingModel());
+    const rerank = await core.evaluate((bridge) => bridge.getRerankSettings());
+    const failed: EmbeddingModelStatus = {
+      ...model,
+      state: "failed",
+      error: { kind: "network", message: "The connection was lost." },
+    };
+    const failReranking = () =>
+      emit(app, "rerank.changed", {
+        ...rerank,
+        enabled: true,
+        kind: "built-in",
+        model: { ...rerank.model, state: "failed", error: failed.error },
+      });
+
+    for (const [language, retry, tryAgain] of [
+      ["en", "Retry", "Try again"],
+      ["zh-CN", "重试", "重试"],
+    ] as const) {
+      await setLanguage(window, language);
+      for (const { row, button, fail } of [
+        {
+          row: "reranking-model-failed",
+          button: "reranking-model-retry",
+          fail: failReranking,
+        },
+        {
+          row: "text-recognition-failed",
+          button: "text-recognition-retry",
+          fail: () => emit(app, "textRecognitionModel.status", failed),
+        },
+      ]) {
+        await fail();
+        const line = window.getByTestId(row);
+        await expect(line).toBeVisible();
+        await expect(line).toHaveAttribute("title", /The connection was lost\./);
+        await expect(line.getByTestId(button)).toHaveText(retry);
+        await pointAndClick(window, line.getByTestId(button));
+        await expect(line).toHaveCount(0);
+      }
+
+      const settings = await openSettings(window, "ai");
+      await failReranking();
+      const again = settings.getByTestId("rerank-retry");
+      await expect(again).toHaveText(tryAgain);
+      await pointAndClick(window, again);
+      await expect(again).toHaveCount(0);
+      await expect(settings.getByTestId("rerank-settings")).toBeVisible();
+      await closeSettings(window);
     }
   } finally {
     await app.close();

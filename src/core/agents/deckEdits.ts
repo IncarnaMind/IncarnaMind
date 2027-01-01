@@ -392,22 +392,23 @@ function resolveChangeCitations(
   const scanned = rewriteInlineQuoteTags(
     paragraphs,
     (tag) => {
-      if (tag.kind === "sentence") tokens.push(extractCitationToken(tag.raw));
+      const [minted] = tag.raw.matchAll(MINTED_CITE_TAG);
+      if (minted) tokens.push(minted[1] ?? "");
+      else if (tag.kind === "sentence") tokens.push(extractCitationToken(tag.raw));
       else if (tag.kind === "sentence-list")
         tokens.push(...tag.refs.map((ref) => extractCitationToken(sentenceRefTag(ref))));
       else malformed.push(tag.raw);
       return null;
     },
-    context.codeSpanScanOptions?.(pairing),
+    { ...context.codeSpanScanOptions?.(pairing), includeMinted: true },
   );
-  const cleaned = scanned.map((paragraph) => {
-    for (const match of paragraph.matchAll(MINTED_CITE_TAG)) tokens.push(match[1] ?? "");
-    return paragraph
-      .replace(MINTED_CITE_TAG, "")
-      .replace(/\s{2,}/g, " ")
-      .replace(/\s+([.,;:!?])/g, "$1")
-      .trimEnd();
-  });
+  // The scan steps over code; everywhere else the words keep the spacing they were written with.
+  const cleaned = scanned.map((paragraph) =>
+    paragraph.replace(MINTED_CITE_TAG, (_, token: string) => {
+      tokens.push(token);
+      return "";
+    }),
+  );
   if (Array.isArray(explicit))
     for (const item of explicit)
       if (typeof item === "string" && item.trim() !== "") tokens.push(extractToken(item));

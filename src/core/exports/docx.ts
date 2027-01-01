@@ -65,6 +65,14 @@ import {
   type StyleRole,
   stylesPart,
 } from "./docxStyles";
+import {
+  citationClusterInNote,
+  footnoteCitationFrame,
+  inlineCiteLeadingSpace,
+  type SurroundingText,
+  stripNoteEndPeriod,
+} from "./footnoteCitations";
+import { cellChangeXml } from "./wordTableChanges";
 
 export {
   NEW_DOCUMENT_STYLE_IDS,
@@ -104,6 +112,7 @@ import {
   COMMENTS_EXTENDED_RELATIONSHIP,
   COMMENTS_RELATIONSHIP,
   type CommentStyles,
+  cjkSpansForInline,
   commentsExtendedPart,
   commentsPart,
   escapeXml,
@@ -120,7 +129,7 @@ import {
   WordIds,
   XML_DECLARATION,
 } from "./wordml";
-import { Review, type ReviewChoices, trackBlocks, trackInline } from "./wordReview";
+import { Review, type ReviewChoices, trackInline } from "./wordReview";
 
 export { piecesOf };
 
@@ -239,6 +248,7 @@ export function renderDocx(
   checkComments: number;
   footnotes: number;
   aiTextMarked: boolean;
+  hasAiText: boolean;
   /** Comments whose words were all deleted: a new .docx has no range to keep them on (#328). */
   lostComments: MindComment[];
 } {
@@ -363,6 +373,7 @@ export function renderDocx(
     checkComments: review?.checkComments() ?? 0,
     footnotes: writer.footnoteCount,
     aiTextMarked: review?.hasAiTextMarks() ?? false,
+    hasAiText: review?.hasAiText() ?? false,
     lostComments: review?.lostComments ?? [],
   };
 }
@@ -540,14 +551,24 @@ interface Context {
   todo?: number;
   /** In a footnote's text, whose links are the footnotes part's. */
   note?: boolean;
+  /** Surrounding text when patching a single inline inside an imported footnote. */
+  around?: SurroundingText;
   /** In a Block a change still waiting gives or takes away, whose Citations share no note. */
   pending?: boolean;
+  /** In one a change gives that isn't all its own: the words the User typed stay theirs (#5192). */
+  typed?: boolean;
 }
 
 /** The context of a Block a change still waiting gives or takes away: its Citations share no note. */
 function pendingContext(block: Block, context: Context): Context {
-  return block.inserted || block.deleted ? { ...context, pending: true } : context;
+  if (!block.inserted && !block.deleted) return context;
+  const typed = block.inserted ? block.inserted.keepsTyped : context.typed;
+  return { ...context, pending: true, typed };
 }
+
+/** What a change still waiting does to a table's row as a whole: the same to each of its cells. */
+const rowChange = (row: readonly TableCell[]): Pendings =>
+  row.every((each) => changeKey(each) === changeKey(row[0])) ? (row[0] ?? {}) : {};
 
 /**
  * Writes Blocks as WordprocessingML into a target: a new document's body, or
@@ -611,14 +632,7 @@ export class DocxWriter {
 
   /** XML written for content that changes still waiting add or remove: their tracked changes. */
   private tracked(xml: string, change: Pendings, blocks: boolean): string {
-    const { review } = this;
-    if (!review) return xml;
-    const track = blocks ? trackBlocks : trackInline;
-    let out = xml;
-    if (change.deleted) out = track(out, review.pending("delete", change.deleted), this.target.ids);
-    if (change.inserted)
-      out = track(out, review.pending("insert", change.inserted), this.target.ids);
-    return out;
+    return this.review?.waiting(xml, change, blocks) ?? xml;
   }
 
   body(blocks: readonly Block[]): string {
@@ -628,7 +642,7 @@ export class DocxWriter {
   }
 
   /** Blocks at the top of the text, at its full width. */
-  render(blocks: readonly Block[]): string {
+  render(blocks: readonly Block[], typed = false): string {
     return this.blocks(blocks, {
       indent: 0,
       style: null,
@@ -636,11 +650,15 @@ export class DocxWriter {
       bold: false,
       width: this.textWidth,
       align: null,
+      typed,
     });
   }
 
   /** Inline content in a paragraph of the text: runs, and a footnote's reference for each Citation. */
-  inlineXml(content: readonly Inline[], { note = false } = {}): string {
+  inlineXml(
+    content: readonly Inline[],
+    { note = false, around }: { note?: boolean; around?: SurroundingText } = {},
+  ): string {
     return this.inline(content, {
       indent: 0,
       style: null,
@@ -649,6 +667,7 @@ export class DocxWriter {
       width: this.textWidth,
       align: null,
       ...(note && { note: true }),
+      ...(around && { around }),
     });
   }
 
@@ -1077,11 +1096,12 @@ export class DocxWriter {
     let xml = openXml;
     layout.rows.forEach((slots, index) => {
       const header = (rows[index] as TableCell[]).every((each) => each.header);
-      xml += `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
+      const change = rowChange(rows[index] as TableCell[]);
+      let rowXml = `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
       let at = 0;
       for (const { cell: each, continued } of slots) {
         if (!each) {
-          xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
+          rowXml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
           at++;
           continue;
         }
@@ -1098,37 +1118,49 @@ export class DocxWriter {
               width: cellWidth,
               align: each.align,
               pending: context.pending,
+              typed: context.typed,
             });
+        const tracking = this.review
+          ? cellChangeXml(this.review, this.target.ids, each.cellChange)
+          : "";
         // A cell ends with a paragraph.
-        xml += tableXml.docxTableCellXml(
+        rowXml += tableXml.docxTableCellXml(
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
           sizes,
           at,
           each.colspan,
           each.header,
           merge,
+          tracking,
         );
         at += each.colspan;
       }
       for (; at < columns; at++)
-        xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
-      xml += "</w:tr>";
+        rowXml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
+      xml += this.tracked(`${rowXml}</w:tr>`, change, true);
     });
     return `${xml}</w:tbl>`;
   }
 
   /** Inline content, each stretch that changes still waiting do the same to as its tracked change. */
   private inline(content: readonly Inline[], context: Context): string {
+    const cjkSpans = cjkSpansForInline(content);
+    const users = (item: Inline | undefined) =>
+      context.typed && item?.kind === "text" && !item.ai && !item.inserted;
     let xml = "";
     for (let from = 0; from < content.length; ) {
       const key = changeKey(content[from]);
+      const typed = users(content[from]);
       let to = from + 1;
-      while (to < content.length && changeKey(content[to]) === key) to++;
-      xml += this.tracked(
-        this.inlineRange(content, from, to, context),
+      while (to < content.length && changeKey(content[to]) === key && users(content[to]) === typed)
+        to++;
+      const range = this.tracked(
+        this.inlineRange(content, from, to, context, cjkSpans),
         content[from] as Inline,
         false,
       );
+      xml +=
+        typed && this.review ? trackInline(range, this.review.typed(), this.target.ids) : range;
       from = to;
     }
     return xml;
@@ -1139,8 +1171,9 @@ export class DocxWriter {
     item: Extract<Inline, { kind: "text" }>,
     format: RunFormat,
     context: Context,
+    cjkSpans?: readonly { start: number; end: number }[],
   ): string {
-    const xml = run(item.text, format);
+    const xml = run(item.text, format, cjkSpans);
     if (!this.review || context.note) return xml;
     return this.review.before(item) + xml + this.review.after(item);
   }
@@ -1150,6 +1183,7 @@ export class DocxWriter {
     from: number,
     to: number,
     context: Context,
+    cjkSpans: ReadonlyMap<number, readonly { start: number; end: number }[]>,
   ): string {
     let xml = "";
     for (let index = from; index < to; index++) {
@@ -1165,6 +1199,7 @@ export class DocxWriter {
             next,
             formatOf(next.marks, context, this.styles, this.styles.hyperlink),
             context,
+            cjkSpans.get(index) ?? [],
           );
         }
         index--;
@@ -1174,7 +1209,12 @@ export class DocxWriter {
       }
       switch (item.kind) {
         case "text":
-          xml += this.text(item, formatOf(item.marks, context, this.styles), context);
+          xml += this.text(
+            item,
+            formatOf(item.marks, context, this.styles),
+            context,
+            cjkSpans.get(index) ?? [],
+          );
           break;
         case "math":
           xml += latexToOmml(item.latex, false) ?? run(`$${item.latex}$`, { bold: context.bold });
@@ -1190,10 +1230,22 @@ export class DocxWriter {
           break;
         case "citation":
           if (context.note) {
-            // A word of the footnote's text, apart from the one before it.
-            const before = content[index - 1];
-            const apart = before?.kind === "text" && /\S$/.test(before.text);
-            xml += this.source(item.footnote, apart ? " " : "");
+            const cluster = citationClusterInNote(content, index, to);
+            const frame = footnoteCitationFrame(
+              content,
+              index,
+              cluster.end,
+              this.labels.language,
+              context.around,
+            );
+            const parts = cluster.items
+              .map((each, i) => this.source(each.footnote, i === 0 ? "" : frame.separator))
+              .join("");
+            xml +=
+              (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
+              parts +
+              (frame.close ? run(frame.close) : "");
+            index = cluster.end - 1;
           } else {
             // In a run of Citations side by side, the first of a note's marks stands for all (#3654).
             const citationRun = markRun(context.pending === true);
@@ -1240,7 +1292,27 @@ export class DocxWriter {
           xml += context.note ? run(item.image.alt) : this.image(item.image, context);
           break;
         case "cite": {
-          const cited = this.cite(item, context);
+          let cited: string;
+          if (context.note && item.note) {
+            const frame = footnoteCitationFrame(
+              content,
+              index,
+              index + 1,
+              this.labels.language,
+              context.around,
+            );
+            const shown = { ...item, runs: stripNoteEndPeriod(item.runs) };
+            cited =
+              (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
+              this.cite(shown, context) +
+              (frame.close ? run(frame.close) : "");
+          } else {
+            cited = this.cite(item, context);
+            if (context.note) {
+              const space = inlineCiteLeadingSpace(content, index, item.runs, context.around);
+              if (space) cited = run(space) + cited;
+            }
+          }
           xml +=
             this.review && !context.note ? this.review.failed(cited, item.failed ?? []) : cited;
           break;

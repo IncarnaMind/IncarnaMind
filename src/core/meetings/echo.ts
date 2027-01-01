@@ -366,6 +366,8 @@ export function createEchoCanceller() {
   return {
     /** The computer's sound, its first sample at `at`, counted in samples of the Meeting's time. */
     reference(samples: Int16Array, at: number): void {
+      // With nothing held, the silence before it, hours of it in a long call, needs no room.
+      if (referenceEnd === referenceFrom) referenceFrom = referenceEnd = Math.max(referenceEnd, at);
       if (at + samples.length <= referenceFrom) return;
       const needed = at + samples.length - referenceFrom;
       if (needed > reference.length) {
@@ -374,9 +376,7 @@ export function createEchoCanceller() {
         reference = grown;
       }
       const skip = Math.max(0, referenceFrom - at);
-      for (let i = skip; i < samples.length; i++) {
-        reference[at - referenceFrom + i] = samples[i] as number;
-      }
+      reference.set(samples.subarray(skip), at + skip - referenceFrom);
       referenceEnd = Math.max(referenceEnd, at + samples.length);
     },
 

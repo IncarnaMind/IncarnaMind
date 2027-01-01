@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { DocumentText } from "../../../core/api";
 import { formatLocation, unitLocation } from "../../../shared/locations";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 
 /** The text kept of a Document whose file can't be read now, so what it says is still there to read. */
@@ -11,12 +12,9 @@ export function HeldText({ documentId }: { documentId: string }) {
   useEffect(() => {
     let current = true;
     setPages([]);
-    core.readDocumentText(documentId).then(
-      (text) => {
-        if (current) setPages(text.pages.filter((page) => page.text.trim() !== ""));
-      },
-      (error: unknown) => console.error("The text kept of a Document couldn't be read.", error),
-    );
+    core.readDocumentText(documentId).then((text) => {
+      if (current) setPages(text.pages.filter((page) => page.text.trim() !== ""));
+    }, logCaught);
     return () => {
       current = false;
     };

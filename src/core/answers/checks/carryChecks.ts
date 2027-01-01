@@ -14,9 +14,13 @@ import type { ClaimCheckAttributes } from "../../api";
 import { alikeKeyOf, framedAsBefore, readBefore } from "./alikeLines";
 import { carryRows, rowsReadWith } from "./changedRows";
 import { askedIn } from "./checkingMark";
+import { carriedBesideNow } from "./contextStanding";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
+import { questionGiven } from "./formLines";
+import { reframedNow } from "./reframedNow";
 import {
+  claimTextOf,
   everySentence,
   markedSentences,
   markOn,
@@ -29,11 +33,11 @@ import {
   fileNow,
   isPerCellWorkbook,
   judgedWithOf,
-  reframedNow,
   resolveWorkbookBasisFromBlocks,
   workbookTablesFromBlocks,
 } from "./standing";
 import { asLeft } from "./uncheckedText";
+import { carryUnitsOf, withUnitsKey } from "./unitLinesAbove";
 import { createTableCache } from "./verifyTables";
 
 /** The states of a result a check landed. */
@@ -61,6 +65,10 @@ const counted = (values: Iterable<string | undefined>): ReadonlyMap<string, numb
   }
   return counts;
 };
+
+/** One "Yes" is not another's: a result that was given its question goes only to an answer to it. */
+const withQuestion = (judged: string, question: string | undefined) =>
+  question === undefined ? judged : `${judged}\u0000${question}`;
 
 const itemKeyOf = ({ blockId, occurrence, text }: SelectedSentence) =>
   workbookItemKey(blockId, occurrence, text);
@@ -124,12 +132,22 @@ export function carryChecks(
   const landed = content.read(fromMindId, (blocks) => {
     if (byWords) return readBefore(blocks, fromVer, carries);
     const byJudged = new Map<string, ClaimCheckAttributes[]>();
+    const fromTableCache = createTableCache();
     const seen = new Set<string>();
-    for (const { check } of markedSentences(blocks)) {
+    for (const mark of markedSentences(blocks)) {
+      const { check } = mark;
       const judged = check.judgedWith?.file;
       if (seen.has(check.id) || !judged || !carries(check)) continue;
       seen.add(check.id);
-      byJudged.set(judged, [...(byJudged.get(judged) ?? []), check]);
+      const units = carryUnitsOf(
+        mark,
+        check.text,
+        fromVer,
+        fromTableCache,
+        check.judgedWith?.units,
+      );
+      const key = withUnitsKey(withQuestion(judged, check.judgedWith?.question), units);
+      byJudged.set(key, [...(byJudged.get(key) ?? []), check]);
     }
     return byJudged;
   });
@@ -191,6 +209,7 @@ export function carryChecks(
             judgedWith: {
               ...judgedWith,
               ...fileNow(sentence, judgedWith, to, NONE, undefined, tableCache),
+              ...carriedBesideNow(judgedWith, sentence, to, tableCache),
             },
           }),
       };
@@ -201,10 +220,13 @@ export function carryChecks(
       });
       count++;
     };
-    const keyOf = (sentence: SelectedSentence) =>
-      byWords
-        ? alikeKeyOf(sentence, alike, tableCache)
-        : judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
+    const keyOf = (sentence: SelectedSentence) => {
+      if (byWords) return alikeKeyOf(sentence, alike, tableCache);
+      const judged = judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
+      const units = carryUnitsOf(sentence, claimTextOf(sentence), to, tableCache);
+      const asked = withUnitsKey(withQuestion(judged, questionGiven(sentence).question), units);
+      return landed.has(asked) ? asked : withUnitsKey(judged, units);
+    };
     const lines = everySentence(blocks, { headings: true, figures: !resolvedTo }).map(
       (sentence) => ({
         sentence,

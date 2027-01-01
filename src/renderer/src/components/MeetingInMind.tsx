@@ -203,7 +203,7 @@ function MeetingStart({ meeting }: { meeting: Meeting }) {
           <p className="text-small leading-[18px] text-ink-meta">{t(keptKey)}</p>
         </div>
       </div>
-      {problem && <ProblemLine testId="meeting-start-problem">{problem}</ProblemLine>}
+      {problem && <ProblemLine testId="meeting-start-problem">{problem(t)}</ProblemLine>}
     </section>
   );
 }
@@ -245,6 +245,9 @@ export function MeetingAudioLine({
     if (!raisedToAsk) keepAudio(meeting.id);
   }, [meeting.id, raisedToAsk]);
   if (asking) {
+    const confirmation = t(
+      meeting.kind === "memo" ? "memos.audio.confirm" : "meetings.audio.confirm",
+    );
     return (
       <p
         role="alert"
@@ -258,8 +261,8 @@ export function MeetingAudioLine({
         }}
         className={`font-sans text-ui leading-5 break-words text-ink-meta ${className}`}
       >
-        {t("meetings.audio.confirm")}
-        {gap(t("meetings.audio.confirm"), t("meetings.audio.deleteConfirm"))}
+        {confirmation}
+        {gap(confirmation, t("meetings.audio.deleteConfirm"))}
         <button
           type="button"
           // biome-ignore lint/a11y/noAutofocus: the User just asked to delete: the choice is here.
@@ -290,7 +293,7 @@ export function MeetingAudioLine({
   if (problem && audio.kept) {
     return (
       <ProblemLine role="alert" testId="meeting-audio-problem" className={className}>
-        {problem}
+        {problem(t)}
       </ProblemLine>
     );
   }

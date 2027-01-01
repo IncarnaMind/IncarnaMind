@@ -172,7 +172,7 @@ function unwrapOpenAnswers(slice: Slice, answer: NodeType): Slice {
 }
 
 /** Whether a top-level Block is a Note the User switched out of Question context. */
-const isSwitchedOff = (node: ProseMirrorNode): boolean =>
+export const isSwitchedOff = (node: ProseMirrorNode): boolean =>
   node.attrs[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false &&
   (NOTE_BLOCK_TYPES as readonly string[]).includes(node.type.name);
 

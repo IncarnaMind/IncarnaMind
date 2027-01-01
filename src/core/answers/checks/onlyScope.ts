@@ -16,13 +16,28 @@ export function normalizeOnlyText(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
+type Line = { readonly blockId: string; readonly occurrence: number; readonly text: string };
+
+/** The sentences a check of only some of them judges, and how their Blocks read when it last looked. */
+export interface OnlyScope {
+  readonly narrow: SingleSentenceCheckScope;
+  readonly read: readonly Line[];
+}
+
+const readOf = (lines: readonly Line[], targets: readonly Line[]): Line[] => {
+  const blocks = new Set(targets.map((each) => each.blockId));
+  return lines.flatMap(({ blockId, occurrence, text }) =>
+    blocks.has(blockId) ? [{ blockId, occurrence, text }] : [],
+  );
+};
+
 export type MatchOnlyOutcome =
-  | { readonly ok: true; readonly narrow: SingleSentenceCheckScope; readonly ids: string[] }
+  | { readonly ok: true; readonly scope: OnlyScope; readonly ids: string[] }
   | { readonly ok: false; readonly unmatched: string[] };
 
 /**
  * Matches `queries` (copied sentence excerpts) against a Note's checkable lines on letters and
- * digits only, returning a `SingleSentenceCheckScope` in Note order when every query matches at
+ * digits only, returning an `OnlyScope` in Note order when every query matches at
  * least one line (#4036).
  */
 export function matchOnlyLines<
@@ -86,13 +101,41 @@ export function matchOnlyLines<
   }
   return {
     ok: true,
-    narrow: {
-      targets,
-      ...(grantNarrow?.part && { part: grantNarrow.part }),
-      allDocuments: allDocuments || grantNarrow?.allDocuments === true,
+    scope: {
+      narrow: {
+        targets,
+        ...(grantNarrow?.part && { part: grantNarrow.part }),
+        allDocuments: allDocuments || grantNarrow?.allDocuments === true,
+      },
+      read: readOf(lines, targets),
     },
     ids,
   };
+}
+
+/**
+ * `scope` in its Note as it reads now (#4036). A sentence edited since is told by its place among
+ * its Block's lines that changed; where their number changed too, it can be any of the new ones.
+ */
+export function followOnlyLines(lines: readonly Line[], { narrow, read }: OnlyScope): OnlyScope {
+  const same = (a: Line) => (b: Line) =>
+    a.blockId === b.blockId && a.occurrence === b.occurrence && a.text === b.text;
+  const targets = narrow.targets.flatMap((target) => {
+    if (narrow.part || lines.some(same(target))) return [target];
+    const inBlock = (each: Line) => each.blockId === target.blockId;
+    const gone = read.filter((each) => inBlock(each) && !lines.some(same(each)));
+    const added = lines.filter((each) => inBlock(each) && !read.some(same(each)));
+    const nowReads =
+      gone.length === added.length ? added.slice(gone.findIndex(same(target))).slice(0, 1) : added;
+    return nowReads.map(({ blockId, occurrence, text }) => ({
+      blockId,
+      occurrence,
+      text,
+      pendingId: randomUUID(),
+    }));
+  });
+  const once = targets.filter((each, at) => targets.findIndex(same(each)) === at);
+  return { narrow: { ...narrow, targets: once }, read: readOf(lines, [...once, ...read]) };
 }
 
 export interface OnlyCheckApi {
@@ -102,6 +145,7 @@ export interface OnlyCheckApi {
     allDocuments: boolean,
     grantNarrow?: SingleSentenceCheckScope,
   ): MatchOnlyOutcome;
+  follow(mindId: string, scope: OnlyScope): OnlyScope;
   isTaskFresh(task: string, mindId: string, sheetsKey?: string): boolean;
 }
 
@@ -159,6 +203,7 @@ export function createOnlyCheck<
         grantNarrow,
       );
     },
+    follow: (mindId, scope) => followOnlyLines(deps.readNote(mindId).lines, scope),
     isTaskFresh(task, mindId, sheetsKey) {
       const kept = deps.keptOf(task);
       if (kept?.mindId !== mindId) return false;

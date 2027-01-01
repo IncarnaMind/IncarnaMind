@@ -1,6 +1,5 @@
 import {
   type KeyboardEvent,
-  type ReactNode,
   useEffect,
   useId,
   useLayoutEffect,
@@ -14,6 +13,7 @@ import { keysHere, pressesShortcut } from "../commands/keymap";
 import { commands, labelOf } from "../commands/registry";
 import { mindInFront } from "../commands/targets";
 import { core } from "../core";
+import { foldersAmongAlike } from "../documentPlaces";
 import { errorMessage } from "../errors";
 import { findable, staleFound } from "../finding";
 import "../findingKinds";
@@ -24,7 +24,6 @@ import {
   actionGroup,
   activeOf,
   annotationTextGroup,
-  conversationTextGroup,
   documentTextGroup,
   findings,
   meetingTextGroup,
@@ -40,10 +39,12 @@ import {
   searchesWords,
   usePalette,
 } from "../palette";
-import { isFull, MOST_FOUND, opensInPreview, shortened } from "../paletteShortened";
+import { closestGroup, nothingHolds } from "../paletteClosest";
+import { conversationTextGroup, searchSaid } from "../paletteConversations";
+import { fullGroups, MOST_FOUND, opensInPreview, shortened } from "../paletteShortened";
 import { useAppStore } from "../store";
 import { SearchLineIcon } from "./icons";
-import { Key, PaletteOption } from "./PaletteOption";
+import { Key, PaletteGroupList, PaletteHint, PaletteOption } from "./PaletteOption";
 import { ProblemMark } from "./ProblemLine";
 import { errorTextClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
@@ -61,6 +62,7 @@ const OWN_TITLES: Record<string, MessageKey> = {
   meetingText: "palette.group.meetingText",
   documentText: "palette.group.documentText",
   conversationText: "palette.group.conversationText",
+  closest: "palette.group.closest",
 };
 
 /** Folds every name in idle time once ⌘K opens, so the first key typed waits for none. */
@@ -104,6 +106,7 @@ function Palette() {
   const context = usePalette((state) => state.context);
   const minds = useAppStore((state) => state.minds);
   const documents = useAppStore((state) => state.documents);
+  const alike = useAppStore((state) => foldersAmongAlike(state.documents, state.linkedFolders));
   const version = useSyncExternalStore(findable.subscribe, findable.version);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is when the objects changed.
   const found = useMemo(() => findings(t), [version, t]);
@@ -130,7 +133,7 @@ function Palette() {
   const annotations = useFound(searching, text, (words) =>
     core.searchAnnotations(words, { limit: MOST_FOUND }),
   );
-  const said = useFound(searching, text, core.searchConversations);
+  const said = useFound(searching, text, searchSaid);
 
   const matched: PaletteGroup[] = useMemo(() => {
     if (actionsOnly) return actionGroup(words, context, language, found.names, true);
@@ -148,9 +151,9 @@ function Palette() {
       ),
       ...(notes ? noteGroup(notes.items, minds, t) : []),
       ...(passages ? meetingTextGroup(meetingTextItems(passages.items, documents, minds, t)) : []),
-      ...(passages ? documentTextGroup(passages.items, documents, t) : []),
-      ...(annotations ? annotationTextGroup(annotations.items, documents, t) : []),
-      ...(said ? conversationTextGroup(said.items) : []),
+      ...(passages ? documentTextGroup(passages.items, documents, t, alike) : []),
+      ...(annotations ? annotationTextGroup(annotations.items, documents, t, alike) : []),
+      ...(said ? conversationTextGroup(said.items, minds, t) : []),
     ];
   }, [
     actionsOnly,
@@ -165,20 +168,28 @@ function Palette() {
     said,
     minds,
     documents,
+    alike,
   ]);
 
-  const groups = useMemo(
-    () =>
-      shortened(matched, whole, t, [
-        ...(isFull(notes) ? ["notes"] : []),
-        ...(isFull(passages) ? ["meetingText", "documentText"] : []),
-        ...(isFull(annotations) ? ["annotations"] : []),
-      ]),
-    [matched, whole, t, notes, passages, annotations],
+  const asyncHits = [notes, passages, annotations, said] as const;
+  const looking = searching && asyncHits.some((each) => each === null || each.query !== text);
+  const none = searching && !looking && nothingHolds(matched);
+  const closest = useFound(none, text, core.searchClosest, 0);
+  const nearest = useMemo(
+    () => (closest ? closestGroup(closest.items, minds, documents, found, t, alike) : []),
+    [closest, minds, documents, found, t, alike],
   );
 
-  const asyncHits = [notes, passages, annotations, said] as const;
-  const waiting = searching && asyncHits.some((each) => each === null || each.query !== text);
+  const full = useMemo(
+    () => fullGroups(notes, passages, annotations),
+    [notes, passages, annotations],
+  );
+  const groups = useMemo(
+    () => shortened([...matched, ...nearest], whole, t, full),
+    [matched, nearest, whole, t, full],
+  );
+
+  const waiting = looking || (none && closest?.query !== text);
   const [pendingForText, setPendingForText] = useState<string | null>(null);
   useEffect(() => {
     if (!waiting) {
@@ -190,7 +201,7 @@ function Palette() {
   }, [waiting, text]);
   const showPending = waiting && pendingForText === text;
   const failed = searching
-    ? (notes?.failed ?? passages?.failed ?? annotations?.failed ?? said?.failed)
+    ? (notes?.failed ?? passages?.failed ?? annotations?.failed ?? said?.failed ?? closest?.failed)
     : undefined;
   const problem = failed ? errorMessage(failed.error, t) : undefined;
 
@@ -313,14 +324,19 @@ function Palette() {
         className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-2"
       >
         {groups.map((group) => (
-          <Group
+          <PaletteGroupList
             key={group.id}
             id={`${id}-${group.id}`}
             group={group}
             title={t(group.title ?? OWN_TITLES[group.id] ?? "palette.results")}
+            more={
+              whole.has(group.id) && full.includes(group.id)
+                ? t("palette.moreNotShown", { count: String(group.items.length) })
+                : undefined
+            }
           >
             {group.items.map(option)}
-          </Group>
+          </PaletteGroupList>
         ))}
         {problem !== undefined ? (
           <p id={`${id}-status`} role="alert" className={`px-2 pt-3 ${errorTextClass}`}>
@@ -363,13 +379,13 @@ function Palette() {
           </span>
         ) : (
           <>
-            <Hint keys="↑↓" label={t("palette.hint.move")} />
-            <Hint
+            <PaletteHint keys="↑↓" label={t("palette.hint.move")} />
+            <PaletteHint
               keys={keysHere("Enter")}
               label={t(previewable ? "palette.hint.preview" : "palette.hint.open")}
             />
             {opensTab && (
-              <Hint
+              <PaletteHint
                 keys={keysHere("CmdOrCtrl+Enter")}
                 label={t(previewable ? "palette.hint.keepTab" : "palette.hint.openTab")}
               />
@@ -379,38 +395,5 @@ function Palette() {
         <span className="ml-auto min-w-0 truncate">{t("palette.hint.actionsOnly")}</span>
       </div>
     </dialog>
-  );
-}
-
-function Group({
-  id,
-  group,
-  title,
-  children,
-}: {
-  id: string;
-  group: PaletteGroup;
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: options in a listbox are grouped by role, which a fieldset can't be.
-    <div role="group" aria-labelledby={id} data-testid="palette-group" data-group={group.id}>
-      <div id={id} className="px-2 pt-3 pb-1 text-small leading-[18px] text-ink-meta">
-        {title}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Hint({ keys, label }: { keys: string; label: string }) {
-  return (
-    <span>
-      <span aria-hidden="true">
-        <Key>{keys}</Key>{" "}
-      </span>
-      {label}
-    </span>
   );
 }

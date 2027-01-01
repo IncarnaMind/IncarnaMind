@@ -18,6 +18,8 @@ import { FeedbackDialog } from "./components/FeedbackDialog";
 import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
 import { InfoPanel } from "./components/InfoPanel";
+import { LinkAddress } from "./components/LinkAddress";
+import { LinkFolderDialog } from "./components/LinkFolderDialog";
 import { MindStyleHost } from "./components/MindStyle";
 import { OldConversationSheet } from "./components/OldConversationSheet";
 import { PanelBoundary } from "./components/PanelBoundary";
@@ -29,6 +31,7 @@ import { ResizeRod } from "./components/ResizeRod";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
+import { SpellingMenu } from "./components/SpellingMenu";
 import { useUndoEscape } from "./components/UndoLine";
 import { WordImportDialog } from "./components/WordImportDialog";
 import { Workbench } from "./components/Workbench";
@@ -36,6 +39,7 @@ import { files } from "./core";
 import { useDragState } from "./dragDrop";
 import { useEscapeToDismiss } from "./escapeDismiss";
 import { useExamplesMenu, useExportMenu } from "./exportMenu";
+import { preloadGeneralSettings } from "./generalSettingsCache";
 import { useT } from "./i18n";
 import { currentTabOf, useCardWidth } from "./layoutSlice";
 import type { Words } from "./lineNames";
@@ -51,7 +55,7 @@ import { useSidebarSlide } from "./useSidebarSlide";
 import { useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
 import { sidebarFrameClass } from "./components/ui";
-import { useWebPages } from "./webPages";
+import { addDroppedFiles, useWebPages } from "./webPages";
 
 const SIDEBAR = { min: 165, max: 480 };
 /** What the card keeps beside the sidebar (and an assistant docked beside it), at least. */
@@ -64,6 +68,7 @@ function loadSettingsDialog(): Promise<SettingsDialogComponent> {
   loadingSettingsDialog ??= Promise.all([
     import("./components/SettingsDialog"),
     ensureModelCatalog(),
+    preloadGeneralSettings(),
   ])
     .then(([module]) => {
       loadedSettingsDialog = module.SettingsDialog;
@@ -147,13 +152,13 @@ export function Workspace() {
   const device = useAppStore((state) => state.settings?.device);
   const layout = useAppStore((state) => state.layout);
   const setSidebar = useAppStore((state) => state.setSidebar);
-  const addDropped = useAppStore((state) => state.addDropped);
 
   useEffect(() => {
     void useMeetings.getState().load();
     void useMeetingOffers.getState().load();
     void useCalendars.getState().load();
     void useComingUp.getState().load();
+    void preloadGeneralSettings();
     loadCallHelpOffer();
   }, []);
 
@@ -164,7 +169,7 @@ export function Workspace() {
       const path = exported ? files.pathForFile(exported) : "";
       if (path) void importReferenceFile(path);
       const rest = path ? dropped.filter((file) => file !== exported) : dropped;
-      if (rest.length > 0 || folders.length > 0) void addDropped(rest, folders);
+      if (rest.length > 0 || folders.length > 0) void addDroppedFiles(rest, folders);
     },
     (addresses) => void useWebPages.getState().add(addresses),
   );
@@ -315,7 +320,9 @@ export function Workspace() {
           <OldConversationSheet />
           <Peek />
           <PictureViewer />
+          <SpellingMenu />
           <AddWebPageDialog />
+          <LinkFolderDialog />
           <FeedbackDialog />
           <WordImportDialog />
           <ChatGptWelcomeDialog />
@@ -327,6 +334,7 @@ export function Workspace() {
           <FileWriteDialog />
         </PanelBoundary>
         <ErrorNotices />
+        <LinkAddress />
         <p role="status" data-testid="sidebar-announcement" className="sr-only">
           {announcement}
         </p>

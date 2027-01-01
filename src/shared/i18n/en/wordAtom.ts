@@ -16,6 +16,7 @@ export const messages = {
   "wordAtom.kind.footer": "Footer",
   "wordAtom.kind.footnote": "Footnote",
   "wordAtom.kind.header": "Header",
+  "wordAtom.kind.hidden": "Hidden text",
   "wordAtom.kind.insertion": "Insertion",
   "wordAtom.kind.object": "Embedded object",
   "wordAtom.kind.other": "Word content",

@@ -8,6 +8,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   firstTranscriptLine,
+  interceptOpenExternal,
   launchApp,
   openMeetingSheet,
   openSettings,
@@ -18,6 +19,7 @@ import {
   setLanguage,
   setWindowSize,
   showSettingsPage,
+  urlsOpened,
   useOutputLocation,
 } from "./app";
 
@@ -112,17 +114,20 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-async function launch(options: Parameters<typeof launchApp>[1] = {}): Promise<Page> {
+async function launch(
+  options: Parameters<typeof launchApp>[1] = {},
+  acceptsInForm = false,
+): Promise<Page> {
   const launched = await launchApp(dataDir, options);
   app = launched.app;
   await setWindowSize(launched.app, launched.window, 1440, 900);
   await dismissChatSetup(launched.window);
-  await acceptPlainTextKeys(launched.window);
+  if (!acceptsInForm) await acceptPlainTextKeys(launched.window);
   return launched.window;
 }
 
 test("a Soniox key set up from Defaults' Meeting transcription is checked, chosen with where the audio goes, kept in Your providers, and used by the next meeting", async () => {
-  const window = await launch();
+  const window = await launch({}, true);
   await useOutputLocation(window, sources);
   const settings = await openSettings(window, "ai");
   const row = settings.getByTestId("model-default-row-transcription");
@@ -161,7 +166,16 @@ test("a Soniox key set up from Defaults' Meeting transcription is checked, chose
     "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   );
   await expect(form.getByTestId("transcription-key-save")).toHaveText("Use this");
+  await acceptPlainTextKeys(window, form);
   await shot(window, "after-models-set-up-soniox-en-1440");
+  // Where a key comes from opens in the browser.
+  const running = app;
+  if (!running) throw new Error("The app isn't running.");
+  await interceptOpenExternal(running);
+  await pointAndClick(window, form.getByRole("link", { name: "Get a key" }));
+  await expect
+    .poll(async () => (await urlsOpened(running)).join())
+    .toMatch(/^https:\/\/console\.soniox\.com\/?$/);
 
   // A character keys don't use is said in place, in plain words, and nothing can be sent (#1357).
   await input.fill("soniox\u2013test-key");

@@ -52,7 +52,6 @@ import type {
   CheckContradictionsResult,
   CheckedDocument,
   CheckSentencesResult,
-  ChooseRecordCiteSourceInput,
   CitationAttributes,
   CitedQuote,
   ClaimCheckAttributes,
@@ -95,10 +94,8 @@ import {
   InvalidInputError,
   isRecord,
   LocalModeError,
-  NotFoundError,
 } from "../../errors";
 import type { Language } from "../../language";
-import type { LibraryLists } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { parseMindId } from "../../minds";
 import type { PreparedChatModel } from "../../providers/chat";
@@ -113,10 +110,14 @@ import type { AnswerEngine } from "../engine";
 import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
 import { createAskedAgain } from "./askedAgain";
+import { settledByWall, settleWalledSelection } from "./builtInWall";
+import { wallCheckText } from "./builtInWallText";
 import { inCheck } from "./checkedText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
-import { asPassage, checkSession, NO_DATE } from "./checkSetup";
+import { asPassage, checkSession, NO_DATE, visibleCitations } from "./checkSetup";
+import { chooseInput } from "./chooseRecordCiteInput";
 import { chosenMark, emptyInReach } from "./chosenScopeReach";
+import { citedNumbers, withNumbersRead } from "./citedNumbers";
 import {
   type CheckedCitation,
   type ClaimCheckDependencies,
@@ -131,21 +132,26 @@ import { routeCheckContent, withFileChecks } from "./fileChecks";
 import type { FileShapes } from "./fileShapes";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { byTheUser, checkWrites } from "./keptApplied";
+import { withViewsKept } from "./landingKeep";
 import { noSourceOf } from "./leftOutCites";
+import { withLiveCheckNotes } from "./liveCheckNote";
+import { liveCheckScope } from "./liveCheckScope";
+import { liveRecordCites } from "./liveRecordCites";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { createNamedClauses, withClausesRead } from "./namedClauses";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
+import {
+  type ChecksWallDeps,
+  createTargetScopeRouter,
+  outsideWallGateFor,
+  outsideWallOmit,
+} from "./outsideWall";
 import { heldWhileRead, SEARCHED_BEFORE_START, scannedPagesLanded } from "./pagesReading";
 import { type ParsedCheck, parseCheck } from "./parseCheck";
 import { createPictureNotRead, type PictureNotReadOptions } from "./pictureNotRead";
-import {
-  judgeResolvedRecordCites,
-  notJudgedError,
-  unplacedRecordCites,
-  withRecordCites,
-} from "./recordCites";
+import { judgeResolvedRecordCites, notJudgedError, unplacedRecordCites } from "./recordCites";
 import { recordUnreadForBlocks as recordUnread } from "./recordOutsideMeta";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
 import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
@@ -155,7 +161,6 @@ import {
   markedSentences as allMarks,
   assistantWrote,
   checkedSentences,
-  checkText,
   citedQuoteOf,
   everySentence,
   hasCheckingMark,
@@ -172,6 +177,7 @@ import {
 } from "./sentences";
 import { framingReader } from "./standing";
 import { createTextEnds } from "./textEnds";
+import { framedUnitsReader } from "./unitLinesAbove";
 import { createUnreadRefresh } from "./unreadRefresh";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
@@ -239,6 +245,7 @@ export const READ_WAIT_MS = 120_000;
 
 export interface ChecksOptions
   extends FileShapes,
+    Pick<ChecksWallDeps, "hasWallOutside" | "mayRecheckIn" | "blockedDocuments">,
     Pick<PictureNotReadOptions, "passagesByWords" | "units">,
     Pick<
       VerifyOptions,
@@ -550,7 +557,7 @@ function withResult(
   if (result.parts) {
     // A mark holds no key without a value: with one, Tie out figures never saw its checks end.
     const { recordCites: _earlier, figures: _figures, remainder: _remainder, ...basis } = check;
-    return keepRecordCites(
+    const landed = keepRecordCites(
       checkWithParts(
         { ...basis, checkedAt: at },
         // Bounded before their ids are matched: every receipt's quote is cut the same way wherever
@@ -559,9 +566,10 @@ function withResult(
       ),
       result.recordCites,
     );
+    return withViewsKept(check, landed);
   }
   const { figures: _figures, remainder: _remainder, ...basis } = check;
-  return withJudgment(basis, result, at);
+  return withViewsKept(check, withJudgment(basis, result, at));
 }
 
 const stopped = (check: ClaimCheckAttributes): ClaimCheckAttributes => {
@@ -648,35 +656,6 @@ function partsStanding(
   return kept ? next : null;
 }
 
-function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
-  if (!isRecord(value)) throw new InvalidInputError({ key: "error.recordCite.choiceInvalid" });
-  const { mindId, checkId, raw, documentId, from, to } = value;
-  if (
-    typeof mindId !== "string" ||
-    !mindId ||
-    typeof checkId !== "string" ||
-    !checkId ||
-    typeof raw !== "string" ||
-    !raw ||
-    typeof documentId !== "string" ||
-    !documentId
-  )
-    throw new InvalidInputError({ key: "error.recordCite.choiceInvalid" });
-  if (
-    (from !== undefined && (typeof from !== "number" || !Number.isInteger(from) || from < 0)) ||
-    (to !== undefined && (typeof to !== "number" || !Number.isInteger(to) || to < 0))
-  )
-    throw new InvalidInputError({ key: "error.recordCite.spanInvalid" });
-  return {
-    mindId,
-    checkId,
-    raw,
-    documentId,
-    from: from as number | undefined,
-    to: to as number | undefined,
-  };
-}
-
 export function createChecks(given: ChecksOptions) {
   const files = given.fileTarget?.content;
   const options = {
@@ -687,7 +666,22 @@ export function createChecks(given: ChecksOptions) {
   /** A Note's own title; an Answer's sentences have none. */
   const titleOf = (targetId: string) =>
     replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
-  const textEnds = createTextEnds(content, titleOf);
+  const { scopeMindOf, withScopeMind } = createTargetScopeRouter(options.replyTarget);
+  const wallGateFor = (targetId: string) => {
+    const mindId = scopeMindOf(targetId);
+    const gate = outsideWallGateFor(mindId, options);
+    if (!gate) return null;
+    return Object.assign(gate, {
+      citationDetail: (line: { cited: readonly CitedQuote[] }) => {
+        if (line.cited.length === 0) return null;
+        const walls = line.cited.map((citation) =>
+          citation.documentId ? gate.keptInside(citation.documentId) : null,
+        );
+        return walls.every((wall) => wall !== null) ? (walls[0] ?? null) : null;
+      },
+    });
+  };
+  const textEnds = createTextEnds(content, titleOf, wallGateFor);
   const clauses = createNamedClauses(content);
 
   const landings = scannedPagesLanded(options.now);
@@ -778,7 +772,14 @@ export function createChecks(given: ChecksOptions) {
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
     return markWithScanQuotes(
       withResult(
-        carried ? judgedAs(check, carried) : withClausesRead(check, judged, blocks, sourceText),
+        carried
+          ? judgedAs(check, carried)
+          : withClausesRead(
+              outside ? withNumbersRead(check, blocks, sourceText) : check,
+              judged,
+              blocks,
+              sourceText,
+            ),
         result,
         at,
         sourceText,
@@ -797,14 +798,15 @@ export function createChecks(given: ChecksOptions) {
     recordChoices: (mindId: string) => content.readSettings(mindId, readRecordCiteChoices),
     noteParagraphs: (mindId: string) => content.read(mindId, recordCiteParagraphs),
   };
+  const claimOptions = withLiveCheckNotes(options, content, wallGateFor, titleOf, scopeMindOf);
   const withCites = (check: ReturnType<typeof createClaimCheck>) =>
-    withRecordCites(check, { language: options.language, documents: recordCiteDocuments });
+    liveRecordCites(check, claimOptions, recordCiteDocuments);
   // Every request a check makes is told apart by its sentence (./checkedText).
   const asCheck =
     (check: (request: ClaimCheckRequest) => Promise<ClaimCheckResult>) =>
     (request: ClaimCheckRequest) =>
       inCheck({ sentence: request.claim, part: null }, () => check(request));
-  const firstReading = clauses.unlessNamed(createFirstReading(options));
+  const firstReading = clauses.unlessNamed(createFirstReading(claimOptions));
   const readers = new WeakMap<PreparedChatModel, Promise<DecisionReader | null>>();
   /**
    * The decision model the User's checks use, in front of a sentence's check, whichever flow asks
@@ -814,6 +816,9 @@ export function createChecks(given: ChecksOptions) {
   const readFirst =
     (check: (request: ClaimCheckRequest) => Promise<ClaimCheckResult>) =>
     async (request: ClaimCheckRequest): Promise<ClaimCheckResult> => {
+      const note = claimOptions.refreshNote(request);
+      if (note.detail !== undefined) return check(request);
+      request = { ...note.request, scope: liveCheckScope(claimOptions, note.request) };
       const { decision } = options;
       if (request.about || !decision) return check(request);
       const reader =
@@ -834,8 +839,8 @@ export function createChecks(given: ChecksOptions) {
       if (!read) return check(request);
       return "result" in read ? read.result : check({ ...request, about: read.about });
     };
-  const checkByAiModel = asCheck(withCites(createClaimCheck(options)));
-  const claimCheck = asCheck(readFirst(withCites(createClaimCheck(options))));
+  const checkByAiModel = asCheck(withCites(createClaimCheck(claimOptions)));
+  const claimCheck = asCheck(readFirst(withCites(createClaimCheck(claimOptions))));
   // A check that starts by itself (of what the assistant wrote, of an Answer's own sentences)
   // sends what the written check may: no code runs over a data file's rows unless the User asked.
   const unaskedCheck: typeof claimCheck = (request) =>
@@ -1052,10 +1057,14 @@ export function createChecks(given: ChecksOptions) {
     const live = options.documents.names();
     return cited.map((each) => {
       const current = live.find((document) => document.id === each.documentId);
+      const isKnown =
+        current || (each.documentId && options.walledDocument(each.documentId) !== null);
       return {
         documentName: withShownName(each, live).documentName,
         quote: each.quote,
-        ...(current && { documentId: current.id }),
+        ...(isKnown
+          ? { documentId: each.documentId }
+          : each.documentId && { goneDocumentId: each.documentId }),
         // A Passage of an older version isn't what the Document says now.
         ...(each.passageId &&
           current?.contentHash === each.contentHash && { passageId: each.passageId }),
@@ -1158,7 +1167,7 @@ export function createChecks(given: ChecksOptions) {
     }
     const sentence =
       marked &&
-      everySentence(blocks).find(
+      everySentence(blocks, { noteHeadings: true }).find(
         (each) =>
           each.element === marked.element &&
           each.from < marked.to &&
@@ -1186,7 +1195,7 @@ export function createChecks(given: ChecksOptions) {
     prepared: PreparedChatModel,
     scope: ClaimCheckScope,
     startedAt: string,
-    framing: string,
+    judgedWith: ClaimCheckAttributes["judgedWith"],
   ) {
     const priorOwners = markedSentences(blocks).filter(
       (each) =>
@@ -1205,18 +1214,21 @@ export function createChecks(given: ChecksOptions) {
       ...askedIn(sentence),
       scope: owner?.check?.scope ?? scope,
       checkedAt: startedAt,
-      judgedWith: { framing },
+      judgedWith,
     });
     const priorFigures =
       allMarks(blocks).find(
-        (mark) =>
-          mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
+        (m) => m.element === sentence.element && m.from < sentence.to && m.to > sentence.from,
       )?.check ?? null;
     return {
       pending: check,
       queued: {
         id: check.id,
-        ...checkText(sentence),
+        ...wallCheckText(
+          sentence,
+          titleOf(input.mindId),
+          outsideWallOmit(blocks, wallGateFor(input.mindId)),
+        ),
         cited: sentence.cited,
         recordClaim: noteTextOf(sentence),
         place: recordPlaceOf(sentence),
@@ -1291,7 +1303,6 @@ export function createChecks(given: ChecksOptions) {
     const { empty, check } = scopeOf(mindId, input.allDocuments);
     if (empty) return empty;
     const { scope: evidenceScope, marked: scope } = check;
-
     const ready = await prepare(input.model ?? options.defaultModel());
     if (!ready.ok) {
       const { ownAiCheckSentences } = options;
@@ -1332,6 +1343,11 @@ export function createChecks(given: ChecksOptions) {
     if (signal.aborted) return { kind: "cancelled" };
     if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
 
+    const gate = wallGateFor(mindId);
+    const walled = gate
+      ? settleWalledSelection(mindCheckOptions, mindId, gate, input.allDocuments, stretches)
+      : null;
+    if (walled) return walled;
     const startedAt = options.now().toISOString();
     const unread = options.unread(check.wanted, mindId);
     let { waiting } = read;
@@ -1340,8 +1356,9 @@ export function createChecks(given: ChecksOptions) {
       if (!again.ok) return [];
       waiting = again.waiting;
       const owner = input.part ? partOwner(blocks, input.part) : null;
-      const framing = framingReader(titleOf(mindId));
+      const judged = framedUnitsReader(framingReader(titleOf(mindId)));
       const marked = again.sentences.flatMap((sentence) => {
+        if (settledByWall(sentence, gate)) return [];
         if (
           owner &&
           !(
@@ -1359,7 +1376,7 @@ export function createChecks(given: ChecksOptions) {
           ready.prepared,
           scope,
           startedAt,
-          framing(sentence.element),
+          judged(sentence),
         );
         markSentence(sentence.element, sentence.from, sentence.to, started.pending);
         if (input.part) removeOpinion(blocks, input.part.id);
@@ -1557,6 +1574,7 @@ export function createChecks(given: ChecksOptions) {
   const watch = createContradictionWatch({
     ...options,
     ...options.watch,
+    wallGateFor,
     evidenceReady,
     folderDocuments: (folderId) =>
       options.resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }) ?? [],
@@ -1583,7 +1601,7 @@ export function createChecks(given: ChecksOptions) {
     documentVersions: options.watch.documentVersions,
     scopeOf: (mindId, allDocuments) => scopeOf(mindId, allDocuments),
   });
-  const askedAgain = createAskedAgain(documentsSince);
+  const askedAgain = createAskedAgain(documentsSince.now);
 
   const verify = createVerify({
     ...options,
@@ -1605,8 +1623,9 @@ export function createChecks(given: ChecksOptions) {
   });
 
   const searched = (ids: readonly string[] | null) => searchableIdsOf(options.documents, ids);
-  const mindCheck = createMindCheck({
+  const mindCheckOptions: MindCheckOptions = {
     ...options,
+    wallGateFor,
     lifetime: options.closed,
     log: options.watch.log,
     documentsSince,
@@ -1627,27 +1646,9 @@ export function createChecks(given: ChecksOptions) {
     retainEvidence,
     settleStopped,
     track,
-  });
+  };
+  const mindCheck = createMindCheck(mindCheckOptions);
 
-  const activeScopes = new Map<string, string>();
-  const scopeMindOf = (targetId: string): string => {
-    const cached = activeScopes.get(targetId);
-    if (cached !== undefined) return cached;
-    const turnId = replyTurnIdOf(targetId);
-    if (turnId === null) return targetId;
-    const scopeMindId = options.replyTarget?.scopeMindId(turnId) ?? null;
-    if (!scopeMindId) throw new NotFoundError({ key: "error.mind.notFound" });
-    return scopeMindId;
-  };
-  const withScopeMind = <T>(targetId: string, run: () => T): T => {
-    if (replyTurnIdOf(targetId) === null) return run();
-    activeScopes.set(targetId, scopeMindOf(targetId));
-    try {
-      return run();
-    } finally {
-      activeScopes.delete(targetId);
-    }
-  };
   const leftOutOfLibrary = (targetId: string) => {
     const id = scopeMindOf(targetId);
     return options.evidence.scope(id, null, leftOutOf(id)).excluded;
@@ -1667,6 +1668,7 @@ export function createChecks(given: ChecksOptions) {
       libraryLists: (targetId) => libraryLists(targetId === null ? null : scopeMindOf(targetId)),
     }),
     searched,
+    namesOf: (ids) => new Map(options.documents.live(ids).map(({ id, name }) => [id, name])),
     citedOutside: (documentId) =>
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
@@ -1693,6 +1695,7 @@ export function createChecks(given: ChecksOptions) {
         error: error instanceof Error ? error.name : "unknown",
       });
     },
+    wallGateFor,
     now: options.now,
   });
 
@@ -1701,7 +1704,7 @@ export function createChecks(given: ChecksOptions) {
     content: judgedContent,
     titleOf,
     scopeOf: (targetId, allDocuments) => scopeOf(targetId, allDocuments),
-    documentsSince,
+    documentsSince: documentsSince.now,
     searched,
   });
 
@@ -1737,7 +1740,7 @@ export function createChecks(given: ChecksOptions) {
     prepare: answeringModel,
     scope: (mindId, documentIds) => options.evidence.scope(mindId, documentIds),
     searchableCount: (documentIds) => options.documents.searchableCount(documentIds),
-    citedNow,
+    citedNow: (cited, scope) => visibleCitations(options, citedNow(cited), scope),
     passages: (passageIds, scope, callIn) =>
       [...new Set(passageIds)].flatMap((passageId) => {
         const source = options.documents.citationSource(passageId);
@@ -1892,9 +1895,11 @@ export function createChecks(given: ChecksOptions) {
 
     findMindClaims: (input: unknown) => mindCheck.findMindClaims(input),
     checkMind: (input: unknown) => mindCheck.checkMind(input),
-    checkMindOutside: (mindId: string, reach: ReadonlySet<string>, outsideLists?: LibraryLists) =>
-      mindCheck.checkOutside(mindId, reach, outsideLists),
+    checkMindOutside: mindCheck.checkOutside,
     textEndsOutside: textEnds.outside,
+    citedNumbersOutside: (mindId: string, texts: readonly string[]) =>
+      content.read(mindId, (blocks) => citedNumbers(blocks, texts)),
+    givenContextOutside: judgedOutside.givenContext,
     checkTaskOutside: (...args: Parameters<typeof judgedOutside.task>) =>
       withScopeMind(args[0], () => judgedOutside.task(...args)),
     checkSheetsOutside: (
@@ -1913,14 +1918,15 @@ export function createChecks(given: ChecksOptions) {
       return recordOutsideCheckUse(landed, args[0], args[2], args[10], recordAiUse, watch.log);
     },
     leftOutOutside: (targetId: string) => noSourceOf(leftOutOfLibrary(targetId)),
-    finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
-      withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
+    finalizeUnkeptOutside: (...args: Parameters<typeof judgedOutside.finalizeUnkept>) =>
+      withScopeMind(args[0], () => judgedOutside.finalizeUnkept(...args)),
     clearOutsideRun: judgedOutside.clearRun,
     giveBackOutside: judgedOutside.giveBack,
     referenceQuestions: judgedOutside.referenceQuestions,
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: judgedOutside.keepOnly,
+    reconcileDeliveredOutside: judgedOutside.reconcileDelivered,
     onlyCheckOutside: judgedOutside.onlyCheck,
     markTooLongOutside: (...args: Parameters<typeof judgedOutside.markTooLong>) =>
       withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),

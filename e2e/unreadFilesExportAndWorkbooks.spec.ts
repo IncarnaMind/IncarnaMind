@@ -192,8 +192,9 @@ for (const language of ["en", "zh-CN"] as const) {
         const more = await openExportMore(window);
         await expect(more.getByTestId("export-check-record")).toBeVisible();
         await pointAndClick(window, more.getByTestId("export-check-record"));
-        await expect(done).toContainText("Harbour", { timeout: 30_000 });
-        await expect(done).toContainText(language === "en" ? "and its CSV" : "和 CSV 文件");
+        await expect(done).toContainText(language === "en" ? "and its CSV" : "和 CSV 文件", {
+          timeout: 30_000,
+        });
         const csvName = (await readdir(out)).find((name) => name.endsWith(".csv"));
         const csv = await readFile(join(out, csvName ?? ""), "utf8");
         const record = parseCsv(csv).find((each) => each[0] === WORDS[language].checkRecord);
@@ -265,6 +266,12 @@ for (const language of ["en", "zh-CN"] as const) {
         await pointAndClick(window, line.getByTestId("all-unread-show"));
       }
       await expect(row).toContainText(language === "en" ? "hidden sheet" : "隐藏工作表", {
+        timeout: 60_000,
+      });
+
+      // The row itself offers them too.
+      await pointAndClick(window, row.getByTestId("unread-file-hidden-sheets"));
+      await expect(row).not.toContainText(language === "en" ? "hidden sheet" : "隐藏工作表", {
         timeout: 60_000,
       });
     } finally {

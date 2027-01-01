@@ -304,6 +304,13 @@ test("help during the call: a model that can't answer says why in the panel, in 
   await expect(failed).toHaveText("这次没能给出建议：Ollama 找不到 fake-not-found · 重试");
   await setLanguage(window, "en");
   await expect(failed.getByRole("button")).toHaveText("Try again");
+  // With a model that answers chosen, Try again gets the same help.
+  await useLocalChatModel(window);
+  await pointAndClick(panel, failed.getByRole("button"));
+  await expect(panel.getByTestId("help-suggestion").last()).toHaveAttribute("data-status", "done", {
+    timeout: 20_000,
+  });
+  await expect(failed).toHaveCount(0);
   await stopMeeting(window);
   await app.close();
 });

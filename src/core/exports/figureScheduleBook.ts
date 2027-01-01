@@ -7,6 +7,7 @@
  */
 import { citedLocation, type LiveDocument } from "../../shared/citations";
 import { formatFullDateTime } from "../../shared/dates";
+import { figureCountParts } from "../../shared/figureCountsText";
 import {
   childrenOf,
   differenceText,
@@ -21,7 +22,11 @@ import {
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { sentWords } from "../../shared/sentWords";
 import type { Citation, FigureSchedule, FigureScheduleModel, FigureScheduleRow } from "../api";
-import { gateFigureScheduleRow, type RecordFigureRow } from "../checkRecord/figureScheduleWall";
+import {
+  gateFigureScheduleRow,
+  type RecordFigureRow,
+  type WalledScheduleBlocks,
+} from "../checkRecord/figureScheduleWall";
 import { personCheck } from "../checkRecord/labels";
 import { isWallBlocked, type WallGate } from "../checkRecord/wallGate";
 import type { Language } from "../language";
@@ -36,6 +41,7 @@ export interface FigureScheduleBookOptions {
   /** The name the User gave themselves, which stands for "Me". */
   userName?: string | null;
   gate?: WallGate;
+  walled?: WalledScheduleBlocks;
 }
 
 const CHECK_WORDS: Readonly<Record<Citation["check"], MessageKey>> = {
@@ -57,6 +63,7 @@ export function statusWord(row: FigureScheduleRow): MessageKey {
   return state === "supported" ||
     state === "kept" ||
     state === "own-view" ||
+    state === "works-out" ||
     state === "not-checked" ||
     state === "checking"
     ? statusKey(row)
@@ -117,13 +124,7 @@ export function figureScheduleBook(
   const time = (value: string | null) =>
     value ? formatFullDateTime(value, language, { timeZone: "UTC", twelveHour: false }) : "";
   const { counts } = schedule;
-  const countLine = [
-    t("figures.supported", { count: counts.supported }),
-    counts.needsLook === 1 ? t("figures.look.one") : t("figures.look", { count: counts.needsLook }),
-    t("figures.notChecked", { count: counts.notChecked + counts.checking }),
-    ...(counts.kept > 0 ? [t("figures.yourView", { count: counts.kept })] : []),
-    ...(counts.ownViews > 0 ? [t("figures.ownView", { count: counts.ownViews })] : []),
-  ].join(" · ");
+  const countLine = figureCountParts(counts, t).join(" · ");
   const info = (id: string, label: string, value: string): SheetRow => ({
     id,
     cells: [text("number", label), text("figure", value)],
@@ -146,7 +147,7 @@ export function figureScheduleBook(
   };
   const rows: SheetRow[] = schedule.rows.flatMap((rawRow) => {
     const row: RecordFigureRow = options.gate
-      ? gateFigureScheduleRow(rawRow, options.gate, null, t)
+      ? gateFigureScheduleRow(rawRow, options.gate, null, t, options.walled)
       : rawRow;
     const withheld = "withheldDocument" in row;
     const unchecked = row.shown.state === "not-checked" || row.shown.state === "checking";
@@ -159,11 +160,12 @@ export function figureScheduleBook(
         text("number", String(row.number)),
         text(
           "figure",
-          !withheld && row.calculated?.figure.workbook?.changes.length
-            ? `= ${row.reading.chars} · ${workbookFormulaText(row.calculated.figure, language)}`
-            : `${row.calculated ? "= " : ""}${row.reading.chars}`,
+          row.withheldChart ??
+            (!withheld && row.calculated?.figure.workbook?.changes.length
+              ? `= ${row.reading.chars} · ${workbookFormulaText(row.calculated.figure, language)}`
+              : `${row.calculated ? "= " : ""}${row.reading.chars}`),
         ),
-        text("where", figurePlaceText(row, language), true),
+        text("where", row.withheldChart ? "" : figurePlaceText(row, language), true),
         amount("sourceValue", hideSource ? null : sourceValueText(row)),
         {
           ...text(

@@ -41,6 +41,7 @@ vi.mock("../../src/renderer/src/store", async () => {
         ({
           minds: [],
           documents: [],
+          linkedFolders: [],
           skills: [],
           layout: null,
           status: { kind: "ready" },
@@ -649,6 +650,24 @@ describe("the Meeting's Transcript sheet over its Note", () => {
     expect((find("meeting-sheet-beside", sheet) as HTMLButtonElement).disabled).toBe(true);
     expect(requests).toHaveLength(0);
   });
+
+  test.each([
+    ["en", "Delete this recording’s audio for good? The note stays."],
+    ["zh-CN", "永久删除这段录音的音频？笔记会保留。"],
+  ] as const)(
+    "a voice memo names its recording in the audio confirmation (%s)",
+    async (language, words) => {
+      actions.language = language;
+      const memo = meetingOf({ kind: "memo" });
+      useMeetings.setState({ meetings: [memo] });
+      const { MeetingAudioLine } = await import("../../src/renderer/src/components/MeetingInMind");
+      await act(async () => root?.render(createElement(MeetingAudioLine, { meeting: memo })));
+      await click("meeting-audio-delete");
+      expect(find("meeting-audio-confirm").textContent).toContain(words);
+      const { useRequests } = await import("../../src/renderer/src/requests");
+      await act(async () => useRequests.getState().clear("deleteAudio"));
+    },
+  );
 
   test.each(["en", "zh-CN"] as const)(
     "names the control's Transcript button and the sheet in %s",
@@ -1358,7 +1377,7 @@ describe("the meeting's control and sheet after #3762's review", () => {
   );
 
   test("with the microphone denied, a full disk, a failed Stop and the speech model's failed download each keep their line over the control", async () => {
-    useMeetings.setState({ problems: { meeting: "Couldn't stop the recording." } });
+    useMeetings.setState({ problems: { meeting: () => "Couldn't stop the recording." } });
     recording({
       sources: { microphone: "denied", system: "recording" },
       saveError: "full",

@@ -45,14 +45,21 @@ export function PictureSizePopover({
   const maxHeightPx = Math.max(16, Math.round(maxWidth / ratio));
   const minHeightPx = 16;
 
+  const heightFor = (raw: string) => {
+    const px = parseLength(raw, unit);
+    if (px !== null && px > 0) setHeightText(formatLengthValue(px / ratio, unit));
+  };
+
   const onWidthChange = (raw: string) => {
     setWidthText(raw);
     setError(null);
-    if (!locked) return;
-    const px = parseLength(raw, unit);
-    if (px !== null && px > 0) {
-      setHeightText(formatLengthValue(px / ratio, unit));
-    }
+    if (locked) heightFor(raw);
+  };
+
+  const onLockChange = (lock: boolean) => {
+    setLocked(lock);
+    setError(null);
+    if (lock) heightFor(widthText);
   };
 
   const onHeightChange = (raw: string) => {
@@ -148,7 +155,7 @@ export function PictureSizePopover({
             type="checkbox"
             data-testid="picture-size-lock"
             checked={locked}
-            onChange={(event) => setLocked(event.target.checked)}
+            onChange={(event) => onLockChange(event.target.checked)}
           />
           <span>{t("editor.picture.keepProportions")}</span>
         </label>

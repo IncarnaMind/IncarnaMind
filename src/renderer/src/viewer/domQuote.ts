@@ -5,18 +5,9 @@
  * Citation check's own matcher (`findQuoteInPieces`) over the DOM's text
  * nodes, a line break between blocks, so the badge and the highlight agree.
  */
-import {
-  findQuoteInPieces,
-  type PieceRange,
-  type TextPiece,
-  type TextRange,
-} from "../../../shared/quoteMatch";
-import {
-  nestPieceSpans,
-  type PieceSpan,
-  type PreparedPieces,
-  preparePieces,
-} from "../../../shared/quotePieces";
+import { findQuoteInPieces, type TextPiece, type TextRange } from "../../../shared/quoteMatch";
+import { nestPieceSpans, type PieceSpan, preparePieces } from "../../../shared/quotePieces";
+import { pickPlace, withoutMergedLabel } from "./quotePlace";
 
 const BLOCKS = new Set([
   "P",
@@ -200,20 +191,6 @@ export interface MarkedQuote {
   pick?: "last" | "only";
 }
 
-/** The last place `quote` stands, or its only one; null when it stands in several. */
-function pickPlace(
-  pieces: PreparedPieces,
-  quote: string,
-  pick: "last" | "only",
-): PieceRange[] | null {
-  const found: PieceRange[][] = [];
-  pieces.find(quote, (ranges) => {
-    found.push(ranges);
-    return false;
-  });
-  return (pick === "last" || found.length === 1 ? found.at(-1) : null) ?? null;
-}
-
 /**
  * Finds and wraps many quotes in `nodes` in one pass: prepares `piecesOf(nodes)` once so the
  * document text is normalised once, prefers unclaimed occurrences when a quote appears more than
@@ -326,17 +303,18 @@ export function markQuote(
   quote: string,
   chosen?: TextRange,
 ): HTMLElement[] | null {
-  return markText(
-    nodes,
-    quote,
-    {
-      className: "quote-highlight",
-      data: { quoteHighlight: "" },
-      joins: true,
-    },
-    chosen,
-  );
+  const mark = (words: string) => markText(nodes, words, QUOTE_STYLE, chosen);
+  const marks = mark(quote);
+  if (marks || chosen) return marks;
+  const rest = withoutMergedLabel(preparePieces(piecesOf(nodes)), quote);
+  return rest === null ? null : mark(rest);
 }
+
+const QUOTE_STYLE: MarkStyle = {
+  className: "quote-highlight",
+  data: { quoteHighlight: "" },
+  joins: true,
+};
 
 /** Unwraps every `<mark>` matching `selector` under `root`, leaving the text as it was. */
 export function unmarkMarks(root: Element, selector: string): void {

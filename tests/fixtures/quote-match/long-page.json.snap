@@ -40,7 +40,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#58651bf18eb0cb74 (1419)"
+          "text": "#7046b728064d0ee5 (1428)"
         },
         {
           "ref": "<ref2>",
@@ -48,7 +48,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#1eeb98e72f961629 (1435)"
+          "text": "#9ac9cd07de9b6698 (1444)"
         },
         {
           "ref": "<ref3>",
@@ -56,7 +56,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#66290a992f92d5dc (1425)"
+          "text": "#61c5aed3aec5effc (1434)"
         },
         {
           "ref": "<ref4>",
@@ -64,7 +64,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#ed8f5fc403af8991 (1430)"
+          "text": "#a378b38e05524a9b (1443)"
         },
         {
           "ref": "<ref5>",
@@ -72,7 +72,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#0e452fc2b72b81d3 (1429)"
+          "text": "#27d14304a9735f2c (1442)"
         },
         {
           "ref": "<ref6>",
@@ -80,7 +80,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#34f1fbccb81137b0 (1441)"
+          "text": "#bf1ddc5da01fe8af (1451)"
         },
         {
           "ref": "<ref7>",
@@ -88,11 +88,11 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#f2c6a452860287b8 (1451)"
+          "text": "#39609793cc83dbde (1461)"
         }
       ],
       "left": 3,
-      "how": "#5857297c56086212 (17503)",
+      "how": "#308dd0fc0caa9be8 (17608)",
       "textEnds": {
         "begins": "Harbour notes\nThe survey began on the first of May.\nThe longest day had calm seas.\nBuoy 7 went quiet.\nThe survey closed with the last buoy.\nThe survey found a wreck."
       }
@@ -107,13 +107,14 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": "#c673560a7698e971 (715)",
+      "next": "#ff3531d02168631e (715)",
       "task": "<task2>",
-      "how": "#7fe52b5ad83bd400 (17582)",
+      "how": "#d6e6f68401a3eab2 (17687)",
       "sentences": [
         {
           "n": 4,
           "text": "Buoy 7 went quiet.",
+          "before": "The longest day had calm seas.",
           "passages": [
             "P1",
             "P2",
@@ -121,7 +122,7 @@
             "P4"
           ],
           "cited": [
-            "<cite161>"
+            "<cite167>"
           ]
         },
         {
@@ -134,17 +135,7 @@
             "P4"
           ],
           "cited": [
-            "<cite162>"
-          ]
-        },
-        {
-          "n": 6,
-          "text": "The survey found a wreck.",
-          "passages": [
-            "P6",
-            "P2",
-            "P3",
-            "P4"
+            "<cite168>"
           ]
         }
       ],
@@ -155,7 +146,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#319f426b1f2441c8 (1429)"
+          "text": "#f27e427fe888ff96 (1442)"
         },
         {
           "ref": "<ref2>",
@@ -163,7 +154,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#5fa1c9f5100d53ea (2331)"
+          "text": "#05f3af8db7eeda82 (2331)"
         },
         {
           "ref": "<ref3>",
@@ -171,7 +162,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#44ce38261b9e841e (1731)"
+          "text": "#fb04d74a6f36b490 (1731)"
         },
         {
           "ref": "<ref4>",
@@ -179,7 +170,7 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#7a1b99685d9afc75 (3200)"
+          "text": "#cde51ca63639fe04 (3200)"
         },
         {
           "ref": "<ref5>",
@@ -187,18 +178,10 @@
           "documentId": "<id2>",
           "document": "Survey",
           "location": "line 1",
-          "text": "#45b18556862d5420 (1441)"
-        },
-        {
-          "ref": "<ref6>",
-          "passageId": "<passageId1>",
-          "documentId": "<id2>",
-          "document": "Survey",
-          "location": "line 1",
-          "text": "#58651bf18eb0cb74 (1419)"
+          "text": "#2ae605c6ba543b20 (1451)"
         }
       ],
-      "left": 0,
+      "left": 1,
       "textEnds": {
         "begins": "Harbour notes\nThe survey began on the first of May.\nThe longest day had calm seas.\nBuoy 7 went quiet.\nThe survey closed with the last buoy.\nThe survey found a wreck."
       }
@@ -256,6 +239,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -379,6 +363,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -465,7 +450,7 @@
         "1ikaug6",
         "q8z37v"
       ],
-      "reads": 1
+      "reads": 2
     }
   },
   {
@@ -474,10 +459,63 @@
     "given": {
       "mindId": "<id1>",
       "title": "Harbour notes",
-      "marked": 3,
+      "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "#86156ff4c2180e6e (729)",
+      "task": "<task3>",
+      "how": "#d6e6f68401a3eab2 (17687)",
+      "sentences": [
+        {
+          "n": 7,
+          "text": "The survey found a wreck.",
+          "before": "The survey closed with the last buoy.",
+          "passages": [
+            "P1",
+            "P2",
+            "P3",
+            "P4"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Survey",
+          "location": "line 1",
+          "text": "#7046b728064d0ee5 (1428)"
+        },
+        {
+          "ref": "<ref2>",
+          "passageId": "<passageId7>",
+          "documentId": "<id2>",
+          "document": "Survey",
+          "location": "line 1",
+          "text": "#05f3af8db7eeda82 (2331)"
+        },
+        {
+          "ref": "<ref3>",
+          "passageId": "<passageId8>",
+          "documentId": "<id2>",
+          "document": "Survey",
+          "location": "line 1",
+          "text": "#fb04d74a6f36b490 (1731)"
+        },
+        {
+          "ref": "<ref4>",
+          "passageId": "<passageId9>",
+          "documentId": "<id2>",
+          "document": "Survey",
+          "location": "line 1",
+          "text": "#cde51ca63639fe04 (3200)"
+        }
+      ],
+      "left": 0,
+      "textEnds": {
+        "begins": "Harbour notes\nThe survey began on the first of May.\nThe longest day had calm seas.\nBuoy 7 went quiet.\nThe survey closed with the last buoy.\nThe survey found a wreck."
+      }
     }
   },
   {
@@ -532,6 +570,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -655,6 +694,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -778,6 +818,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -884,6 +926,515 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "frame": "V5qeMRAsFNPUtOif4N9VL9"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 37
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId8>",
+                  "documentId": "<id2>",
+                  "documentName": "Survey",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The survey closed when the last buoy was hauled­ in.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id13>"
+                },
+                {
+                  "passageId": "<passageId7>",
+                  "documentId": "<id2>",
+                  "documentName": "Survey",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The survey closed when the last buoy was hauled in.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id14>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": null,
+              "agent": "Codex"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 4,
+      "stop": null,
+      "skipped": [],
+      "unexamined": [],
+      "unchecked": [
+        "q8z37v"
+      ],
+      "reads": 2
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "marked": 1,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "a report",
+    "marks": [
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 37,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": null,
+          "agent": "Codex",
+          "text": "The survey began on the first of May.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Survey",
+            "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+            "quote": "the Survey of the outer banks began on the First of May."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "links": "[]",
+            "frame": "V5qeMRAsFNPUtOif4N9VL9"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 37
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Survey",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "the Survey of the outer banks began on the First of May.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Survey",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The survey of the outer banks began on the first of May.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": null,
+              "agent": "Codex"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id7>",
+        "from": 0,
+        "to": 30,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": null,
+          "agent": "Codex",
+          "text": "The longest day had calm seas.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id8>",
+            "passageId": "<passageId4>",
+            "documentId": "<id2>",
+            "documentName": "Survey",
+            "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+            "quote": "The log notes “calm seas” on the longest day."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "links": "[]",
+            "frame": "V5qeMRAsFNPUtOif4N9VL9"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 30
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId4>",
+                  "documentId": "<id2>",
+                  "documentName": "Survey",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The log notes “calm seas” on the longest day.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id8>"
+                },
+                {
+                  "passageId": "<passageId4>",
+                  "documentId": "<id2>",
+                  "documentName": "Survey",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The log notes \"calm seas\" on the longest day.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id9>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": null,
+              "agent": "Codex"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id10>",
+        "from": 0,
+        "to": 18,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": null,
+          "agent": "Codex",
+          "text": "Buoy 7 went quiet.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id11>",
+            "passageId": "<passageId4>",
+            "documentId": "<id2>",
+            "documentName": "Survey",
+            "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+            "quote": "Buoy 7 went quiet for an hour."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
+            "frame": "V5qeMRAsFNPUtOif4N9VL9"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 18
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId4>",
+                  "documentId": "<id2>",
+                  "documentName": "Survey",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "Buoy 7 went quiet for an hour.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id11>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": null,
+              "agent": "Codex"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id12>",
+        "from": 0,
+        "to": 37,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": null,
+          "agent": "Codex",
+          "text": "The survey closed with the last buoy.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id13>",
+            "passageId": "<passageId8>",
+            "documentId": "<id2>",
+            "documentName": "Survey",
+            "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45",
+            "quote": "The survey closed when the last buoy was hauled­ in."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "b38800d3e932b397db652f07da3156fa5710da398f17c5277b5feb14bc37df45"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1007,6 +1558,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "V5qeMRAsFNPUtOif4N9VL9"
           },
           "parts": [
@@ -1066,7 +1618,7 @@
       "stop": null,
       "skipped": [],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     }
   },
   {
@@ -1100,7 +1652,7 @@
           "passageId": "<passageId8>",
           "quote": "the Survey of the outer banks began on the First of May.",
           "check": "found",
-          "cite": "<cite546>",
+          "cite": "<cite552>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1129,7 +1681,7 @@
           "passageId": "<passageId7>",
           "quote": "The log notes “calm seas” on the longest day.",
           "check": "found",
-          "cite": "<cite547>",
+          "cite": "<cite553>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1138,7 +1690,7 @@
           "passageId": "<passageId9>",
           "quote": "The log notes “calm seas” on the longest day.",
           "check": "found",
-          "cite": "<cite548>",
+          "cite": "<cite554>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1158,7 +1710,7 @@
           "passageId": "<passageId8>",
           "quote": "Buoy 7 went quiet for an hour.",
           "check": "found",
-          "cite": "<cite549>",
+          "cite": "<cite555>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1167,7 +1719,7 @@
           "passageId": "<passageId4>",
           "quote": "Buoy 7 went quiet for an hour.",
           "check": "found",
-          "cite": "<cite161>",
+          "cite": "<cite167>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1176,7 +1728,7 @@
           "passageId": "<passageId1>",
           "quote": "Buoy 7 went quiet for an hour.",
           "check": "found",
-          "cite": "<cite550>",
+          "cite": "<cite556>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1196,7 +1748,7 @@
           "passageId": "<passageId8>",
           "quote": "The survey closed when the last buoy was hauled­ in.",
           "check": "found",
-          "cite": "<cite162>",
+          "cite": "<cite168>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1205,7 +1757,7 @@
           "passageId": "<passageId1>",
           "quote": "The survey closed when the last buoy was hauled­ in.",
           "check": "found",
-          "cite": "<cite551>",
+          "cite": "<cite557>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -1214,7 +1766,7 @@
           "passageId": "<passageId3>",
           "quote": "The survey closed when the last buoy was hauled­ in.",
           "check": "found",
-          "cite": "<cite552>",
+          "cite": "<cite558>",
           "document": "Survey",
           "location": "line 1",
           "text": null

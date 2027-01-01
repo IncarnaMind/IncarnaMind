@@ -16,7 +16,7 @@ import {
   useWatchDocumentsSince,
 } from "../editor/AddedDocumentsLine";
 import { checkCardPlacing } from "../editor/CheckBadge";
-import { CheckButton } from "../editor/CheckButton";
+import { CheckButton, useJustCheckedRun } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { askedAgain } from "../editor/checkCardStage";
 import { useCardPlace } from "../editor/checkPlace";
@@ -48,8 +48,9 @@ import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { fileCheckStageOf } from "./fileCheckStage";
 import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
-import { marksBesideText, opensInPlace } from "./opensInPlace";
+import { marksBesideText, opensInPlace, useNotDrawn } from "./opensInPlace";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
+import { useFileBlanks } from "./useFileBlanks";
 import { useItemCardProblem } from "./useItemCardProblem";
 
 export function ItemCheckButton({
@@ -99,6 +100,7 @@ export function ItemCheckButton({
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
   const tab = useCardPlace(targetId ?? key);
+  const notDrawn = useNotDrawn(tab);
   const sentenceCard = useChecks((state) => state.openClaim[tab] ?? null);
   const cardOpen = open ? key : sentenceCard;
   // biome-ignore lint/correctness/useExhaustiveDependencies: read each time another card opens, not for each new object of the same item
@@ -124,7 +126,8 @@ export function ItemCheckButton({
       : backgroundRun && asked
         ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
         : null;
-  const readProblem = unreadable && progress === null;
+  const running = progress !== null;
+  const readProblem = unreadable && !running;
   const problem = readProblem
     ? { words: t("checks.resultsUnreadable"), next: "again" as const }
     : outcome && !appRunning
@@ -135,7 +138,7 @@ export function ItemCheckButton({
     item,
     wordFile !== null &&
       counted.length > 0 &&
-      !progress &&
+      !running &&
       !unreadable &&
       (!shownAsked || askedFailed)
       ? (version ?? null)
@@ -163,12 +166,13 @@ export function ItemCheckButton({
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
       outcome,
       appRunning,
+      justChecked: useJustCheckedRun(`${key}\n${version ?? ""}`, running),
     },
     t,
     language,
   );
-  const failedView = readProblem
-    ? checkButtonOf(
+  const view = readProblem
+    ? (checkButtonOf(
         {
           state: null,
           running: null,
@@ -180,9 +184,8 @@ export function ItemCheckButton({
         },
         t,
         language,
-      )
-    : null;
-  const view = failedView ?? normalView;
+      ) ?? normalView)
+    : normalView;
 
   const retryRead = () => {
     setRetryingRead(true);
@@ -221,11 +224,11 @@ export function ItemCheckButton({
     forgetFileChanged(key);
     if (item.kind !== "file" || !item.contentHash) return runCheck();
     setOpen(false);
-    const current = { kind: "file", documentId: item.documentId } as const;
+    const { documentId } = item;
     void useAppStore
       .getState()
-      .openDocument({ documentId: item.documentId }, { as: "here" })
-      .then(() => pressCheckFrom(current));
+      .openDocument({ documentId }, { as: "here" })
+      .then(() => pressCheckFrom({ kind: "file", documentId }));
   };
   const onPress = (from: HTMLElement) => {
     anchor.current = from;
@@ -262,7 +265,6 @@ export function ItemCheckButton({
       : null,
     onClose: () => setOpen(false),
   });
-  const running = progress !== null;
   const onAgain = !running && !cardProblem ? () => runCheck(!unfinished && again === 0) : null;
   const restLeads =
     onAgain !== null && unfinished && again === 0 && stage?.kind === "partly-checked";
@@ -294,6 +296,7 @@ export function ItemCheckButton({
     lastShown.current = { row, place: next };
     shownAt(mark.page, mark.text);
   };
+  const blanks = useFileBlanks(file, shownAt);
 
   return (
     <>
@@ -323,7 +326,7 @@ export function ItemCheckButton({
             rows={health && !unreadable ? checkRows(health) : []}
             formulasToLook={unreadable ? 0 : differsOf(file?.verification ?? null)}
             neutralCount={listKind === "workbook"}
-            onRow={goToNext}
+            onRow={notDrawn ? null : goToNext}
             canGo={(places, row) =>
               row === "look"
                 ? toLook.length > 0
@@ -347,14 +350,14 @@ export function ItemCheckButton({
             {!unreadable && !running && file && (
               <FileCheckLines file={file} problem={cardProblem !== null} />
             )}
-            {!unreadable && !running && health && (
+            {!unreadable && !running && file && (
               <FileUnreadPlaces
                 documentId={item.kind === "file" ? item.documentId : null}
-                places={health.unreadPlaces ?? []}
-                pictures={file?.verification?.unread?.pictures}
+                file={file}
                 onShow={({ page, words }) => shownAt(page ?? null, words || null)}
               />
             )}
+            {!unreadable && !running && blanks}
             {!unreadable && !running && (
               <UnreadFilesLine
                 files={evaluation?.unread ?? []}
@@ -407,10 +410,9 @@ export function ItemCheckButton({
                 count={file.references.length}
                 withheld={file.referencesWithheld}
                 waiting={running}
-                onShow={(blockId) => {
-                  const reference = file.references.find((each) => each.blockId === blockId);
-                  if (reference) shownAt(file.verification?.pages[blockId] ?? null, reference.text);
-                }}
+                onShow={({ blockId, reference }) =>
+                  shownAt(file.verification?.pages[blockId] ?? null, reference)
+                }
               />
             )}
           </HealthCardBody>

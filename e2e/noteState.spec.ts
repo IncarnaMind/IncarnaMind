@@ -49,6 +49,7 @@ const SUPPORTED = "Spring tides happened 12 times in 2026.";
 
 const WORDS = {
   en: {
+    initiallyNotChecked: "2 sentences not checked yet",
     notChecked: "1 sentence not checked yet",
     look: "1 needs a look",
     checked: "Checked ",
@@ -58,8 +59,9 @@ const WORDS = {
     checkingHead: "Checking…",
   },
   "zh-CN": {
+    initiallyNotChecked: "2 句未核对",
     notChecked: "1 句未核对",
-    look: "需要留意 1 处",
+    look: "1 处需要留意",
     checked: "已核对 ",
     checkFirst: "1 句未核对 · 先核对",
     see: "查看",
@@ -147,12 +149,12 @@ for (const language of ["en", "zh-CN"] as const) {
     // Nothing has checked it since the last edit: the button checks it, and says so, whatever its Citation.
     await expect(button(window)).toHaveAttribute("data-state", "check");
     await expect(button(window).locator(".note-check-count")).toHaveCount(0);
-    await expect(button(window)).toHaveAttribute("title", words.notChecked);
+    await expect(button(window)).toHaveAttribute("title", words.initiallyNotChecked);
     await screenshot(window, `note-state-${language}-900-not-checked`);
 
     // The Home row says the same.
     await goHome(window);
-    await expect(rowState(window, "Tides")).toHaveText(words.notChecked);
+    await expect(rowState(window, "Tides")).toHaveText(words.initiallyNotChecked);
     await expect(rowState(window, "Tides")).toHaveAttribute("data-state", "not-checked");
     await screenshot(window, `note-state-home-${language}-900-not-checked`);
     await recentRow(window, "Tides").getByTestId("home-recent-open").click();

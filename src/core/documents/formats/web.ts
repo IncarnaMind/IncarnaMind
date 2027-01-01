@@ -10,9 +10,10 @@
  * the picture. A picture's text never moves where a section is cut, so the
  * viewer, which has only the descriptions, cuts the page where the index did.
  */
-import type { Anchor, TextUnit, UnitFigure } from "../../../shared/units";
+import type { Anchor, TextUnit, UnitFigure, UnitTable } from "../../../shared/units";
 import { MAX_SECTION_CHARS } from "./docx";
 import { ExtractionError } from "./errors";
+import { inlineText, nameOf, SPACES, tableText } from "./webText";
 import { elements, parseXml, textOf, type XmlElement, type XmlNode } from "./xml";
 
 export interface WebPageMeta {
@@ -36,6 +37,8 @@ export interface WebBlock {
   /** A saved picture's lines read: spans of `text`, with their boxes. */
   lines?: { start: number; end: number; quad: number[] }[];
   reading?: Omit<UnitFigure, "number">;
+  /** A table with a column of figures. */
+  table?: UnitTable;
 }
 
 export const SAVED_PICTURE = /^pictures\/[0-9a-f]{64}\.(?:png|jpg|gif|webp|avif)$/;
@@ -148,58 +151,8 @@ export const BLOCK_ELEMENTS = new Set([
   "hr",
 ]);
 
-const nameOf = (element: XmlElement) => element.name.toLowerCase();
-
 const isBlock = (node: XmlNode): node is XmlElement =>
   typeof node !== "string" && BLOCK_ELEMENTS.has(nameOf(node));
-
-const SPACES = /[ \t\n\r\f]+/g;
-
-/** As a browser shows it: spaces collapsed, a line break at each `br`. */
-function inlineText(nodes: readonly XmlNode[]): string {
-  const lines: string[] = [""];
-  const walk = (list: readonly XmlNode[]) => {
-    for (const node of list) {
-      if (typeof node === "string") lines[lines.length - 1] += node;
-      else if (nameOf(node) === "br") lines.push("");
-      else if (nameOf(node) !== "img") walk(node.children);
-    }
-  };
-  walk(nodes);
-  return lines
-    .map((line) => line.replace(SPACES, " ").trim())
-    .join("\n")
-    .trim();
-}
-
-/** The most columns a cell spans, as a browser shows it: a damaged page's count doesn't fill a row. */
-const MAX_COLSPAN = 1000;
-
-/** A cell's columns: its `colspan`, from 1. */
-const colspanOf = (cell: XmlElement): number => {
-  const span = Number(cell.attrs.colspan);
-  return Number.isInteger(span) ? Math.min(Math.max(span, 1), MAX_COLSPAN) : 1;
-};
-
-function tableText(table: XmlElement): string {
-  const rows: string[] = [];
-  const walk = (element: XmlElement) => {
-    for (const child of elements(element)) {
-      const name = nameOf(child);
-      if (name === "tr") {
-        const cells = elements(child)
-          .filter((cell) => nameOf(cell) === "td" || nameOf(cell) === "th")
-          .flatMap((cell) => [
-            inlineText(cell.children).replace(/\s*\n\s*/g, " "),
-            ...Array.from({ length: colspanOf(cell) - 1 }, () => ""),
-          ]);
-        if (cells.some(Boolean)) rows.push(cells.join("\t"));
-      } else if (name === "thead" || name === "tbody" || name === "tfoot") walk(child);
-    }
-  };
-  walk(table);
-  return rows.join("\n");
-}
 
 /** The line break that may open a `pre` isn't part of its text, as in HTML. */
 const preText = (pre: XmlElement) =>
@@ -219,8 +172,8 @@ function collectBlocks(container: XmlElement, out: WebBlock[], figures: Figures)
       const text = preText(element);
       if (text.trim()) out.push({ element, level: null, text });
     } else if (name === "table") {
-      const text = tableText(element);
-      if (text) out.push({ element, level: null, text });
+      const { text, table } = tableText(element);
+      if (text) out.push({ element, level: null, text, ...(table && { table }) });
       pushFigures(element.children, out, figures);
     } else if (name === "li") {
       const inline = element.children.filter((node) => !isBlock(node));
@@ -275,6 +228,7 @@ interface Section {
   measured: number;
   anchors: Anchor[];
   figures: UnitFigure[];
+  tables: UnitTable[];
   hasFigure: boolean;
   first: number;
   part: number;
@@ -285,6 +239,7 @@ const section = (text: string, first: number, part: number): Section => ({
   measured: text.length,
   anchors: [],
   figures: [],
+  tables: [],
   hasFigure: false,
   first,
   part,
@@ -309,6 +264,7 @@ function unitsOf(blocks: readonly WebBlock[]): WebUnit[] {
         ...(headed && sectionPath.length === 0 ? { beforeHeading: true } : {}),
         paragraphs: true,
         ...(current.figures.length > 0 ? { figures: current.figures } : {}),
+        ...(current.tables.length > 0 ? { tables: current.tables } : {}),
       },
       text: current.text,
       anchors: current.anchors,
@@ -338,6 +294,7 @@ function unitsOf(blocks: readonly WebBlock[]): WebUnit[] {
       current.hasFigure = true;
       if (!block.text) return;
     } else current.measured += (current.measured > 0 ? 1 : 0) + block.text.length;
+    if (block.table) current.tables.push(block.table);
     if (current.text) current.text += "\n";
     const start = current.text.length;
     current.text += block.text;

@@ -301,3 +301,90 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   await expect(references).toHaveCount(0);
   await app.close();
 });
+
+// protects=#5134: copying a checklist from a Note puts ☒ and ☐ (with no form controls) in the clipboard's HTML for mail programs, [x] and [ ] in plain text, and pasting into another Note keeps a real checklist with its ticks; fails_when=the HTML carries <input type="checkbox"> or loses done vs open, or pasting into another Note loses the checklist
+test("copying a checklist keeps done and open tasks in HTML for mail, and stays a checklist in another Note", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1200, 800);
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor);
+    await editor.evaluate((dom) => {
+      const { editor: tiptap } = dom as unknown as { editor: Editor };
+      tiptap.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "taskList",
+            content: [
+              {
+                type: "taskItem",
+                attrs: { checked: true },
+                content: [
+                  { type: "paragraph", content: [{ type: "text", text: "Done one" }] },
+                  {
+                    type: "taskList",
+                    content: [
+                      {
+                        type: "taskItem",
+                        attrs: { checked: false },
+                        content: [
+                          { type: "paragraph", content: [{ type: "text", text: "Sub open" }] },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "taskItem",
+                attrs: { checked: false },
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Open one" }] }],
+              },
+            ],
+          },
+        ],
+      });
+    });
+    await expect(editor.getByRole("checkbox")).toHaveCount(3);
+    await app.evaluate(({ clipboard }) => clipboard.writeText("Nothing copied yet."));
+    await pointAndClick(window, editor.locator("p", { hasText: "Done one" }));
+    await window.keyboard.press("ControlOrMeta+a");
+    await window.keyboard.press("ControlOrMeta+c");
+
+    const readClip = () =>
+      app.evaluate(async ({ clipboard }) => {
+        const htmlItem = (await clipboard.read()).find((item) => item.types.includes("text/html"));
+        const given = await htmlItem?.getType("text/html");
+        return {
+          html: given && "text" in given ? await given.text() : "",
+          text: await clipboard.readText(),
+        };
+      });
+    await expect.poll(async () => (await readClip()).text).toContain("[x] Done one");
+    const clip = await readClip();
+    expect(clip.html).not.toContain("<input");
+    expect(clip.html).not.toContain("<label");
+    expect(clip.html).toContain("☒ Done one");
+    expect(clip.html).toContain("☐ Sub open");
+    expect(clip.html).toContain("☐ Open one");
+    expect(clip.text.replace(/\r\n/g, "\n")).toBe("[x] Done one\n    [ ] Sub open\n[ ] Open one");
+
+    await newMind(window);
+    const second = window.getByTestId("mind-editor");
+    await pointAndClick(window, second);
+    await window.keyboard.press("ControlOrMeta+v");
+    const boxes = second.getByRole("checkbox");
+    await expect(boxes).toHaveCount(3);
+    await expect(boxes.nth(0)).toBeChecked();
+    await expect(boxes.nth(1)).not.toBeChecked();
+    await expect(boxes.nth(2)).not.toBeChecked();
+    await expect(second).toContainText("Done one");
+    await expect(second).toContainText("Sub open");
+    await expect(second).toContainText("Open one");
+  } finally {
+    await app.close();
+  }
+});

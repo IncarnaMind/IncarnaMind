@@ -86,6 +86,8 @@ export function setupStartup(ctx: Stage19) {
         content.remove(mind.id, at);
         return mind;
       });
+      late.ownAiConversations.stopMind(deleted.id);
+      late.checkItems.stopItemCheck({ kind: "note", mindId: deleted.id }, { keepQueued: true });
       content.removed(deleted.id, at);
       mindsChanged();
       layouts.closeDeleted();

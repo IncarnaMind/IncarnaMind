@@ -100,6 +100,98 @@ test.each([
   expect(result).not.toHaveProperty("grew");
 });
 
+// protects=a Citation of a call's line opens it after lines were filled in before it; fails_when=the line is in a later block of the Transcript now and its Citation says it isn't there, or another line with its words passes for it
+test("a line moved to a later block by lines filled in before it is found at its time", () => {
+  const line = (each: number, text = `Point ${each} is settled.`): Cue => ({
+    startMs: each * 3000,
+    endMs: each * 3000 + 2000,
+    text,
+    speaker: each % 2 === 0 ? "Them" : "Me",
+  });
+  const all = Array.from({ length: 60 }, (_, each) => line(each));
+  const before = all.slice(10);
+  const last = transcriptUnits({ cues: before, gaps: [] })[0]?.label?.to;
+  const at = before.find((cue) => cue.endMs === last) as Cue;
+  const of = (cue: Cue) => ({
+    ...cited,
+    quote: cue.text,
+    location: {
+      kind: "time" as const,
+      from: cue.startMs,
+      to: cue.endMs,
+      speaker: cue.speaker as string,
+    },
+  });
+  const filled = recheckCitation(transcript({ cited: before, filled: all }, "filled"), of(at));
+  expect(filled).toMatchObject({
+    check: "found",
+    pageFrom: 2,
+    pageTo: 2,
+    location: of(at).location,
+  });
+  const edited = all.map((cue) => (cue === at ? { ...cue, text: "Point none is open." } : cue));
+  const elsewhere = [...edited, line(60, at.text)];
+  const gone = transcript({ cited: before, elsewhere }, "elsewhere");
+  expect(recheckCitation(gone, of(at))).toMatchObject({ check: "not-found", pageFrom: 1 });
+});
+
+// protects=a Transcript Citation whose cue had unknown speaker ("Speaker ?") still opens the cue once a newer version identifies its speaker even when an earlier cue keeps "Speaker ?"; fails_when=recheckCitation requires "Speaker ?" to disappear from the entire Transcript before matching the identified cue, or loosens same-version / changed-quote / known-speaker matching
+test("a Speaker ? cue identified in a newer Transcript version is still found when another cue stays Speaker ?", () => {
+  const before: Cue[] = [
+    { startMs: 1250, endMs: 1800, text: "设计", speaker: "Speaker ?" },
+    { startMs: 1800, endMs: 3100, text: "1422号会议室，等律师看完。", speaker: "Speaker ?" },
+  ];
+  const now: Cue[] = [
+    { startMs: 1250, endMs: 1800, text: "设计", speaker: "Speaker ?" },
+    { startMs: 1800, endMs: 3100, text: "1422号会议室，等律师看完。", speaker: "Me" },
+    { startMs: 8130, endMs: 10920, text: "已经批准。", speaker: "Them" },
+  ];
+  const unknownCited = {
+    ...cited,
+    quote: "1422号会议室，等律师看完。",
+    location: { kind: "time" as const, from: 1800, to: 3100, speaker: "Speaker ?" },
+  };
+  const identified = recheckCitation(transcript({ cited: before, now }, "now"), unknownCited);
+  expect(identified).toMatchObject({
+    check: "found",
+    contentHash: "now",
+    location: { kind: "time", from: 1800, to: 3100, speaker: "Me" },
+    inQuotedVersion: { check: "found", checkReason: null },
+  });
+  expect(identified).not.toHaveProperty("grew");
+
+  // Against the same version, a wrong "Speaker ?" label must not pass.
+  expect(
+    recheckCitation(transcript({ now }, "now"), { ...unknownCited, contentHash: "now" }),
+  ).toMatchObject({ check: "not-found", checkReason: "quote-not-on-pages" });
+
+  // If the words at 1800–3100 changed, it must stay not-found even if they appear later.
+  const reworded: Cue[] = [
+    { startMs: 1250, endMs: 1800, text: "设计", speaker: "Speaker ?" },
+    { startMs: 1800, endMs: 3100, text: "换了别的会议室。", speaker: "Me" },
+    { startMs: 8130, endMs: 10920, text: "1422号会议室，等律师看完。", speaker: "Me" },
+  ];
+  expect(
+    recheckCitation(transcript({ cited: before, reworded }, "reworded"), unknownCited),
+  ).toMatchObject({ check: "not-found", checkReason: "quote-not-on-pages" });
+
+  // A known speaker that still appears in the Transcript must still match its own speaker.
+  const knownBefore: Cue[] = [
+    { startMs: 1250, endMs: 1800, text: "设计", speaker: "Me" },
+    { startMs: 1800, endMs: 3100, text: "1422号会议室，等律师看完。", speaker: "Me" },
+  ];
+  const knownSwapped: Cue[] = [
+    { startMs: 1250, endMs: 1800, text: "设计", speaker: "Me" },
+    { startMs: 1800, endMs: 3100, text: "1422号会议室，等律师看完。", speaker: "Them" },
+  ];
+  expect(
+    recheckCitation(transcript({ cited: knownBefore, knownSwapped }, "knownSwapped"), {
+      ...unknownCited,
+      location: { kind: "time", from: 1800, to: 3100, speaker: "Me" },
+    }),
+  ).toMatchObject({ check: "not-found", checkReason: "quote-not-on-pages" });
+});
+
 const vtt = (...lines: string[]) => `WEBVTT\n\n${lines.join("\n\n")}\n`;
 const MONDAY = "00:00:00.000 --> 00:00:02.000\n<v Them>The launch is on Monday.";
 const BUDGET = "00:00:02.000 --> 00:00:04.000\n<v Me>The budget holds at one point two million.";

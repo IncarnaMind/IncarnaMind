@@ -301,8 +301,8 @@ test("a Citation card names the place of a Document that shares its name, and Op
     await expect(card).toHaveCount(0);
     await expect(
       window.locator(`[data-testid="document-tab"][data-document-id="${cited}"]`),
-    ).toHaveCount(1);
-    await expect(window.getByTestId("viewer-title")).toHaveText("Annual-Report");
+    ).toContainText("Annual-Report · 2026");
+    await expect(window.getByTestId("viewer-title")).toHaveText("Annual-Report · 2026");
   } finally {
     await app.close();
   }

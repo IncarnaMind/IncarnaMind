@@ -7,7 +7,8 @@
  */
 import { parseCellRef, type UnitText, type WorkbookFacts } from "../../shared/units";
 import { gridUnits, type Sheet, type Workbook } from "../documents/formats/grid";
-import { formatNumber, isDateFormat } from "../documents/formats/numbers";
+import { isDateFormat } from "../documents/formats/numbers";
+import { formatNumber } from "../documents/formats/numberText";
 import { errorCodeOf } from "../errors";
 import { cellIndex, workbookModel } from "./model";
 import { placeKey, recalculate, WorkbookEngine } from "./recalculate";

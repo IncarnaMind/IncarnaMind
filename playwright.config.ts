@@ -12,6 +12,6 @@ export default defineConfig({
   testIgnore: auditNamed ? [] : ["audit/**"],
   timeout: 60_000,
   workers: 1,
-  reporter: process.env.CI ? [["github"], ["list"]] : "list",
+  reporter: process.env.CI ? [["github"], ["list"], ["./e2e/stoodStill.ts"]] : "list",
   use: { trace: "retain-on-failure" },
 });

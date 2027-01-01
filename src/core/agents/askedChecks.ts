@@ -20,6 +20,7 @@ import {
 import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
 import type { ConversationFilesGrantHears } from "./conversationFilesSession";
+import type { JudgingRules } from "./ownCheck";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCall } from "./runCallTypes";
 
@@ -112,6 +113,11 @@ export interface CheckRun {
    * the agent's other connections, which may check the same Note meanwhile (#3955).
    */
   called?(call: RunCall): void;
+  /**
+   * Heard once a report is recorded that leaves nothing to tell or ask this run (#4036). It is
+   * answered when this resolves, by when its program may have ended.
+   */
+  nothingAsked?(): Promise<void>;
   /** Called when this run hits a repeated whole-call refusal so only this run stops (#3961). */
   onRepeated?: (detail?: RepeatedRefusalDetail) => void;
   /**
@@ -121,6 +127,8 @@ export interface CheckRun {
   runPrefix?: string;
   /** Model id reported by the program for this run, or null when unreported (#4303). */
   reportedModel?(): string | null;
+  /** The rules the run's own instructions hold, once its program has them there (#4036). */
+  sessionRules?(): JudgingRules | undefined;
 }
 
 /**
@@ -172,6 +180,8 @@ export interface ConversationRun extends ConversationHears {
     folder: string | null;
     /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
     fixAsk?: true;
+    /** The sentences "Ask your AI to fix" named, chosen by the User as selected words are. */
+    toFix?: readonly string[] | undefined;
     /** Explicit purpose carried from the control that sent the active request (#4267, #4285). */
     purpose?: import("./noteAskPurpose").NoteRequestPurpose;
     /** True when the active request carries the meeting-notes purpose (#4270). */
@@ -269,8 +279,8 @@ export interface CallHears {
   checkNumbering?(mindId: string): CheckNumbering | undefined;
   /** Records a task drawn on `mindId`'s share so only this turn's tasks are released on end (#4057). */
   onShareTask?(mindId: string, task: string): void;
-  /** Whether this conversation request changed `mindId` (checking its own write, #4036). */
-  changedMind?(mindId: string): boolean;
+  /** How often this conversation request changed `mindId` (checking its own write, #4036). */
+  writesTo?(mindId: string): number;
   /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */
   onCheckRepeated?(mindId: string, detail?: RepeatedRefusalDetail): void;
   /** Signals that `propose_changes` is about to commit `requestId` into `mindId` (#4046). */

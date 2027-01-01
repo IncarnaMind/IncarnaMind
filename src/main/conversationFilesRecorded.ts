@@ -6,10 +6,11 @@ import {
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
 import type { FilesWork } from "../core/agents/conversationFilesWork";
-import { removeMirroredFolder } from "./conversationFilesDirs";
+import { removeMirroredFolderInTurn } from "./conversationFilesDirs";
 import { isStrictlyInside } from "./conversationFilesIo";
 import { laidOutRecords } from "./conversationFilesNarrow";
 import type { ConversationFilesState } from "./conversationFilesState";
+import type { KeyedQueue } from "./conversationFilesVerify";
 import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
 
 /** The conversations recorded in a folder inside the conversations folder; no other is ours to remove. */
@@ -58,6 +59,7 @@ export async function onDiskKeys(
 export async function clearMovedFolder(
   deps: {
     readonly root: string | null;
+    readonly enqueueFolder: KeyedQueue;
     readonly loggedUnverifiedFolders: Set<string>;
     readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
@@ -68,7 +70,7 @@ export async function clearMovedFolder(
   const whose = conversationOfFolder(folderName);
   if (!deps.root || whose?.key !== conversationKey || !whose.moved) return;
   const folder = join(deps.root, folderName);
-  const outcome = await removeMirroredFolder(folder, null, {
+  const outcome = await removeMirroredFolderInTurn(deps.enqueueFolder, folder, null, {
     root: deps.root,
     loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
     logAmbiguousOrphans: deps.logAmbiguousOrphans,

@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task1>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -100,6 +100,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "zHF0bFxfUGXy7gICG_ReWz"
           },
           "parts": [
@@ -184,6 +185,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "zHF0bFxfUGXy7gICG_ReWz"
           },
           "parts": [
@@ -227,7 +230,7 @@
         "3r0rt2"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {
@@ -243,7 +246,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task2>",
-      "how": "#55aa7f70b0e29f7e (16934)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -270,7 +273,7 @@
       "unreported": [],
       "next": "#ecba2a1c07b00d15 (573)",
       "task": "<task3>",
-      "how": "#c211662b4b0538b5 (17013)",
+      "how": "#6a78c588fa5d9941 (17118)",
       "sentences": [
         {
           "n": 3,
@@ -333,6 +336,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "zHF0bFxfUGXy7gICG_ReWz"
           },
           "parts": [
@@ -417,6 +421,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "zHF0bFxfUGXy7gICG_ReWz"
           },
           "parts": [
@@ -460,7 +466,7 @@
         "3r0rt2"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {
@@ -476,7 +482,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#66febc5f60544439 (17508)",
+      "how": "#f369dace962f59e0 (17613)",
       "sentences": [
         {
           "n": 3,
@@ -562,6 +568,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "zHF0bFxfUGXy7gICG_ReWz"
           },
           "parts": [
@@ -646,6 +653,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "zHF0bFxfUGXy7gICG_ReWz"
           },
           "parts": [
@@ -728,6 +737,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "zHF0bFxfUGXy7gICG_ReWz"
           },
           "parts": [
@@ -788,7 +799,7 @@
         "3r0rt2"
       ],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {

@@ -19,7 +19,7 @@ import {
   TranslatableError,
 } from "../errors";
 import { OAuthTokenError } from "../oauth";
-import { isSignInUnreadable } from "../oauthAccount";
+import { isSignInUnreadable } from "../signInUnreadable";
 import { KeyCharacterError } from "./apiKey";
 import { ChatGptPlanError, ChatGptSignInRequiredError } from "./chatgpt/errors";
 import { OUT_OF_CREDIT } from "./creditWords";

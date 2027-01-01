@@ -155,7 +155,10 @@ function numberCell(text: string, language: Language): FigureCell | null {
   if (unit.kind === "plain" && figure.scaleWord === null && /^0\d/.test(written)) return null;
   if (written.replace(/\D/g, "").replace(/^0+/, "").replace(/0+$/, "").length > 15) return null;
   if (unit.kind === "percent") {
-    const digits = `0${figure.decimals > 0 ? `.${"0".repeat(figure.decimals)}` : ""}%`;
+    // "1.5‰" and "万分之五" are written in percents, which take more decimals than they had.
+    const inPercents = String(Number((figure.value * 100).toPrecision(15)));
+    const decimals = Math.max(figure.decimals, inPercents.split(".")[1]?.length ?? 0);
+    const digits = `0${decimals > 0 ? `.${"0".repeat(decimals)}` : ""}%`;
     return {
       value: { kind: "number", number: figure.value },
       format: /^\s*\(/.test(figure.chars) ? `${digits};(${digits})` : digits,

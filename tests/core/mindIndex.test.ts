@@ -6,21 +6,34 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  CHART_NODE,
   type Core,
   DATABASE_FILE,
+  DOCUMENT_CHIP_NODE,
+  type Document,
   type DocumentTextMatch,
   MIND_CONTENT_FIELD,
   type MindTextMatch,
+  NOTE_TAB_NODE,
+  NOTE_TAB_TITLE_ATTRIBUTE,
+  PROPOSAL_ATTRIBUTE,
+  WORD_ATOM_NODE,
+  WORD_BLOCK_NODE,
 } from "../../src/core";
+import { plainWords, readTextOf } from "../../src/core/answers/checks/readText";
+import { elementMarkdown } from "../../src/core/answers/contextText";
+import { KEYWORDS_INDEX_VERSION, PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { createMindContent, type MindContent } from "../../src/core/mindContent";
-import { createMindIndex } from "../../src/core/mindIndex";
+import { createMindIndex, MIND_INDEX_VERSION } from "../../src/core/mindIndex";
 import { createMinds } from "../../src/core/minds";
+import { blockText, plainText } from "../../src/core/mindText";
 import { type Database, migrate, openDatabase, type SqlValue } from "../../src/core/storage";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
   waitForDocuments,
+  waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
 import { connectToMind, type MindClient, typeInto } from "../helpers/mindClient";
@@ -587,6 +600,7 @@ async function workOfOneSave(size: number) {
       return rows;
     },
     transaction: (fn) => db.transaction(fn),
+    background: (fn) => db.background(fn),
     close: () => db.close(),
   };
   const content = createMindContent(db, now, (mindId) => index.contentStored(mindId));
@@ -628,3 +642,557 @@ async function workOfOneSave(size: number) {
   expect(index.leadingLines().get(first)?.[0]?.text).toBe("Moorings are let by the year.");
   return { unchanged, saved: taken() };
 }
+
+describe("tab titles, chart titles, chips, Word parts, equations and Transcript speakers (#5248)", () => {
+  const richNoteBlocks = (): JSONContent[] => [
+    {
+      type: NOTE_TAB_NODE,
+      attrs: { id: "tab-appendix", [NOTE_TAB_TITLE_ATTRIBUTE]: "Harbour Appendix" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "p-intro" },
+      content: [{ type: "text", text: "Introductory paragraph about tides." }],
+    },
+    {
+      type: CHART_NODE,
+      attrs: { id: "chart-q4", title: "Quarterly Tonnage Chart" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "chip-alone" },
+      content: [{ type: DOCUMENT_CHIP_NODE, attrs: { documentId: "doc-1", name: "BerthCharter" } }],
+    },
+    {
+      type: WORD_BLOCK_NODE,
+      attrs: { id: "word-box", kind: "textBox", text: "Exhibit Nine Textbox" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "word-atom-alone" },
+      content: [{ type: WORD_ATOM_NODE, attrs: { kind: "field", text: "FiledSchedule" } }],
+    },
+    {
+      type: "blockMath",
+      attrs: { id: "math-block", latex: "\\frac{alpha}{beta} = 42" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "math-inline" },
+      content: [
+        { type: "text", text: "Energy" },
+        { type: "inlineMath", attrs: { latex: "mc^2 + gamma" } },
+      ],
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "math-inline-alone" },
+      content: [{ type: "inlineMath", attrs: { latex: "delta_z" } }],
+    },
+    {
+      type: NOTE_TAB_NODE,
+      attrs: {
+        id: "tab-proposed",
+        [NOTE_TAB_TITLE_ATTRIBUTE]: "UnacceptedTabWord",
+        [PROPOSAL_ATTRIBUTE]: { id: "prop-1", request: "req-1", kind: "insert" },
+      },
+    },
+  ];
+
+  test("Note search finds tab titles, chart titles, standalone chips, Word parts and equations without altering Check or AI text", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const [mindId, client] = await mindWith(core, richNoteBlocks());
+
+    // Every new searchable kind is found with its exact blockId.
+    const hits = async (query: string) =>
+      (await core.searchMinds(query)).map((m) => ({ mindId: m.mindId, blockId: m.blockId }));
+
+    expect(await hits("Harbour Appendix")).toEqual([{ mindId, blockId: "tab-appendix" }]);
+    expect(await hits("Quarterly Tonnage")).toEqual([{ mindId, blockId: "chart-q4" }]);
+    expect(await hits("BerthCharter")).toEqual([{ mindId, blockId: "chip-alone" }]);
+    expect(await hits("Exhibit Nine")).toEqual([{ mindId, blockId: "word-box" }]);
+    expect(await hits("FiledSchedule")).toEqual([{ mindId, blockId: "word-atom-alone" }]);
+    expect(await hits("alpha")).toEqual([{ mindId, blockId: "math-block" }]);
+    expect(await hits("gamma")).toEqual([{ mindId, blockId: "math-inline" }]);
+    expect(await hits("delta_z")).toEqual([{ mindId, blockId: "math-inline-alone" }]);
+    // Unaccepted proposals are never indexed.
+    expect(await hits("UnacceptedTabWord")).toEqual([]);
+
+    // Tab title is NOT used as Home's preview line under the Note's name.
+    await core.renameMind(mindId, "Harbour review");
+    const snippet = (await core.listMindSnippets()).find((m) => m.mindId === mindId);
+    expect(snippet?.text).toBe("Introductory paragraph about tides.");
+
+    // Check and AI context text on this exact Note are completely unchanged by search indexing.
+    const topElements = client.doc
+      .getXmlFragment(MIND_CONTENT_FIELD)
+      .toArray()
+      .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
+    const byId = new Map(
+      topElements.map((el) => [String(el.getAttribute(BLOCK_ID_ATTRIBUTE)), el]),
+    );
+
+    // `blockText` and `plainText` remain untouched for all non-prose/Check/AI callers.
+    expect(blockText(byId.get("tab-appendix") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("chart-q4") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("chip-alone") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("word-box") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("word-atom-alone") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("math-block") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("math-inline") as Y.XmlElement)).toBe("Energy");
+    expect(blockText(byId.get("math-inline-alone") as Y.XmlElement)).toBe("");
+    expect(plainText(byId.get("math-inline") as Y.XmlElement)).toBe("Energy");
+
+    // Check's own readers (`readTextOf`, `plainWords`) and AI context (`elementMarkdown`).
+    expect(readTextOf(byId.get("p-intro") as Y.XmlElement).text).toBe(
+      "Introductory paragraph about tides.",
+    );
+    expect(plainWords(byId.get("math-inline") as Y.XmlElement)).toBe("Energy");
+    expect(elementMarkdown(byId.get("p-intro") as Y.XmlElement)).toBe(
+      "Introductory paragraph about tides.",
+    );
+    expect(elementMarkdown(byId.get("math-block") as Y.XmlElement)).toBe(
+      "$$\n\\frac{alpha}{beta} = 42\n$$",
+    );
+    expect(elementMarkdown(byId.get("chip-alone") as Y.XmlElement)).toBe("BerthCharter");
+    expect(elementMarkdown(byId.get("word-box") as Y.XmlElement)).toBe("Exhibit Nine Textbox");
+
+    core.close();
+  });
+
+  test("upgrading an existing Library re-indexes Notes from mind_block_reads.version without re-reading Documents", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const [mindId] = await mindWith(first, richNoteBlocks());
+    const folder = await createSourceFolder();
+    const [doc] = (await addAndProcess(first, [
+      await writeSourceFile(folder, "Report.txt", "Annual total was 1,200 dollars.\n"),
+    ])) as [Document];
+    first.close();
+
+    // Simulate a pre-upgrade Library: mind_block_reads at version 1 with missing new blocks.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE mind_block_reads SET version = 1 WHERE mind_id = ?", [mindId]);
+      db.run(
+        "DELETE FROM mind_blocks WHERE mind_id = ? AND block_id IN ('tab-appendix', 'chart-q4', 'math-block')",
+        [mindId],
+      );
+      db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(PROCESSING_VERSION),
+        doc.id,
+      ]);
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    const docStatuses: string[] = [];
+    second.on("document.status", (d) => docStatuses.push(d.status));
+
+    // Immediate Note search upgrades the Note index to MIND_INDEX_VERSION without touching Documents.
+    expect((await second.searchMinds("Harbour Appendix")).map((m) => m.blockId)).toEqual([
+      "tab-appendix",
+    ]);
+    expect((await second.searchMinds("Quarterly Tonnage")).map((m) => m.blockId)).toEqual([
+      "chart-q4",
+    ]);
+    expect((await second.searchMinds("alpha")).map((m) => m.blockId)).toEqual(["math-block"]);
+    expect(
+      queryDatabase<{ version: number }>(
+        dataDir,
+        "SELECT version FROM mind_block_reads WHERE mind_id = ? AND deleted_at IS NULL",
+        [mindId],
+      ),
+    ).toEqual([{ version: MIND_INDEX_VERSION }]);
+    expect(docStatuses).toEqual([]);
+
+    // Document keyword upgrade runs without reading the file again.
+    second.upgradeKeywordIndex();
+    await vi.waitFor(
+      () =>
+        expect(
+          queryDatabase<{ processing_version: number; keywords_version: number }>(
+            dataDir,
+            "SELECT processing_version, keywords_version FROM documents WHERE id = ?",
+            [doc.id],
+          ),
+        ).toEqual([
+          { processing_version: PROCESSING_VERSION, keywords_version: KEYWORDS_INDEX_VERSION },
+        ]),
+      { timeout: 15_000 },
+    );
+    expect(docStatuses).toEqual([]);
+    second.close();
+  });
+
+  test("a partly typed number finds a Note and a Document", async () => {
+    const core = startCore(await createTempDataFolder());
+    const source = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(source, "Report.txt", "Revenue was 1,200 dollars.\n"),
+    ]);
+    if (!doc) throw new Error("No Document");
+    const [id] = await mindWith(core, [note("Revenue was 1,200 dollars.")]);
+    try {
+      const found = {
+        document: (await core.searchDocumentText("1,2")).some((m) => m.documentId === doc.id),
+        note: (await core.searchMinds("1,2")).some((m) => m.mindId === id),
+      };
+      expect(found).toEqual({ document: true, note: true });
+    } finally {
+      core.close();
+    }
+  });
+
+  test("Transcript speaker names are searchable, update immediately on rename, keep passages.text untouched, and upgrade without re-reading", async () => {
+    const vtt = [
+      "WEBVTT",
+      "",
+      "00:00:05.000 --> 00:00:09.000",
+      "<v Speaker 1>We should inspect the Rotterdam locks tomorrow.",
+      "",
+      "00:00:12.000 --> 00:00:16.000",
+      "<v Speaker 2>Agreed, the harbour schedule is clear.",
+      "",
+    ].join("\n");
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const vttPath = await writeSourceFile(sources, "HarbourCall.vtt", vtt);
+    const core = startCore(dataDir);
+    const [transcript] = (await addAndProcess(core, [vttPath])) as [Document];
+
+    const passagesBefore = queryDatabase<{ text: string }>(
+      dataDir,
+      "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+      [transcript.id],
+    );
+
+    // Unnamed "Speaker 1" is not a User-given name, so naming Speaker 1 indexes Dr. Lindqvist.
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Dr. Lindqvist" },
+        lines: {},
+      },
+    });
+
+    const foundText = await core.searchDocumentText("Lindqvist");
+    expect(foundText).toHaveLength(1);
+    expect(foundText[0]).toMatchObject({
+      documentId: transcript.id,
+      atMs: 5000,
+    });
+    expect(foundText[0]?.excerpt).toContain("Dr. Lindqvist:");
+    expect(marked(foundText[0] as DocumentTextMatch)).toEqual(["Lindqvist"]);
+    expect(
+      (await core.searchPassages("Lindqvist", { mode: "keyword" })).map((p) => p.documentId),
+    ).toEqual([transcript.id]);
+
+    // passages.text is untouched.
+    expect(
+      queryDatabase<{ text: string }>(
+        dataDir,
+        "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+        [transcript.id],
+      ),
+    ).toEqual(passagesBefore);
+
+    // Renaming immediately drops the old name and indexes the new one.
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Ms. Sato" },
+        lines: {},
+      },
+    });
+    expect(await core.searchDocumentText("Lindqvist")).toEqual([]);
+    expect(await core.searchPassages("Lindqvist", { mode: "keyword" })).toEqual([]);
+    const renamed = await core.searchDocumentText("Sato");
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0]?.atMs).toBe(5000);
+    expect(marked(renamed[0] as DocumentTextMatch)).toEqual(["Sato"]);
+    core.close();
+
+    // Upgrading a pre-47 Transcript indexes its User-given speaker names without re-reading the file.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(PROCESSING_VERSION),
+        transcript.id,
+      ]);
+      for (const { seq, text } of db.all<{ seq: number; text: string }>(
+        "SELECT seq, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [transcript.id],
+      )) {
+        db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
+        db.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(seq)]);
+        db.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+        db.run("INSERT INTO passages_own_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+      }
+    } finally {
+      db.close();
+    }
+
+    const upgraded = startCore(dataDir);
+    const statuses: string[] = [];
+    upgraded.on("document.status", (d) => statuses.push(d.status));
+    expect(await upgraded.searchDocumentText("Sato")).toEqual([]);
+    upgraded.upgradeKeywordIndex();
+    await vi.waitFor(
+      async () => {
+        expect(await upgraded.searchDocumentText("Sato")).toHaveLength(1);
+      },
+      { timeout: 15_000 },
+    );
+    expect(statuses).toEqual([]);
+    expect(
+      queryDatabase<{ processing_version: number; keywords_version: number }>(
+        dataDir,
+        "SELECT processing_version, keywords_version FROM documents WHERE id = ?",
+        [transcript.id],
+      ),
+    ).toEqual([
+      { processing_version: PROCESSING_VERSION, keywords_version: KEYWORDS_INDEX_VERSION },
+    ]);
+    upgraded.close();
+  });
+
+  test("speaker names set while a long Transcript is still being read are searchable as soon as it finishes, and numeric speaker names match", async () => {
+    const cues: string[] = ["WEBVTT", ""];
+    const padding = "The vessel inspection at the north quay proceeded on schedule. ".repeat(15);
+    for (let i = 0; i < 260; i++) {
+      const startSec = i * 5;
+      const endSec = startSec + 4;
+      const fmt = (sec: number) => {
+        const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+        const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+        const s = String(sec % 60).padStart(2, "0");
+        return `${h}:${m}:${s}.000`;
+      };
+      cues.push(
+        `${fmt(startSec)} --> ${fmt(endSec)}`,
+        `<v ${i === 0 ? "Speaker 1" : "Speaker 2"}>Line ${i + 1}: ${padding}`,
+        "",
+      );
+    }
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const longVtt = await writeSourceFile(sources, "LongHarbourCall.vtt", cues.join("\n"));
+    const numericDoc = await writeSourceFile(
+      sources,
+      "BigFigure.txt",
+      "Total capital was 1,200,000 dollars this quarter.\n",
+    );
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    // Add the long Transcript (>250 Units so it takes the staged path) and name Speaker 1 immediately,
+    // before reading finishes.
+    const { documents } = await core.addDocuments([longVtt]);
+    const transcript = documents[0];
+    if (!transcript) throw new Error("No Transcript added");
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Alex 1200" },
+        lines: {},
+      },
+    });
+    await waitForProcessing(core, [transcript.id], 60_000);
+    const pageRows = queryDatabase<{ count: number }>(
+      dataDir,
+      "SELECT count(*) AS count FROM document_pages WHERE document_id = ? AND deleted_at IS NULL",
+      [transcript.id],
+    )[0]?.count;
+    expect(pageRows ?? 0).toBeGreaterThan(250);
+    await addAndProcess(core, [numericDoc]);
+
+    // First save must already index "Alex 1200" without calling setTranscriptSpeakers a second time.
+    const byName = await core.searchDocumentText("Alex");
+    expect(byName).toHaveLength(1);
+    expect(byName[0]).toMatchObject({ documentId: transcript.id, atMs: 0 });
+    expect(byName[0]?.excerpt).toContain("Alex 1200:");
+    expect(
+      (await core.searchPassages("Alex", { mode: "keyword" })).map((p) => p.documentId),
+    ).toContain(transcript.id);
+
+    // Numeric speaker name matches "1200" and "1,200", while still rejecting "1,200,000".
+    const byNumber = await core.searchDocumentText("1200");
+    expect(byNumber.map((m) => m.documentId)).toEqual([transcript.id]);
+    expect(byNumber[0]?.excerpt).toContain("Alex 1200:");
+    expect(marked(byNumber[0] as DocumentTextMatch)).toEqual(["1200"]);
+
+    const byCommaNumber = await core.searchDocumentText("1,200");
+    expect(byCommaNumber.map((m) => m.documentId)).toEqual([transcript.id]);
+  }, 60_000);
+
+  test("speakers changed A -> B -> A mid-staging are still repaired and searchable", async () => {
+    const cues: string[] = ["WEBVTT", ""];
+    const padding = "The vessel inspection at the north quay proceeded on schedule. ".repeat(15);
+    for (let i = 0; i < 520; i++) {
+      const startSec = i * 5;
+      const endSec = startSec + 4;
+      const fmt = (sec: number) => {
+        const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+        const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+        const s = String(sec % 60).padStart(2, "0");
+        return `${h}:${m}:${s}.000`;
+      };
+      cues.push(
+        `${fmt(startSec)} --> ${fmt(endSec)}`,
+        `<v ${i === 0 ? "Speaker 1" : "Speaker 2"}>Line ${i + 1}: ${padding}`,
+        "",
+      );
+    }
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const longVtt = await writeSourceFile(sources, "MidStageFlip.vtt", cues.join("\n"));
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const { documents } = await core.addDocuments([longVtt]);
+    const transcript = documents[0];
+    if (!transcript) throw new Error("No Transcript added");
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: { labels: { "Speaker 1": "Dr. Lindqvist" }, lines: {} },
+    });
+
+    const readyPromise = waitForProcessing(core, [transcript.id], 60_000);
+    let caughtMidStaging = false;
+    await new Promise<void>((resolve, reject) => {
+      const deadline = Date.now() + 30_000;
+      const probe = () => {
+        try {
+          const doc = queryDatabase<{ processing_version: number; status: string }>(
+            dataDir,
+            "SELECT processing_version, status FROM documents WHERE id = ?",
+            [transcript.id],
+          )[0];
+          const passages = queryDatabase<{ count: number }>(
+            dataDir,
+            "SELECT count(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+            [transcript.id],
+          )[0]?.count;
+          if (doc?.processing_version === 0 && (passages ?? 0) > 0) {
+            caughtMidStaging = true;
+            resolve();
+            return;
+          }
+          if (doc?.status === "ready" || Date.now() > deadline) {
+            resolve();
+            return;
+          }
+          setImmediate(probe);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      setImmediate(probe);
+    });
+    expect(caughtMidStaging).toBe(true);
+
+    // Flip A -> B -> A while staging is active.
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: { labels: { "Speaker 1": "Ms. Sato" }, lines: {} },
+    });
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: { labels: { "Speaker 1": "Dr. Lindqvist" }, lines: {} },
+    });
+
+    await readyPromise;
+    await vi.waitFor(
+      async () => {
+        const found = await core.searchDocumentText("Lindqvist");
+        expect(found.map((m) => m.documentId)).toEqual([transcript.id]);
+      },
+      { timeout: 15_000 },
+    );
+  }, 60_000);
+
+  test("upgradeKeywordIndex picks up a Document marked stale while another upgrade is already running", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const doc1Path = await writeSourceFile(
+      sources,
+      "First.txt",
+      "The first vessel departed at dawn.\n".repeat(40),
+    );
+    const doc2Path = await writeSourceFile(
+      sources,
+      "Second.vtt",
+      [
+        "WEBVTT",
+        "",
+        "00:00:05.000 --> 00:00:09.000",
+        "<v Speaker 1>The second vessel arrived at dusk.",
+        "",
+      ].join("\n"),
+    );
+    const first = startCore(dataDir);
+    const [doc1, doc2] = (await addAndProcess(first, [doc1Path, doc2Path])) as [Document, Document];
+    await first.setTranscriptSpeakers({
+      documentId: doc2.id,
+      speakers: { labels: { "Speaker 1": "Dr. Lindqvist" }, lines: {} },
+    });
+    first.close();
+
+    // Mark only doc1 stale before starting the upgrade run.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(KEYWORDS_INDEX_VERSION - 1),
+        doc1.id,
+      ]);
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    onTestFinished(() => second.close());
+
+    // Start the upgrade (snapshots only doc1 into its queue).
+    second.upgradeKeywordIndex();
+
+    // While doc1's off-thread upgrade is in flight, mark doc2 stale (with its speaker stripped
+    // from FTS) and ask for another upgrade.
+    const db2 = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db2.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(KEYWORDS_INDEX_VERSION - 1),
+        doc2.id,
+      ]);
+      for (const { seq, text } of db2.all<{ seq: number; text: string }>(
+        "SELECT seq, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [doc2.id],
+      )) {
+        db2.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
+        db2.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(seq)]);
+        db2.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+        db2.run("INSERT INTO passages_own_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+      }
+    } finally {
+      db2.close();
+    }
+    second.upgradeKeywordIndex();
+
+    await vi.waitFor(
+      async () => {
+        const versions = queryDatabase<{ id: string; keywords_version: number }>(
+          dataDir,
+          "SELECT id, keywords_version FROM documents WHERE id IN (?, ?)",
+          [doc1.id, doc2.id],
+        );
+        expect(versions.every((r) => r.keywords_version >= KEYWORDS_INDEX_VERSION)).toBe(true);
+        expect((await second.searchDocumentText("Lindqvist")).map((m) => m.documentId)).toEqual([
+          doc2.id,
+        ]);
+      },
+      { timeout: 15_000 },
+    );
+  }, 60_000);
+});

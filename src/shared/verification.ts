@@ -12,6 +12,7 @@
 
 import type * as Y from "yjs";
 import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../core/api";
+import { type CellList, cellListsFrom } from "./cellLists";
 import { readPartPlans } from "./claimParts";
 
 import { copyOfUnread, type FileUnread, unreadFrom } from "./fileUnread";
@@ -72,6 +73,8 @@ export interface WorkbookCheck {
   typedBlocks?: readonly string[];
   /** Each imported table cell's workbook address (`"Actual!B2"`), by paragraph Block id (#3920). */
   cells?: Readonly<Record<string, string>>;
+  /** The lists its cells are chosen from; absent where there is none, and in a Note checked before (#5137). */
+  lists?: readonly CellList[];
   /** Formulas worked out again and compared. */
   checked: number;
   /** Formulas worked out here whose result the file didn't save, so nothing to compare (#3412). */
@@ -214,6 +217,7 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
     formulaBlocks: strings(value.formulaBlocks),
     ...(Array.isArray(value.typedBlocks) && { typedBlocks: strings(value.typedBlocks) }),
     ...(isRecord(value.cells) && { cells: textsOf(value.cells) }),
+    ...(Array.isArray(value.lists) && { lists: cellListsFrom(value.lists) }),
     checked: count(value.checked),
     ...(value.unsaved !== undefined && { unsaved: count(value.unsaved) }),
     unchecked: count(value.unchecked),
@@ -324,6 +328,9 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
           typedBlocks: [...verification.workbook.typedBlocks],
         }),
         ...(verification.workbook.cells && { cells: { ...verification.workbook.cells } }),
+        ...(verification.workbook.lists && {
+          lists: verification.workbook.lists.map((each) => ({ ...each, values: [...each.values] })),
+        }),
         differs: verification.workbook.differs.map((each) => ({ ...each })),
         ...(verification.workbook.leftOut && {
           leftOut: verification.workbook.leftOut.map((each) => ({

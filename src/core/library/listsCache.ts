@@ -1,9 +1,12 @@
 import { translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import { readAlikeEntries } from "../../shared/readAlike";
+import { savedPageEntries } from "../../shared/savedPages";
 import type { AgentReach } from "../agents/workings";
 import type { DocumentKind, LibrarySource, Mind } from "../api";
 import { readAlikeOfAll } from "../documents/readAlike";
+import { restatedQuotes } from "../documents/restatedQuotes";
+import { savedPagesOfAll } from "../documents/savedPages";
 import { documentDataStamp } from "../documents/searchCatalog";
 import { transcriptVersions } from "../documents/transcriptVersions";
 import type { Language } from "../language";
@@ -100,18 +103,22 @@ export function createLibraryListsCache(
     const versions = new Map<string, string>();
     const alike = readAlikeOfAll(db);
     const transcripts = transcriptVersions(db);
-    for (const row of db.all<{ id: string; content_hash: string }>(
-      "SELECT id, content_hash FROM documents WHERE deleted_at IS NULL",
+    const restated = restatedQuotes(db);
+    for (const row of db.all<{ id: string; content_hash: string; not_cited: number }>(
+      "SELECT id, content_hash, not_cited FROM documents WHERE deleted_at IS NULL",
     )) {
       versions.set(row.id, row.content_hash);
       for (const [key, now] of readAlikeEntries({
         id: row.id,
         contentHash: row.content_hash,
+        notCited: row.not_cited === 1,
         readAlike: alike.get(row.id),
         transcript: transcripts.get(row.id),
+        restated: restated.get(row.id),
       }))
         versions.set(key, now);
     }
+    for (const [key, ids] of savedPageEntries(savedPagesOfAll(db))) versions.set(key, ids);
     cachedVersions = { stamp, versions };
     return versions;
   };

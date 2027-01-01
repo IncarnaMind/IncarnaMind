@@ -38,6 +38,7 @@ export const messages = {
   "undo.name.fileAsFolder.off": "不再归为一个文件夹",
   "undo.name.fileAsFolder.on": "归为一个文件夹",
   "undo.name.linkFolder": "关联文件夹“{name}”",
+  "undo.name.unlinkFolder": "移除关联文件夹“{name}”",
   "undo.name.move": "移动‘{name}’",
   "undo.name.move.conversations": "移动 {count} 个对话",
   "undo.name.move.documents": "移动 {count} 个文档",
@@ -74,5 +75,6 @@ export const messages = {
   "undo.tabNeighboursClosed": "两侧的标签页都已关闭",
   "undo.tabPinnedSince": "置顶的标签页已改变",
   "undo.title": "撤销（{shortcut}）",
+  "undo.undid": "已撤销：{action}",
   "undo.tryAgain": "重试",
 } satisfies Record<keyof typeof english, string>;

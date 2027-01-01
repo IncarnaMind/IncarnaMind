@@ -26,7 +26,8 @@ interface CalendarsStore {
   connect(service: CalendarService, shownAt?: string): Promise<void>;
   cancelSignIn(): Promise<void>;
   /**
-   * Disconnects at once. The Mac's calendar connects again with Undo; a sign-in can't be put
+   * Disconnects at once. The Mac's calendar connects again with Undo, the calendars that count as
+   * they were; a sign-in can't be put
    * back without the browser, so its line offers to connect again instead.
    */
   disconnect(account: CalendarAccount): Promise<void>;
@@ -42,6 +43,15 @@ const serviceName = (service: CalendarService) => (t: Translate) => t(SERVICE_NA
 
 const accountOf = (service: CalendarService) =>
   useCalendars.getState().calendars?.accounts.find((each) => each.service === service) ?? null;
+
+/** `calendar` as it is now: connecting the Mac's again gives each calendar a new id (#5175). */
+const asNow = (calendar: CalendarInfo): CalendarInfo => {
+  const all = useCalendars.getState().calendars?.accounts.flatMap((each) => each.calendars) ?? [];
+  const same = all.find((each) => each.id === calendar.id);
+  if (same || calendar.group === null) return same ?? calendar;
+  const alike = all.filter((each) => each.name === calendar.name && each.group === calendar.group);
+  return (alike.length === 1 && alike[0]) || calendar;
+};
 
 export const useCalendars = create<CalendarsStore>()((set, get) => {
   const keepProblem = (service: CalendarService, error: unknown) =>
@@ -73,6 +83,8 @@ export const useCalendars = create<CalendarsStore>()((set, get) => {
         account = await core.connectCalendar(service);
       } catch (error) {
         keepProblem(service, error);
+        const { settingsOpen, settingsPage } = useAppStore.getState();
+        if (!settingsOpen || settingsPage !== "meetings") report(error);
         return;
       }
       // Cancelled, or the Mac's access refused: its row says how to allow it.
@@ -113,6 +125,12 @@ export const useCalendars = create<CalendarsStore>()((set, get) => {
           said: (t) => t("calendars.disconnected", { service: words(t) }),
           undo: async () => {
             await core.connectCalendar("mac");
+            await get().load();
+            for (const was of account.calendars) {
+              const now = asNow(was);
+              if (now.id !== was.id && now.counted !== was.counted)
+                await core.setCalendarCounted({ calendarId: now.id, counted: was.counted });
+            }
           },
           redo: async () => {
             const now = accountOf("mac");
@@ -127,15 +145,19 @@ export const useCalendars = create<CalendarsStore>()((set, get) => {
         action: {
           label: (t) => t("calendars.connectAgain"),
           testId: "calendar-connect-again",
-          run: () => void get().connect(account.service),
+          run: () => void get().connect(account.service, CALENDARS_UNDO_PLACE),
         },
+        shownAt: CALENDARS_UNDO_PLACE,
       });
     },
 
     async setCounted(calendar, counted) {
       const save = async (value: boolean) => {
         set({
-          calendars: await core.setCalendarCounted({ calendarId: calendar.id, counted: value }),
+          calendars: await core.setCalendarCounted({
+            calendarId: asNow(calendar).id,
+            counted: value,
+          }),
         });
       };
       try {

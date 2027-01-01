@@ -132,6 +132,21 @@ for (const { language, width, height } of [
         (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getChatGptPlan(),
       );
       expect(status.account).toMatchObject({ state: "signed-in" });
+
+      // Signed out and in with another account: it says so, and is used once the User says it's meant.
+      await pointAndClick(window, plan.getByTestId("chatgpt-sign-out"));
+      await pointAndClick(window, plan.getByTestId("chatgpt-continue"));
+      await expect.poll(() => urlsOpened(app)).toHaveLength(3);
+      const other = { subject: "another-user", email: "other@example.com" };
+      await signInAt(openai, (await urlsOpened(app)).at(-1) ?? "", other);
+      const line = plan.getByTestId("chatgpt-error");
+      await expect(line).toContainText(
+        translate(language, "chatgpt.signIn.error.other-account").slice(0, 10),
+      );
+      await pointAndClick(window, line.getByTestId("chatgpt-another-account"));
+      await expect.poll(() => urlsOpened(app)).toHaveLength(4);
+      await signInAt(openai, (await urlsOpened(app)).at(-1) ?? "", other);
+      await expect(plan.getByTestId("chatgpt-account")).toContainText(other.email);
     } finally {
       await app.close();
       await openai.close();
@@ -157,6 +172,7 @@ for (const { language, width, height } of [
         translate(language, "chatgpt.signIn.error.store-unreadable"),
       );
       await expect(line.getByTestId("chatgpt-replace-sign-in")).toHaveCount(0);
+      await expect(line.getByTestId("chatgpt-retry")).toHaveCount(0);
       expect(await urlsOpened(app)).toEqual([]);
       expect((await readFile(secretsFile)).equals(before)).toBe(true);
 

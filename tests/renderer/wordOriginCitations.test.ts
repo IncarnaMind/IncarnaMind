@@ -3,6 +3,8 @@ import type { WordImportReport } from "../../src/core/api";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 vi.mock("../../src/renderer/src/i18n", () => ({ useT: vi.fn() }));
+vi.mock("../../src/renderer/src/core", () => ({ core: {} }));
+vi.mock("../../src/renderer/src/store", () => ({ useAppStore: vi.fn() }));
 vi.mock("../../src/renderer/src/documentBeside", () => ({ openDocumentBeside: vi.fn() }));
 vi.mock("../../src/renderer/src/wordImport", () => ({ useWordImport: vi.fn() }));
 vi.mock("../../src/renderer/src/editor/WordAtomView", () => ({ wordAtomName: () => "field" }));

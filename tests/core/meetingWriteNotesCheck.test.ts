@@ -80,17 +80,16 @@ async function checks(agent: Agent, mindId: string) {
   const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
     await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
   );
-  const n = (text: string) => given.sentences.find((each) => each.text === text)?.n;
   structured(
     await agent.callTool({
       name: "report_check",
       arguments: {
         mindId,
         task: given.task,
-        results: [
-          { n: n(OWNER), verdict: "not found" },
-          { n: n(ROOM), verdict: "nothing to check" },
-        ],
+        results: given.sentences.map(({ n, text }) => ({
+          n,
+          verdict: text === OWNER ? "not found" : "nothing to check",
+        })),
       },
     }),
   );
@@ -166,7 +165,7 @@ describe("Write notes, then its Check, on the User's own AI (#3762)", { timeout:
       // Then the Check, as the window starts it with no model set up: planned, then on its own AI.
       expect(await core.planMindCheck(meeting.mindId, "changed", false)).toMatchObject({
         kind: "ready",
-        sentences: 2,
+        sentences: 3,
       });
       const ends: OwnAiCheckEnd[] = [];
       core.on("agents.ownCheck", (each) => ends.push(each));

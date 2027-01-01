@@ -26,11 +26,13 @@ import { writeFixtures } from "./fixtures";
 import {
   allItemNamed,
   answerOpenDialog,
+  armUntil,
   busy,
   cdp,
   cdpMetrics,
   click,
   close,
+  documentsReady,
   glide,
   installKeyLatency,
   type Launched,
@@ -46,6 +48,7 @@ import {
   startFrames,
   takeKeyLatency,
   tempDir,
+  typeFor,
 } from "./harness";
 
 const RUNS = 3;
@@ -109,80 +112,6 @@ async function timedLaunch(dataDir: string, readyTestId: string) {
       renderer: page,
     },
   };
-}
-
-/**
- * Times from the next mousedown until `kind`'s condition holds, checked every
- * frame in the page (no polling from the test).
- */
-async function armUntil(window: Page, kind: string, arg = "") {
-  await window.evaluate(
-    ({ kind: k, arg: a }) => {
-      // A viewer condition also needs the viewer's title to be the Document's (`a`), when given.
-      const titled = () =>
-        !a ||
-        (document.querySelector('[data-testid="viewer-title"]')?.textContent ?? "").includes(a);
-      const conditions: Record<string, () => boolean> = {
-        pdfPainted: () => {
-          if (!titled()) return false;
-          const canvas = document.querySelector<HTMLCanvasElement>(
-            '[data-testid="pdf-scroller"] canvas',
-          );
-          if (!canvas || canvas.width === 0) return false;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) return false;
-          const data = ctx.getImageData(0, 0, canvas.width, Math.min(canvas.height, 400)).data;
-          for (let i = 0; i < data.length; i += 16)
-            if ((data[i] as number) < 128 && (data[i + 3] as number) > 0) return true;
-          return false;
-        },
-        gridShown: () =>
-          titled() && document.querySelectorAll('[data-testid="viewer-grid"] td').length > 20,
-        docxShown: () => {
-          if (!titled()) return false;
-          const host = document.querySelector('[data-testid="viewer-docx"]');
-          if (host?.getAttribute("data-rendered") !== "yes") return false;
-          const img = host.querySelector("img");
-          return !img || (img as HTMLImageElement).complete;
-        },
-        textShown: () =>
-          titled() &&
-          (document.querySelector('[data-testid="viewer-text"]')?.textContent?.length ?? 0) > 50,
-        libraryShown: () =>
-          document.querySelectorAll('[data-testid="all-card"], [data-testid="all-row"]').length > 0,
-        selectorShown: () => document.querySelector(a) !== null,
-        selectorGone: () => document.querySelector(a) === null,
-        pdfZoomed: () => {
-          const level = document.querySelector('[data-testid="pdf-zoom-level"]')?.textContent ?? "";
-          const canvas = document.querySelector<HTMLCanvasElement>(
-            '[data-testid="pdf-scroller"] canvas',
-          );
-          return level !== a && canvas !== null && canvas.width > 0;
-        },
-      };
-      const w = window as unknown as { __until?: Promise<number> };
-      w.__until = new Promise<number>((resolve) => {
-        document.addEventListener(
-          "mousedown",
-          () => {
-            const t0 = performance.now();
-            const check = () => {
-              if (conditions[k]?.()) {
-                // After the paint that shows it.
-                requestAnimationFrame(() =>
-                  setTimeout(() => resolve(Math.round(performance.now() - t0)), 0),
-                );
-              } else requestAnimationFrame(check);
-            };
-            requestAnimationFrame(check);
-          },
-          { once: true, capture: true },
-        );
-      });
-    },
-    { kind, arg },
-  );
-  return () => window.evaluate(() => (window as unknown as { __until: Promise<number> }).__until);
 }
 
 /** Main-process event-loop lag: a 20ms interval's worst and total drift while it runs. */
@@ -262,16 +191,6 @@ async function startIpcProbe(window: Page) {
       const q = (p: number) => Math.round(t[Math.min(t.length - 1, Math.floor(p * t.length))] ?? 0);
       return { samples: t.length, p50: q(0.5), p95: q(0.95), max: Math.round(t.at(-1) ?? 0) };
     });
-}
-
-/** Types `count` characters into the focused editor with a person's ~80ms rhythm. */
-async function typeFor(window: Page, count: number, delay = 80) {
-  const text =
-    "the tide rose over the harbour wall and the survey team waited for the morning light ";
-  for (let i = 0; i < count; i++) {
-    await window.keyboard.type(text[i % text.length] as string);
-    await window.waitForTimeout(delay * (0.7 + Math.random() * 0.6));
-  }
 }
 
 /**
@@ -391,24 +310,6 @@ async function buildLongMind(window: Page, scenarioDir: string, questions: strin
     });
     return { topLevel: view.state.doc.childCount, citations };
   });
-}
-
-async function documentsReady(window: Page, expected: number, timeout: number) {
-  const started = Date.now();
-  for (;;) {
-    const states = await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const docs = await bridge.listDocuments();
-      return {
-        total: docs.length,
-        done: docs.filter((d) => d.status === "ready" || d.status === "failed").length,
-      };
-    });
-    if (states.total >= expected && states.done >= states.total) return Date.now() - started;
-    if (Date.now() - started > timeout)
-      throw new Error(`Not ready: ${states.done}/${states.total}`);
-    await window.waitForTimeout(1000);
-  }
 }
 
 test("B0 startup breakdown: Electron's own baseline, and the main process's marks", async () => {

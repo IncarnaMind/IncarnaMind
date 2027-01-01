@@ -1,5 +1,6 @@
 import { type DeletedAgainRef, RECENTLY_DELETED_DAYS } from "../api";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
+import { forgetGonePlaces } from "../forgetPurged";
 import { parseFolderChoice, parseIds } from "../minds";
 import { DELETE_AGAIN_MARGIN_MS, parseDeletedAgain } from "./helpers";
 import type { Stage36 } from "./setupFinalWiring";
@@ -25,6 +26,8 @@ export function apiLibrary(
   | "deleteAgain"
   | "listDeleted"
   | "deletePermanently"
+  | "libraryDamage"
+  | "libraryDamageFound"
   | "moveToFolder"
   | "listTags"
 > {
@@ -44,6 +47,7 @@ export function apiLibrary(
     keptDecks,
     late,
     library,
+    libraryCopies,
     lifetime,
     mayFileWithin,
     meetings,
@@ -117,9 +121,12 @@ export function apiLibrary(
       }
       if (deletedMindIds.length > 0) await late.clearMindsFiles?.(deletedMindIds);
     },
+    libraryDamage: async () => libraryCopies.damage(),
+    libraryDamageFound: () => libraryCopies.found(),
     listDeleted: async () => recentlyDeleted.list(),
     deletePermanently: async (refs) => {
       const purged = recentlyDeleted.deletePermanently(refs);
+      libraryCopies.deletedForGood();
       const notRemoved = meetings.dropPurged();
       const removals: (Promise<unknown> | undefined)[] = [
         webPages.dropPurged(),
@@ -135,7 +142,10 @@ export function apiLibrary(
       }
       await Promise.all(removals);
       await closingWork.track(keptDecks.dropGone(documentLive, undefined, lifetime.signal));
-      if (!lifetime.signal.aborted) transcripts?.dropPurged();
+      if (!lifetime.signal.aborted) {
+        transcripts?.dropPurged();
+        forgetGonePlaces(db, now());
+      }
       // Said for these Notes only: one left from an earlier delete is retried, quietly, as at start.
       if (notRemoved.some((mindId) => purged.includes(mindId))) {
         throw new TranslatableError({ key: "error.meeting.purgeFailed" });
@@ -158,9 +168,17 @@ export function apiLibrary(
       // The assistant's move judges the walls again here, when it moves (#2250): the one door.
       if (wall !== undefined) {
         const side = typeof wall === "string" ? wall : null;
+        const live = new Set(documents.getMany(documentIds).map((doc) => doc.id));
+        const walls = ctx.wall.walledByDocument();
         const crossing =
-          documentIds.some((id) => !mayFileWithin(side, folderId, walledDocument(id))) ||
-          mindIds.some((id) => !mayFileWithin(side, folderId, walledFolder(id)));
+          documentIds.some(
+            (id) =>
+              !mayFileWithin(
+                side,
+                folderId,
+                live.has(id) ? (walls[id]?.wallId ?? null) : walledDocument(id),
+              ),
+          ) || mindIds.some((id) => !mayFileWithin(side, folderId, walledFolder(id)));
         if (crossing) throw new InvalidInputError({ key: "error.folder.wallMove" });
       }
       const move = db.transaction(() => ({

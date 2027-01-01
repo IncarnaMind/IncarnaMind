@@ -14,10 +14,15 @@ export const messages = {
   "evidence.counted": "“{name}” counts as evidence now",
   "evidence.countedMany": "{count} Documents count as evidence now",
   "evidence.excluded.checked": "Also in “{name}”, a copy of the checked document: not counted",
+  "evidence.excluded.checkedImported": "Also in “{name}”, a copy of “{file}”: not counted",
+  "evidence.excluded.importedFile":
+    "Also in “{name}”, the file this note was imported from: not counted",
   "evidence.excluded.ownFile": "Also in “{name}”, which IncarnaMind wrote: not counted",
   "evidence.excluded.ownNote": "Also in “{name}”, your own snapshot of this note: not counted",
   "evidence.excluded.sameText":
     "Also in “{name}”, which holds nearly all of the checked document’s text: not counted",
+  "evidence.excluded.sameTextImported":
+    "Also in “{name}”, which holds nearly all of “{file}”: not counted",
   "evidence.excluded.sharedText":
     "Also in “{name}”, which you checked and which shares much of this text: not counted",
   "evidence.leaveOut": "Don’t count as evidence",

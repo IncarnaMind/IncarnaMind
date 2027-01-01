@@ -1352,7 +1352,6 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
       blockId: "b1",
       blocks: { paragraphs: 1, tables: 0 },
       reason: null,
-      kept: null,
     });
     syncHeldOutsideProposals(mindId, editor);
     expect(appliedLineIn(editor.state)?.kind).toBe("applied");

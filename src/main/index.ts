@@ -30,16 +30,19 @@ import { updateRecoveryId } from "./instanceUpdate";
 import { startLogging } from "./logging";
 import { openedAtLogin, usesSystemLoginItems } from "./loginItemStart";
 import { whenPageLoaded } from "./pageLoaded";
+import { closeLateWindows, quitUnderWay } from "./quitUnderWay";
 import { createQuitWait } from "./quitWait";
 import { ANALYSIS_SCHEME_PRIVILEGES, CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 import { acquireInstance } from "./singleInstance";
+import { keepSpellingOffline } from "./spelling";
 import {
   quitAfterStartupProblem,
   reopenAfterQuit,
   showHostLoadFailure,
   startAgainIfStalled,
 } from "./startDuringQuit";
-import { DatabaseHeldError, migrateOffThread } from "./storageStart";
+import { serveStoppingItems } from "./stoppingItems";
+import { migrateOffThread, storageFailure } from "./storageStart";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
@@ -82,6 +85,8 @@ const engineCheckReport = app.commandLine.getSwitchValue(CHECK_ENGINES_SWITCH);
 const dataDirOverride =
   process.env.INCARNAMIND_DATA_DIR || (engineCheckReport ? engineCheckDataFolder() : undefined);
 if (dataDirOverride !== undefined) app.setPath("userData", resolve(dataDirOverride));
+
+keepSpellingOffline(app);
 
 // The log in the data folder's `logs/`, from the start, so it has what goes wrong at startup too.
 const logger = startLogging(app.getPath("userData"));
@@ -192,8 +197,10 @@ if (instance.kind === "owner") {
 }
 
 let hostHooks: CoreHostHooks | undefined;
+const quitAsked = quitUnderWay(app);
 const startWaitsForQuit = reopenAfterQuit(
   app,
+  quitAsked,
   () => hostHooks?.canReopenAfterUpdate() ?? true,
   logger,
 );
@@ -258,9 +265,12 @@ let startupComplete = false;
 let instanceReady = false;
 let closingForUpdate = false;
 let onReadyToUse: (() => Promise<void>) | undefined;
+const quitting = () => closingForUpdate || quitAsked();
+closeLateWindows(app, quitting, () => BrowserWindow.getAllWindows());
 const shownWindows = new WeakSet<BrowserWindow>();
 const served = Promise.withResolvers<void>();
 ipcMain.handle(SERVED_CHANNEL, () => served.promise);
+const stoppingItems = serveStoppingItems(app.getPath("userData"), logger, isFromOurRenderer);
 
 const DEFAULT_WINDOW_SIZE = { width: 1280, height: 800 };
 const MIN_WINDOW_SIZE = { width: 640, height: 460 };
@@ -514,14 +524,12 @@ function createWindow(options?: {
     },
   });
 
-  // Links open in the User's browser, never inside the app.
+  // Links open in the User's browser or mail app, never inside the app.
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (hostHooks) {
       hostHooks.openExternal(url).catch(() => undefined);
     } else {
-      void import("./platform")
-        .then((module) => module.systemBrowser.open(url))
-        .catch(() => undefined);
+      void import("./openLink").then((module) => module.openLink(url)).catch(() => undefined);
     }
     return { action: "deny" };
   });
@@ -565,7 +573,7 @@ app.whenReady().then(async () => {
     () => undefined,
     (error: unknown) => {
       logger.exception("storage.migrateOffThreadFailed", error);
-      return error instanceof DatabaseHeldError ? error : undefined;
+      return storageFailure(error);
     },
   );
   startAppearance(app.getPath("userData"));
@@ -627,10 +635,12 @@ app.whenReady().then(async () => {
     systemLoginItems,
     initialKeepsRunning: keepsRunning,
     closingForUpdate: () => closingForUpdate,
+    quitting,
     setClosingForUpdate: () => {
       closingForUpdate = true;
     },
     isFromOurRenderer,
+    canvasDrawing: (page, id) => id && stoppingItems.drawing(page, { kind: "canvas", id }),
     appWindows,
     listeningWindows,
     windowIdOf,

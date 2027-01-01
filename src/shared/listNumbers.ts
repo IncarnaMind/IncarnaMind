@@ -31,3 +31,21 @@ export const holdsListNumber = (text: string): boolean => listNumberSpans(text).
 
 export const withoutListNumbers = (text: string): string =>
   text.includes(LIST_NUMBER_END) ? text.replace(AT_START, "") : text;
+
+const ITEM =
+  "(?:\\d{1,3}(?:\\.\\d{1,3})*|\\p{Script=Latin}|[IVXLCivxlc]{1,7}|[〇零一二两三四五六七八九十百]{1,7})";
+const ONLY_NUMBER = new RegExp(
+  `^(?:[^\\p{L}\\p{N}]*|[①-⑳]|[(（[【]?${ITEM}[)）\\]】]?[.．、。:：)）\\]】]+|第\\s*${ITEM}\\s*[条章节款项][.．、。:：]?|(?:clause|section|article|annex|appendix|schedule|part)\\s+${ITEM}[.:]?)$`,
+  "iu",
+);
+/** Accounts write a negative amount as "(13)". */
+const NEGATIVE = /^[(（]\d+[)）]$/u;
+
+/**
+ * Whether `text` is only a clause's number, a lone letter or a bullet ("13.", "(a)", "一、", "第三条"),
+ * which states nothing. A bare amount states one ("1,200", "7%", "(13)").
+ */
+export function onlyListNumber(text: string): boolean {
+  const words = text.trim();
+  return ONLY_NUMBER.test(words) && !NEGATIVE.test(words);
+}

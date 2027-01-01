@@ -83,7 +83,7 @@ const tableOf = (state: Uint8Array): Y.XmlElement | undefined =>
     );
 
 test("a Mind written before Analysis tables opens to edit, its table typed, and opening it rewrites nothing", async () => {
-  expect(CONTENT_SCHEMA_VERSION).toBe(74);
+  expect(CONTENT_SCHEMA_VERSION).toBe(75);
   const dataDir = await createTempDataFolder();
   const core = startCore(dataDir);
   const mind = await core.createMind({ title: "Older" });
@@ -116,7 +116,7 @@ test("a change to a Mind written before Analysis tables records the current vers
   if (!update) throw new Error("The edit made no update.");
   await core.applyMindUpdate(mind.id, update);
   const stored = await core.openMind(mind.id);
-  expect(versionOf(stored.state)).toBe(74);
+  expect(versionOf(stored.state)).toBe(75);
   expect(tableOf(stored.state)?.getAttribute(ANALYSIS_TABLE_ATTRIBUTE)).toBeUndefined();
   core.close();
 });

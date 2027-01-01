@@ -22,7 +22,7 @@ import {
   manifestReadLimit,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
-import { canonicalFolderKey } from "./conversationFilesVerify";
+import { canonicalFolderKey, type KeyedQueue } from "./conversationFilesVerify";
 import { CONVERSATION_KEY } from "./conversationsFolder";
 
 const UNLINK_BATCH = 64;
@@ -161,8 +161,6 @@ export async function removeConversationCopies(params: {
     { shouldSkip: () => params.isStale?.() === true },
   );
 }
-
-type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
 
 /** The store's `remove`, queued behind the conversation's and its folder's other writes (#4392). */
 export function createCopiesRemover(deps: {

@@ -6,7 +6,8 @@
  * its device gives it, mixed to mono and resampled to 16 kHz (`./frames`), and
  * its frames go to the main process as 16-bit PCM. The microphone is opened
  * again when the default input changes or its device goes, and closed while the
- * User has paused it, so nothing opens or hears it then.
+ * User has paused it, so nothing opens or hears it then. A source that is gone
+ * is tried again until the recording ends: a device comes back.
  */
 import type { AudioSource } from "../../core/api";
 import {
@@ -47,10 +48,23 @@ interface Open {
   flushed: Promise<void>;
 }
 
+/** How often a source that is gone is tried again; a device that comes is tried at once. */
+const AGAIN_EVERY_MS = 5000;
+
 const open = new Map<AudioSource, Open>();
 let running = false;
+/** The computer's sound was heard in this recording, so it isn't refused. */
+let systemHeard = false;
+let openingSystem = false;
+let again: ReturnType<typeof setInterval> | undefined;
 
-const report = (source: AudioSource, state: CaptureWindowState) => bridge.state(source, state);
+const reported = new Map<AudioSource, CaptureWindowState>();
+function report(source: AudioSource, state: CaptureWindowState): void {
+  // Tried again and still gone is nothing new; recording again is a new track.
+  if (state !== "recording" && reported.get(source) === state) return;
+  reported.set(source, state);
+  bridge.state(source, state);
+}
 
 function stateOf(error: unknown): CaptureWindowState {
   const name = error instanceof DOMException ? error.name : "";
@@ -176,7 +190,7 @@ async function openSystemAudio(): Promise<void> {
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
   } catch (error) {
-    report("system", stateOf(error));
+    report("system", systemHeard ? "ended" : stateOf(error));
     return;
   }
   // Chromium grants loopback audio only with a video track: this page's, never looked at.
@@ -184,20 +198,41 @@ async function openSystemAudio(): Promise<void> {
   const [track] = stream.getAudioTracks();
   if (!running || !track || track.readyState === "ended") {
     if (track) track.stop();
-    if (running) report("system", "denied");
+    if (running) report("system", systemHeard ? "ended" : "denied");
     return;
   }
   const entry = connect("system", new MediaStream([track]));
   report("system", "recording");
   // macOS gives a refused Core Audio tap as a track that ends: before any sound, that's a refusal.
+  // What it still held goes first: audio after "ended" would say it is back.
   track.onended = () => {
-    void close("system");
-    report("system", entry.heard ? "ended" : "denied");
+    void close("system").then(() => {
+      systemHeard ||= entry.heard;
+      if (running) report("system", systemHeard ? "ended" : "denied");
+    });
   };
+}
+
+/** Opens what was recorded and is gone: its device may be back. What was refused isn't asked for again. */
+function openAgain(): void {
+  if (!running) return;
+  const isGone = (state?: CaptureWindowState) => state === "ended" || state === "unavailable";
+  if (isGone(reported.get("microphone"))) void microphone.openIfWanted();
+  if (!isGone(reported.get("system")) || !systemHeard || openingSystem) return;
+  openingSystem = true;
+  openSystemAudio()
+    .catch((error: unknown) => console.error(error))
+    .finally(() => {
+      openingSystem = false;
+    });
 }
 
 async function start(request: CaptureStart): Promise<void> {
   running = true;
+  systemHeard = false;
+  reported.clear();
+  clearInterval(again);
+  again = setInterval(openAgain, AGAIN_EVERY_MS);
   // Queued before anything is awaited: a pause that follows is never behind this open.
   await startMicrophone(microphone, request);
   if (request.systemAudio) await openSystemAudio();
@@ -205,6 +240,7 @@ async function start(request: CaptureStart): Promise<void> {
 
 async function stop(): Promise<void> {
   running = false;
+  clearInterval(again);
   await microphone.stop();
   await Promise.all([close("microphone"), close("system")]);
   bridge.stopped();
@@ -228,6 +264,7 @@ navigator.mediaDevices.addEventListener("devicechange", () => {
   deviceChange++;
   const track = activeMicrophone();
   if (track) void checkMicrophone(track, deviceChange);
+  openAgain();
 });
 
 bridge.onMicrophone((on) => {

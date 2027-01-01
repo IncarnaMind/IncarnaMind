@@ -243,8 +243,8 @@ describe.each([
     });
     const places = everySentence(fragment).map(({ blockId, text }) => [blockId, text.trim()]);
     expect(places.map(([id]) => id)).toEqual(["body", "body", "one", "one", "end"]);
-    // "Thanks!" states nothing to check.
-    expect(health.toCheck).toHaveLength(places.length - 1);
+    // The model decides whether "Thanks!" states anything.
+    expect(health.toCheck).toHaveLength(places.length);
     expect(health.toCheck).toEqual([...health.toCheck].sort((a, b) => a - b));
   });
 

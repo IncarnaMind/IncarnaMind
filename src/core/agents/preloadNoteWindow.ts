@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
+import { leftOut } from "../leftOut";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_CARET } from "./ownAiConversations/constants";
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
@@ -120,6 +121,7 @@ function shownText(node: Y.XmlElement | Y.XmlText): string {
       .map((run) => (typeof run.insert === "string" ? run.insert : ""))
       .join("");
   }
+  if (leftOut(node)) return "";
   if (node.nodeName === "hardBreak") return " ";
   return node
     .toArray()
@@ -153,6 +155,7 @@ export function liveCaretWords(blocks: Y.XmlFragment, blockId: string, length: n
   for (const child of blocks.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     if (child.getAttribute(BLOCK_ID_ATTRIBUTE) !== blockId) continue;
+    if (leftOut(child)) return "";
     return normalizeMatch(shownText(child)).slice(0, length).trim();
   }
   return "";
@@ -171,8 +174,8 @@ export function createLiveCaret(
         return undefined;
       }
     },
-    liveCaretOf(mindId: string, caret: string, caretBlockId?: string): string {
-      if (caretBlockId === undefined || !mindBlocks) return caret;
+    liveCaretOf(mindId: string, _caret: string, caretBlockId?: string): string {
+      if (caretBlockId === undefined || !mindBlocks) return "";
       try {
         return mindBlocks(mindId, (blocks) => liveCaretWords(blocks, caretBlockId, MAX_CARET));
       } catch {

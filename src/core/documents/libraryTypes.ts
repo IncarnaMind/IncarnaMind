@@ -1,6 +1,7 @@
 import type { LinkedFolder } from "../api";
 import type { Folders } from "../folders";
 import type { Database } from "../storage";
+import type { VaultChange } from "./filePlaces";
 import type { FoundFile, OnlineOnlyCheck, StatIdentity } from "./files";
 import type { WatchFolder } from "./watcher";
 
@@ -21,6 +22,8 @@ export interface FileRow {
   status: string;
   /** Unless "failed": the latest version read failed, and this is the last good one. */
   failure_reason: string | null;
+  processing_version: number;
+  stops: number;
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
@@ -31,7 +34,15 @@ export interface FileRow {
 
 export const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
+  processing_version, stops, file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
+
+/** What is written with a Document's move to another file, all of it or none (#5195). */
+export interface FileExchange {
+  /** The Document at that file now, which `before` takes away. */
+  replacing?: string;
+  before?(): void;
+  after?(): void;
+}
 
 /** What the library needs from the rest of the Documents module. */
 export interface LibraryHooks {
@@ -47,7 +58,7 @@ export interface LibraryHooks {
   stillQueued(documentId: string, contentHash?: string): void;
   /** Push a Document's current state; `unchanged` when what it says is as it was. */
   announce(documentId: string, unchanged?: boolean): void;
-  /** A new Document was stored and announced; its processing isn't queued yet. */
+  /** A new Document is stored, in the same transaction; it isn't announced yet, nor queued. */
   added(documentId: string): void;
   /**
    * The Document that is the data folder's copy of a file an outside agent handed over from this
@@ -64,6 +75,9 @@ export interface LibraryHooks {
    * the text their Citations quote.
    */
   remove(documentIds: string[], at: string): void;
+  /** Puts Documents back in the index as they left it, in the caller's transaction, then `restored`. */
+  restore(documentIds: readonly string[]): void;
+  restored(documentIds: readonly string[]): void;
   /** A Linked folder was paused (hold its queued work) or resumed (queue it again). */
   paused(linkedFolderId: string, paused: boolean): void;
   /** The Obsidian vault these notes of one Linked folder are in came or went (#576). */
@@ -101,3 +115,31 @@ export interface LibraryOptions extends OnlineOnlyCheck {
    */
   readsTimedByWriter(path: string): boolean;
 }
+
+/** What a look at files changed, told of once it is over. */
+export interface Changes {
+  announced: Set<string>;
+  moved: Set<string>;
+  folders: Set<string>;
+  /** Whether a Folder was made or taken away, not told yet. */
+  refolded: boolean;
+  vaults: VaultChange[];
+  added?: (documentId: string) => void;
+  /** Documents back with their Linked folder, not announced yet. */
+  back: string[];
+  /** Runs a write. A pass is made again when one is refused: only the User's own wait for long. */
+  write: <T>(run: () => T) => T;
+  /** Told of a file that couldn't be queued again, instead of ending the look at it. */
+  notQueued?: (path: string) => void;
+}
+
+export const noChanges = (added?: Changes["added"]): Changes => ({
+  announced: new Set(),
+  moved: new Set(),
+  folders: new Set(),
+  refolded: false,
+  vaults: [],
+  back: [],
+  write: (run) => run(),
+  ...(added && { added }),
+});

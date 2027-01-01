@@ -207,6 +207,35 @@ describe("The capture page's microphone, and a pause while it starts", () => {
     await microphone.set(true);
     expect(fake.asked()).toBe(1);
   });
+
+  test("if opening the microphone fails, the queue recovers and later pause/resume still works", async () => {
+    let failNext = true;
+    let isOpen = false;
+    let opens = 0;
+    const microphone = createMicrophone({
+      isOpen: () => isOpen,
+      async open(stillWanted) {
+        opens++;
+        if (failNext) {
+          failNext = false;
+          throw new Error("Device busy");
+        }
+        if (stillWanted()) isOpen = true;
+      },
+      async close() {
+        isOpen = false;
+      },
+    });
+    await microphone.start(true);
+    expect(isOpen).toBe(false);
+    expect(opens).toBe(1);
+
+    await microphone.set(false);
+    expect(isOpen).toBe(false);
+    await microphone.set(true);
+    expect(isOpen).toBe(true);
+    expect(opens).toBe(2);
+  });
 });
 
 describe("What the main process tells the capture page about the microphone", () => {

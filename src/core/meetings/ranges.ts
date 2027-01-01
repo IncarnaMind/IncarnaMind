@@ -1,4 +1,5 @@
 import type { AudioSource } from "../api";
+import type { Cue } from "../documents/formats/vtt";
 
 /** A stretch of a Meeting's audio, in its time, of one source or of both. */
 export interface Range {
@@ -35,3 +36,14 @@ export const partsIn = <P extends { source: AudioSource; offsetMs: number; durat
       part.offsetMs < range.toMs &&
       part.offsetMs + part.durationMs > range.fromMs,
   );
+
+/**
+ * The stretches of the lines a Transcript's file doesn't hold, as one a full disk refused (#5195):
+ * read from the recording again if the app stops before they are written.
+ */
+export const notInFile = ({ cues, inFile }: { cues: readonly Cue[]; inFile: readonly Cue[] }) => {
+  const written = new Set(inFile);
+  return cues
+    .filter((cue) => !written.has(cue))
+    .map(({ startMs, endMs }) => ({ fromMs: startMs, toMs: endMs }));
+};

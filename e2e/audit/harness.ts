@@ -12,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,7 @@ import {
 } from "@playwright/test";
 // Vite's own source-map reader (the audit adds no dependency of its own).
 import { SourceMapConsumer } from "source-map-js";
+import type { CoreBridge } from "../../src/core/api";
 import { APP_ARGS, homeEnv, KEYCHAIN_ARGS } from "../../tests/helpers/home";
 import { guardClipboard } from "../clipboardGuard";
 import { launchEnvironment, standIns } from "../launchEnvironment";
@@ -138,6 +140,8 @@ export interface LaunchOptions {
   extraEnv?: Record<string, string>;
   /** Another app folder to launch (the baseline Electron app). */
   appPath?: string;
+  /** Another checkout of this app, launched as it was built: its test build and its own Electron. */
+  checkout?: string;
   /** Command-line arguments before the app folder, e.g. ["-r", hook]. */
   extraArgs?: string[];
 }
@@ -155,7 +159,8 @@ export async function launch(
     ownAi,
     readyTestId = "plus-menu",
     extraEnv = {},
-    appPath = appDir,
+    checkout = appDir,
+    appPath = checkout,
     extraArgs = [],
   }: LaunchOptions = {},
 ): Promise<Launched> {
@@ -166,17 +171,21 @@ export async function launch(
     INCARNAMIND_TEST_OWN_AI: ownAi,
     INCARNAMIND_DATA_DIR: dataDir,
     INCARNAMIND_TEST_HOOKS: "1",
+    INCARNAMIND_TEST_NO_FOCUS: process.env.INCARNAMIND_TEST_NO_FOCUS,
     ...standIns(),
     INCARNAMIND_TEST_AUDIO: "fake",
     ...homeEnv(home),
     ...extraEnv,
   });
-  if (appPath === appDir) assertTestBuild();
+  if (appPath === checkout) assertTestBuild(checkout);
 
   const launchMs = Date.now();
   const app = await electron.launch({
     args: [...KEYCHAIN_ARGS, ...extraArgs, appPath, ...APP_ARGS],
     env,
+    ...(checkout !== appDir && {
+      executablePath: createRequire(join(checkout, "package.json"))("electron") as string,
+    }),
   });
   const window = await app.firstWindow();
   let interactiveMs = Date.now();
@@ -703,6 +712,134 @@ export async function startFrames(window: Page): Promise<() => Promise<FrameStat
         longTaskMax: round(Math.max(0, ...state.longTasks)),
       };
     });
+}
+
+/**
+ * Times from the next mousedown until `kind`'s condition holds, checked every
+ * frame in the page (no polling from the test).
+ */
+export async function armUntil(window: Page, kind: string, arg = "") {
+  await window.evaluate(
+    ({ kind: k, arg: a }) => {
+      // A viewer condition also needs the viewer's title to be the Document's (`a`), when given.
+      const titled = () =>
+        !a ||
+        (document.querySelector('[data-testid="viewer-title"]')?.textContent ?? "").includes(a);
+      const conditions: Record<string, () => boolean> = {
+        pdfPainted: () => {
+          if (!titled()) return false;
+          const canvas = document.querySelector<HTMLCanvasElement>(
+            '[data-testid="pdf-scroller"] canvas',
+          );
+          if (!canvas || canvas.width === 0) return false;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return false;
+          const data = ctx.getImageData(0, 0, canvas.width, Math.min(canvas.height, 400)).data;
+          for (let i = 0; i < data.length; i += 16)
+            if ((data[i] as number) < 128 && (data[i + 3] as number) > 0) return true;
+          return false;
+        },
+        gridShown: () =>
+          titled() && document.querySelectorAll('[data-testid="viewer-grid"] td').length > 20,
+        docxShown: () => {
+          if (!titled()) return false;
+          const host = document.querySelector('[data-testid="viewer-docx"]');
+          if (host?.getAttribute("data-rendered") !== "yes") return false;
+          const img = host.querySelector("img");
+          return !img || (img as HTMLImageElement).complete;
+        },
+        textShown: () =>
+          titled() &&
+          (document.querySelector('[data-testid="viewer-text"]')?.textContent?.length ?? 0) > 50,
+        libraryShown: () =>
+          document.querySelectorAll('[data-testid="all-card"], [data-testid="all-row"]').length > 0,
+        deckShown: () => {
+          if (!titled()) return false;
+          const slides = document.querySelector('[data-testid="viewer-slides"]');
+          const first = slides?.querySelector(".viewer-deck-sheet");
+          return (
+            slides?.getAttribute("data-drawn") === "yes" &&
+            (first?.textContent?.trim() ?? "") !== ""
+          );
+        },
+        // `a` is JSON: at least `count` elements match `selector`, and none matches `without`.
+        countShown: () => {
+          const { selector, count, without } = JSON.parse(a) as {
+            selector: string;
+            count: number;
+            without?: string;
+          };
+          return (
+            document.querySelectorAll(selector).length >= count &&
+            (!without || document.querySelector(without) === null)
+          );
+        },
+        selectorShown: () => document.querySelector(a) !== null,
+        selectorGone: () => document.querySelector(a) === null,
+        pdfZoomed: () => {
+          const level = document.querySelector('[data-testid="pdf-zoom-level"]')?.textContent ?? "";
+          const canvas = document.querySelector<HTMLCanvasElement>(
+            '[data-testid="pdf-scroller"] canvas',
+          );
+          return level !== a && canvas !== null && canvas.width > 0;
+        },
+      };
+      const w = window as unknown as { __until?: Promise<number> };
+      w.__until = new Promise<number>((resolve) => {
+        document.addEventListener(
+          "mousedown",
+          () => {
+            const t0 = performance.now();
+            const check = () => {
+              if (conditions[k]?.()) {
+                // After the paint that shows it.
+                requestAnimationFrame(() =>
+                  setTimeout(() => resolve(Math.round(performance.now() - t0)), 0),
+                );
+              } else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          },
+          { once: true, capture: true },
+        );
+      });
+    },
+    { kind, arg },
+  );
+  return () => window.evaluate(() => (window as unknown as { __until: Promise<number> }).__until);
+}
+
+/** Types `count` characters into the focused editor with a person's ~80ms rhythm. */
+export async function typeFor(window: Page, count: number, delay = 80) {
+  const text =
+    "the tide rose over the harbour wall and the survey team waited for the morning light ";
+  for (let i = 0; i < count; i++) {
+    await window.keyboard.type(text[i % text.length] as string);
+    await window.waitForTimeout(delay * (0.7 + Math.random() * 0.6));
+  }
+}
+
+export async function documentsReady(
+  window: Page,
+  expected: number,
+  timeout: number,
+  everyMs = 1000,
+) {
+  const started = Date.now();
+  for (;;) {
+    const states = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const docs = await bridge.listDocuments();
+      return {
+        total: docs.length,
+        done: docs.filter((d) => ["ready", "failed", "no-text"].includes(d.status)).length,
+      };
+    });
+    if (states.total >= expected && states.done >= states.total) return Date.now() - started;
+    if (Date.now() - started > timeout)
+      throw new Error(`Not ready: ${states.done}/${states.total}`);
+    await window.waitForTimeout(everyMs);
+  }
 }
 
 export interface FrameStats {

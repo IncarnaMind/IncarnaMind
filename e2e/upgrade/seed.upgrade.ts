@@ -8,7 +8,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
-import type { Citation, Document } from "../../src/core/api";
+import type { Citation } from "../../src/core/api";
 import { wordImportProgressOf } from "../../src/shared/wordFiles";
 import { wordLookOf } from "../../src/shared/wordLook";
 import { gradientPng } from "../../tests/helpers/png";
@@ -30,7 +30,8 @@ import {
   threeMeetings,
   waitingChangeAndCanvas,
 } from "./agents";
-import { type CorpusFile, writeCorpus } from "./corpus";
+import { citationsOf, documentsSettled } from "./cited";
+import { writeCorpus } from "./corpus";
 import {
   LANGUAGES,
   manifestPath,
@@ -42,7 +43,12 @@ import {
   UPGRADE_ROOT,
   viaCore,
 } from "./layout";
-import { attachCheckpoints, SETTINGS_CHANGED, takeManifest } from "./manifest";
+import {
+  addCheckpointsOfQuit,
+  attachCheckpoints,
+  SETTINGS_CHANGED,
+  takeManifest,
+} from "./manifest";
 import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "./notes";
 import { copyTree } from "./restore";
 
@@ -86,64 +92,6 @@ async function noteFromWord(window: Page, folder: string, name: string): Promise
     },
     mindId,
   );
-}
-
-async function documentsSettled(window: Page, count: number, minutes = 20): Promise<Document[]> {
-  let documents: Document[] = [];
-  await expect
-    .poll(
-      async () => {
-        documents = await viaCore(window, (core) => core.listDocuments(), null);
-        const settled = documents.filter((document) =>
-          ["ready", "failed", "no-text", "unreadable"].includes(document.status),
-        );
-        return documents.length >= count && settled.length === documents.length;
-      },
-      { timeout: minutes * 60_000, intervals: [2_000] },
-    )
-    .toBe(true);
-  return documents;
-}
-
-/** Citations of the corpus's own lines, each found as a person's search finds it and cited. */
-async function citationsOf(
-  window: Page,
-  files: readonly CorpusFile[],
-  documents: readonly Document[],
-  wanted: number,
-): Promise<Citation[]> {
-  const quotable = files.filter((file) => file.lines.length > 0);
-  const perFile = Math.ceil(wanted / quotable.length);
-  const asked: { name: string; line: string }[] = [];
-  for (const file of quotable) {
-    const name =
-      file.path
-        .split("/")
-        .at(-1)
-        ?.replace(/\.[^.]+$/, "") ?? "";
-    for (const line of file.lines.slice(0, perFile)) asked.push({ name, line });
-  }
-  const names = new Map(documents.map((document) => [document.id, document.name]));
-  const found = await viaCore(
-    window,
-    async (core, given) => {
-      const out = [];
-      for (const { line } of given) {
-        const results = await core.searchPassages(line);
-        const hit = results.find((result) => result.text.includes(line));
-        if (!hit) continue;
-        const citation = await core.citePassage({ passageId: hit.passageId, text: line });
-        if (citation) out.push(citation);
-      }
-      return out;
-    },
-    asked,
-  );
-  expect(found.length, `Citations made of ${asked.length} lines asked`).toBeGreaterThan(
-    asked.length * 0.9,
-  );
-  for (const citation of found) expect(names.has(citation.documentId)).toBe(true);
-  return found.slice(0, wanted);
 }
 
 function plannedNotes(size: ProfileSize, citations: readonly Citation[], zh: boolean) {
@@ -236,7 +184,6 @@ async function withAgents(
   notes: { title: string }[],
   mindIds: string[],
   citations: Citation[],
-  documents: readonly Document[],
 ): Promise<void> {
   await setUpAgents(window, home);
   const [, first, second, third] = mindIds;
@@ -252,18 +199,10 @@ async function withAgents(
       pairingId: codexPairingId,
     }),
   ).toMatchObject({ outcome: "landed", client: "codex" });
-  const citedIds = new Set(citations.map((citation) => citation.documentId));
-  const evidenceDocumentId = citations[0]?.documentId;
-  const checkedDoc = documents.find(
-    (doc) =>
-      doc.status === "ready" &&
-      citedIds.has(doc.id) &&
-      doc.id !== evidenceDocumentId &&
-      (doc.kind === "pdf" || doc.kind === "markdown" || doc.kind === "text"),
-  );
-  if (!checkedDoc) throw new Error("No suitable Document for a saved file check.");
-  await waitingChangeAndCanvas(window, citations[0]?.quote ?? "");
-  await seedSavedFileCheck(window, checkedDoc.id, citations[0]?.quote ?? "");
+  const [cited] = citations;
+  if (!cited) throw new Error("No Citation for a saved file check.");
+  await waitingChangeAndCanvas(window, cited.quote);
+  await seedSavedFileCheck(window, home, cited);
   const picture = Array.from(
     noteUpdate([
       {
@@ -373,7 +312,7 @@ async function fillProfile(profile: ProfileName): Promise<void> {
 
     await noteFromWord(window, dirs.home, zh ? "供货合同.docx" : "Supply agreement.docx");
 
-    if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations, documents);
+    if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations);
 
     // Tags, Folders and highlights a month of use leaves.
     await viaCore(
@@ -449,6 +388,7 @@ async function fillProfile(profile: ProfileName): Promise<void> {
     throw error;
   }
   await attachCheckpoints(manifest, dirs.data);
+  await addCheckpointsOfQuit(manifest, dirs.data);
   for (const note of manifest.notes) {
     for (const checkpoint of note.checkpoints) {
       expect(checkpoint.read, `Checkpoint ${checkpoint.id} on ${note.title}`).not.toBeNull();

@@ -21,7 +21,7 @@ import { setMindScope } from "../../src/shared/mindScope";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { appendParagraph, connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 
@@ -110,6 +110,34 @@ const checksIn = async (client: Awaited<ReturnType<typeof setUp>>["client"]) => 
     widened: span.check.scope.widened,
   }));
 };
+
+async function statementsUntilAnswered(ask: () => Promise<unknown>): Promise<string[]> {
+  const ran: string[] = [];
+  const all = StatementSync.prototype.all;
+  const get = StatementSync.prototype.get;
+  const spies = [
+    vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
+      this: StatementSync,
+      ...args: Parameters<typeof all>
+    ) {
+      ran.push(this.sourceSQL);
+      return all.apply(this, args);
+    }),
+    vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
+      this: StatementSync,
+      ...args: Parameters<typeof get>
+    ) {
+      ran.push(this.sourceSQL);
+      return get.apply(this, args);
+    }),
+  ];
+  try {
+    await ask();
+    return ran;
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
 
 describe("Documents added since a Mind's checks", () => {
   // protects=#5003: checking again for Documents added since reads no sentence without a check, so it doesn't count as having read the Note; fails_when=after it, a Note last checked by an older release calls its sentences new
@@ -378,30 +406,9 @@ describe("Documents added since a Mind's checks", () => {
     clock.advance(60_000);
     const added = await add("Seabirds.md", `# Seabirds\n\n${PENGUINS}\n`);
     await core.moveToFolder({ documentIds: [added.id], folderId });
-    const ran: string[] = [];
-    const all = StatementSync.prototype.all;
-    const get = StatementSync.prototype.get;
-    const spies = [
-      vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
-        this: StatementSync,
-        ...args: Parameters<typeof all>
-      ) {
-        ran.push(this.sourceSQL);
-        return all.apply(this, args);
-      }),
-      vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
-        this: StatementSync,
-        ...args: Parameters<typeof get>
-      ) {
-        ran.push(this.sourceSQL);
-        return get.apply(this, args);
-      }),
-    ];
-    try {
+    const ran = await statementsUntilAnswered(async () => {
       expect(await core.documentsAddedSinceChecks(mindId)).toHaveLength(2);
-    } finally {
-      for (const spy of spies) spy.mockRestore();
-    }
+    });
     core.close();
 
     const db = openDatabase(join(dataDir, DATABASE_FILE));
@@ -420,6 +427,32 @@ describe("Documents added since a Mind's checks", () => {
     } finally {
       db.close();
     }
+  });
+
+  // protects=typing in a checked Note asks for the Documents added since after each change: unless a Document changed too, no text is read or compared again, since that held the window for half a minute with 100 of them; fails_when=an edit to the Note reads the Documents' texts again
+  test("an edit to the Note alone reads no Document's text again", async () => {
+    const { core, client, clock, add, dataDir, mindId, folderId } = await setUp(`\n${QUAY}\n`);
+    await core.checkMind(request(mindId, "all"));
+    clock.advance(60_000);
+    const newer = await add("Tides 2027.md", `# Tides\n\n${MOON}\n\n${QUAY}\n`);
+    await core.moveToFolder({ documentIds: [newer.id], folderId });
+    await client.settled();
+    core.close();
+
+    const reopened = startCore(dataDir, { now: clock.now });
+    const editor = await connectToMind(reopened, mindId);
+    const textsRead = async () => {
+      const ran = await statementsUntilAnswered(async () => {
+        const since = await reopened.documentsAddedSinceChecks(mindId);
+        expect(since.map(({ documentIds }) => documentIds)).toContainEqual([newer.id]);
+      });
+      return ran.filter((sql) => /\bdocument_pages\b/.test(sql)).length;
+    };
+    expect(await textsRead()).toBeGreaterThan(0);
+
+    appendParagraph(editor, WEEKLY);
+    await editor.settled();
+    expect(await textsRead()).toBe(0);
   });
 
   test("resolves scope once per widened flag regardless of how many unsupported checks the Note holds", async () => {

@@ -6,6 +6,7 @@ import { useLanguage, useT } from "../i18n";
 import { useMeetings } from "../meetings";
 import { type ErrorNotice as ErrorNoticeState, useNotices } from "../notices";
 import { useAppStore } from "../store";
+import { LibraryDamageNotice, useLibraryDamageShown } from "./LibraryDamageNotice";
 import { ProblemMark } from "./ProblemLine";
 import { UnsavedNotices, useUnsavedShown } from "./UnsavedNotice";
 import { buttonStyle } from "./ui";
@@ -43,10 +44,11 @@ function useMeetingFootVisible(): boolean {
 export function ErrorNotices() {
   const errors = useNotices((state) => state.errors);
   const unsaved = useUnsavedShown();
+  const damaged = useLibraryDamageShown();
   const modal = useTopModal();
   const meetingFoot = useMeetingFootVisible();
   const container = useRef<HTMLDivElement>(null);
-  const visible = errors.length > 0 || unsaved;
+  const visible = errors.length > 0 || unsaved || damaged;
   const topDocked = visible && !modal && meetingFoot;
 
   useLayoutEffect(() => {
@@ -79,6 +81,7 @@ export function ErrorNotices() {
       ref={container}
       className={`fixed ${position} z-30 flex max-w-[min(24rem,calc(100vw-2rem))] flex-col gap-2`}
     >
+      <LibraryDamageNotice />
       <UnsavedNotices />
       {errors.map((notice) => (
         <Notice key={notice.id} notice={notice} />

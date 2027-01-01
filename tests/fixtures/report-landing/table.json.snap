@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task1>",
-      "how": "#f381fa57d4336827 (17227)",
+      "how": "#476239d1c7fa0822 (17521)",
       "frames": [
         {
           "id": 1,
@@ -28,37 +28,27 @@
         },
         {
           "n": 2,
-          "text": "Spring",
-          "frame": 1
-        },
-        {
-          "n": 3,
           "text": "2",
           "frame": 1,
           "row": "Spring",
           "column": "Times a month"
         },
         {
-          "n": 4,
+          "n": 3,
           "text": "3",
           "frame": 1,
           "row": "Spring",
           "column": "Rise (m)"
         },
         {
-          "n": 5,
-          "text": "Neap",
-          "frame": 2
-        },
-        {
-          "n": 6,
+          "n": 4,
           "text": "2",
           "frame": 2,
           "row": "Neap",
           "column": "Times a month"
         },
         {
-          "n": 7,
+          "n": 5,
           "text": "2",
           "frame": 2,
           "row": "Neap",
@@ -78,12 +68,12 @@
       "title": "Tide table",
       "marked": 4,
       "unconfirmed": [
-        4
+        3
       ],
       "unreported": [],
-      "next": "#4552716e14665b68 (578)",
+      "next": "#52ffee0891217ccc (578)",
       "task": "<task2>",
-      "how": "#a59debff25e74964 (17646)",
+      "how": "#5df434447251689a (17940)",
       "frames": [
         {
           "id": 1,
@@ -157,6 +147,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "NvHO_egNMu_FnEqpT70kTL"
           },
           "parts": [
@@ -256,6 +247,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "X6Sj3A7rmhgpyDOUJQrmes"
           },
           "parts": [
@@ -355,6 +348,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "fl4astVQS44DS3YVPijmxp"
           },
           "parts": [
@@ -454,6 +449,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "tgJgW6SriJgK5n8wlK5ewl"
           },
           "parts": [
@@ -510,15 +507,12 @@
       "at": "<time>",
       "sentences": 4,
       "stop": null,
-      "skipped": [
-        "1ng89l8",
-        "1novdcl"
-      ],
+      "skipped": [],
       "unexamined": [],
       "unchecked": [
         "ezvv42"
       ],
-      "reads": 1
+      "reads": 2
     },
     "ended": []
   },
@@ -529,7 +523,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#cac797a4f2b474cb (17806)",
+      "how": "#04355e42db70aac3 (18100)",
       "frames": [
         {
           "id": 1,
@@ -619,6 +613,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "NvHO_egNMu_FnEqpT70kTL"
           },
           "parts": [
@@ -718,6 +713,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "X6Sj3A7rmhgpyDOUJQrmes"
           },
           "parts": [
@@ -817,6 +814,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "MD3FPQdpCGR7xvLXhA5OdS"
           },
           "parts": [
@@ -916,6 +915,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "fl4astVQS44DS3YVPijmxp"
           },
           "parts": [
@@ -1015,6 +1016,8 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
+            "units": "Pfwg82D-fPSLeKfsuqOt6g",
             "frame": "tgJgW6SriJgK5n8wlK5ewl"
           },
           "parts": [
@@ -1071,12 +1074,9 @@
       "at": "<time>",
       "sentences": 5,
       "stop": null,
-      "skipped": [
-        "1ng89l8",
-        "1novdcl"
-      ],
+      "skipped": [],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {

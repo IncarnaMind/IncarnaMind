@@ -425,6 +425,27 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
       "Claude Code（未连接）",
     );
     await shot(window, "meetings-summary-unavailable-zh-dark-900");
+
+    // Each way to connect one opens Settings › AI, also beside the AIs still connected.
+    const opensAi = async (button: string) => {
+      await pointAndClick(window, meetingsConnected.getByTestId(button));
+      await expect(window.getByTestId("settings-page-ai")).toBeVisible();
+      await showSettingsPage(window, "meetings");
+    };
+    await opensAi("meeting-notes-agent-connect-ai");
+    await opensAi("meeting-summary-connect-ai");
+    const codexId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.connectAgent({ name: "Codex", client: "codex" })).pairing.id;
+    });
+    await expect(meetingsConnected.getByTestId("meeting-summary-route")).toBeVisible();
+    await opensAi("meeting-summary-connect-ai");
+    await window.evaluate(async (id) => {
+      await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.disconnectAgent(id);
+    }, codexId);
+    await pointAndClick(window, meetingsConnected.getByTestId("meeting-summary-turn-off"));
+    await expect(meetingsConnected.getByTestId("meeting-summary-unavailable")).toHaveCount(0);
+    await expect(meetingsConnected.getByTestId("meeting-summary-off")).toBeVisible();
   } finally {
     await app.close();
   }

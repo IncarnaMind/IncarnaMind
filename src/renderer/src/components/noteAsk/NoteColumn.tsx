@@ -60,7 +60,13 @@ import {
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
-import { endScroll, markScrolled, roomForNewest, scrolledUpFrom } from "./noteColumnScroll";
+import {
+  endScroll,
+  markScrolled,
+  roomForNewest,
+  scrolledUpFrom,
+  scrollToTurn,
+} from "./noteColumnScroll";
 import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { FrontMindContext } from "./OwnStepText";
 import { isUnaskingMode } from "./ownAskModes";
@@ -71,6 +77,7 @@ import { ReplyCheckButton } from "./ReplyCheckButton";
 import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
 import { turnAgentName } from "./turnAgent";
+import { ConversationReplyContext, useConversationReplyContext } from "./useMountedTurns";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -239,6 +246,15 @@ export function NoteConversationBody({
       .lastIndexOf(true) ?? -1;
   const at = useNoteColumns((state) => state.at);
   const body = useRef<HTMLDivElement>(null);
+  const liveTurnIds = useMemo(() => new Set(Object.keys(trails)), [trails]);
+  const replyContext = useConversationReplyContext(
+    `${conversationId ?? ""}:${mindId}`,
+    displayedTurns,
+    at,
+    liveTurnIds,
+    body,
+  );
+  const openings = useNoteColumns((state) => state.openings);
   // Once in the conversation, above the first step the AI took with a tool of its own, a line says
   // it does so (#3653), unless that step asked, whose card said it already; and once, at the first
   // request its own mode asks nothing in.
@@ -299,7 +315,7 @@ export function NoteConversationBody({
     else if (scrolledUpFrom(element, lastScrollTop.current)) atEnd.current = false;
     roomForNewest(element);
     if (turn) {
-      const target = Math.max(0, turn.offsetTop - 8);
+      const target = scrollToTurn(element, turn);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     } else if (atEnd.current) {
       const target = endScroll(element, pinnedRunningTurn.current);
@@ -307,7 +323,7 @@ export function NoteConversationBody({
     }
     lastScrollTop.current = element.scrollTop;
     markScrolled(element);
-  }, [conversationId, mindId, displayedTurns, trails, waiting, at, ask?.questions]);
+  }, [conversationId, mindId, displayedTurns, trails, waiting, at, openings, ask?.questions]);
 
   // With the newest in view, it stays in view in the same frame as anything above it grows or
   // shrinks (a turn above settling, say), not a moment later: a card's answers never move under a
@@ -350,71 +366,73 @@ export function NoteConversationBody({
 
   return (
     <FrontMindContext.Provider value={mindId}>
-      <div ref={body} data-testid="note-conversation-body" className={className}>
-        {displayedTurns?.length === 0 && !going && (
-          <p className="note-column-notice">{t("noteAsk.conversationEmpty")}</p>
-        )}
-        {displayedTurns?.map((turn, index) => (
-          <Turn
-            key={turn.id}
-            mindId={mindId}
-            pairingId={pairingId}
-            conversationId={conversationId}
-            editor={editor}
-            inPanel={className === "note-ask-panel-body"}
-            turn={turn}
-            showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
-            trail={trails[turn.id]}
-            liveAsk={working && ask?.turnId === turn.id ? ask : null}
-            agent={turnAgentName(turn, agent)}
-            questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
-            first={turn.id === firstOwn}
-            modeLine={
-              turn.id === modeTurn || (trails[turn.id]?.mode ?? turn.mode) === "asks-next-request"
-            }
-            // Only the active turn claims the viewport's room; a message held or queued behind a
-            // running request stays below it so the running request remains in view (#3919).
-            newest={index === displayedTurns.length - 1 && ask?.turnId === turn.id}
-            oldest={turn.outcome === "held" && turn.id === displayedTurns.find(isHeld)?.id}
-            // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
-            // and appears only when the edited Note is the one in front (#3731).
-            accept={
-              index === ranAt &&
-              !going &&
-              ask &&
-              ask.turnId === turn.id &&
-              turn.mindId === mindId ? (
-                <EndAction ask={ask} mindId={mindId} editor={editor} named />
-              ) : null
-            }
-            changedInTurn={Math.max(
-              turn.changedCount,
-              trails[turn.id]?.changed ?? 0,
-              ask?.turnId === turn.id ? ask.changed : 0,
-            )}
-            pendingRequests={pendingRequests}
-            frontHasDoc={frontHasDoc}
-            acceptedByRequest={acceptedByRequest}
-            failed={
-              index === ranAt && turn.outcome === "failed"
-                ? (() => {
-                    const stored = askFromStoredTurn(turn, conversationId, agent, pairingId);
-                    if (ask?.state === "failed" && ask.turnId === turn.id) {
-                      return {
-                        ...stored,
-                        ...ask,
-                        limit: ask.limit ?? stored.limit,
-                        versions: ask.versions ?? stored.versions,
-                        client: ask.client ?? stored.client,
-                      };
-                    }
-                    return stored;
-                  })()
-                : null
-            }
-          />
-        ))}
-      </div>
+      <ConversationReplyContext.Provider value={replyContext}>
+        <div ref={body} data-testid="note-conversation-body" className={className}>
+          {displayedTurns?.length === 0 && !going && (
+            <p className="note-column-notice">{t("noteAsk.conversationEmpty")}</p>
+          )}
+          {displayedTurns?.map((turn, index) => (
+            <Turn
+              key={turn.id}
+              mindId={mindId}
+              pairingId={pairingId}
+              conversationId={conversationId}
+              editor={editor}
+              inPanel={className === "note-ask-panel-body"}
+              turn={turn}
+              showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
+              trail={trails[turn.id]}
+              liveAsk={working && ask?.turnId === turn.id ? ask : null}
+              agent={turnAgentName(turn, agent)}
+              questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
+              first={turn.id === firstOwn}
+              modeLine={
+                turn.id === modeTurn || (trails[turn.id]?.mode ?? turn.mode) === "asks-next-request"
+              }
+              // Only the active turn claims the viewport's room; a message held or queued behind a
+              // running request stays below it so the running request remains in view (#3919).
+              newest={index === displayedTurns.length - 1 && ask?.turnId === turn.id}
+              oldest={turn.outcome === "held" && turn.id === displayedTurns.find(isHeld)?.id}
+              // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
+              // and appears only when the edited Note is the one in front (#3731).
+              accept={
+                index === ranAt &&
+                !going &&
+                ask &&
+                ask.turnId === turn.id &&
+                turn.mindId === mindId ? (
+                  <EndAction ask={ask} mindId={mindId} editor={editor} named />
+                ) : null
+              }
+              changedInTurn={Math.max(
+                turn.changedCount,
+                trails[turn.id]?.changed ?? 0,
+                ask?.turnId === turn.id ? ask.changed : 0,
+              )}
+              pendingRequests={pendingRequests}
+              frontHasDoc={frontHasDoc}
+              acceptedByRequest={acceptedByRequest}
+              failed={
+                index === ranAt && turn.outcome === "failed"
+                  ? (() => {
+                      const stored = askFromStoredTurn(turn, conversationId, agent, pairingId);
+                      if (ask?.state === "failed" && ask.turnId === turn.id) {
+                        return {
+                          ...stored,
+                          ...ask,
+                          limit: ask.limit ?? stored.limit,
+                          versions: ask.versions ?? stored.versions,
+                          client: ask.client ?? stored.client,
+                        };
+                      }
+                      return stored;
+                    })()
+                  : null
+              }
+            />
+          ))}
+        </div>
+      </ConversationReplyContext.Provider>
     </FrontMindContext.Provider>
   );
 }
@@ -824,7 +842,7 @@ function Turn({
           </ol>
         ) : turn.problem === "app-closed" && turn.changedCount === 0 ? (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
-            <span>{t("noteAsk.problem.app-closed")}</span>
+            <span>{t("noteAsk.problem.app-closed")}</span>{" "}
             {canReaskTurn(turn) && (
               <button
                 type="button"

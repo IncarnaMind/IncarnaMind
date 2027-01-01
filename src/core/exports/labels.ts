@@ -6,6 +6,7 @@ import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
 import { changeText } from "../checkRecord/changeWords";
 import { recordCiteResultLabel } from "../checkRecord/labels";
+import { forExternalReader } from "../checkRecord/says";
 import type { Language } from "../language";
 import type { FailedSentence, Footnote, RecordCiteComment } from "../mindText";
 import type { NotedChange } from "../shownChanges";
@@ -52,6 +53,8 @@ export interface ExportLabels {
   figureCluster(note: boolean): [before: string, after: string];
   /** A table of contents' heading: "Contents", "目录". */
   contents: string;
+  /** The export's language, for inline footnote citation punctuation. */
+  language?: Language;
 }
 
 /** How a calculated figure was worked out: its formula in words, or the saved Analysis it came from. */
@@ -71,12 +74,7 @@ const FULL_WIDTH_END = /[\u3000-\u303f\uff00-\uffef]$/;
 export function exportLabels(language: Language): ExportLabels {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
-  // A comment is read by whoever gets the file, to whom the card's "your Documents" is wrong (#5017).
-  const forReader: typeof t = (key, params) =>
-    t(
-      key === "claim.unsupported.documentsCover" ? "export.comment.sentence.documentsCover" : key,
-      params,
-    );
+  const forReader = forExternalReader(t);
   const withPassage = (
     said: string,
     passage: { quote: string | null; source: string } | null,
@@ -89,6 +87,7 @@ export function exportLabels(language: Language): ExportLabels {
       : t("export.comment.sentence.quoted", { ...words, quote });
   };
   return {
+    language,
     question: t("export.question"),
     contents: t("export.contents"),
     notes: t("export.html.notes"),
@@ -154,7 +153,14 @@ export function exportLabels(language: Language): ExportLabels {
       };
       const done = (overall: string) =>
         [
-          sentence.inNote ? t("export.comment.sentence.inNote", { sentence: sentence.inNote }) : "",
+          sentence.inNote
+            ? t(
+                sentence.inEndnote
+                  ? "export.comment.sentence.inEndnote"
+                  : "export.comment.sentence.inNote",
+                { sentence: sentence.inNote },
+              )
+            : "",
           sentence.sums ? sumComment(t, sentence) : "",
           overall,
           sentence.change ? changeText(sentence.change.sentence, sentence.change.change, t) : "",

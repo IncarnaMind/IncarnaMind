@@ -4,6 +4,7 @@ import {
   figureOf,
   inOneUnit,
   otherwiseThanSum,
+  perText,
   readAlike,
   sumLike,
   withinRounding,
@@ -53,7 +54,7 @@ export interface TotalSum {
   rows: { row: number; label: string; figure: string; value: number }[];
 }
 
-interface Cell {
+export interface Cell {
   row: number;
   label: string;
   text: string;
@@ -70,16 +71,16 @@ const TOTAL_LABEL =
  * What a row's label makes it here, where a gap is only a question: a wider reading than
  * `labelRole`'s, so "Total sales" is a total too.
  */
-function totalRole(label: string): NonNullable<FootingEntry["role"]> {
+export const totalRole = perText((label): NonNullable<FootingEntry["role"]> => {
   const role = extendedLabelRole(label);
   if (role !== "detail") return role;
   const bare = label.trim();
   if (!TOTAL_LABEL.test(bare)) return "detail";
   if (/^sub|小计/iu.test(bare)) return "subtotal";
   return /^grand|总计/iu.test(bare) ? "grand-total" : "total";
-}
+});
 
-interface Added {
+export interface Added {
   total: Cell;
   figure: Figure;
   parts: { cell: Cell; figure: Figure }[];
@@ -127,7 +128,7 @@ function addedUp(cells: readonly Cell[], style: FigureStyle): Map<number, Added 
  * Whether the arithmetic alone leaves it open that the rows are the total's parts: an average or a
  * share, a row left out, a rounded sum, a row counted within another. Then nothing is said.
  */
-function unsure(
+export function unsure(
   { total, figure, parts, footing }: Added,
   heading: string,
   summed: (row: number) => boolean,
@@ -157,7 +158,7 @@ function unsure(
 }
 
 /** The styles that read a column's figures apart, the usual one first. */
-function stylesOf(cells: readonly Cell[]): readonly FigureStyle[] {
+export function stylesOf(cells: readonly Cell[]): readonly FigureStyle[] {
   const has = (kind: string) =>
     cells.some((cell) => cell.figure?.ambiguous.some((each) => each.kind === kind));
   const separators = has("separator");
@@ -167,25 +168,48 @@ function stylesOf(cells: readonly Cell[]): readonly FigureStyle[] {
   );
 }
 
-/** A row's label for a column: its first words to the left, or the one that names a total. */
-function labelOf(slots: readonly (TotalSlot | null)[], column: number): string {
-  const left = slots
-    .slice(0, column)
-    .flatMap((slot) => (slot && !slot.across && slot.text.trim() ? [slot] : []));
-  const words = left.filter((slot) => !figureOf(slot.text));
-  const own = words.filter((slot) => !slot.down);
-  const named = own.find((slot) => totalRole(slot.text) !== "detail");
-  return (named ?? own[0] ?? words[0] ?? left[0])?.text.trim() ?? "";
-}
+export type Slots = readonly (TotalSlot | null)[];
+
+/** What a row says by itself, read once for all its columns: a wide table has as many as rows. */
+export const perRow = <Read>(read: (slots: Slots) => Read): ((slots: Slots) => Read) => {
+  const known = new WeakMap<Slots, { value: Read }>();
+  return (slots) => {
+    const kept = known.get(slots) ?? { value: read(slots) };
+    known.set(slots, kept);
+    return kept.value;
+  };
+};
+
+/** A row's label for each column: its first words to the left, or the one that names a total. */
+const labelsOf = perRow((slots): string[] => {
+  let named: string | undefined;
+  let own: string | undefined;
+  let words: string | undefined;
+  let left: string | undefined;
+  return slots.map((slot) => {
+    const label = named ?? own ?? words ?? left ?? "";
+    const text = slot && !slot.across ? slot.text.trim() : "";
+    if (text === "") return label;
+    left ??= text;
+    if (figureOf(text)) return label;
+    words ??= text;
+    if (slot?.down) return label;
+    own ??= text;
+    if (totalRole(text) !== "detail") named ??= text;
+    return label;
+  });
+});
 
 /** The whole of a row in one cell, as "Total: 400" across the table is. */
-const wholeRow = (slots: readonly (TotalSlot | null)[]): string | null => {
+const wholeRow = perRow((slots): string | null => {
   const written = slots.filter((slot) => slot && !slot.across && !slot.down && slot.text.trim());
   const [only] = written;
   return written.length === 1 && only && only.span > 1 ? only.text.trim() : null;
-};
+});
 
-interface Column {
+const isBlank = perRow((slots) => slots.every((each) => !each?.text.trim()));
+
+export interface Column {
   heading: string;
   cells: Cell[];
   /** The first row's figure where nothing marks that row as a heading: a part, or a year over the column. */
@@ -194,7 +218,7 @@ interface Column {
   unread: boolean;
 }
 
-function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Column {
+export function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Column {
   const marked = rows.some(({ slots }) => slots.some((slot) => slot?.header));
   let heading = "";
   let first: Cell | null = null;
@@ -206,7 +230,7 @@ function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Col
       if (cells.length === 0 && slot.text.trim()) heading = slot.text.trim();
       return;
     }
-    if (slots.every((each) => !each?.text.trim())) return;
+    if (isBlank(slots)) return;
     const whole = wholeRow(slots);
     if (whole !== null) {
       const total = only ? singleCellTotalRole(whole) : null;
@@ -229,7 +253,7 @@ function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Col
       if (row === 0) unread = marked ? text !== "" : /\d/u.test(text);
       return;
     }
-    const label = labelOf(slots, column);
+    const label = labelsOf(slots)[column] ?? "";
     const cell: Cell = {
       row,
       label,

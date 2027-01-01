@@ -8,7 +8,7 @@
  * `edit` asks, asks-nothing banner & fail-soft inspection, `session/resume`/`session/delete` +
  * sweep, Stop via `session/cancel` + `wholeTree`, `< 2.4.2` guard, and background Check exclusion.
  */
-import { spawn as spawnNode } from "node:child_process";
+import { type ChildProcess, spawn as spawnNode } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -78,6 +78,7 @@ const KEY = "opencode-conv-1";
 
 let bin: string;
 let conversations: string;
+let children: { child: ChildProcess; closed: Promise<void> }[];
 let starts: {
   args: string[];
   env: Record<string, string>;
@@ -98,6 +99,7 @@ beforeEach(async () => {
   shell.XDG_DATA_HOME = join(bin, "xdg-data");
   shell.OPENCODE_DISABLE_FREE_MODELS = undefined;
   shell.OPENCODE_CONFIG_CONTENT = undefined;
+  children = [];
   starts = [];
   launch.mockImplementation(
     async (
@@ -129,6 +131,11 @@ beforeEach(async () => {
         detached: process.platform !== "win32",
         stdio: "pipe",
       });
+      const closed = new Promise<void>((resolve) => {
+        child.once("close", () => resolve());
+        child.once("error", () => resolve());
+      });
+      children.push({ child, closed });
       await new Promise<void>((resolve, reject) => {
         child.once("spawn", resolve);
         child.once("error", reject);
@@ -143,6 +150,17 @@ beforeEach(async () => {
 afterEach(async () => {
   launch.mockReset();
   vi.restoreAllMocks();
+  for (const { child, closed } of children) {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    }
+    await closed;
+  }
   await rm(bin, { recursive: true, force: true });
 });
 
@@ -2173,8 +2191,10 @@ rl.on("line", (line) => {
   // protects=a follow-up User message sent while helpers are running in background mode is taken and answered instead of stranded (#3976); fails_when=send() during helpers.isLive() leaves the message stuck in queued
   it("takes a follow-up message sent while helpers are running in background mode", async () => {
     await mode("conv-helper-stop");
+    const stop = new AbortController();
     const sender = Promise.withResolvers<(id: string, prompt: string) => void>();
     const run = converse({
+      signal: stop.signal,
       settleMs: 120,
       meanwhile: (send) => {
         sender.resolve(send);
@@ -2193,6 +2213,8 @@ rl.on("line", (line) => {
       kind: "answered",
       end: { kind: "finished", reply: "Starting helper." },
     });
+    stop.abort();
+    await expect(run.ended).rejects.toMatchObject({ name: "AbortError" });
   });
 
   // protects=Stop landing before session/new's RPC reply is read still captures a late reply and deletes the untracked session (#3976); fails_when=Stop during session/new leaks an untracked session

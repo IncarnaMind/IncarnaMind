@@ -754,8 +754,12 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const card = window.getByTestId("file-check-card");
         await expect(card).toBeVisible();
         const expectedPdfCounts = expectedCountsOf(truth);
+        // The line at the top of every page is read, and checked, once (#5198).
+        const runningLine = 1;
         const expectedLook =
-          (expectedPdfCounts.contradicted ?? 0) + (expectedPdfCounts.unsupported ?? 0);
+          (expectedPdfCounts.contradicted ?? 0) +
+          (expectedPdfCounts.unsupported ?? 0) +
+          runningLine;
         await expect(checkBtn).toHaveAttribute("data-state", "look");
         await expect(checkBtn.locator(".note-check-words")).toHaveText(
           `${expectedLook} need a look`,
@@ -787,11 +791,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const visibleMarks = seenPdfMarks.size;
         const mem = sampleProcessTreeMemory(app.process().pid!);
 
-        assertTruthSentenceBySentence(
-          await readMindSentenceMarks(window, `file:${target.id}`),
-          truth,
-          "case-11-file-pdf-300p-lib",
-        );
+        const marks = await readMindSentenceMarks(window, `file:${target.id}`);
+        assertTruthSentenceBySentence(marks, truth, "case-11-file-pdf-300p-lib");
+        expect(
+          marks.map((mark) => mark.text).filter((text) => /^Audit Extract/.test(text)),
+        ).toEqual(["Audit Extract 1"]);
         assertOnScreenFileDomMarks([...seenPdfMarks.values()], truth, "case-11-file-pdf-300p-lib");
         expect(visibleMarks).toBeGreaterThanOrEqual(truth.length);
         recordMetric({

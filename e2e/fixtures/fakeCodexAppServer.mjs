@@ -431,6 +431,24 @@ async function act(mode, prompt) {
         delta: `${n} `.padEnd(1_000, "w"),
       });
     reply("Said it all.");
+  } else if (mode === "conv-cut-words-bytes") {
+    // Four messages that never come whole, each with a whole one after it.
+    for (let n = 0; n < 4; n++) {
+      for (let piece = 0; piece < 50; piece++)
+        notify("item/agentMessage/delta", {
+          threadId: thread,
+          turnId: turn,
+          itemId: `cut-${n}`,
+          delta: "w".repeat(1_000),
+        });
+      item(false, {
+        type: "agentMessage",
+        id: `whole-${n}`,
+        text: `Part ${n}.`,
+        phase: "commentary",
+      });
+    }
+    reply("Said it all.");
   } else if (mode === "conv-other-thread-bytes") {
     // Everything a subagent's thread tells on this connection, of which the request keeps nothing.
     const sub = { threadId: "thread-of-a-subagent", turnId: "turn-of-a-subagent" };
@@ -640,6 +658,24 @@ async function act(mode, prompt) {
     ended("failed", {
       message: LIMIT_WORDS,
       codexErrorInfo: "usageLimitExceeded",
+    });
+    return false;
+  } else if (mode === "conv-unauthorized") {
+    // As Codex 0.170.0 signed out ends (#5179), after tries of its own.
+    for (const failed of ["httpConnectionFailed", "responseStreamDisconnected"])
+      for (let attempt = 1; attempt <= 5; attempt++)
+        notify("error", {
+          threadId: thread,
+          turnId: turn,
+          willRetry: true,
+          error: {
+            message: `Reconnecting... ${attempt}/5`,
+            codexErrorInfo: { [failed]: { httpStatusCode: 401 } },
+          },
+        });
+    ended("failed", {
+      message: "unexpected status 401 Unauthorized",
+      codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } },
     });
     return false;
   } else if (mode === "conv-no-connection" || mode === "conv-server-error") {

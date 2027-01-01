@@ -11,11 +11,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getSchema, type JSONContent } from "@tiptap/core";
-import { updateYFragment } from "@tiptap/y-tiptap";
-import * as Y from "yjs";
-import { type AgentClientId, MIND_CONTENT_FIELD } from "../../src/core/api";
-import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import type { JSONContent } from "@tiptap/core";
+import type { AgentClientId } from "../../src/core/api";
 import {
   build50PageWordReport,
   build300PageReferencePdf,
@@ -36,6 +33,7 @@ import {
 import { waitForDocumentsReady } from "./checkOne";
 import type { LiveProgramId, PromptLang } from "./fixtures";
 import type { LiveConversationMode, LiveCoreHost } from "./hostTypes";
+import { writeNoteContent } from "./noteContent";
 import {
   prepareWholeNoteCheck,
   runWholeNoteCheck,
@@ -43,7 +41,6 @@ import {
   type WholeNoteCheckPath,
 } from "./wholeNoteCheck";
 
-const mindSchema = getSchema(noteExtensions());
 export const CHECK_LARGE_SENTENCES = 200;
 
 export type CheckLargeEndStatus = WholeNoteCheckEndStatus;
@@ -101,8 +98,11 @@ export interface CheckLargeCorpus {
   truth: TruthSentence[];
 }
 
-/** Builds the four reference-only `check-large` evidence Documents and the 200-sentence Note truth (#4036). */
-export function buildCheckLargeCorpus(lang: PromptLang): CheckLargeCorpus {
+/** Builds the four reference-only `check-large` evidence Documents and the Note's planted truth (#4036). */
+export function buildCheckLargeCorpus(
+  lang: PromptLang,
+  { sentences = CHECK_LARGE_SENTENCES, facts = 220 } = {},
+): CheckLargeCorpus {
   const locale = lang === "zh" ? "zh-CN" : "en";
   return {
     documents: [
@@ -124,10 +124,10 @@ export function buildCheckLargeCorpus(lang: PromptLang): CheckLargeCorpus {
       {
         kind: "markdown",
         filename: lang === "zh" ? "全国港口运营总账-2025.md" : "Maritime-Register-2025.md",
-        content: buildReferenceCorpus(locale, 220),
+        content: buildReferenceCorpus(locale, facts),
       },
     ],
-    truth: buildTruthNote(CHECK_LARGE_SENTENCES, locale),
+    truth: buildTruthNote(sentences, locale),
   };
 }
 
@@ -193,7 +193,6 @@ export async function runCheckLargeCase(options: {
       : `Maritime Audit Note (${CHECK_LARGE_SENTENCES} sentences)`,
     folderId,
   );
-  const initialSnap = await host.readMindSnapshot(mindId);
 
   const rawTruth = corpus.truth;
   const truthItems: NoteTruthItem[] = [];
@@ -256,30 +255,7 @@ export async function runCheckLargeCase(options: {
     truthItems.push({ index: i, blockId, text: item.text, expected });
   }
 
-  const seedDoc = new Y.Doc();
-  try {
-    if (initialSnap) {
-      const bytes =
-        initialSnap.state instanceof Uint8Array
-          ? initialSnap.state
-          : Uint8Array.from(initialSnap.state);
-      Y.applyUpdate(seedDoc, bytes);
-    }
-    const before = Y.encodeStateVector(seedDoc);
-    const pmDoc = mindSchema.nodeFromJSON({ type: "doc", content: blockNodes });
-    seedDoc.transact(() => {
-      updateYFragment(seedDoc, seedDoc.getXmlFragment(MIND_CONTENT_FIELD), pmDoc, {
-        mapping: new Map(),
-        isOMark: new Map(),
-      });
-    });
-    const update = initialSnap
-      ? Y.encodeStateAsUpdate(seedDoc, before)
-      : Y.encodeStateAsUpdate(seedDoc);
-    await host.applyMindUpdate(mindId, update);
-  } finally {
-    seedDoc.destroy();
-  }
+  await writeNoteContent(host, mindId, blockNodes);
 
   const checkSetup = await prepareWholeNoteCheck({
     host,

@@ -48,7 +48,9 @@ describe("startupDialog", () => {
           : "无法打开你的数据文件夹。\n\ndisk I/O error",
       );
       expect(dialog.buttons).toEqual(
-        language === "en" ? ["Relaunch", "Quit"] : ["重新启动", "退出"],
+        language === "en"
+          ? ["Relaunch", "Quit", "Save a problem report…"]
+          : ["重新启动", "退出", "保存问题报告…"],
       );
       expect(dialog.defaultId).toBe(0);
       expect(dialog.cancelId).toBe(1);
@@ -76,11 +78,11 @@ describe("startupDialog", () => {
     onPlatform("win32", () => {
       expect(startupDialog(error, "en")).toMatchObject({
         detail: "Another program is using IncarnaMind’s data. Nothing is lost.",
-        buttons: ["Relaunch", "Quit"],
+        buttons: ["Relaunch", "Quit", "Save a problem report…"],
       });
       expect(startupDialog(error, "zh-CN")).toMatchObject({
         detail: "另一个程序正在使用 IncarnaMind 的数据。数据不会丢失。",
-        buttons: ["重新启动", "退出"],
+        buttons: ["重新启动", "退出", "保存问题报告…"],
       });
     });
   });

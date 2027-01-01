@@ -1339,6 +1339,91 @@ describe("AI writes into a kept tab history (#3839)", () => {
     await settled(shown.editor, ["Mine:", "Theirs:"]);
     expect(coreUndone).toEqual(["own-1:done"]);
   });
+
+  // protects=when an outside agent added a paragraph while the Note was closed and the User later typed inside that paragraph, undoing both steps and redoing both restores the paragraph and the User's typed words in LIFO order; fails_when=Redo runs editor.redo before core.redoAgentChange or loses the User's typing into the tombstoned paragraph
+  test("redoes User typing inside a closed-Note agent paragraph after undoing both steps", async () => {
+    let nextId = 0;
+    const broadcast = (update: Uint8Array, origin: unknown) => {
+      if (origin === "from-client") return;
+      send(update);
+    };
+    server.on("update", broadcast);
+    cleanups.push(() => server.off("update", broadcast));
+    bridge.applyMindUpdate = async (_mindId, update) => {
+      Y.applyUpdate(server, update, "from-client");
+      send(update);
+    };
+    const ownChanges = createOwnChanges(
+      {
+        read: (_mindId, reader) => reader(server.getXmlFragment(MIND_CONTENT_FIELD)),
+        edit: (_mindId, writer, origin) => {
+          let out: { value: ReturnType<typeof writer> } | null = null;
+          server.transact(() => {
+            out = { value: writer(server.getXmlFragment(MIND_CONTENT_FIELD)) };
+          }, origin);
+          if (!out) throw new Error("Writer did not run.");
+          return (out as { value: ReturnType<typeof writer> }).value;
+        },
+        isLoaded: () => true,
+        requireWritable: () => undefined,
+      },
+      () => `own-${++nextId}`,
+    );
+    bridge.claimAgentChange = async (step) => ownChanges.claim(step);
+    bridge.undoAgentChange = async (step) => ownChanges.undo(step);
+    bridge.redoAgentChange = async (step) => ownChanges.redo(step);
+    const emitNoteChanged = (step: string) => {
+      const payload: AgentNoteChange = {
+        mindId: MIND,
+        agent: "Claude Code",
+        kind: "changed",
+        changed: 0,
+        added: 1,
+        tables: 0,
+        step,
+      };
+      for (const listener of [...bridge.noteChangedListeners]) listener(payload);
+    };
+
+    // Agent adds a paragraph with a block id while no tab is open.
+    showTabs([]);
+    const added = ownChanges.write(MIND, (blocks) => {
+      const p = paragraph("补充记录 53：已关联当前笔记。");
+      p.setAttribute("id", "block-agent-53");
+      blocks.push([p]);
+    });
+    if (!added.step) throw new Error("Missing agent step.");
+    emitNoteChanged(added.step);
+
+    // Tab opens; User types inside the agent's paragraph.
+    showTabs(["tab-1"]);
+    const shown = await showInTab("tab-1", true);
+    await settled(shown.editor, ["Mine:", "Theirs:", "补充记录 53：已关联当前笔记。"]);
+    typeIn(shown.editor, "补充记录 53：已关联当前笔记。", " 挖泥船周一返回");
+    shown.history.stopCapturing();
+    await flushMindUpdates(MIND);
+    await settled(shown.editor, [
+      "Mine:",
+      "Theirs:",
+      "补充记录 53：已关联当前笔记。 挖泥船周一返回",
+    ]);
+
+    // Undo #1: undoes User's typing; Undo #2: core undoes agent's paragraph.
+    await undoInNote(shown.editor);
+    await settled(shown.editor, ["Mine:", "Theirs:", "补充记录 53：已关联当前笔记。"]);
+    await undoInNote(shown.editor);
+    await settled(shown.editor, ["Mine:", "Theirs:"]);
+
+    // Redo #1: core restores agent's paragraph first (LIFO); Redo #2: restores User's typing inside it.
+    await redoInNote(shown.editor);
+    await settled(shown.editor, ["Mine:", "Theirs:", "补充记录 53：已关联当前笔记。"]);
+    await redoInNote(shown.editor);
+    await settled(shown.editor, [
+      "Mine:",
+      "Theirs:",
+      "补充记录 53：已关联当前笔记。 挖泥船周一返回",
+    ]);
+  });
 });
 
 /**
@@ -1651,5 +1736,145 @@ describe("typing in a Block a program's write removed before it saw the typing (
     await ticked();
     expect(serverLines().filter((line) => line.startsWith("Theirs:"))).toEqual(["Theirs: typed"]);
     expect(linesOf(other).filter((line) => line.startsWith("Theirs:"))).toEqual(["Theirs: typed"]);
+  });
+});
+
+describe("Undo of an accepted Block or row Proposal after a later agent Proposal", () => {
+  // protects=Undo of an accepted block or table row restores its proposal even after an outside agent proposed deleting it; fails_when=Undo leaves the row accepted or drops a Word tracked change
+  test("Undo of an accepted table row restores its insert proposal after a later agent delete proposal", async () => {
+    const rowOf = (text: string) => {
+      const row = new Y.XmlElement("tableRow");
+      const cell = new Y.XmlElement("tableCell");
+      cell.push([paragraph(text)]);
+      row.push([cell]);
+      return row;
+    };
+    serverWith([
+      {
+        type: "table",
+        content: [
+          { type: "tableRow", content: [{ type: "tableCell", content: [inParagraph("North")] }] },
+        ],
+      },
+    ]);
+    const shown = await showInTab("tab-1", true);
+    const insertProposal = { id: "p-add-row", kind: "insert" as const, request: "req-add" };
+    fromCore((note) => {
+      recordProposalRequest(server, "req-add", {
+        source: "outside-agent",
+        agent: "Codex",
+        pairingId: "pair-1",
+        createdAt: "2026-12-01T09:00:00.000Z",
+      });
+      const table = note.get(0) as Y.XmlElement;
+      const added = rowOf("East");
+      table.push([added]);
+      setProposal(added, insertProposal);
+    });
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-add-row"]);
+
+    resolveProposalsIn(shown.editor, MIND, ["p-add-row"], "accept");
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+
+    const deleteProposal = { id: "p-del-row", kind: "delete" as const, request: "req-del" };
+    fromCore((note) => {
+      recordProposalRequest(server, "req-del", {
+        source: "outside-agent",
+        agent: "Codex",
+        pairingId: "pair-1",
+        createdAt: "2026-12-01T09:01:00.000Z",
+      });
+      const table = note.get(0) as Y.XmlElement;
+      const added = table.get(1) as Y.XmlElement;
+      setProposal(added, deleteProposal);
+    });
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-del-row"]);
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-add-row"]);
+
+    shown.editor.commands.redo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-del-row"]);
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    fromCore((note) => {
+      resolveProposals(
+        note,
+        (ref) => ref.request === "req-add" || ref.request === "req-del",
+        "reject",
+      );
+    });
+    await ticked();
+    expect(linesOf(shown.editor)).toEqual(["North"]);
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+  });
+
+  // protects=Undo restores an accepted Word tracked insertion after a later agent delete proposal, and does not resurrect an already-rejected delete on Redo; fails_when=the Word insertion is lost or a rejected proposal comes back
+  test("Undo restores an accepted Word tracked insertion even after a later delete was rejected", async () => {
+    const wordProposal = { id: "word:1", kind: "insert" as const, request: "word:1" };
+    fromCore((note) => {
+      const added = paragraph("Colleague line");
+      setProposal(added, wordProposal);
+      note.push([added]);
+    });
+    const shown = await showInTab("tab-1", true);
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["word:1"]);
+
+    resolveProposalsIn(shown.editor, MIND, ["word:1"], "accept");
+    await flushMindUpdates(MIND);
+    await ticked();
+
+    fromCore((note) => {
+      const line = note.get(2) as Y.XmlElement;
+      setProposal(line, { id: "p-del-word", kind: "delete", request: "req-del-word" });
+    });
+    fromCore((note) => {
+      resolveProposals(note, (ref) => ref.request === "req-del-word", "reject");
+    });
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["word:1"]);
+
+    shown.editor.commands.redo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+  });
+
+  // protects=Undo still leaves another actor's non-proposal attribute intact when both edited the same attribute; fails_when=Undo overwrites a remote heading level
+  test("Undo does not overwrite a remote heading level change", async () => {
+    serverWith([
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Title" }] },
+    ]);
+    const shown = await showInTab("tab-1", true);
+    shown.editor.commands.setHeading({ level: 2 });
+    await flushMindUpdates(MIND);
+    await ticked();
+
+    fromCore((note) => {
+      (note.get(0) as Y.XmlElement<{ level: number }>).setAttribute("level", 3);
+    });
+    await ticked();
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(
+      (server.getXmlFragment(MIND_CONTENT_FIELD).get(0) as Y.XmlElement).getAttribute("level"),
+    ).toBe(3);
   });
 });

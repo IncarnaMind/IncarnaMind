@@ -23,6 +23,7 @@ export const messages = {
   "skipped.next.pages": "Export it as PDF from Pages, then add it",
   "skipped.next.pptx": "Save it as .pptx in PowerPoint, then add it",
   "skipped.next.recording": "Recordings can’t be added yet. A transcript (.vtt) can.",
+  "skipped.next.savedPage": "Open it in your browser and save it as PDF, then add it",
   "skipped.next.unreadable": "It couldn’t be opened: check that it opens, then add it again.",
   "skipped.next.wps.docx": "Save it as .docx in WPS Office, then add it",
   "skipped.next.wps.pptx": "Save it as .pptx in WPS Office, then add it",

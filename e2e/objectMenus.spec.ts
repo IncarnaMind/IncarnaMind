@@ -4,7 +4,15 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { contractFile } from "../tests/helpers/wordLookFiles";
-import { allItems, allPage, openAll, openFolderInAll, openFromAll, showAllAs } from "./all";
+import {
+  allItems,
+  allPage,
+  openAll,
+  openFolderInAll,
+  openFromAll,
+  showAllAs,
+  wordsPastTheirRow,
+} from "./all";
 import {
   addDocuments,
   coreOf,
@@ -24,6 +32,7 @@ import {
   openMoreMenu,
   openPageMenu,
   pageMenuButton,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -154,6 +163,7 @@ async function sameFromBothWays(
   await rightClick(window, hit);
   const byRightClick = await menuCommands(menu);
   await expectReachable(menu);
+  expect(await wordsPastTheirRow(menu)).toEqual([]);
   await window.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await slideTo(window, hit);
@@ -515,7 +525,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "citation.remove",
   ]);
   await screenshot(window, "menu-citation");
-  await window.keyboard.press("Escape");
+  await pointAndClick(window, citationMenu.getByTestId("citation.open"));
+  await expect(window.getByTestId("viewer")).toBeVisible();
   await citation.getByTestId("citation-chip").hover();
   const card = window.getByTestId("citation-card");
   await expect(card).toBeVisible();

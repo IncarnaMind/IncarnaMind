@@ -95,7 +95,7 @@ export const messages = {
   "agents.ask.request.check":
     "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。请对照我的文档，逐句核对这篇笔记：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",
   "agents.ask.request.checkFile":
-    "我这条消息说的是我在 IncarnaMind 中的文件{title}（mindId：{mindId}）。请对照我的文档，逐句核对这个文件：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",
+    "我这条消息说的是 IncarnaMind 中的文件{title}（mindId：{mindId}）。请对照我的文档，逐句核对这个文件：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",
   "agents.ask.request.document": "我这条消息说的是我在 IncarnaMind 中打开的文档：{documents}。",
   "agents.ask.request.documents":
     "我这条消息说的是我在 IncarnaMind 中打开的几个文档，最前面的排第一：{documents}。",

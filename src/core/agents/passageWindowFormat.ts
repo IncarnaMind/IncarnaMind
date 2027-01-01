@@ -1,7 +1,8 @@
 import { matchingTerms } from "../answers/citing";
 import type { Citation, CitationLocation } from "../api";
 import type { WindowedPassage } from "../documents/search";
-import type { AgentPassage } from "./access";
+import type { AgentAccessDeps, AgentPassage } from "./access";
+import type { AdmittedPairing } from "./access/noteTypes";
 import {
   formatCitedTimedText,
   formatCitedWindow,
@@ -88,13 +89,19 @@ export interface PassageReading {
   marked?: (shown: string, start: number, focus?: number) => string;
 }
 
+type Span = { start: number; end: number };
+type Focus = { quote: string; at: number };
+
 export interface PassageWindowFormatterDeps {
-  passageReading(passage: WindowedPassage, window: { start: number; end: number }): PassageReading;
+  passageReading(passage: WindowedPassage, window: Span): PassageReading;
+  speakerFocus?(passage: WindowedPassage, terms: readonly string[]): Focus | null;
   notCited(passageId: string): boolean;
+  /** The folder that tells the Document from another of its name the pairing reaches. */
+  folderBeside?(pairing: AdmittedPairing, documentId: string): string | undefined;
   indexPassage: PassageCiteRegistry["indexPassage"];
   placeOf(passage: WindowedPassage): PassagePlace;
   bestSentence(text: string, terms: readonly string[], around?: readonly string[]): string | null;
-  citeSentence(passage: WindowedPassage, sentence: string | null): Citation | null;
+  citeSentence(passage: WindowedPassage, sentence: string | null, at?: Span): Citation | null;
   label(
     location: CitationLocation | null,
     pageFrom: number | null,
@@ -162,36 +169,46 @@ export function formatSearchPassage(
   const own = trimmed ? passage.text.slice(ownStart) : passage.text;
   const quoted = quote === undefined ? null : deps.citeSentence(passage, quote);
   const known = !trimmed && best !== undefined;
-  const ownSentence = isLocatedCitation(quoted) || known ? null : deps.bestSentence(own, terms);
+  const speaker =
+    quote === undefined && !known && matchingTerms(terms, passage.text).length === 0
+      ? (deps.speakerFocus?.(passage, terms) ?? null)
+      : null;
+  const skipBest = isLocatedCitation(quoted) || known || speaker !== null;
+  const ownSentence = skipBest ? null : deps.bestSentence(own, terms);
   const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
   const citation = isLocatedCitation(quoted)
     ? quoted
     : known
       ? best
-      : deps.citeSentence(passage, ownMatch ? ownSentence : deps.bestSentence(passage.text, terms));
+      : deps.citeSentence(
+          passage,
+          speaker ? speaker.quote : ownMatch ? ownSentence : deps.bestSentence(passage.text, terms),
+          speaker ? { start: speaker.at, end: speaker.at + speaker.quote.length } : undefined,
+        );
   const found = isLocatedCitation(citation) ? citation : null;
   const useOwn = trimmed && !isLocatedCitation(quoted) && ownMatch;
   const shownSource = useOwn ? own : passage.text;
-  const focus = focusOf(shownSource, windowQuoteOf(shownSource, found), terms);
-  const subWindow = excerptWindow(shownSource, focus.quote, focus.at);
-  const window = useOwn
-    ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
-    : subWindow;
+  const focus = speaker ?? focusOf(shownSource, windowQuoteOf(shownSource, found), terms);
+  const sub = excerptWindow(shownSource, focus.quote, focus.at);
+  const window = useOwn ? { start: ownStart + sub.start, end: ownStart + sub.end } : sub;
+  const place = found
+    ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+    : undefined;
+  const focusPos =
+    focus.quote === null
+      ? undefined
+      : (useOwn ? ownStart : 0) +
+        (focus.at ?? Math.max(0, shownSource.indexOf(focus.quote))) +
+        Math.floor(focus.quote.length / 2);
   return formatAgentPassageWindow(
     deps,
     pairingId,
     passage,
     window,
     cited,
-    found
-      ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
-      : undefined,
+    place,
     excerpt(shownSource, focus.quote, focus.at),
-    focus.quote === null
-      ? undefined
-      : (useOwn ? ownStart : 0) +
-          (focus.at ?? Math.max(0, shownSource.indexOf(focus.quote))) +
-          Math.floor(focus.quote.length / 2),
+    focusPos,
   );
 }
 
@@ -230,28 +247,51 @@ export function searchPassageWindow(
   };
 }
 
+/** `folderBeside` for what each call's pairing reaches, read once a call. */
+export function sameNamedFolders(
+  { placed }: Pick<AgentAccessDeps, "placed">,
+  scopeOf: (pairing: AdmittedPairing, folderIds: undefined) => string[],
+) {
+  const reachOf = new WeakMap<AdmittedPairing, ReadonlySet<string>>();
+  return (pairing: AdmittedPairing, documentId: string): string | undefined =>
+    placed?.folderAmongAlike(documentId, () => {
+      const reach = reachOf.get(pairing) ?? new Set(scopeOf(pairing, undefined));
+      reachOf.set(pairing, reach);
+      return reach;
+    });
+}
+
 /** Binds Passage window and search formatting to one `createAgentAccess` instance (#4232). */
 export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
+  const placed = (pairing: AdmittedPairing, passage: AgentPassage): AgentPassage => {
+    const folder = deps.folderBeside?.(pairing, passage.documentId);
+    if (folder === undefined) return passage;
+    const { passageId, documentId, document, ...rest } = passage;
+    return { passageId, documentId, document, folder, ...rest };
+  };
   return {
     formatPassageWindow: (
-      pairing: { id: string },
+      pairing: AdmittedPairing,
       passage: WindowedPassage,
       window: { start: number; end: number },
       cited: boolean,
       foundLocation?: string | null,
       rawTextShown?: string,
     ): AgentPassage =>
-      formatAgentPassageWindow(
-        deps,
-        pairing.id,
-        passage,
-        window,
-        cited,
-        foundLocation,
-        rawTextShown,
+      placed(
+        pairing,
+        formatAgentPassageWindow(
+          deps,
+          pairing.id,
+          passage,
+          window,
+          cited,
+          foundLocation,
+          rawTextShown,
+        ),
       ),
     asResult: (
-      pairing: { id: string },
+      pairing: AdmittedPairing,
       passage: WindowedPassage,
       terms: readonly string[],
       cited: boolean,
@@ -259,7 +299,10 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       ownStart = 0,
       best?: Citation | null,
     ): AgentPassage =>
-      formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+      placed(
+        pairing,
+        formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+      ),
     locationOf: (passage: WindowedPassage, quote: string) => quoteLocation(deps, passage, quote),
     windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
       searchPassageWindow(deps, passage, terms),

@@ -402,6 +402,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       try {
         started.push(4500);
         await until(started.core, started.meeting.id, (state) => state.lines >= 2);
+        await started.sayMine();
         await started.core.stopMeeting(started.meeting.id);
         const saved = await until(
           started.core,

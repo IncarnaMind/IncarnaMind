@@ -291,6 +291,11 @@ test("a User's own deck: select, move, resize, nudge and type on the slide, each
     await expect(typing).toBeFocused();
     await window.keyboard.press(LINE_END);
     await window.keyboard.type(" Rising");
+    // Undo inside the box takes back the typing there, as the slide's text has no other history.
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(typing).not.toContainText("Rising");
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect(typing).toContainText(", checked. Rising");
     await still(window, "06-typing-en");
     await window.keyboard.press("Escape");
     await expect.poll(async () => slideOnDisk(path, 1)).toContain(", checked. Rising");
@@ -347,6 +352,8 @@ test("in Chinese: typing in a Chinese line keeps its bold run, and the lines rea
       "修改会直接保存到文件。打开版本列表可以恢复之前的版本。",
     );
     await still(window, "09-saved-zh");
+    await pointAndClick(window, window.getByTestId("tip").getByTestId("tip-close"));
+    await expect(window.getByTestId("tip")).toHaveCount(0);
   } finally {
     await app.close();
   }
@@ -488,10 +495,20 @@ for (const [language, index, shape, words, moved] of [
       const number = index + 1;
       const before = await slideOnDisk(path, number);
 
+      // A press on the outer half of its edge's band selects it too (#5185).
+      const frame = slide.getByTestId("viewer-slide-selection");
+      const band = await slide
+        .locator(`[data-edge="left"][data-shape-id="${shape}"]`)
+        .boundingBox();
+      if (!band) throw new Error("The box has no edge.");
+      await window.mouse.click(band.x + 1, band.y + band.height / 2);
+      await expect(frame).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(frame).toHaveCount(0);
+
       // One click on its words selects the box; a drag over them then selects words, and writes nothing.
       const text = slide.getByText(words);
       await text.click();
-      const frame = slide.getByTestId("viewer-slide-selection");
       await expect(frame).toBeVisible();
       const span = await text.boundingBox();
       if (!span) throw new Error("No words.");

@@ -582,14 +582,19 @@ test("a request that can't start says why where the User typed, whole, with the 
 
     const tooOld =
       "Claude Code 2.0.1 is older than IncarnaMind needs (2.1.248 or later). Update it, then send it again.";
-    /** The one line, in the input's box, every word of it shown. */
-    const shownWhole = async (text: string) => {
+    const tooOldZh = "Claude Code 2.0.1 版本过旧，需要 2.1.248 或更高版本。更新后再发送一次。";
+    /** The one line, in the input's box, every word of it and its Try again button shown. */
+    const shownWhole = async (text: string, button: string) => {
       await expect(problem).toHaveCount(1);
-      await expect(problem).toHaveText(text);
+      const tryAgain = problem.getByTestId("note-ask-try-again");
+      await expect(tryAgain).toHaveText(button);
+      const sep = text.endsWith("。") ? "· " : " · ";
+      await expect(problem).toHaveText(`${text}${sep}${button}`);
       await expect(
         window.getByTestId("note-ask-box").getByTestId("note-ask-problem"),
       ).toBeVisible();
       expect(await cutIn(problem)).toEqual([]);
+      expect(await cutIn(tryAgain)).toEqual([]);
     };
     // Open upward, the request goes nowhere: the line says why, in the box's top row.
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
@@ -597,7 +602,7 @@ test("a request that can't start says why where the User typed, whole, with the 
     await nextRun("too-old");
     await replaceClaude();
     await send("Make it shorter");
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
     // The words it didn't send stay in the input, to send again.
     await expect(input).toHaveValue("Make it shorter");
     await capture(window, "conversation-problem-upward-en");
@@ -605,22 +610,44 @@ test("a request that can't start says why where the User typed, whole, with the 
     // above the input of the conversation open upward again, in Chinese.
     await fromConversationMenu(window, group, "conversation-move-left");
     await expect(column).toBeVisible();
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
     await capture(window, "conversation-problem-column-en");
     await setLanguage(window, "zh-CN");
     await setWindowSize(app, window, 900, 760);
     await expect(group.getByTestId("note-ask-panel")).toBeVisible();
     await expect(column).toHaveCount(0);
-    await shownWhole("Claude Code 2.0.1 版本过旧，需要 2.1.248 或更高版本。更新后再发送一次。");
+    await shownWhole(tooOldZh, "重试");
     await capture(window, "conversation-problem-upward-zh-CN");
     // Folded, at both widths: it wraps, never cut.
     await setLanguage(window, "en");
     await fromConversationMenu(window, group, "note-ask-fold");
     await expect(group.getByTestId("note-ask-panel")).toHaveCount(0);
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
     await capture(window, "conversation-problem-folded-en");
     await setWindowSize(app, window, 1440, 900);
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
+
+    // Once the program is new enough, Try again sends the request once and clears the input so
+    // Enter can't send the same words a second time.
+    await nextRun("plan");
+    await replaceClaude();
+    const begunBefore = await requestsBegun();
+    await pointAndClick(window, problem.getByTestId("note-ask-try-again"));
+    await expect(problem).toHaveCount(0, { timeout: 30_000 });
+    await expect
+      .poll(
+        async () => {
+          const outcomes = await outcomesOf(window, mindId);
+          return outcomes.length === 2 && outcomes.every((each) => each === "landed");
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    expect(await requestsBegun()).toBe(begunBefore + 1);
+    await expect(input).toHaveValue("");
+    await pointAndClick(window, input);
+    await window.keyboard.press("Enter");
+    expect(await requestsBegun()).toBe(begunBefore + 1);
 
     // A connection that may only read, asked here while a second window has the conversation
     // open: Allow is in that window's turn, and sends the request again as it was typed, though
@@ -1717,12 +1744,14 @@ test("a conversation Claude Code no longer has goes on with its earlier messages
     const prompts = (await readFile(join(bin, "mode.prompts"), "utf8")).split("\n").filter(Boolean);
     return JSON.parse(prompts.at(-1) ?? '""') as string;
   };
+  const SHOW = /^(?:Show conversation|显示对话)$/;
   const openConversation = async (app: ElectronApplication, window: Page) => {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await open(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
-    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    const shows = group.getByTestId("note-ask-handle").getByText(SHOW);
+    await pointAndClick(window, shows);
     return group.getByTestId("note-ask-panel").getByTestId("note-column-turn");
   };
   let mindId = "";
@@ -1776,7 +1805,7 @@ test("a conversation Claude Code no longer has goes on with its earlier messages
     const turns = await openConversation(app, window);
     await expect(window.getByTestId("note-column-later-only")).toHaveCount(1);
     await expect(turns.last().getByTestId("note-column-later-only")).toHaveText(
-      "Claude Code 只拿到了这个对话较近的消息。",
+      "Claude Code 只有这个对话较近的消息。",
     );
     await capture(window, "later-messages-only-zh");
   } finally {
@@ -1956,12 +1985,44 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await expect(cards.nth(2).locator(".note-column-made-kind")).toHaveText("页面");
 
     // Open on the card goes to what it made.
+    const frontTab = window
+      .locator('[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]')
+      .first();
     await pointAndClick(window, made.getByTestId("note-column-made-open"));
-    await expect(
-      window
-        .locator('[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]')
-        .first(),
-    ).toContainText("Ferry delays");
+    await expect(frontTab).toContainText("Ferry delays");
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await showConversation(window, 0, true);
+    await pointAndClick(window, cards.nth(2).getByTestId("note-column-made-open"));
+    await expect(frontTab).toContainText("Kestrel Bay ferry delays");
+
+    // A reply with no words says what it did, each Note named there opening it.
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await showConversation(window, 0, false);
+    const facts = group.getByTestId("note-ask-facts");
+    await nextRun("make-quiet");
+    for (const [index, name] of [
+      [0, "Timetable 0"],
+      [1, "Ferry delays: what the interviews say"],
+    ] as const) {
+      const table = await writeNote(
+        window,
+        `Timetable ${index}`,
+        [{ text: "The 07:40 crossing leaves at 07:40." }],
+        { folderId },
+      );
+      await writeFile(join(bin, "mode.other"), table);
+      const asked = (await outcomesOf(window, mindId)).length;
+      await pointAndClick(window, group.getByTestId("note-ask-input"));
+      await window.keyboard.type("再写一次晚点");
+      await window.keyboard.press("Enter");
+      await ended(window, mindId, asked);
+      await expect(facts).toContainText("写了“Ferry delays: what the interviews say”。");
+      await expect(facts).toContainText(`“Timetable ${index}”中有`);
+      await capture(window, `facts-named-zh-${index}`);
+      await pointAndClick(window, facts.getByTestId("note-ask-open-note").nth(index));
+      await expect(frontTab).toContainText(name);
+      await openFromAllByKey(window, `mind:${mindId}`);
+    }
   } finally {
     await app.close();
   }
@@ -2445,9 +2506,10 @@ test("the conversation is one column left of every group, and follows the Note i
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         return (await bridge.getLayout("main")).groups.map((group) => group.width);
       });
+    // Not under what the last group takes on Windows once the column has gone.
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.changeLayout("main", { type: "resize", widths: [0.8, 0.2] });
+      await bridge.changeLayout("main", { type: "resize", widths: [0.72, 0.28] });
     });
     await expect.poll(async () => (await kept())[1] ?? 1).toBeLessThan(0.3);
     const stored = await kept();

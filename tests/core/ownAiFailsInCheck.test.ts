@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "
 import type { Core } from "../../src/core";
 import type { UsageEventMessage } from "../../src/core/adapters";
 import { CHECK_QUIET_MS, createCheckQuiet } from "../../src/core/agents/ownCheckQuiet";
+import { goesNoFurther } from "../../src/core/agents/ownRunPrompts";
 import type { ProgramQuiet } from "../../src/core/api";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import { buildAgentShim, captureLog } from "../helpers/agents";
@@ -64,6 +65,69 @@ describe("a Check the User's own program can't finish (#4995)", { timeout: 90_00
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
+
+  it("tries OpenCode when the ticked Codex does not answer, and does not halt the Note's remaining pages", async () => {
+    const judge = judging({ drawn: [], bytes: [] });
+    const run = runner(judge);
+    const probed: string[] = [];
+    const { core, mindId, ended } = await written(
+      {
+        ...run.adapter,
+        status: async (client) => {
+          probed.push(client);
+          return client === "codex" ? { kind: "unknown" } : { kind: "ready" };
+        },
+      },
+      LINES.slice(0, 2),
+    );
+    try {
+      const [claude] = (await core.getAgents()).pairings;
+      const folderIds = claude?.folderIds ?? [];
+      const { pairing: opencode } = await core.connectAgent({
+        name: "OpenCode",
+        client: "opencode",
+        folderIds,
+        propose: false,
+      });
+      await core.connectAgent({ name: "Codex", client: "codex", folderIds, propose: false });
+      await core.setOwnAiProgram("opencode", true);
+      await core.setOwnAiProgram("codex", true);
+      const start = await core.checkWithOwnAi(mindId);
+      expect(start).toMatchObject({ kind: "started", pairing: { id: opencode.id } });
+      const [end] = await ended();
+      expect(end).toMatchObject({ outcome: "landed", pairingId: opencode.id });
+      expect(probed.slice(0, 2)).toEqual(["codex", "opencode"]);
+      expect(run.runs.map((request) => request.client)).toEqual(["opencode"]);
+      expect(goesNoFurther("no-answer", 0)).toBe(false);
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=the windows read their lists of AIs again when a program is back on this computer, and aren't told when it goes, which would take a Note's input away as the User types (#5185); fails_when=a Note says its AI can't read it once that AI's program is back, until something else changes, or a look for a program that is gone changes the lists
+  it("tells the windows when the program asked is back, not when it has gone", async () => {
+    const { adapter } = runner(judging({ drawn: [], bytes: [] }));
+    let here = true;
+    const { core, mindId } = await written(
+      { ...adapter, installed: async () => here },
+      LINES.slice(0, 2),
+    );
+    const item = { kind: "note", mindId } as const;
+    expect(await core.listNoteAgents(mindId)).toHaveLength(1);
+    const lists: Promise<number>[] = [];
+    core.on("agents.changed", () => {
+      lists.push(core.listNoteAgents(mindId).then((agents) => agents.length));
+    });
+
+    here = false;
+    expect(await core.checkItem({ item })).toMatchObject({ start: { problem: "missing" } });
+    expect(lists).toEqual([]);
+
+    here = true;
+    for (const { id } of await core.listDocuments()) await core.deleteDocument(id);
+    expect(await core.checkItem({ item })).toMatchObject({ start: { problem: "no-documents" } });
+    expect(await Promise.all(lists)).toEqual([1]);
+  });
 
   // protects=a check a plan's limit cut is finished by another program the User presses: it is asked about what is left alone, the check record names each program beside its own results, and the User's default stays the program it was; fails_when=a result is asked twice or lost, the record names one program for all, or one press changes who checks the next Note
   it("is finished by the program pressed, each named in the check record, the default unchanged", async () => {

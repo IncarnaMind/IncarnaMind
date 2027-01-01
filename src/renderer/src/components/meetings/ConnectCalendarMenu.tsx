@@ -5,7 +5,7 @@ import { SENDS_LINES, SERVICE_NAMES } from "../../calendarWords";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { CalendarLineIcon } from "../icons";
-import { menuFrameClass, menuTitleClass, tallMenuItemClass } from "../ui";
+import { menuFrameClass, menuItemClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
 
 /**
@@ -61,7 +61,7 @@ export function ConnectCalendarMenu({
                     menu.close();
                     void useCalendars.getState().connect(service, shownAt);
                   }}
-                  className={`${tallMenuItemClass} items-start pl-2`}
+                  className={`${menuItemClass} items-start pl-2`}
                 >
                   <CalendarLineIcon className="mt-0.5 shrink-0 text-ink-secondary" />
                   <span className="min-w-0 flex-1">

@@ -12,7 +12,7 @@ import { SERVER_KEY } from "../core/agents/clients";
 import { OPENCODE_TOOL_OUTPUT } from "../core/agents/resultBound";
 import { AGENT_TOOLS, type AgentLaunch } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
-import { probeAcp } from "./acpAdapter";
+import { probeOpenCode } from "./acpProbe";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 import {
@@ -420,7 +420,7 @@ export async function verifyOpenCodeConfigIsolation(
   configContent: string,
   isolatedEnv: Readonly<Record<string, string>>,
   signal?: AbortSignal,
-): Promise<"ok" | "unsupported"> {
+): Promise<"ok" | "unsupported" | "no-answer"> {
   const result = await short(path, ["debug", "config", "--standalone"], {
     cwd,
     env: {
@@ -429,6 +429,7 @@ export async function verifyOpenCodeConfigIsolation(
     },
     ...(signal && { signal }),
   });
+  if (result.kind === "no-answer" && !signal?.aborted) return "no-answer";
   if (signal?.aborted || result.kind !== "exited" || result.code !== 0) return "unsupported";
   return isOpenCodeIsolatedConfig(result.stdout, allowedRoots, instructionsFile)
     ? "ok"
@@ -559,7 +560,7 @@ export async function verifyOpenCodeSealedPermissions(
   configContent: string,
   signal?: AbortSignal,
   isolatedEnv: Readonly<Record<string, string>> = OPENCODE_CHECK_DISABLED_ENV,
-): Promise<"ok" | "isolation" | "unsupported"> {
+): Promise<"ok" | "isolation" | "unsupported" | "no-answer"> {
   let failed: "unsupported" | "isolation" = "unsupported";
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await short(path, ["debug", "agents", "--standalone"], {
@@ -568,6 +569,7 @@ export async function verifyOpenCodeSealedPermissions(
       ...(signal && { signal }),
     });
     if (signal?.aborted) return "unsupported";
+    if (result.kind === "no-answer") return "no-answer";
     const agents =
       result.kind === "exited" && result.code === 0 ? parseOpenCodeAgents(result.stdout) : null;
     if (!agents) {
@@ -606,6 +608,7 @@ export async function findOpenCode(command: string): Promise<string | null> {
 export type OpenCodeVersionResult =
   | { kind: "ok"; version: string }
   | { kind: "absent" }
+  | { kind: "no-answer" }
   | { kind: "unsupported"; found?: string };
 
 export interface OpenCodeIsolatedHome {
@@ -661,40 +664,13 @@ export async function opencodeVersion(
       ...(signal && { signal }),
     });
     if (result.kind === "absent") return { kind: "absent" };
+    if (result.kind === "no-answer") return { kind: "no-answer" };
     const found = result.kind === "exited" ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
     if (result.kind !== "exited" || result.code !== 0 || !found || older(found, LOWEST_OPENCODE)) {
       return { kind: "unsupported", ...(found !== undefined && { found }) };
     }
     return { kind: "ok", version: found };
   };
-  return isolated ? run(isolated) : withOpenCodeIsolatedHome(scratchRoot, run);
-}
-
-/**
- * Verifies that `opencode acp` is present and answers ACP v1 `initialize` with no model call and
- * no session created, inside an isolated temporary home so user plugins, instructions and MCP
- * servers cannot load. Caller must verify `opencodeVersion(path)` is `>= 2.4.2` first.
- */
-export function probeOpenCodeAcp(
-  path: string,
-  signal?: AbortSignal,
-  notedProcesses?: string,
-  isolated?: OpenCodeIsolatedHome,
-  scratchRoot?: string,
-): Promise<boolean> {
-  const run = (home: OpenCodeIsolatedHome) =>
-    probeAcp({
-      agent: "OpenCode",
-      path,
-      args: ["acp"],
-      cwd: home.work,
-      env: {
-        ...home.env,
-        OPENCODE_CONFIG_CONTENT: OPENCODE_STANDALONE_CONFIG,
-      },
-      ...(signal && { signal }),
-      ...(notedProcesses && { notedProcesses }),
-    });
   return isolated ? run(isolated) : withOpenCodeIsolatedHome(scratchRoot, run);
 }
 
@@ -712,6 +688,7 @@ export async function opencodeStatus(
   return withOpenCodeIsolatedHome(scratchRoot, async (isolated) => {
     const version = await opencodeVersion(path, signal, isolated);
     if (version.kind === "absent") return { status: { kind: "missing" } };
+    if (version.kind === "no-answer") return { status: { kind: "unknown" } };
     if (version.kind === "unsupported") {
       console.info(
         `OpenCode ${version.found ?? "(no version)"} runs no conversation here (needs ${LOWEST_OPENCODE} or later).`,
@@ -721,7 +698,15 @@ export async function opencodeStatus(
       }
       return { status: { kind: "unsupported" } };
     }
-    if (!(await probeOpenCodeAcp(path, signal, notedProcesses, isolated))) {
+    const probe = await probeOpenCode(
+      path,
+      isolated,
+      OPENCODE_STANDALONE_CONFIG,
+      signal,
+      notedProcesses,
+    );
+    if (probe === "no-answer") return { status: { kind: "unknown" } };
+    if (probe !== "ready") {
       console.info(`OpenCode ${version.version} has no working ACP server here.`);
       return { status: { kind: "unsupported" } };
     }

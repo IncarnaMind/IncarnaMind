@@ -146,6 +146,24 @@ function readPlaces(wordDoc: WordDocument): WordCitationPlaces {
     else events.push({ kind: "start", name });
   };
 
+  let fieldBookmarks: readonly { start: number; name: string }[] | null = null;
+  const bookmarkInsideField = (source: string): string | null => {
+    const range = RANGE_RE.exec(source);
+    if (!range) return null;
+    const first = wordDoc.places.get(`w:r#${range[1]}`);
+    const last = wordDoc.places.get(`w:r#${range[2]}`);
+    const start = first?.start;
+    const end = last?.end;
+    if (start === undefined || end === undefined) return null;
+    fieldBookmarks ??= descendants(wordDoc.root, "w:bookmarkStart").flatMap((el) => {
+      const name = el.attrs["w:name"]?.toLowerCase();
+      return el.start !== undefined && name && isCitationBookmark(name)
+        ? [{ start: el.start, name }]
+        : [];
+    });
+    return fieldBookmarks.find((bm) => bm.start >= start && bm.start < end)?.name ?? null;
+  };
+
   const visit = (
     nodes: readonly NodeJSON[],
     paragraph: NodeJSON | null,
@@ -156,11 +174,12 @@ function readPlaces(wordDoc: WordDocument): WordCitationPlaces {
       node: NodeJSON,
       source: string,
       more: Pick<WordCitationPlace, "refersTo" | "text">,
+      bookmark = around(),
     ) => {
       const place = {
         node,
         source,
-        bookmark: around(),
+        bookmark,
         ...more,
         sentence: () => wordsOf(node, paragraph, rows),
         earlierSentence: () => earlierWordsOf(node, paragraph, rows),
@@ -176,7 +195,13 @@ function readPlaces(wordDoc: WordDocument): WordCitationPlaces {
         else if (atom.kind === "field" && atom.info?.field === "NOTEREF") {
           const refersTo = noterefTargetBookmark(wordDoc, atom.source)?.toLowerCase() ?? "";
           targets.add(refersTo);
-          add(node, atom.source, { refersTo, text: undefined });
+          // LibreOffice moves a bookmark around a NOTEREF field between its instruction and `separate` (#4949).
+          add(
+            node,
+            atom.source,
+            { refersTo, text: undefined },
+            around() ?? bookmarkInsideField(atom.source),
+          );
         } else if (atom.kind === "footnote") {
           events.push({
             kind: "footnote",

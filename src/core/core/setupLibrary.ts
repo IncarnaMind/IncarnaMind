@@ -8,6 +8,7 @@ import {
   NOT_IN_A_FOLDER_ID,
   type UnboundFolder,
 } from "../api";
+import { wallWritingFor } from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
 import { folderIdFor } from "../folders";
 import { createLibrary } from "../library";
@@ -33,6 +34,7 @@ export function setupLibrary(ctx: Stage15) {
     documents,
     events,
     folders,
+    givenMindName,
     minds,
     now,
     removeDocuments,
@@ -130,13 +132,22 @@ export function setupLibrary(ctx: Stage15) {
     });
   };
   /** Brings back a Folder taken away quietly, under a free name, unless it was purged since. */
-  const restoreRemoved = (groupId: string): boolean => {
+  const restoreRemoved = (groupId: string, into?: string): boolean => {
     if (!library.restoreQuietly(groupId)) return false;
     // A Folder made beside it since may have its name: it takes the next free one.
     const back = library.folder(groupId);
-    const name = freeFolderName(back.name, back.parentId, back.id);
-    if (name !== back.name) library.update(back.id, { ...back, name });
+    const inside = into ?? back.parentId;
+    const parentId = library.folders().some((each) => each.id === inside) ? inside : null;
+    const name = freeFolderName(back.name, parentId, back.id);
+    if (name !== back.name || parentId !== back.parentId)
+      library.update(back.id, { ...back, name, parentId });
     return true;
+  };
+  /** Its Folders are there and bound again, as when it was unlinked; its own is in `dropped` if it was dropped on one. */
+  const bindLinkedAgain = (linked: LinkedFolder, dropped: string | null) => {
+    for (const each of library.bindLinkedAgain(linked.id, linked.folderId)) {
+      restoreRemoved(each.id, each.own && dropped !== null ? dropped : undefined);
+    }
   };
   /** See `CoreApi.rebindFolder`. */
   const rebindFolder = (input: unknown): BoundFolderChange => {
@@ -251,6 +262,8 @@ export function setupLibrary(ctx: Stage15) {
     now,
     language: () => settings.get().language,
     minds,
+    nameOf: givenMindName,
+    wallWritingFor: (mindId, t) => wallWritingFor(mindId, wall, documents.names(), t),
     content,
     documents,
     assign: (documentId, folderId) => library.assign(documentId, folderId),
@@ -278,6 +291,7 @@ export function setupLibrary(ctx: Stage15) {
     fileUnder,
     library,
     mindSources,
+    bindLinkedAgain,
     nestMerged,
     rebindFolder,
     rebindMerged,

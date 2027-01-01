@@ -1,6 +1,7 @@
 import type { messages as english } from "../../en/error/signIn";
 
 export const messages = {
+  "error.signIn.storeHeld": "另一个程序正在使用保存登录信息的文件，请稍后重试。",
   "error.signIn.storeUnreadable":
     "保存登录信息的文件已损坏，无法读取 {provider} 登录信息。重新登录也无法修复。",
   "error.signIn.unreadable":

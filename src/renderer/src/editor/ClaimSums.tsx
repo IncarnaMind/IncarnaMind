@@ -2,10 +2,17 @@ import type { ClaimCheckAttributes } from "../../../core/api";
 import { doesntAddUp, sumLines } from "../../../shared/checkedSums";
 import { useT } from "../i18n";
 
-/** What the rows above a checked total add to (#2994); nothing for a sentence that is no total. */
-export function ClaimSums({ check }: { check: Pick<ClaimCheckAttributes, "sums"> }) {
+/** What a line's figures come to from others in its table (#2994, #5150); nothing where it has none. */
+export function ClaimSums({
+  check,
+  onWrongRow,
+}: {
+  check: Pick<ClaimCheckAttributes, "sums">;
+  onWrongRow: boolean;
+}) {
   const t = useT();
-  return sumLines(t, check).map((line) => (
+  const lines = [...sumLines(t, check), ...(onWrongRow ? [t("figures.foot.onWrongRow")] : [])];
+  return lines.map((line) => (
     <p
       key={line}
       data-testid="claim-sum"

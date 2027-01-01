@@ -48,3 +48,27 @@ export const unfinishedAfterStop = (state: {
   finishing: unknown;
   state: TranscriptState;
 }) => !state.live && !state.finishing && (state.state === "failed" || state.state === "finishing");
+
+export function modelProblem(
+  state: { state: TranscriptState },
+  status: { state: string; error?: { kind?: string; message?: string } | null },
+): TranscriptProblem | null {
+  if (status.state !== "failed") return null;
+  if (state.state !== "preparing" && state.state !== "finishing") return null;
+  return {
+    kind: status.error?.kind === "load" ? "engine" : "download",
+    message: status.error?.message ?? "",
+  };
+}
+
+export const speakersProblem = (state: { speakers?: string }): TranscriptProblem | null =>
+  state.speakers === "failed" ? { kind: "speakers", message: "" } : null;
+
+export function cuesToSeparate<T extends { startMs: number }>(
+  cues: readonly T[],
+  call: boolean,
+  roomBeforeMs?: number,
+): T[] {
+  const fromMs = call ? (roomBeforeMs ?? 0) : 0;
+  return fromMs > 0 ? cues.filter((cue) => cue.startMs >= fromMs) : [...cues];
+}

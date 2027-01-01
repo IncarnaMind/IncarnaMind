@@ -4,9 +4,11 @@ import { translate } from "../../shared/i18n";
 import { libraryPresetKeys } from "../../shared/libraryPresets";
 import { sameName } from "../../shared/names";
 import type { DocumentKind, FolderDeletion, MovedDocument } from "../api";
+import { documentDataStamp } from "../documents/searchCatalog";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { SettingsStore } from "../settings";
 import type { Database } from "../storage";
+import { BOUND_FOLDER_ID, createBoundFolders } from "./boundFolders";
 import { filedDocuments } from "./filedIn";
 import type {
   AssignmentChange,
@@ -32,8 +34,7 @@ interface DocumentRow {
   content_hash: string | null;
   status: string;
 }
-const GROUP_COLUMNS =
-  "id, name, description, parent_id AS parentId, counts_own_files, keep_inside, bound_folder_id AS boundFolderId, created_at AS createdAt, updated_at AS updatedAt";
+const GROUP_COLUMNS = `id, name, description, parent_id AS parentId, counts_own_files, keep_inside, ${BOUND_FOLDER_ID} AS boundFolderId, created_at AS createdAt, updated_at AS updatedAt`;
 
 /** A live Folder and every live Folder inside it, at any depth; none for a deleted one. */
 const SUBTREE = `
@@ -185,9 +186,10 @@ export function createLibrary(options: {
    * Every live Folder's nearest walled Folder, or null, in one pass: kept until the Library
    * changes, so a search or a move over many Folders reads them once, not once per Folder.
    */
-  let wallsCache: { revision: number; walls: Map<string, string | null> } | null = null;
+  let wallsCache: { stamp: string; walls: Map<string, string | null> } | null = null;
   const wallsOf = (): ReadonlyMap<string, string | null> => {
-    if (wallsCache?.revision === revision) return wallsCache.walls;
+    const stamp = `${revision}:${documentDataStamp(db)}`;
+    if (wallsCache?.stamp === stamp) return wallsCache.walls;
     const folders = groups();
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
     const walls = new Map<string, string | null>();
@@ -219,7 +221,7 @@ export function createLibrary(options: {
       return wall;
     };
     for (const folder of folders) nearest(folder.id);
-    wallsCache = { revision, walls };
+    wallsCache = { stamp, walls };
     return walls;
   };
   /** The id of the Folder keeping its work inside it that a Folder is in, or is; null outside every wall. */
@@ -388,6 +390,15 @@ export function createLibrary(options: {
     return group(id);
   }
 
+  const boundFolders = createBoundFolders({
+    db,
+    now,
+    changed: () => {
+      revision++;
+      changed();
+    },
+  });
+
   /** Binds a Folder to no folder on disk any more: it stays a Folder, with what is in it. */
   function unbind(groupId: string): void {
     db.run("UPDATE library_groups SET bound_folder_id = NULL, updated_at = ? WHERE id = ?", [
@@ -451,6 +462,15 @@ export function createLibrary(options: {
     allTreeDocumentIds(folderId: string): string[] {
       return [...new Set(tree(folderId).flatMap((id) => everyFiledDocumentIdsOf(id)))];
     },
+    deletedDocumentFolders(): { documentId: string; folderId: string }[] {
+      return db.all<{ documentId: string; folderId: string }>(
+        `SELECT a.document_id AS documentId, a.group_id AS folderId
+         FROM document_groups a JOIN library_groups g ON g.id = a.group_id
+         LEFT JOIN documents d ON d.id = a.document_id
+         WHERE a.deleted_at IS NULL AND g.deleted_at IS NULL
+           AND (d.id IS NULL OR d.deleted_at IS NOT NULL)`,
+      );
+    },
     /** The live Folder a Document is filed in, or null for one in none, "Not in a Folder". */
     folderOfDocument: (documentId: string): string | null => liveFolderOf(assignment(documentId)),
     /**
@@ -460,18 +480,6 @@ export function createLibrary(options: {
     hasFiling(documentId: string): boolean {
       const row = assignment(documentId);
       return row !== undefined && (row.source === "user" || liveFolderOf(row) !== null);
-    },
-    /** The live Folder bound to the first of these folders on disk that has one (ADR-0030), or null. */
-    boundTo(folderIds: readonly string[]): string | null {
-      for (const folderId of folderIds) {
-        const row = db.get<{ id: string }>(
-          `SELECT id FROM library_groups WHERE bound_folder_id = ? AND deleted_at IS NULL
-           ORDER BY created_at LIMIT 1`,
-          [folderId],
-        );
-        if (row) return row.id;
-      }
-      return null;
     },
     /** Binds a Folder to a folder on disk, a Linked folder's own Folder or one inside it (ADR-0030). */
     bind(groupId: string, folderId: string): LibraryGroup {
@@ -484,47 +492,8 @@ export function createLibrary(options: {
       changed();
       return group(groupId);
     },
-    /**
-     * Unbinds the Folders bound to a Linked folder's folders, its own (`ownFolderId`) included
-     * though a scan may not have made its row, as it is unlinked (ADR-0030). Returns the live ones.
-     */
-    unbindLinkedFolder(linkedFolderId: string, ownFolderId: string): string[] {
-      const bound = `(bound_folder_id = ? OR bound_folder_id IN
-        (SELECT id FROM folders WHERE linked_folder_id = ?))`;
-      const params = [ownFolderId, linkedFolderId];
-      const live = db
-        .all<{ id: string }>(
-          `SELECT id FROM library_groups WHERE ${bound} AND deleted_at IS NULL`,
-          params,
-        )
-        .map((row) => row.id);
-      if (!db.get(`SELECT 1 FROM library_groups WHERE ${bound}`, params)) return live;
-      // One in Recently deleted too: restored, it is bound to no folder that is gone.
-      db.run(`UPDATE library_groups SET bound_folder_id = NULL, updated_at = ? WHERE ${bound}`, [
-        now(),
-        ...params,
-      ]);
-      revision++;
-      changed();
-      return live;
-    },
     unbind,
-    /**
-     * The live Folders bound to a Linked folder's own folder (`ownFolderId`) or to a folder inside
-     * it, each with that folder's path inside it ('' for its own).
-     */
-    boundToLinkedFolder(
-      linkedFolderId: string,
-      ownFolderId: string,
-    ): { id: string; relativePath: string }[] {
-      return db.all<{ id: string; relativePath: string }>(
-        `SELECT g.id, CASE WHEN g.bound_folder_id = ? THEN '' ELSE f.relative_path END
-           AS relativePath
-         FROM library_groups g LEFT JOIN folders f ON f.id = g.bound_folder_id
-         WHERE g.deleted_at IS NULL AND (g.bound_folder_id = ? OR f.linked_folder_id = ?)`,
-        [ownFolderId, ownFolderId, linkedFolderId],
-      );
-    },
+    ...boundFolders,
     /** Whether a live Folder holds nothing: no Folder, Note, Canvas, conversation or Document. */
     isEmpty(groupId: string): boolean {
       const id = group(groupId).id;
@@ -588,11 +557,13 @@ export function createLibrary(options: {
           "SELECT g.* FROM document_groups g JOIN documents d ON d.id = g.document_id WHERE g.deleted_at IS NULL AND d.deleted_at IS NULL",
         )
         .map(assignmentOf);
+      // One deleted permanently has no name left.
+      const forgotten = translate(settings.get().language, "scope.chip.deleted.folder");
       const deletedGroups = db
         .all<GroupRow>(
           `SELECT ${GROUP_COLUMNS} FROM library_groups WHERE deleted_at IS NOT NULL ORDER BY name COLLATE NOCASE, id`,
         )
-        .map(toGroup);
+        .map((row) => toGroup({ ...row, name: row.name || forgotten }));
       return {
         groups: groups(),
         deletedGroups,
@@ -931,8 +902,7 @@ export function createLibrary(options: {
           "SELECT name FROM library_groups WHERE id = ? AND deleted_at IS NOT NULL",
           [target.assignment.groupId],
         )?.name;
-        if (name !== undefined)
-          throw new NotFoundError({ key: "error.restore.folderGone", values: { name } });
+        if (name) throw new NotFoundError({ key: "error.restore.folderGone", values: { name } });
         group(target.assignment.groupId);
       }
       const current = assignment(doc.id);

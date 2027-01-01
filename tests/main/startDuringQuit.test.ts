@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { quitUnderWay } from "../../src/main/quitUnderWay";
 import {
   reopenAfterQuit,
   restartAfterFailedUpdate,
@@ -77,6 +78,7 @@ describe("a start that reaches a copy while it quits", () => {
     const logged: unknown[] = [];
     const startCame = reopenAfterQuit(
       app as unknown as Parameters<typeof reopenAfterQuit>[0],
+      quitUnderWay(app as unknown as Parameters<typeof quitUnderWay>[0]),
       () => canReopen,
       { info: (...entry: unknown[]) => logged.push(entry) },
     );
@@ -216,6 +218,7 @@ describe("a copy that took Electron’s single-instance lock", () => {
     const app = Object.assign(new EventEmitter(), { relaunch: vi.fn() });
     const startCame = reopenAfterQuit(
       app as unknown as Parameters<typeof reopenAfterQuit>[0],
+      quitUnderWay(app as unknown as Parameters<typeof quitUnderWay>[0]),
       () => true,
       { info: () => undefined },
     );

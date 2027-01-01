@@ -7,6 +7,12 @@ export const messages = {
   "agents.mind.fromOutOfRange": "{from} isn’t in this note: its paragraphs are {first} to {last}.",
   "agents.mind.left":
     "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.mind.leftOut":
+    "(the User’s own paragraph stands here, complete, but switched off for AI, so you aren’t given its text; leave it, and don’t call it empty or a placeholder)",
+  "agents.mind.leftOutChosen":
+    "(the User’s own paragraph stands here, complete, but switched off for AI: you’re given only the words they chose in it, and a change here replaces only them)",
+  "agents.mind.leftOutMany":
+    "(the User’s own paragraphs stand here, complete, but switched off for AI, so you aren’t given their text; leave them, and don’t call them empty or placeholders)",
   "agents.mind.leftNamed":
     "Not the whole note: {count} of its {total} characters remain from {from}. Read on with named: true and from “{from}”.",
   "agents.mind.leftNamedMid":
@@ -72,6 +78,7 @@ export const messages = {
   "agents.mind.usersWrote": "(the User wrote this)",
   // Before a paragraph an agent reads by name that it can't change now (#352).
   "agents.mind.waiting": "(changes waiting)",
+  "agents.mind.waitingNotInText": "A change is waiting and is not in this text.",
   // On the name of a paragraph this run changed or added from the box at the Note's foot, which the
   // window that asked puts in once the request ends (ADR-0034), or took out: one mark in every
   // language, as read_mind's description names it (#3753).

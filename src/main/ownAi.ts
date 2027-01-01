@@ -23,12 +23,14 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type {
+  Logger,
   OwnAiClient,
   OwnAiEnd,
   OwnAiFailure,
   OwnAiRunner,
   OwnAiStatus,
 } from "../core/adapters";
+import { isSealedCheckClient } from "../core/agents/clients";
 import {
   createOwnAiPreflightCache,
   shouldRecheckOwnAiPreflight,
@@ -49,6 +51,7 @@ import {
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
 import { ANTIGRAVITY_ACP_PROGRAM } from "./antigravityAcp";
+import { withCheckRules } from "./checkRules";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -67,6 +70,7 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
+import { ClaudeCodeGitBashError, probeClaudeCodeStatus } from "./claudeCodeGitBash";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { createRunFailure } from "./claudeRunFailure";
 import { codexAuthState, codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
@@ -132,6 +136,7 @@ import {
   opencodeDbOf,
 } from "./ownPlaces";
 import { programSaid } from "./programSaid";
+import { programsSeen } from "./programsSeen";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import {
   clearRecordedQwenProjectRules,
@@ -164,13 +169,12 @@ const RUN_MS = 15 * 60_000;
  */
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
 
-/** A result's words, joining multiple results when background work produced more than one (#3897). */
-const replyOf = (result: Record<string, unknown>) => {
-  const replies = Array.isArray(result.replies)
-    ? result.replies.map(String)
-    : [String(result.result ?? "")];
-  return replies.join("\n\n");
-};
+/**
+ * A result's words, joining multiple results when background work produced more than one (#3897),
+ * or `words`, the last that came, where the result holds none that can be read (#5179).
+ */
+const replyOf = ({ replies, result }: Record<string, unknown>, words: string) =>
+  Array.isArray(replies) ? replies.join("\n\n") : typeof result === "string" ? result : words;
 /** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
 const newestOf = (result: Record<string, unknown>) =>
   Array.isArray(result.replies) && result.replies.length > 1
@@ -316,10 +320,7 @@ export function createOwnAiWhenPlaced(
     try {
       placed = createOwnAi({ ...options, customAcpCommand: customCommand, ...places() });
     } catch (error) {
-      console.warn("The folder of the Notes' conversations couldn't be found:", {
-        code: errorCode(error),
-        message: error instanceof Error ? error.message : "unknown",
-      });
+      console.warn("The folder of the Notes' conversations couldn't be found:", error);
     }
     return placed;
   };
@@ -353,6 +354,7 @@ export function createOwnAiWhenPlaced(
           unplaced?.hasWarm?.(client, conversationKey, leaseKey),
       ),
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
+    endsWhileWaiting: isSealedCheckClient,
     setCustomAcpCommand: (nextCommand) => {
       customCommand = nextCommand;
       placed?.setCustomAcpCommand?.(nextCommand);
@@ -405,7 +407,10 @@ export function createOwnAi({
   extraSearchFolders,
   warmIdleMs,
   stopGraceMs,
+  log,
 }: {
+  /** Told each program's state and version when they change. */
+  log?: Logger;
   command?: string | null;
   codexCommand?: string | null;
   opencodeCommand?: string | null;
@@ -568,10 +573,7 @@ export function createOwnAi({
   /** The conversation's folder, ready, or why it can't be: the request fails before it starts. */
   const folderReady = (key: string): Promise<Ready> =>
     prepared(key).catch((error: unknown) => {
-      console.warn("A conversation's folder couldn't be made:", {
-        code: errorCode(error),
-        message: error instanceof Error ? error.message : "unknown",
-      });
+      console.warn("A conversation's folder couldn't be made:", error);
       return { kind: "failed", reason: "folder" } as const;
     });
   /** Whether a conversation's folder is gone from where it is kept and from the data folder. */
@@ -587,9 +589,10 @@ export function createOwnAi({
     if (!formerConversations) return [];
     const dataDir = dirname(formerConversations);
     const real = await realpath(dataDir).catch((error: unknown) => {
-      console.warn("Could not find the data folder's real place for Codex's threads:", {
-        code: errorCode(error),
-      });
+      console.warn(
+        "Could not find the data folder's real place for Codex's threads:",
+        errorCode(error),
+      );
       return dataDir;
     });
     return [
@@ -836,7 +839,7 @@ export function createOwnAi({
         : await runCodexConversation(codexArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
@@ -870,6 +873,7 @@ export function createOwnAi({
         server: request.server,
         tools: request.tools,
         instructions: request.instructions,
+        ...(request.rules && { rules: request.rules }),
         prompt: request.prompt,
         ...(request.trace && { trace: request.trace }),
         signal,
@@ -891,7 +895,7 @@ export function createOwnAi({
       };
     } catch (error) {
       if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
       console.warn(
@@ -997,6 +1001,7 @@ export function createOwnAi({
         : "";
     if (version === "") {
       const checked = await opencodeVersion(path, request.signal);
+      if (checked.kind === "no-answer") return { kind: "failed", reason: "no-answer" };
       if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
       version = checked.version;
       opencodeVersionId = currentId;
@@ -1141,7 +1146,7 @@ export function createOwnAi({
         : await runOpenCodeConversation(openCodeArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
@@ -1284,7 +1289,16 @@ export function createOwnAi({
       );
     }
   });
-  const preflight = createOwnAiPreflightCache<OwnAiClient>();
+  const lastFound = new Map<OwnAiClient, string>();
+  const sawProgram = (program: OwnAiClient, state: string, version: string | null) => {
+    if (lastFound.get(program) === `${state} ${version}`) return;
+    lastFound.set(program, `${state} ${version}`);
+    programsSeen.set(program, { program, state, version });
+    log?.info("ownAi.program", { program, state, version });
+  };
+  const preflight = createOwnAiPreflightCache<OwnAiClient>((program, { status, version }) =>
+    sawProgram(program, status.kind, (status.kind === "too-old" ? status.found : version) ?? null),
+  );
   const everFoundOnDisk = new Set<OwnAiClient>();
   let opencodeVersionId: string | null = null;
   const binaryStatId = async (filePath: string): Promise<string | null> => {
@@ -1483,6 +1497,7 @@ export function createOwnAi({
     if (path === null || statId === null) {
       if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
       else preflight.syncFingerprint(client, null);
+      if (client !== "custom-acp") sawProgram(client, "missing", null);
       return { kind: "missing", wasKnown };
     }
     everFoundOnDisk.add(client);
@@ -1654,10 +1669,10 @@ export function createOwnAi({
                 (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out))));
             if (!claudeOk) {
               ok = false;
-              console.warn("Claude Code didn't purge a deleted conversation:", {
-                conversationId: key,
-                code: purged.kind === "exited" ? `exit ${purged.code}` : purged.kind,
-              });
+              console.warn(
+                `Claude Code didn't purge the deleted conversation ${key}:`,
+                purged.kind === "exited" ? `exit ${purged.code}` : purged.kind,
+              );
             }
           }
           handled = true;
@@ -1669,6 +1684,8 @@ export function createOwnAi({
       }
       return handled && ok;
     },
+
+    endsWhileWaiting: isSealedCheckClient,
 
     async sealedCheckBlocked(client) {
       if (client === "qwen-code") {
@@ -1701,6 +1718,7 @@ export function createOwnAi({
         const ver = await opencodeVersion(path);
         if (warm.signal?.aborted) return { kind: "unsupported" };
         if (ver.kind === "absent") return { kind: "missing" };
+        if (ver.kind === "no-answer") return { kind: "unknown" };
         if (ver.kind === "unsupported") return { kind: "unsupported" };
         const prewarmCwd = await ensurePrewarmCwd();
         if (warm.signal?.aborted) return { kind: "unsupported" };
@@ -1741,23 +1759,24 @@ export function createOwnAi({
       const result = await preflight.checkStatus(client, async () => {
         if (client === "codex") {
           const path = resolvedPath ?? (await codex());
-          return {
-            status:
-              path === null
-                ? { kind: "missing" }
-                : await codexStatus(
-                    path,
-                    (key) => {
-                      if (!codexWatchedEnvKeys.has(key)) {
-                        codexWatchedEnvKeys.add(key);
-                        watchedKeyAdded = true;
-                      }
-                    },
-                    (mode) => {
-                      codexCustomProvider = mode === "custom-provider";
-                    },
-                  ),
-          };
+          if (path === null) return { status: { kind: "missing" } };
+          let version: string | undefined;
+          const status = await codexStatus(
+            path,
+            (key) => {
+              if (!codexWatchedEnvKeys.has(key)) {
+                codexWatchedEnvKeys.add(key);
+                watchedKeyAdded = true;
+              }
+            },
+            (mode) => {
+              codexCustomProvider = mode === "custom-provider";
+            },
+            (found) => {
+              version = found;
+            },
+          );
+          return { status, ...(version !== undefined && { version }) };
         }
         if (client === "opencode") {
           const path = resolvedPath ?? (await opencode());
@@ -1788,25 +1807,7 @@ export function createOwnAi({
           return { status: unhandled };
         }
         if (command === null) return { status: { kind: "missing" } };
-        const executable = resolvedPath ?? command;
-        const version = await short(executable, ["--version"]);
-        if (version.kind === "no-answer") return { status: { kind: "unknown" } };
-        if (version.kind === "absent" || version.code !== 0) return { status: { kind: "missing" } };
-        const found = version.out.match(/\d+\.\d+\.\d+/)?.[0];
-        if (!found || older(found, LOWEST_CLAUDE_CODE)) {
-          return {
-            status: { kind: "too-old", found: found ?? "", lowest: LOWEST_CLAUDE_CODE },
-          };
-        }
-        // 0 signed in, 1 not: anything else says nothing about the sign-in.
-        const signedIn = await short(executable, ["auth", "status"]);
-        if (signedIn.kind === "exited" && signedIn.code === 0) {
-          return { status: { kind: "ready" }, version: found };
-        }
-        if (signedIn.kind === "exited" && signedIn.code === 1) {
-          return { status: { kind: "signed-out" } };
-        }
-        return { status: { kind: "unknown" } };
+        return probeClaudeCodeStatus(resolvedPath ?? command, short, LOWEST_CLAUDE_CODE, older);
       });
       if (
         snap.kind === "found" &&
@@ -1827,7 +1828,8 @@ export function createOwnAi({
       return result;
     },
 
-    async run(request) {
+    async run(asked) {
+      const request = withCheckRules(asked);
       const token = request.server.env[AGENT_TOKEN_ENV];
       if (token) request.trace?.protect(token);
       if (request.client === "codex") return runOnCodex(request);
@@ -1965,6 +1967,7 @@ export function createOwnAi({
       };
       const failure = createRunFailure((step) => progress?.(step));
       let begun = false;
+      let lastWords = "";
       const written = createStreamedPart();
       /** The limit that ended the run with `error`, or null for an error that is no limit. */
       const limitOf = (error: unknown): OwnAiFailure | null =>
@@ -1982,7 +1985,7 @@ export function createOwnAi({
         result.subtype === "success" && result.is_error === false
           ? {
               kind: "finished",
-              reply: replyOf(result),
+              reply: replyOf(result, lastWords),
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
@@ -2284,7 +2287,7 @@ export function createOwnAi({
                 progress?.({ kind: "answered", end });
               },
               readOn: (result: Record<string, unknown>) =>
-                progress?.({ kind: "background", reply: replyOf(result) }),
+                progress?.({ kind: "background", reply: replyOf(result, lastWords) }),
             }
           : undefined;
         let configFile = "";
@@ -2447,13 +2450,15 @@ export function createOwnAi({
               return;
             }
             if (message.type !== "assistant") return;
-            if (!begun) throw new StrayRunError("a reply before its start");
-            compactionEnds();
-            thinking.finalize(message);
-            written.reset();
             const content = object(message.message).content;
             const parts = Array.isArray(content) ? content.map(object) : [];
             const itsError = failure.replied(message, parts);
+            // Before its start only its own error may come, which says why there is none (#5179).
+            if (!begun && !(itsError && parts.every(({ type }) => type === "text")))
+              throw new StrayRunError("a reply before its start");
+            compactionEnds();
+            thinking.finalize(message);
+            written.reset();
             for (const part of parts) {
               if (
                 !itsError &&
@@ -2461,11 +2466,13 @@ export function createOwnAi({
                 typeof part.text === "string" &&
                 part.text.trim() !== ""
               ) {
+                lastWords = part.text;
                 progress?.({ kind: "said", text: part.text });
               }
               if (!own) strays.call(part);
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
               if (!isToolUse) continue;
+              lastWords = "";
               if (part.type === "tool_use") whole(part);
               if (part.type === "tool_use" && ours(part.name)) {
                 running.add(String(part.id));
@@ -2529,6 +2536,7 @@ export function createOwnAi({
         if (!begun) {
           // A resume that finds no conversation ends before the session starts, with this subtype.
           const lost = conversation?.resume && result.subtype === "error_during_execution";
+          if (!lost && result.is_error === true) return failure.ended(result);
           return { kind: "failed", reason: lost ? "lost-conversation" : "other" };
         }
         // A later turn of its own that failed ends the request early: the words read on past
@@ -2564,6 +2572,7 @@ export function createOwnAi({
         if (request.signal.aborted) throw error;
         if (error instanceof ClaudeCodeIsolationError)
           return { kind: "failed", reason: "isolation" };
+        if (error instanceof ClaudeCodeGitBashError) return { kind: "failed", reason: "git-bash" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };
         const limited = limitOf(error);
         if (limited !== null) return failure.end(limited);

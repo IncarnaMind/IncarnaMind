@@ -1,5 +1,6 @@
 import type { Logger, OwnAiClient } from "../adapters";
 import type { AgentClientId } from "../api";
+import { watchQuiet } from "./requestQuiet";
 import { LOG_PROGRAM_KINDS, logMode, logOutcome, logStepName } from "./requestTraceNames";
 import { traceError } from "./requestTraceScoped";
 
@@ -35,6 +36,12 @@ export interface RequestTraceChannel {
 }
 
 type Activity = "tool" | "program" | "ask" | "waiting";
+/** Written out, as a problem report keeps only names the code holds (#5142). */
+const STEP_EVENT = {
+  tool: "request.tool",
+  program: "request.program",
+  ask: "request.ask",
+} as const;
 type FinishStep = (ok: boolean, result?: unknown) => void;
 
 function sizeOf(value: unknown) {
@@ -69,22 +76,21 @@ function createRequestTrace({
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   let ended = false;
+  const quiet = watchQuiet((quietMs) =>
+    log.info("request.quiet", { ...fields, doing: doing(), quietMs, atMs: elapsed() }),
+  );
   const record = (event: string, data?: unknown, run?: number) => {
-    if (!ended && write)
-      write({ at: new Date().toISOString(), elapsedMs: elapsed(), event, run, data });
+    if (ended) return;
+    quiet.heard();
+    if (write) write({ at: new Date().toISOString(), elapsedMs: elapsed(), event, run, data });
   };
   let cursor = 0;
   const active = { tool: 0, program: 0, ask: 0 };
   const time = { tool: 0, program: 0, ask: 0, waiting: 0 };
+  const doing = (): Activity =>
+    active.ask ? "ask" : active.tool ? "tool" : active.program ? "program" : "waiting";
   const advance = (now: number) => {
-    const activity: Activity = active.ask
-      ? "ask"
-      : active.tool
-        ? "tool"
-        : active.program
-          ? "program"
-          : "waiting";
-    time[activity] += now - cursor;
+    time[doing()] += now - cursor;
     cursor = now;
   };
   let firstTextMs: number | undefined;
@@ -93,8 +99,10 @@ function createRequestTrace({
   let programSteps = 0;
   let asks = 0;
   let modelRequests = 0;
+  let modelRequestsUnsaid = false;
   const pending = new Set<FinishStep>();
-  const failedToolNames = new Map<string, Set<() => void>>();
+  const toolOfRun = (name: string, run?: number) => `${run ?? ""}:${name}`;
+  const openTools = new Map<string, Set<{ fail(): void; finish: FinishStep }>>();
   let waitingToFinish: { outcome: string; data: unknown } | null = null;
 
   function firstTool(atMs: number) {
@@ -116,21 +124,14 @@ function createRequestTrace({
     const id = kind === "tool" ? ++toolCalls : kind === "ask" ? ++asks : ++programSteps;
     if (kind === "tool") firstTool(atMs);
     record(`${kind}.start`, { id, name, input }, run);
+    const toolKey = toolOfRun(name, run);
     let markedFailed = false;
-    const markFailed = () => {
-      markedFailed = true;
-    };
-    if (kind === "tool") {
-      const set = failedToolNames.get(name) ?? new Set<() => void>();
-      set.add(markFailed);
-      failedToolNames.set(name, set);
-    }
     const finish: FinishStep = (ok, result) => {
       if (!pending.delete(finish)) return;
       if (kind === "tool") {
-        const set = failedToolNames.get(name);
-        set?.delete(markFailed);
-        if (set?.size === 0) failedToolNames.delete(name);
+        const open = openTools.get(toolKey);
+        for (const each of open ?? []) if (each.finish === finish) open?.delete(each);
+        if (open?.size === 0) openTools.delete(toolKey);
       }
       const end = elapsed();
       advance(end);
@@ -139,7 +140,7 @@ function createRequestTrace({
       const resultBytes = sizeOf(result);
       const stepOk = ok && !markedFailed;
       record(`${kind}.end`, { id, name, ok: stepOk, durationMs, resultBytes, result }, run);
-      log.info(`request.${kind}`, {
+      log.info(STEP_EVENT[kind], {
         ...fields,
         name: logStepName(kind, name),
         run,
@@ -155,6 +156,16 @@ function createRequestTrace({
       }
     };
     pending.add(finish);
+    if (kind === "tool") {
+      const open = openTools.get(toolKey) ?? new Set();
+      open.add({
+        fail() {
+          markedFailed = true;
+        },
+        finish,
+      });
+      openTools.set(toolKey, open);
+    }
     return finish;
   };
 
@@ -171,6 +182,7 @@ function createRequestTrace({
     advance(totalMs);
     record("end", { outcome, data });
     ended = true;
+    quiet.stop();
     log.info("request.end", {
       ...fields,
       outcome: logOutcome(outcome),
@@ -184,7 +196,7 @@ function createRequestTrace({
       toolCalls,
       programSteps,
       asks,
-      modelRequests,
+      modelRequests: modelRequestsUnsaid ? null : modelRequests,
     });
   }
   log.info("request.start", { ...fields, mode: logMode(mode) });
@@ -194,9 +206,12 @@ function createRequestTrace({
     record,
     mode: noteMode,
     step,
-    failTool(name: string) {
-      const first = failedToolNames.get(name)?.values().next().value;
-      first?.();
+    failTool(name: string, run?: number) {
+      openTools.get(toolOfRun(name, run))?.values().next().value?.fail();
+    },
+    /** Ends a Tool's call whose answer may never be sent, as its program is being ended (#4036). */
+    endTool(name: string, result: unknown, run?: number) {
+      openTools.get(toolOfRun(name, run))?.values().next().value?.finish(true, result);
     },
     firstTool() {
       if (!ended) firstTool(elapsed());
@@ -210,6 +225,10 @@ function createRequestTrace({
       if (ended) return;
       modelRequests += 1;
       log.info("request.model", { ...fields, number: modelRequests, atMs: elapsed() });
+    },
+    /** A program that says its requests only at its end was ended before it. */
+    modelRequestsUnsaid() {
+      modelRequestsUnsaid = true;
     },
     finish(outcome: string, data?: unknown, waitForSteps = false) {
       if (ended) return;

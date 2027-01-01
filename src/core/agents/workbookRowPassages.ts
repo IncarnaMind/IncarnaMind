@@ -13,19 +13,16 @@ import {
   CHECK_PASSAGE_SEARCH_PARAMETERS,
   type DiversePassageCandidate,
   selectSearchedCheckPassages,
-  takeTurns,
 } from "./diversePassages";
+import { periodPassages } from "./monthFiles";
+import { ofMonth, withNaming } from "./namedRowPassages";
+import type { TextPeriods } from "./ownPeriodPassages";
 import { fromHeading, type PassageStatements } from "./passageStatements";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
-import { type PeriodSheets, periodRowFinder, type SearchIn } from "./periodRowPassages";
+import { memoizedWindowOf } from "./passageWindows";
+import type { PeriodSheets } from "./periodRowPassages";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
-import {
-  passageHoldsRow,
-  selectPassagesForWorkbookCell,
-  stripCiteMarkers,
-  textHoldsRow,
-  workbookPassagesCoverCell,
-} from "./workbookCellCover";
+import { passageHoldsRow, selectPassagesForWorkbookCell, textHoldsRow } from "./workbookCellCover";
 import { workbookFigureOf } from "./workbookFigureForms";
 import {
   FIGURE_SEARCH_PARAMETERS,
@@ -39,9 +36,6 @@ import {
   rowPassages,
   underHeading,
 } from "./workbookOtherFigures";
-import { hasWorkbookCells } from "./workbookPageSize";
-
-export { stripCiteMarkers, workbookPassagesCoverCell };
 
 export interface PassageWindowSpan {
   readonly start: number;
@@ -86,7 +80,11 @@ export interface ReadScope<P extends WorkbookPassageCandidate> {
 
 export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate> {
   readonly scope: readonly string[];
+  /** What names the table row of each sentence, in their order (`rowNameOf`). */
+  readonly rowNames?: readonly (string | undefined)[];
   readonly frameById: ReadonlyMap<number, AgentCheckFrame>;
+  /** The Documents each sentence links to, in the sentences' order (#5152). */
+  readonly linked?: readonly (readonly string[])[];
   search(
     query: string,
     scope: readonly string[],
@@ -102,6 +100,8 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
     readonly end: number;
     readonly location?: string | null;
   };
+  /** A sentence's figures as Documents in another language write them, or "" (`figuresIn`). */
+  otherFigures?(text: string): string;
   /** Where `quote` of the Passage is, as `windowFor` gives it. */
   locationOf(passage: P, quote: string): string | null | undefined;
   /** Every Passage of a Document as it is now, in reading order. */
@@ -110,77 +110,7 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   readonly statements: PassageStatements<P>;
   refreshScope(): ReadScope<P>;
   readonly sheets?: PeriodSheets<P>;
-}
-
-function memoizedWindowOf<P extends WorkbookPassageCandidate>(
-  windowFor: ResolveWorkbookPassagesDeps<P>["windowFor"],
-  terms: readonly string[],
-  around?: readonly string[],
-): (passage: P) => ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]> {
-  const cache = new Map<P, ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]>>();
-  return (passage) => {
-    let hit = cache.get(passage);
-    if (!hit) {
-      hit = windowFor(passage, terms, around);
-      cache.set(passage, hit);
-    }
-    return hit;
-  };
-}
-
-export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidate>(
-  sentences: readonly AgentCheckSentence[],
-  deps: ResolveWorkbookPassagesDeps<P>,
-): Promise<WorkbookSentencePassages[]> {
-  if (hasWorkbookCells(sentences)) return resolveWorkbookRowPassages(sentences, deps);
-  let turnStarted = Date.now();
-  const found: (readonly P[])[] = [];
-  const searchIn: SearchIn<P> = (scope, params) => {
-    const byQuery = new Map<string, readonly P[]>();
-    return async (query) => {
-      const cached = byQuery.get(query);
-      if (cached !== undefined) return cached;
-      turnStarted = await yieldTurnIfLong(turnStarted);
-      const hits = await deps.search(query, scope, params);
-      byQuery.set(query, hits);
-      return hits;
-    };
-  };
-  const searched = searchIn(deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-  for (const sentence of sentences) {
-    if (deps.scope.length === 0) {
-      found.push([]);
-      continue;
-    }
-    const framed = searchTextForSentence(sentence, deps.frameById);
-    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
-    const hits = await searched(own);
-    found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
-  }
-  const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
-  return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
-    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
-    const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));
-    const windowOf = memoizedWindowOf(deps.windowFor, keywordTerms(own), framed);
-    const searched = selectSearchedCheckPassages(
-      found[at] ?? [],
-      state.inScope,
-      framed,
-      windowOf,
-      deps.sheets?.sheetOf,
-    ).map((passage) => {
-      const win = windowOf(passage);
-      return state.formatWindow(passage, win, win.location);
-    });
-    const passages = [...(entry?.cited ?? []), ...searched];
-    const rows = rowsOfPeriod(at, state, passages);
-    return {
-      sentence: entry?.sentence ?? sentence,
-      passages: [...passages, ...rows],
-      cites: entry?.cites ?? [],
-      ...(rows.length > 0 && { ifRoom: new Set(rows) }),
-    };
-  });
+  readonly periods?: TextPeriods;
 }
 
 /**
@@ -194,7 +124,8 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   deps: ResolveWorkbookPassagesDeps<P>,
 ): Promise<WorkbookSentencePassages[]> {
   let turnStarted = Date.now();
-  const queries = sentences.map((sentence) => searchTextForSentence(sentence, deps.frameById));
+  const queryOf = (sentence: AgentCheckSentence) => searchTextForSentence(sentence, deps.frameById);
+  const queries = sentences.map(queryOf);
   const byQuery = new Map<string, readonly P[]>();
   const searched = async (
     query: string,
@@ -211,6 +142,16 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   };
   const found: (readonly P[])[] = [];
   for (const query of queries) found.push(await searched(query, CHECK_PASSAGE_SEARCH_PARAMETERS));
+  const byName = new Map<string, readonly P[]>();
+  for (const { row } of sentences) {
+    if (row && !byName.has(row)) byName.set(row, await searched(row, FIGURE_SEARCH_PARAMETERS));
+  }
+  for (const [at, { row }] of sentences.entries()) {
+    const near = found[at];
+    if (row && near) {
+      found[at] = withNaming(row, near, byName.get(row) ?? [], ofMonth(deps.periods));
+    }
+  }
   const figures = sentences.map((sentence) =>
     sentence.cell && !sentence.row?.trim() ? workbookFigureOf(sentence.text) : null,
   );
@@ -219,6 +160,8 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     const query = figureQueryOf(sentence, figures[at] ?? null);
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
+
+  const ofPeriods = await periodPassages(sentences, found, queryOf, deps);
 
   const { statements } = deps;
   statements.trim();
@@ -237,15 +180,11 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       formatUnderHeading(passage, { start: fromHeading(statements.of(passage), start), end });
     const terms = keywordTerms(queries[at] ?? "");
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
-    const inScopeCandidates = (found[at] ?? []).filter((each) =>
-      state.inScope.has(each.documentId),
-    );
-    const basePicked = selectSearchedCheckPassages(
-      inScopeCandidates,
-      state.inScope,
-      terms,
-      windowOf,
-    );
+    const reachable = (found[at] ?? []).filter((each) => state.inScope.has(each.documentId));
+    const searchedFirst = selectSearchedCheckPassages(reachable, state.inScope, terms, windowOf);
+    const { picked: basePicked, months } = ofPeriods(at, state.inScope, searchedFirst);
+    const givenWay = searchedFirst.filter((each) => !basePicked.includes(each));
+    const inScopeCandidates = reachable.filter((each) => !givenWay.includes(each));
     const formatItem = (passage: P): FormattedPassageWithSpan => {
       const win = windowOf(passage);
       const format = state.formatWindow;
@@ -324,6 +263,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       spans,
       required,
       ...(shortened && { figure: shortened }),
+      ...(months && { months }),
     };
   });
 }

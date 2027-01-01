@@ -156,7 +156,8 @@ const citeTagOf = (
 /**
  * Renders `fullText.slice(windowStart, windowEnd)` with `[:P.Sxx] ` (or `[cite:xxxxxx.S] ` for
  * Passages over 421 sentences) prefixed before every sentence span lying completely inside
- * `[windowStart, windowEnd]` (#4065).
+ * `[windowStart, windowEnd]` (#4065). An excerpt (`ellipsis`) also tags the sentence its end cuts:
+ * untagged, its words were cited by the tag before them, which is another sentence's.
  */
 export function formatCitedWindow(
   fullText: string,
@@ -172,7 +173,7 @@ export function formatCitedWindow(
   for (const span of entry.spans) {
     if (span.end <= start) continue;
     if (span.start >= end) break;
-    if (span.start < start || span.end > end) continue;
+    if (span.start < start || (span.end > end && !ellipsis)) continue;
     out += fullText.slice(cursor, span.start);
     out += `${citeTagOf(entry, span.index)} `;
     cursor = span.start;

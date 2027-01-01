@@ -16,7 +16,11 @@
     ui-serif, Georgia, serif;
   --sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    "Microsoft YaHei", "Noto Sans", "Liberation Sans", system-ui, "Noto Sans CJK SC", sans-serif;
+  --cjk-serif: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+  --cjk-sans:
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+    sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
@@ -30,11 +34,39 @@ body {
 body {
   color: var(--ink);
   font-family: var(--serif);
+  --cjk-font: var(--cjk-serif);
   font-size: 11pt;
   line-height: 1.5;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
   overflow-wrap: break-word;
+}
+
+.cjk-punct {
+  font-family: var(--cjk-font);
+}
+
+.question,
+sup.note-ref,
+sup.endnote-ref,
+.caption,
+th,
+.page-watermark,
+.note-number,
+.page-number,
+.page-footer,
+.pack-caption,
+.pack-list td.pack-number,
+.pack-list td.pack-ref,
+.pack-numbers,
+.pack-badge,
+.pack-note,
+.record-note,
+.record-result,
+.record-detail,
+.record-figures,
+.endnotes-title {
+  --cjk-font: var(--cjk-sans);
 }
 
 .source {

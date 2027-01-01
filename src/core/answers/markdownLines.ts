@@ -3,6 +3,7 @@
  * `fencedCodeRanges` (#4392), tracking each line's exact character offsets in the source text.
  */
 
+import type { NodeJSON } from "../../shared/blockJson";
 import { tableCellRanges, tableStart } from "../../shared/markdownTables";
 
 export interface SourceLine {
@@ -23,9 +24,10 @@ export interface MarkdownBlockRanges {
 
 /** The level the export writes above a list that starts a level deeper, which its indent alone can't say. */
 export const START_LEVEL = /^<!-- start-level: ([1-8]) -->$/;
-export const FENCE_LINE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+// The lookaheads keep a line that isn't a fence from being tried again for each of its characters.
+export const FENCE_LINE = /^( {0,3})(`{3,}|~{3,}(?!~))[ \t]*(?![ \t])([^\s`]*)(?:\s[^`]*)?$/;
 export const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)(.*)$/;
-export const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 export const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 export const QUOTE = /^ {0,3}>/;
 export const QUOTE_PREFIX = /^ {0,3}> ?/;
@@ -34,6 +36,27 @@ const PIPE_ROW = /^ {0,3}[|｜]/;
 /** A delimiter row, or what one looks like while it is still being written. */
 const PARTIAL_DELIMITER = /^[ \t|｜:-]*$/;
 export const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
+
+/** `text` without the spaces and tabs it ends with. */
+export function withoutTrailingSpace(text: string): string {
+  let end = text.length;
+  while (text[end - 1] === " " || text[end - 1] === "\t") end--;
+  return text.slice(0, end);
+}
+
+/** A heading's level and title, without the "#"s that may close it; null for any other line. */
+export function headingOf(line: string): { level: number; title: string } | null {
+  const [, hashes, rest = ""] = HEADING.exec(line) ?? [];
+  if (hashes === undefined) return null;
+  const title = withoutTrailingSpace(rest);
+  let end = title.length;
+  while (title[end - 1] === "#") end--;
+  const closed = end > 0 && end < title.length && /[ \t]/.test(title[end - 1] as string);
+  return {
+    level: hashes.length,
+    title: closed ? withoutTrailingSpace(title.slice(0, end)) : title,
+  };
+}
 
 export const isBlank = (line: string) => line.trim() === "";
 
@@ -83,7 +106,7 @@ export function startsBlock(line: string): boolean {
   return (
     FENCE_LINE.test(line) ||
     MATH_BLOCK.test(line) ||
-    HEADING.test(line) ||
+    headingOf(line) !== null ||
     RULE.test(line) ||
     QUOTE.test(line) ||
     LIST_ITEM.test(line)
@@ -114,7 +137,14 @@ export interface ListMarker {
   contentIndent: number;
   first: string;
   firstOffset: number;
+  /** The box after a bullet, "[ ]" or "[x]", which makes it a checklist's item: whether it is ticked. */
+  ticked?: boolean;
 }
+
+const BOX = /^\[([ xX])\](?:[ \t]+|$)/;
+/** A last line that is only the start of a marker, its box included, could still become anything. */
+export const PARTIAL_MARKER =
+  /^[ \t]*(?:[-*+_]{1,2}|\d{1,9}[.)]?|#{1,6}|>|[`~]{1,2}|\$|\\|[-*+][ \t]+\[(?:[ xX]\]?)?)$/;
 
 export function listMarker(line: string): ListMarker | null {
   if (RULE.test(line)) return null;
@@ -122,12 +152,15 @@ export function listMarker(line: string): ListMarker | null {
   if (!match) return null;
   const [, indent = "", marker = "-", spacing = "", first = ""] = match;
   const gap = spacing.length === 0 || spacing.length > 4 ? 1 : spacing.length;
+  const box = spacing.length > 4 || isOrdered(marker) ? null : BOX.exec(first);
   return {
     indent: indent.length,
     marker,
     contentIndent: indent.length + marker.length + gap,
-    first: spacing.length > 4 ? `${spacing.slice(1)}${first}` : first,
-    firstOffset: indent.length + marker.length + (spacing.length === 0 ? 0 : gap),
+    first: spacing.length > 4 ? `${spacing.slice(1)}${first}` : first.slice(box?.[0].length ?? 0),
+    firstOffset:
+      indent.length + marker.length + (spacing.length === 0 ? 0 : gap) + (box?.[0].length ?? 0),
+    ...(box && { ticked: box[1] !== " " }),
   };
 }
 
@@ -135,6 +168,27 @@ export const isOrdered = (marker: string) => /\d/.test(marker);
 /** Items continue a list when they use the same kind of marker: the same bullet, or the same number delimiter. */
 export const sameList = (a: string, b: string) =>
   isOrdered(a) ? isOrdered(b) && a.slice(-1) === b.slice(-1) : a === b;
+
+/** The list these items make: a checklist when any has a box, where one without is not ticked. */
+export function listOfItems(
+  items: readonly { marker: ListMarker; content: NodeJSON[] }[],
+): NodeJSON {
+  const first = items[0]?.marker.marker ?? "-";
+  const boxed = items.some(({ marker }) => marker.ticked !== undefined);
+  const content = items.map(({ marker, content: held }) =>
+    boxed
+      ? { type: "taskItem", attrs: { checked: marker.ticked === true }, content: held }
+      : { type: "listItem", content: held },
+  );
+  if (isOrdered(first)) {
+    return {
+      type: "orderedList",
+      attrs: { start: Number.parseInt(first, 10) || 1 },
+      content,
+    };
+  }
+  return { type: boxed ? "taskList" : "bulletList", content };
+}
 
 export function collectQuotedLines(
   lines: readonly SourceLine[],

@@ -107,7 +107,7 @@ const WORDS = {
     nothingChanged: "没有改动",
     every: "重新核对每一句",
     look: "2 句需要留意",
-    lookButton: "需要留意 2 处",
+    lookButton: "2 处需要留意",
     waits: "1 句未核对",
     canBeCited: "可添加引用",
   },

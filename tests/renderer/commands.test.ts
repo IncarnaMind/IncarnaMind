@@ -175,26 +175,6 @@ describe("Output location", () => {
   });
 });
 
-// #5068: none can be set up any more, so the command would only turn on what can't run.
-describe("Suggestions as I Write", () => {
-  test("is offered only while an AI model is set up", async () => {
-    const { useAppStore } = await import("../../src/renderer/src/store");
-    const before = useAppStore.getState();
-    const given = (chatReadiness: unknown) => {
-      useAppStore.setState({ settings: { user: {} }, chatReadiness } as never);
-      const command = commands.get("suggestions.toggle");
-      return command !== undefined && offered(command, NOWHERE);
-    };
-    try {
-      expect(given({ ready: false, reason: "no-provider" })).toBe(false);
-      expect(given({ ready: true })).toBe(true);
-      expect(given({ ready: false, reason: "local-mode" })).toBe(true);
-    } finally {
-      useAppStore.setState({ settings: before.settings, chatReadiness: before.chatReadiness });
-    }
-  });
-});
-
 /**
  * Commands that share keys but never act at once: a meeting page's ⌥⌘← and ⌥⌘→ switch its views
  * (#138) except while the User types in a table, where they add a column, as in any note; the
@@ -389,6 +369,8 @@ describe("shortcuts", () => {
       const command = commands.get(id);
       expect(command, id).toBeDefined();
       expect(command?.shortcut?.keys).toBe(MENU_COMMANDS[id].keys);
+      // The menu and its keys name no object, so a command that asks for one would do nothing there.
+      expect(!command?.appliesTo || command.orInFront, id).toBe(true);
       if (typeof command?.label === "string") expect(command.label).toBe(MENU_COMMANDS[id].label);
     }
   });

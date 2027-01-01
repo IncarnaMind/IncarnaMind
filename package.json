@@ -1,7 +1,7 @@
 {
   "name": "incarnamind",
   "productName": "IncarnaMind",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.14",
   "private": true,
   "description": "The artifact layer for any agent: what your AI writes, checked against your files.",
   "license": "Apache-2.0",
@@ -24,7 +24,7 @@
     "tar": "8.1.2"
   },
   "scripts": {
-    "postinstall": "node patches/y-tiptap.mjs && node patches/tiptap-react.mjs",
+    "postinstall": "node patches/y-tiptap.mjs && node patches/tiptap-react.mjs && node patches/yjs.mjs",
     "predev": "node -e \"require('electron')\"",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
@@ -38,6 +38,9 @@
     "test:watch": "vitest",
     "test:smoke": "electron-vite build --mode test && playwright test",
     "stress:library": "electron-vite build --mode test && playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/library.stress.ts",
+    "stress:walk": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/walk.stress.ts",
+    "stress:refusals": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/refusals.stress.ts",
+    "upgrade:walk": "node scripts/upgrade-walk.mjs",
     "stress:window": "electron-vite build --mode test && playwright test -c e2e/stress/playwright.window.config.ts",
     "test:packaged": "playwright test -c e2e/packaged/playwright.packaged.config.ts",
     "demo:record": "playwright test -c e2e/demo/playwright.demo.config.ts readmeDemo",
@@ -66,6 +69,7 @@
     "eval:meetings:words": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs eval/meetings/pickWords.ts",
     "eval:speakers": "vitest run --config eval/speakers/vitest.config.ts",
     "eval:score": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON eval/score.ts",
+    "stress:calls:window": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/meetings/captureWindow.stress.ts",
     "stress:check": "playwright test -c eval/stress-check/playwright.config.ts eval/stress-check/check.stress.spec.ts",
     "stress:check:export": "playwright test -c eval/stress-check/playwright.config.ts eval/stress-check/exportAndRef.stress.spec.ts",
     "stress:check:ui": "playwright test -c eval/stress-check/playwright.config.ts eval/stress-check/uiCapture.stress.spec.ts",

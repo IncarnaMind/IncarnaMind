@@ -2,19 +2,19 @@
  * Exporting several Notes at once (#5078): one file for each in a new folder, their Folders as
  * folders in it.
  */
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Core } from "../../src/core";
+import { type Core, NotFoundError } from "../../src/core";
 import { MIND_COMMENTS_FIELD, type NotesExportRequest } from "../../src/core/api";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
-async function setUp() {
+async function setUp(shell?: NonNullable<Parameters<typeof startCore>[1]>["shell"]) {
   const dataDir = await createTempDataFolder();
-  const core = startCore(dataDir, { now: manualClock().now });
+  const core = startCore(dataDir, { now: manualClock().now, ...(shell && { shell }) });
   const folder = (name: string, parentId: string | null = null) =>
     core.createLibraryGroup({ name, description: "", parentId }).then((made) => made.id);
   const mind = async (title: string, folderId: string | null = null, text = `About ${title}.`) => {
@@ -186,6 +186,23 @@ describe("exporting several Notes", () => {
       await core.exportNotes({ exportId: "one", mindIds, format: "docx", folderId: null }),
     ).toMatchObject({ status: "not-allowed", linkedFolderId: id });
     expect(await readdir(out)).toEqual([]);
+    core.close();
+  });
+
+  // protects=after exporting several Notes, their new folder is shown in the file manager, and said to be gone once it is (#5078); fails_when=the button says the export was moved or deleted while it is there.
+  it("shows the new folder", async () => {
+    const shown: string[] = [];
+    const { core, mind } = await setUp({
+      openPath: async () => undefined,
+      showItemInFolder: (path) => {
+        shown.push(path);
+      },
+    });
+    const { file } = await exportNotes(core, { mindIds: [await mind("Summary")] });
+    await core.showSavedFile(file.path);
+    expect(shown).toEqual([file.path]);
+    await rm(file.path, { recursive: true });
+    await expect(core.showSavedFile(file.path)).rejects.toThrow(NotFoundError);
     core.close();
   });
 });

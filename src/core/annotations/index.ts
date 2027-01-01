@@ -30,12 +30,13 @@ import type {
   CreateAnnotationInput,
   SelectedPart,
 } from "../api";
-import { keywordQuery, keywordText } from "../documents/keywords";
 import type { FileAnnotation } from "../documents/pdfAnnotations";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { Language } from "../language";
 import type { Database } from "../storage";
-import { excerptOf, searchTerms } from "../wordSearch";
+import { excerptOf, holdsNumbers, searchTerms, termQuery } from "../wordSearch";
+import { reanchorDocumentAnnotations } from "./reanchor";
+import { indexAnnotation } from "./restate";
 
 /** Where re-anchoring reads a Document's current version (see `citeSelection`). */
 export interface AnnotationCiter {
@@ -43,6 +44,12 @@ export interface AnnotationCiter {
   currentVersion(documentId: string): string | null;
   /** The selection, area or words, as the Document's current version has it. */
   cite(documentId: string, anchor: AnnotationAnchor): { quote: string } & CitationRecheckLike;
+  /** Re-anchors a batch of User highlights against one version, updating moved anchors. */
+  reanchor?(
+    documentId: string,
+    contentHash: string,
+    items: readonly { anchor: AnnotationAnchor; quote: string }[],
+  ): ({ quote: string } & CitationRecheckLike & { anchor?: AnnotationAnchor })[];
 }
 
 /** What a Citation's check is: the fields an annotation keeps. */
@@ -214,16 +221,9 @@ const nearlySame = (
   collapsed(a.before).slice(-NEAR) === collapsed(b.before).slice(-NEAR) &&
   collapsed(a.after).slice(0, NEAR) === collapsed(b.after).slice(0, NEAR);
 
-const wordsOf = (quote: string, note: string | null) =>
-  keywordText(note === null || note === "" ? quote : `${quote}\n${note}`);
-
 export function createAnnotations(db: Database, now: () => string, citer: AnnotationCiter) {
-  const index = (seq: number, quote: string, note: string | null) => {
-    db.run("DELETE FROM annotation_text_fts WHERE rowid = ?", [BigInt(seq)]);
-    const words = wordsOf(quote, note);
-    if (words !== "")
-      db.run("INSERT INTO annotation_text_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), words]);
-  };
+  const index = (seq: number, quote: string, note: string | null) =>
+    indexAnnotation(db, seq, quote, note);
   const reindex = (id: string, quote: string, note: string | null) => {
     const seq = db.get<{ seq: number }>("SELECT seq FROM document_annotations WHERE id = ?", [
       id,
@@ -299,72 +299,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
       [documentId, current],
     );
     if (rows.length === 0) return;
-    const at = now();
-    db.transaction(() => {
-      for (const row of rows) {
-        const anchor = parseAnchor(row.anchor, row.id);
-        if (!anchor) {
-          db.run(
-            `UPDATE document_annotations
-               SET content_hash = ?, passage_id = NULL, missing = 1, updated_at = ?
-             WHERE id = ?`,
-            [current, at, row.id],
-          );
-          continue;
-        }
-        const cited = citer.cite(documentId, anchor);
-        const found = located(cited.check, cited.checkReason);
-        // A region stays where it was drawn; only its words can be lost.
-        const follow = found || anchor.area !== undefined;
-        const quote = follow && cited.quote !== "" ? cited.quote : row.quote;
-        db.run(
-          `UPDATE document_annotations
-             SET content_hash = ?, passage_id = ?, quote = ?, page_from = ?, page_to = ?,
-               location = ?, check_state = ?, check_reason = ?, missing = ?, updated_at = ?
-           WHERE id = ?`,
-          [
-            current,
-            found ? cited.passageId : null,
-            quote,
-            follow
-              ? cited.pageFrom === null
-                ? null
-                : BigInt(cited.pageFrom)
-              : row.page_from === null
-                ? null
-                : BigInt(row.page_from),
-            follow
-              ? cited.pageTo === null
-                ? null
-                : BigInt(cited.pageTo)
-              : row.page_to === null
-                ? null
-                : BigInt(row.page_to),
-            follow
-              ? cited.location
-                ? JSON.stringify({ ...cited.location })
-                : row.location
-              : row.location,
-            follow ? cited.check : "not-found",
-            follow ? cited.checkReason : "quote-not-on-pages",
-            found ||
-            (anchor.area !== undefined &&
-              cited.checkReason === "picture" &&
-              cited.location !== null)
-              ? 0
-              : 1,
-            at,
-            row.id,
-          ],
-        );
-        if (quote !== row.quote) {
-          const seq = db.get<{ seq: number }>("SELECT seq FROM document_annotations WHERE id = ?", [
-            row.id,
-          ])?.seq;
-          if (seq !== undefined) index(seq, quote, row.note);
-        }
-      }
-    });
+    reanchorDocumentAnnotations(db, documentId, current, rows, now(), citer, parseAnchor);
   }
 
   const list = (documentId: string): Annotation[] => {
@@ -537,11 +472,11 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
       return toAnnotation(stored(id));
     },
 
-    /** The annotations whose quote or note holds the words, best match first. */
+    /** The annotations whose quote and note hold every word, best match first. */
     search(query: string, limit: number): AnnotationMatch[] {
       const terms = searchTerms(query);
-      const match = keywordQuery(query);
-      if (terms.length === 0 || match === null) return [];
+      if (terms.length === 0) return [];
+      const match = terms.map(termQuery).join(" AND ");
       const find = () =>
         db.all<AnnotationRow & { score: number }>(
           `SELECT ${COLUMNS}, bm25(annotation_text_fts) AS score
@@ -555,12 +490,11 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
       let rows = find();
       // A Document at a new version re-anchors first: its rows are read as it says now.
       for (const id of new Set(rows.map((row) => row.document_id))) reanchor(id);
-      rows = find();
+      rows = find().filter((row) => holdsNumbers(`${row.quote}\n${row.note ?? ""}`, terms));
       return rows.map((row) => {
         const annotation = toAnnotation(row);
         const text =
           annotation.note === null ? annotation.quote : `${annotation.quote}\n${annotation.note}`;
-        const { excerpt, highlights } = excerptOf(text, terms);
         return {
           annotationId: annotation.id,
           documentId: annotation.documentId,
@@ -568,8 +502,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
           colour: annotation.colour,
           source: annotation.source,
           note: annotation.note,
-          excerpt,
-          highlights,
+          ...excerptOf(text, terms),
           pageFrom: annotation.pageFrom,
           pageTo: annotation.pageTo,
           location: annotation.location,

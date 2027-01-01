@@ -45,13 +45,13 @@ import { meetingGuestKey } from "../meetings/brief";
 import { OAuthFlowError, OAuthTokenError, refreshOAuthTokens } from "../oauth";
 import {
   createOAuthAccount,
-  isSignInUnreadable,
   type OAuthAccountRecord,
   parseAccountRecord,
   revokeRefreshToken,
 } from "../oauthAccount";
 import type { Secrets } from "../secrets";
 import { createSendGate } from "../sendGate";
+import { isSignInLost } from "../signInUnreadable";
 import type { Database } from "../storage";
 import { GOOGLE_CALENDAR_SCOPE, MICROSOFT_CALENDAR_SCOPE } from "./endpoints";
 import { fromMac, type ReadEvent } from "./events";
@@ -626,7 +626,7 @@ export function createCalendars(options: CalendarsOptions) {
     ) {
       return "not-allowed";
     }
-    if (error instanceof CalendarSignInError || isSignInUnreadable(error)) return "sign-in";
+    if (error instanceof CalendarSignInError || isSignInLost(error)) return "sign-in";
     if (error instanceof CalendarAccessError) return "denied";
     if (error instanceof CalendarRequestError) {
       if (error.status === null || error.status === 429 || error.status >= 500) return "offline";

@@ -3,6 +3,10 @@ import { ownAiWriteupInstructions } from "../meetings/writeupTemplates";
 import type { OwnAiLiveMeeting } from "./noteRequestPrompt";
 import { TRANSCRIPT_DATA_TAG, taggedData } from "./preloadedRequest";
 
+const ME =
+  "“Me” is the User, who reads these notes: write them in the first person (I, my; 我), and as we or our (我们) where they speak for their side, never as “Me” or “the User”.";
+const ME_NAMED = `“Me” is the User — write them as ${USER_TOKEN} in every language (“my” as ${USER_TOKEN}'s or ${USER_TOKEN}的), keeping “we” or “our” (我们) where they spoke for their side, never as “I”, “Me”, “我” or “the User”.`;
+
 /**
  * What a request from a stopped meeting's or voice memo's Note tells the agent about writing notes
  * from its Transcript, on either path (#3156, #4392): `lead` says where the Transcript is, and
@@ -36,9 +40,7 @@ export function writeNotesLines(
   }
   return [
     `This note is for a recorded meeting. ${transcript}. ${lead}`,
-    hasUserName
-      ? `When writing notes from the Transcript: “Me” is the User — write them as ${USER_TOKEN} in every language (“my” as ${USER_TOKEN}'s or ${USER_TOKEN}的), keeping “we” or “our” (我们) where they spoke for their side, never as “I”, “Me”, “我” or “the User”. “Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.`
-      : "When writing notes from the Transcript: “Me” is the User, who reads these notes: write them in the first person (I, my; 我), and as we or our (我们) where they speak for their side, never as “Me” or “the User”. “Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.",
+    `When writing notes from the Transcript: ${meeting.noMe ? "" : `${hasUserName ? ME_NAMED : ME} `}“Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.`,
     "State only what the Transcript says: keep offers, suggestions, plans, wishes and conditions (“can do”, “will”, “would like”, “if …”) as such instead of writing them as settled decisions or completed facts, and never add “no deadline” or “unanswered” unless a line says so.",
     handlesFrom === null
       ? "Write every sentence and bullet only from the Transcript lines it draws on: every figure, date, owner, speaker, condition and agreement the sentence states must appear in those lines together. For a decision or agreement, draw on both what was agreed and, when on another line, the line that agrees to it — never a bare agreement alone. In a summary or overview sentence, name only topics and outcomes shown in the lines it draws on."

@@ -28,6 +28,7 @@ import {
   type SaveChatProviderInput,
 } from "../src/core/api";
 import type { FakeSystemCalendar, SystemCalendarFixture } from "../src/core/calendars/fakeSystem";
+import { CATALOG_PROVIDERS } from "../src/core/providers/catalog/providers";
 import { migrate, openDatabase } from "../src/core/storage";
 import type { FakeTranscriberOptions } from "../src/core/transcription/fake";
 import { ensureWorkspace } from "../src/core/workspace";
@@ -411,6 +412,14 @@ export const DEFAULT_FOLDER_ZH = `${process.platform === "darwin" ? "文稿" : "
 export const WORD_KEY = process.platform === "darwin" ? "Alt" : "Control";
 
 /**
+ * A provider saved with a made-up key asks its host for its models: no such host is found. Any other
+ * name is still looked up, so `scripts/namesLookedUp.ts` hears of one nobody named.
+ */
+const PROVIDER_HOSTS = CATALOG_PROVIDERS.flatMap(({ endpoints }) => endpoints)
+  .map(({ baseUrl }) => URL.parse(baseUrl)?.hostname ?? "")
+  .filter((host) => host.includes(".") && host !== "127.0.0.1");
+
+/**
  * Launches the built app (`out/`) on the given data folder, with test hooks on
  * and the stand-in engines (`LaunchOptions.real` keeps some real), which need no download, in
  * a window of `WINDOW_SIZE` whatever the screen's. The data folder and the home folder must be
@@ -506,6 +515,7 @@ export async function launchApp(
     INCARNAMIND_TEST_CLAUDE: claude,
     INCARNAMIND_TEST_CLAUDE_SIGN_IN_MS: claudeSignInMs ? String(claudeSignInMs) : undefined,
     INCARNAMIND_TEST_COPILOT: copilot,
+    INCARNAMIND_TEST_NOT_FOUND: PROVIDER_HOSTS.join(","),
     INCARNAMIND_TEST_JEV: jev,
     INCARNAMIND_TEST_DECISIONS: decisions,
     INCARNAMIND_TEST_DECISIONS_BY_DEFAULT:
@@ -536,6 +546,7 @@ export async function launchApp(
     ...(packaged && { executablePath: mainExecutable() }),
     args: [
       ...KEYCHAIN_ARGS,
+      ...(packaged ? [] : ["-r", resolve(__dirname, "noProviders.cjs")]),
       ...switches,
       ...(sandboxNotice === "switch" ? ["--no-sandbox"] : []),
       ...(packaged ? [] : [appDir]),
@@ -1348,7 +1359,7 @@ export async function openSettings(window: Page, page: SettingsPage): Promise<Lo
   }
   await window
     .getByTestId("sidebar-footer")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: /^(Settings|设置)$/ })
     .click();
   return showSettingsPage(window, page);
 }
@@ -1506,7 +1517,7 @@ export async function openAddSheet(settings: Locator): Promise<Locator> {
 /** Closes Settings with its close button. */
 export async function closeSettings(window: Page): Promise<void> {
   const settings = window.getByTestId("settings");
-  await settings.getByRole("button", { name: "Close Settings" }).click();
+  await settings.getByTestId("settings-close").click();
   await expect(settings).toBeHidden();
 }
 
@@ -1980,7 +1991,8 @@ export async function previewLink(
   }
   const dialog = window.getByTestId("link-folder-dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
+  // Windows is asked which small files are online-only, for up to 10 s (`cloudPlaceholders.ts`).
+  await expect(dialog.getByTestId("link-folder-files")).toBeVisible({ timeout: 15_000 });
   return dialog;
 }
 
@@ -2296,6 +2308,31 @@ async function keepWhatTheAppWasDoing(app: ElectronApplication): Promise<string>
     log === "" ? "" : `\nThe app's log ends with:\n${log}`,
     sampled ? "\nThe main process's stack sample is attached as main-process-sample." : "",
   ].join("");
+}
+
+const MAC_ROLE_ACTIONS = {
+  togglefullscreen: "toggleFullScreen:",
+  minimize: "performMiniaturize:",
+} as const;
+export type MacMenuRole = keyof typeof MAC_ROLE_ACTIONS;
+export const isMacMenuRole = (role: string | undefined): role is MacMenuRole =>
+  role !== undefined && role in MAC_ROLE_ACTIONS;
+
+/**
+ * Chooses a menu item that macOS carries out itself in the window in front: Electron's own
+ * `click()` does nothing for these there.
+ */
+export async function chooseMacMenuRole(app: ElectronApplication, role: MacMenuRole) {
+  await app.evaluate(
+    ({ Menu }, { wanted, action }) => {
+      const item = Menu.getApplicationMenu()
+        ?.items.flatMap((each) => each.submenu?.items ?? [])
+        .find((each) => each.role === wanted);
+      if (!item?.enabled) throw new Error(`The menu's ${wanted} can't be chosen.`);
+      Menu.sendActionToFirstResponder(action);
+    },
+    { wanted: role, action: MAC_ROLE_ACTIONS[role] },
+  );
 }
 
 function sampleMainProcess(pid: number, path: string, budgetMs: number): boolean {
@@ -3055,6 +3092,14 @@ function shownMiddle(target: Locator): Promise<{ x: number; y: number; whole: bo
   );
 }
 
+/** Presses a control that closes its own window, which can be gone before the press is answered. */
+export async function pressToClose(page: Page, target: Locator): Promise<void> {
+  await pointAndClick(page, target).catch((error: unknown) => {
+    if (!page.isClosed()) throw error;
+  });
+  await expect.poll(() => page.isClosed()).toBe(true);
+}
+
 /**
  * Slides the mouse onto an element, in steps, as a person does, and clicks it:
  * with the left button, or the right to open its menu.
@@ -3171,8 +3216,10 @@ export async function pointAndClick(
   // person looks again, and aims where the element now is.
   const now = await target.boundingBox();
   if (now && (Math.abs(now.x + aim.x - x) > 1 || Math.abs(now.y + aim.y - y) > 1)) {
-    x = now.x + aim.x;
-    y = now.y + aim.y;
+    const shownNow = await shownMiddle(target);
+    if (!shownNow) throw new Error(`The element scrolled out of view while aiming: ${target}`);
+    x = now.x + shownNow.x;
+    y = now.y + shownNow.y;
     await window.mouse.move(x, y, { steps: 4 });
   }
   for (const key of modifiers) await window.keyboard.down(key);
@@ -3612,6 +3659,13 @@ export async function slideSelect(
   }).toPass({ timeout: 20_000 });
 }
 
+/** Puts the caret after these words of a line, as a slide over them and → does: pressing a check's mark opens its card instead. */
+export async function caretAfter(window: Page, line: Locator, words: string): Promise<void> {
+  await slideSelect(window, line, words);
+  await window.keyboard.press("ArrowRight");
+  await expect.poll(() => window.evaluate(() => getSelection()?.isCollapsed)).toBe(true);
+}
+
 /**
  * Waits until the cursor is in the text of the Mind the User is in: a new
  * Mind's text comes a moment after the Mind, and only then can it be typed in.
@@ -3849,7 +3903,11 @@ export async function showCountWhileWriting(window: Page): Promise<void> {
 
 /** Runs a command from ⌘K, typing its name in the window's language and pressing Enter. */
 export async function runCommandNamed(window: Page, id: string, name: MessageKey): Promise<void> {
-  const label = translate(await windowLanguage(window), name);
+  await runCommandWorded(window, id, translate(await windowLanguage(window), name));
+}
+
+/** The same for a command whose name holds another, such as a Settings page's. */
+export async function runCommandWorded(window: Page, id: string, label: string): Promise<void> {
   const row = await commandRow(window, id, label);
   await expect(row).toContainText(label);
   await enterCommand(window, row);

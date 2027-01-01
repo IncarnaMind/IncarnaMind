@@ -73,6 +73,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
+    sentenceGateFor: ctx.sentenceGateFor,
     fixQuoteVerifiable,
     allowDocumentQuote,
     isHostedEnabled: (pairing) =>
@@ -83,6 +84,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     conversationGrant: agents.conversationGrant,
     conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
+    walledCitationForCheck: (mindId, documentId) => !ctx.mayRecheckIn(mindId, documentId),
     citationsOf: (pairingId, tokens, stored, mindId) =>
       agents.citationsOf(pairingId, tokens, stored, mindId),
     stopReplyChecks: (turnIds) => {
@@ -192,9 +194,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
   bind({ replyTurns: ownAiConversations });
   const replyToCheck = (turnId: string) => {
     const turn = ownAiConversations.turnForCheck(turnId);
-    if (!turn) {
-      throw new InvalidInputError({ key: "error.agent.askRequest" });
-    }
+    if (!turn) throw new InvalidInputError({ key: "error.agent.askRequest" });
     return turn;
   };
   bind({ replyToCheck });

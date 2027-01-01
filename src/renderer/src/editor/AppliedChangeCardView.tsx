@@ -11,11 +11,10 @@ import { formatDateTime } from "../../../shared/dates";
 import { dismissAppliedChange, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { CheckLineIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
+import { repeatedClick } from "../repeatedClick";
 import { AppliedNoUndoLine } from "./AppliedNoUndoLine";
 import { undoStateOnce } from "./appliedUndoState";
 import { describeAppliedChange } from "./changeCards";
-
-const repeated = (event: MouseEvent) => event.detail > 1;
 
 export function AppliedChangeCardView({
   editor,
@@ -46,7 +45,7 @@ export function AppliedChangeCardView({
 
   const onUndo = async (event: ReactMouseEvent) => {
     event.stopPropagation();
-    if (repeated(event.nativeEvent) || undoing) return;
+    if (repeatedClick(event.nativeEvent) || undoing) return;
     setUndoing(true);
     try {
       await undoAppliedChange(editor, mindId, doc);
@@ -58,7 +57,7 @@ export function AppliedChangeCardView({
 
   const onDismiss = (event: ReactMouseEvent) => {
     event.stopPropagation();
-    if (repeated(event.nativeEvent)) return;
+    if (repeatedClick(event.nativeEvent)) return;
     dismissAppliedChange(doc);
     if (!editor.isDestroyed) editor.commands.focus();
   };

@@ -5,6 +5,7 @@ import { files } from "../core";
 import type { ObjectRef } from "../objects";
 import { useAppStore } from "../store";
 import { nextToRedo, nextToUndo, typesText, useUndo } from "../undo";
+import { keepUndoInItsBox } from "./fieldUndo";
 import { keysLabel, keysOn, pressed } from "./keys";
 import { menuKinds } from "./menus";
 import {
@@ -171,6 +172,7 @@ export function useKeymap(): void {
       if (!event.defaultPrevented) runShortcut(event, contextAt(event.target));
     };
     window.addEventListener("keydown", onKey);
+    const stopRefusing = keepUndoInItsBox();
     const stopMenu = files.onMenuCommand((id) => {
       const focus = document.activeElement;
       // macOS sends text commands through the menu even when a dialog holds focus (#1351).
@@ -181,6 +183,7 @@ export function useKeymap(): void {
     });
     return () => {
       window.removeEventListener("keydown", onKey);
+      stopRefusing();
       stopMenu();
     };
   }, []);

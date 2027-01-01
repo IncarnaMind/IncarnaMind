@@ -2,8 +2,10 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import { FAKE_LINES } from "../src/core/transcription/fake";
 import {
+  capture,
   createDataFolder,
   dismissChatSetup,
+  emit,
   frontMindName,
   launchApp,
   leaveText,
@@ -163,8 +165,24 @@ for (const [language, width] of [
       expect(await mindCount(window)).toBe(1);
       expect((await memosOf(window))[0]).toMatchObject({ status: "recording", systemAudio: false });
 
+      await pointAndClick(window, bar.getByTestId("meeting-pause"));
+      await expect(bar).toHaveAttribute("data-status", "paused");
+      await pointAndClick(window, bar.getByTestId("meeting-resume"));
+      await expect(bar).toHaveAttribute("data-status", "recording");
       await heard(window, 2);
       await pointAndClick(window, bar.getByTestId("meeting-stop"));
+      await pointAndClick(window, window.getByTestId("meeting-audio-delete"));
+      const audioQuestion = window.getByTestId("meeting-audio-confirm");
+      await expect(audioQuestion).toContainText(
+        language === "en"
+          ? "Delete this recording’s audio for good? The note stays."
+          : "永久删除这段录音的音频？笔记会保留。",
+      );
+      await capture(window, `memo-audio-question-${language}`);
+      await pointAndClick(
+        window,
+        audioQuestion.getByRole("button", { name: language === "en" ? "Keep it" : "保留" }),
+      );
       const ready = window.getByTestId("meeting-agent-notes");
       await expect(ready).toBeVisible({ timeout: 30_000 });
       await pointAndClick(window, ready.getByRole("button"));
@@ -251,6 +269,41 @@ for (const [language, width] of [
   });
 }
 
+test("in a narrow group, the line under a memo's bar shows whole (#5175)", async () => {
+  const { app, window } = await launchApp(dataDir);
+  await setWindowSize(app, window, 1440, 820);
+  await dismissChatSetup(window);
+  try {
+    await pointAndClick(window, window.getByTestId("plus-menu"));
+    await pointAndClick(window, window.getByTestId("plus-record-memo"));
+    await expect(window.getByTestId("meeting-bar")).toHaveAttribute("data-status", "recording");
+    const groups = window.getByTestId("tab-group");
+    for (const count of [2, 3]) {
+      await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+      await expect(groups).toHaveCount(count);
+    }
+    const bar = groups.nth(2).getByTestId("meeting-bar");
+    // Paused, so no event of the engine's replaces what the test shows.
+    await pointAndClick(window, bar.getByTestId("meeting-pause"));
+    await expect(bar).toHaveAttribute("data-status", "paused");
+    const [memo] = await memosOf(window);
+    await emit(app, "meetings.changed", [
+      { ...memo, transcript: { ...memo?.transcript, state: "behind", problem: null } },
+    ]);
+    const line = bar.getByTestId("meeting-transcript-line");
+    await expect(line).toHaveText("Not all transcribed yet; it catches up when you stop.");
+    const cut = await line.evaluate((element) =>
+      [element, ...element.querySelectorAll("*")].some(
+        (each) =>
+          each.scrollWidth > each.clientWidth && getComputedStyle(each).display !== "inline",
+      ),
+    );
+    expect(cut).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
+
 test("with no model, Stop writes the Transcript in as it is, under a dated title line, and says why", async () => {
   const words = WORDS.en;
   const { app, window } = await launchApp(dataDir);
@@ -275,6 +328,15 @@ test("with no model, Stop writes the Transcript in as it is, under a dated title
       /^\d{1,2}:\d{2}$/,
     );
     await expect(frontMindName(window)).toHaveText(words.dated);
+
+    // What was recorded is under the memo's own line, and folds away again.
+    const details = window.getByTestId("meeting-details-toggle");
+    await expect(details).toHaveAttribute("aria-expanded", "false");
+    await pointAndClick(window, details);
+    await expect(details).toHaveAttribute("aria-expanded", "true");
+    await expect(window.getByTestId("meeting-details")).toBeVisible();
+    await pointAndClick(window, details);
+    await expect(window.getByTestId("meeting-details")).toHaveCount(0);
   } finally {
     await app.close();
   }

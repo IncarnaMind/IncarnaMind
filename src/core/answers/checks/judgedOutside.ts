@@ -6,8 +6,7 @@
  * out stands only on a calculation or a run IncarnaMind made for that agent in this check (#3363).
  */
 import { randomUUID } from "node:crypto";
-import * as Y from "yjs";
-import { doesntAddUp } from "../../../shared/checkedSums";
+import type * as Y from "yjs";
 import type { ChangeProblem } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import {
@@ -23,7 +22,7 @@ import { targetHash } from "../../../shared/proposals";
 import { askedWords } from "../../../shared/raisedWords";
 import type { ReferenceProposal } from "../../../shared/referenceEntries";
 import { rowResultStands } from "../../../shared/rowResults";
-import { isClaim } from "../../../shared/sentences";
+import { hasWords } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import {
   groupedWorkbookFigure,
@@ -45,13 +44,11 @@ import {
 } from "../../../shared/workbookTable";
 import { workbookTakeCount } from "../../agents/workbookPageSize";
 import {
-  ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
   type CheckedVersion,
   type CheckWorking,
   type Citation,
-  type CitedQuote,
   type ClaimChange,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
@@ -62,7 +59,7 @@ import {
   type UnsupportedReason,
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
-import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
+import type { RetainVersion } from "../../documents/retention";
 import { MindReadOnlyError } from "../../errors";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
@@ -71,7 +68,9 @@ import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import type { AskedAgain } from "./askedAgain";
+import { outsideJudgedWith } from "./besideNow";
 import { askAgainByChangedRows, drawAgain, rowsReader } from "./changedRows";
+import { sentencesToRead } from "./checkedWords";
 import { askedIn, askedOf } from "./checkingMark";
 import {
   type CheckDraw,
@@ -80,23 +79,37 @@ import {
   newCheckNumbering,
   newCheckShare,
 } from "./checkShare";
+import {
+  type CheckFrame,
+  type CheckTask,
+  countsNoteLine,
+  isSettled,
+  marksCarried,
+  uncountedNoteHeadings,
+} from "./checkTask";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
+import { createDeliveredContext } from "./contextStanding";
 import { perNoteAsCut } from "./earlierCuts";
+import { blockIdsOf, inAnswerBlock } from "./enclosingBlocks";
 import { explanationLanguage } from "./explanations";
-import { inValueCell, type SentenceFrame } from "./figureOccurrences";
-import { rowGivenWith } from "./fileTableFrame";
+import { createFigureAsks, type FigureAsk } from "./figureAsks";
+import { inValueCell } from "./figureOccurrences";
+import { saysForeignQuote, withoutStrayFigures } from "./foreignQuoteSays";
+import { answerKeys, isChoice, withSigns } from "./formLines";
 import { heldEarlySentences } from "./heldEarly";
+import { landResult, viewKept } from "./landingKeep";
 import {
   type EndedUnkept,
   endedUnkeptFor,
   endedUnkeptResult,
   leftOutCites,
   noSourceOf,
+  OTHER_AMOUNT,
   withoutLeftOutRun,
 } from "./leftOutCites";
 import { contextReader } from "./lineContext";
-import { withoutMailThread } from "./mailThread";
+import { linksTold, savedPagesOf } from "./linkedDocuments";
 import { clausesOf } from "./namedClauses";
 import {
   createCheckAnywayTracker,
@@ -114,25 +127,31 @@ import {
   createShareStandingCache,
   type VerifiedStanding,
 } from "./outsideCache";
-import { outsidePendingMark } from "./outsideMark";
+import { firstCiteOf, outsidePendingMark, rawEvidenceProblem } from "./outsideMark";
 import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
+import {
+  isWalledLine,
+  type OutsideWallGate,
+  outsideWallOmit,
+  settleWalledInNote,
+} from "./outsideWall";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
-import type { DirectRefs, OfferedEntry } from "./referenceEntries";
+import type { DirectRefs } from "./referenceEntries";
 import {
   besideReferences,
   countedLines,
   forgetAsked,
   referenceQuestionsOf,
 } from "./referenceQuestions";
+import { rowNamesOf } from "./rowNames";
 import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
 import { capMap, type TranscriptSearched } from "./searchedTranscripts";
-import { besideHolds, contextKeyOf, frameKeyOf } from "./sentenceFraming";
+import { besideHolds, contextKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
   hasAiText,
   markedSentences,
-  markSentence,
   type SelectedSentence,
   unmarkSentence,
 } from "./sentences";
@@ -150,10 +169,12 @@ import {
   workbookCellsOf,
   workbookTablesFromBlocks,
 } from "./standing";
-import type { SumGap } from "./tableTotals";
+import { needsNoSource, sumsGiven } from "./tableTotals";
 import { foundNoClaimIn } from "./textBox";
+import { takeUnkept, type UnkeptRuns } from "./unkeptRuns";
 import type { MindCheckScope } from "./verify";
-import { createTableCache, type TableCache, type TableClaim } from "./verifyTables";
+import { createTableCache, judgedRow, type TableCache, type TableClaim } from "./verifyTables";
+import { checkableNoteLines } from "./wholeCheckable";
 import { cellAround } from "./workbookCellTree";
 
 export type JudgedVerdict =
@@ -203,6 +224,8 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
    */
   worked?: Worked | null;
   explanation: string | null;
+  /** "Supported" a third time on a quote whose amount is another (#5125): it ends Not checked. */
+  otherAmount?: true;
   /**
    * Sent back to be reported again: "now", so nothing of it lands, or "before" in this check, so it
    * lands and isn't asked for again (#5036).
@@ -226,62 +249,12 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
   opening?: boolean;
   /** Of the `sums` given with it, the ones the agent says its total should add up to (#2994). */
   doesntAddUp?: readonly number[];
+  /** Of the `workings` given with it, the ones it says are meant to be what they come to (#5150). */
+  worksOut?: readonly number[];
 }
 
-/** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
-export interface CheckFrame extends SentenceFrame {
-  id: number;
-}
-
-export interface CheckTask {
-  /**
-   * Names the Note's sentences as numbered here, for every report on them: results after any of
-   * their words changed are refused. Empty when read with `peek` and no draw, which gives each
-   * sentence's id, text and result only.
-   */
-  task: string;
-  /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
-  frames?: CheckFrame[];
-  sentences: {
-    n: number;
-    text: string;
-    grouped?: string;
-    id?: string;
-    frame?: number;
-    cell?: string;
-    row?: string;
-    column?: string;
-    rowText?: string;
-    sums?: SumGap[];
-    /** What stands in the text at each clause it names (#5090). */
-    clauses?: string[];
-    /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
-    result?: string;
-  }[];
-  /** Read with `peek`: the Note's sentences no check judges, such as one found nothing to check, by id. */
-  skippedIds?: string[];
-  /** True when any open sentence carries structural framing in `frames` (#3973). */
-  framed?: boolean;
-  /** True when that framing holds a Note's opening lines (#4873). */
-  opening?: boolean;
-  /** True when any open sentence is a total its rows don't add up to (#2994). */
-  sums?: boolean;
-  /** True when any open sentence names a clause of its own text (#5090). */
-  clauses?: boolean;
-  /** True when any open sentence is of a table whose first row may be its headings (#3318). */
-  firstRow?: boolean;
-  /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
-  referenceOffer?: OfferedEntry[];
-  /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
-  sheets?: string[];
-  /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
-  framingSheets?: string[];
-  /** Two-class framing inputs (Class 1 units/headers/preamble, Class 2 commentary) per sheet (#3974). */
-  sheetFraming?: WorkbookSheetFraming[];
-  /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
-  drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
-}
-
+export { releaseUnlanded } from "./releaseUnlanded";
+export type { CheckFrame, CheckTask };
 export { type CheckDraw, type CheckNumbering, type CheckShare, newCheckNumbering, newCheckShare };
 
 /**
@@ -317,22 +290,11 @@ export function markRefused(
   return matched.size > 0;
 }
 
-/**
- * Gives back every sentence a task holds with no result yet, as when every run has ended: true when
- * any is left to draw. Sentences already refused repeatedly stay out so recovery never loops (#3961).
- */
-export function releaseUnlanded(share: CheckShare, onlyTasks?: ReadonlySet<string>): boolean {
-  for (const [line, task] of share.held) {
-    if (onlyTasks && !onlyTasks.has(task)) continue;
-    if (share.landed.has(line) || share.refused.has(line)) continue;
-    share.held.delete(line);
-    share.left += 1;
-    forgetAsked(share.references, task);
-    const entry = share.tasks.get(task);
-    if (entry) entry.givenBack = true;
-  }
-  return share.left > 0;
-}
+/** Whether one of `tasks` still holds a sentence with no result. */
+export const hasUnlanded = (share: CheckShare, tasks: ReadonlySet<string>): boolean =>
+  [...share.held].some(
+    ([line, task]) => tasks.has(task) && !share.landed.has(line) && !share.refused.has(line),
+  );
 
 export type NotJudgedReason =
   /** The Note is checked against Documents the agent may not read. */
@@ -396,58 +358,7 @@ export interface EvidenceUnkeptResult {
   text?: string;
 }
 
-/** Checks a newly built mark's raw evidence before writing it; null when retention accepts every cite. */
-function rawEvidenceProblem(check: ClaimCheckAttributes): {
-  cite: { document: string; pageFrom: number | null; pageTo: number | null };
-  reason: string;
-} | null {
-  for (const evidence of restsOn(check)) {
-    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
-    const problem = retainedVersionProblem({
-      documentId: evidence.documentId,
-      contentHash: evidence.contentHash,
-      pageFrom: evidence.pageFrom,
-      pageTo: evidence.pageTo,
-      location: evidence.location,
-    });
-    if (problem) {
-      const from = evidence.pageFrom;
-      const to = evidence.pageTo;
-      const reason =
-        isPositiveUnit(from) && isPositiveUnit(to) && from > to
-          ? "reversed-units"
-          : (from === null) !== (to === null)
-            ? "incomplete-units"
-            : from !== null && to !== null && (!isPositiveUnit(from) || !isPositiveUnit(to))
-              ? "invalid-units"
-              : problem;
-      return {
-        cite: {
-          document: evidence.documentName || evidence.documentId,
-          pageFrom: evidence.pageFrom,
-          pageTo: evidence.pageTo,
-        },
-        reason,
-      };
-    }
-  }
-  return null;
-}
-
 const leftOutReason = ({ cited: [first] }: EndedUnkept) => first && { leftOut: first.reason };
-
-/** First non-library citation on a mark, for naming which cite failed retention (#3961). */
-function firstCiteOf(check: ClaimCheckAttributes): EvidenceUnkeptResult["cite"] {
-  for (const evidence of restsOn(check)) {
-    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
-    return {
-      document: evidence.documentName || evidence.documentId,
-      pageFrom: evidence.pageFrom,
-      pageTo: evidence.pageTo,
-    };
-  }
-  return { document: "", pageFrom: null, pageTo: null };
-}
 
 export interface LandedCheck {
   marked: number;
@@ -493,6 +404,8 @@ export interface LandedCheck {
   } | null;
   /** The same of results sent back for another reason, which the answer says with it (#5036). */
   explainToo?: { language: Language; sentences: number[] };
+  /** Results on a figure left unmarked, and what to ask of each again (#5150). */
+  figureAsks?: readonly FigureAsk[];
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
   /** The id of each result this report marked, by its sentence's line (#3948). */
@@ -513,7 +426,7 @@ export interface LandedCheck {
  * Why a change given with a sentence isn't kept: its verdict takes none, its words to change
  * aren't in the sentence exactly once, or what it holds.
  */
-export type ChangeNotKept = "takes-none" | "not-once" | ChangeProblem;
+export type ChangeNotKept = "takes-none" | "not-once" | "not-one-cell" | "box" | ChangeProblem;
 
 /**
  * The Documents a Check of `scope` searches, when an outside agent may read every one of them;
@@ -547,6 +460,8 @@ export interface JudgedOutsideOptions {
   /** The Library's lists as the Note's own Check counts them, for stamping `library-unsettled` (#2525). */
   libraryLists?(mindId: string | null): LibraryLists;
   searched: Searched;
+  /** The names of live Documents, by id. */
+  namesOf?(documentIds: readonly string[]): ReadonlyMap<string, string>;
   /** The results a press asks for again though they stand. */
   askedAgain?: Pick<AskedAgain, "has">;
   /** Whether the Document is a file an agent cited by its path: evidence for what cites it (#3509). */
@@ -578,44 +493,20 @@ export interface JudgedOutsideOptions {
   unread?: UnreadInScope;
   /** Logs a post-edit retention prune failure without throwing after marks were already written (#3961). */
   onRetainError?(mindId: string, error: unknown): void;
+  /** Wall gate for `mindId` when any walled Folder stands outside it; null when open. */
+  wallGateFor?(mindId: string): OutsideWallGate | null;
   now(): Date;
 }
 
-const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
-  "supported",
-  "unsupported",
-  "contradicted",
-]);
-
-const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
-  SETTLED.has(check.state) ||
-  (check.state === "not-checked" && check.reason !== null && SETTLED_NOT_CHECKED.has(check.reason));
-
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
-  isClaim(sentence.text) ||
+  hasWords(sentence.text) ||
   (sentence.figures?.length ?? 0) > 0 ||
   sentence.cited.length > 0;
 
-/** The Block ids of `element` and its enclosing Blocks, so nested cells/items clear their parent Block too. */
-const blockIdsOf = (element: Y.XmlElement): string[] => {
-  const ids: string[] = [];
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    const id = at.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (typeof id === "string" && id !== "") ids.push(id);
-  }
-  return ids;
-};
-
-const inAnswerBlock = (element: Y.XmlElement): boolean => {
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    if (at.nodeName === ANSWER_BLOCK) return true;
-  }
-  return false;
-};
-
 /** A line's words as the User's AI is given them, and told of it by. */
-const givenTextOf = (line: Line) => (line.inWorkbookCell ? line.text : (line.asked ?? line.said));
+const givenTextOf = (line: Line) =>
+  line.inWorkbookCell ? line.text : withSigns(line.element, line.asked ?? line.said);
 
 const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">): string =>
   `${sentence.blockId}\u0000${sentence.occurrence}\u0000${sentence.text}\u0000${sentence.said}`;
@@ -673,6 +564,10 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   const written = explanationLanguage(explanation);
   return written !== null && written !== language;
 }
+
+/** Whether a result's explanation is asked for again, in the Note's language. */
+const explainsInOther = (each: JudgedSentence, sentence: string, language: Language | null) =>
+  inOtherLanguage(each.explanation, language) && !saysForeignQuote(each, sentence);
 
 function workbookSheetsOf(
   blocks: Y.XmlFragment,
@@ -832,14 +727,15 @@ interface GivenSentence {
   occurrence: number;
   text: string;
   said: string;
+  heading?: true;
   /** Serialized framing context handed out with the sentence, so edits to headings/captions/labels invalidate landing (#3973). */
   contextKey?: string;
 }
 
 /** A line a check of the Note judges, with the claim it is judged as. */
 interface Line extends SelectedSentence, Pick<TableClaim, "asked"> {
-  /** Of the mail thread below the draft, which the whole Note's check leaves out. */
-  inMailThread?: boolean;
+  /** The whole Note's check leaves it out (`sentencesToRead`). */
+  isLeftOut?: boolean;
   said: string;
   /** Its key in the Note's list of lines a check found nothing to check in. */
   key: string;
@@ -884,14 +780,14 @@ function linesOf(
     return { verification, lines, every: sentences };
   }
   const every = cachedEverySentence(blocks, false);
-  const own = new Set(withoutMailThread(blocks, every));
+  const own = new Set(sentencesToRead(blocks, every));
   const lines = every.map((sentence) => ({
     ...sentence,
     said: claimTextOf(sentence),
     key: sentenceKey(sentence.text),
     // A value cell's figure is checked whatever a check calls it, as the Note counts it (#2447).
     always: inValueCell(sentence.figures),
-    inMailThread: !own.has(sentence),
+    isLeftOut: !own.has(sentence),
     inWorkbookCell: false,
   }));
   return { verification: null, lines, every };
@@ -1035,30 +931,6 @@ export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): Sh
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
-  const EMPTY_MARKS: readonly ReturnType<typeof markedSentences>[number][] = [];
-
-  /** The marks each line carries on its words as they are now, the Note read once. */
-  const marksCarried = (blocks: Y.XmlFragment) => {
-    const byElement = new Map<Y.XmlElement, ReturnType<typeof markedSentences>>();
-    for (const mark of markedSentences(blocks)) {
-      const list = byElement.get(mark.element);
-      if (list) list.push(mark);
-      else byElement.set(mark.element, [mark]);
-    }
-    return (line: Pick<Line, "element" | "from" | "to" | "text" | "projection">) => {
-      const list = byElement.get(line.element);
-      if (!list) return EMPTY_MARKS;
-      if (list.length === 1) {
-        const only = list[0];
-        return only && only.from < line.to && only.to > line.from && askedOf(only.check, line)
-          ? list
-          : EMPTY_MARKS;
-      }
-      return list.filter(
-        ({ from, to, check }) => from < line.to && to > line.from && askedOf(check, line),
-      );
-    };
-  };
   /**
    * Whether a sentence holds no result that stands for the agent now: the Note counts it as not
    * checked yet, as the Note's own Check reads it, or its result no longer stands for `reader`
@@ -1242,11 +1114,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         stands(check),
     );
   /** The sentences each run ended with no result kept, and whether it was the evidence's keeping. */
-  const unkeptByRun = new Map<
-    string,
-    { mindId: string; ids: Map<string, EndedUnkept["reason"]> }
-  >();
+  const unkeptByRun: UnkeptRuns<PendingUnkept>["unkept"] = new Map();
   const openingTies = createOpeningTies();
+  const deliveredContext = createDeliveredContext();
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
@@ -1264,17 +1134,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const workbook = rawWorkbook
       ? workbookSnapshots.acquire(rawWorkbook.tables, rawWorkbook.activeSkippedItems)
       : undefined;
+    const doc = sentences[0]?.element.doc;
+    const file = doc ? verificationOf(doc) !== null : false;
     workbookSnapshots.release(previous?.workbook);
     given.delete(task);
     given.set(task, {
       mindId,
-      sentences: sentences.map(({ blockId, occurrence, text, said }, index) => {
+      sentences: sentences.map(({ blockId, occurrence, text, said, element }, index) => {
         const contextKey = contextKeys[index] ?? "";
         return {
           blockId,
           occurrence,
           text,
           said,
+          ...(!file && element.nodeName === "heading" && { heading: true as const }),
           ...(contextKey && { contextKey }),
         };
       }),
@@ -1343,10 +1216,28 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const n = kept.numbers[index] ?? index + 1;
       const sentence = byId.get(id);
       if (sentence) matches.push({ sentence, n, contextKey: each.contextKey ?? "" });
-      else if (keepUnchanged) missing.push({ id, n });
+      else if (keepUnchanged || each.heading) missing.push({ id, n });
       else return "changed";
     }
     return { matches, missing };
+  };
+
+  const contextOfLines = (
+    verification: Verification | null,
+    cache: TableCache,
+    title: string,
+    mindId: string,
+    blocks: Y.XmlFragment,
+  ) => {
+    const gate = options.wallGateFor?.(mindId) ?? null;
+    return contextReader(
+      verification,
+      cache,
+      title,
+      savedPagesOf(options.documentVersions()),
+      outsideWallOmit(blocks, gate),
+      gate,
+    );
   };
 
   /** The Documents the Note's Check searches, when all of them are in `reach`. */
@@ -1403,6 +1294,29 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const unkeptInRun = endedInRun?.mindId === mindId ? endedInRun.ids : null;
       if (!scope.ok) return scope;
       const skipped = skippedOf(mindId);
+      const gate = options.wallGateFor?.(mindId) ?? null;
+      const settleAgent = draw?.settleAgent ?? direct?.settleAgent;
+      if (settleAgent && gate) {
+        settleWalledInNote({
+          mindId,
+          agent: settleAgent,
+          gate,
+          scope: scope.check.marked,
+          reader: scope.reader,
+          narrow,
+          content,
+          readLines: (blocks) => {
+            const note = noteReadOf(blocks);
+            const resolvedBasis = resolvedIn(note, skipped);
+            return {
+              lines: checkableNoteLines(mindId, narrow, note.verification, note.lines),
+              isSkipped: (l: Line) => isLineSkipped(l, skipped, resolvedBasis, narrow),
+            };
+          },
+          withResult: options.withResult,
+          now: options.now,
+        });
+      }
       return content.read(mindId, (blocks) => {
         const note = noteReadOf(blocks);
         const { verification, lines, tableCache } = note;
@@ -1415,16 +1329,21 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const verified = draw
           ? unlandMoved(draw.share, blocks, note, skipped, scope.reader, resolvedBasis)
           : null;
+        const active = checkableNoteLines(mindId, narrow, verification, lines);
         const open = (
           narrow
-            ? narrowLinesOf(lines, narrow)
+            ? narrowLinesOf(active, narrow)
             : allAgain
-              ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
-              : pending(blocks, lines, skipped, scope.reader, resolvedBasis, verified)
-        ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
+              ? active.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
+              : pending(blocks, active, skipped, scope.reader, resolvedBasis, verified)
+        ).filter((s) => !unkeptInRun?.has(lineId(s)) && !isWalledLine(s, gate));
         // Read for the results the sentences hold: each is read in full only when given (#1741).
         if (peek && !draw) {
           const carried = marksCarried(blocks);
+          const uncountedHeadingIds =
+            verification === null && lines.some((line) => line.element.nodeName === "heading")
+              ? uncountedNoteHeadings(lines, markedSentences(blocks)).map(lineId)
+              : [];
           return {
             ok: true,
             value: {
@@ -1433,7 +1352,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 const result = carried(sentence).find(({ check }) => isSettled(check))?.check.id;
                 return {
                   n: index + 1,
-                  text: perCellWorkbook ? sentence.text : (sentence.asked ?? sentence.said),
+                  text: givenTextOf(sentence),
                   id: lineId(sentence),
                   ...(result !== undefined && { result }),
                 };
@@ -1441,6 +1360,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               skippedIds: lines
                 .filter((line) => isLineSkipped(line, skipped, resolvedBasis))
                 .map(lineId),
+              ...(uncountedHeadingIds.length > 0 && { uncountedHeadingIds }),
             },
           };
         }
@@ -1465,14 +1385,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const lists = { open, unheld, notHeld };
         const beside = besideReferences(note.references(), draw, direct, lists, lineId);
         const title = options.titleOf?.(mindId) ?? "";
-        const contextOf = contextReader(verification, tableCache, title);
+        const contextOf = contextOfLines(verification, tableCache, title, mindId, blocks);
         const takeCount = draw
           ? perCellWorkbook && !draw.onlyIds
             ? workbookTakeCount(
                 beside.lines,
                 lines,
                 draw.workbookMost ?? draw.most,
-                (item) => contextOf(item.element).cell,
+                (item) => contextOf(item).cell,
               )
             : draw.oneTurnUpTo !== undefined && beside.lines.length <= draw.oneTurnUpTo
               ? beside.lines.length
@@ -1480,7 +1400,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           : beside.lines.length;
         const sentences = draw ? beside.lines.slice(0, takeCount) : beside.lines;
         const offer = sentences.length > 0 ? beside.offer : null;
-        const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
+        const sentenceContexts = sentences.map((sentence) => contextOf(sentence));
         const contextKeys = sentenceContexts.map(contextKeyOf);
         const contextKeyBySentence = new Map(
           sentences.map((sentence, index) => [sentence, contextKeys[index] ?? ""]),
@@ -1488,8 +1408,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         let task = nameOf(
           sentences,
           resolvedBasis,
-          (sentence) =>
-            contextKeyBySentence.get(sentence) ?? contextKeyOf(contextOf(sentence.element)),
+          (sentence) => contextKeyBySentence.get(sentence) ?? contextKeyOf(contextOf(sentence)),
         );
         // A check of every sentence again names its task apart from a plain one of the same
         // sentences, and from an earlier check of every sentence again, so a late report of their
@@ -1550,35 +1469,36 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         const { sheets, framingSheets, sheetFraming } = note.sheets();
         if (!peek && sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
-        const frames: CheckFrame[] = [];
-        const frameIds = new Map<string, number>();
+        const { slides, frames, frameOfIndex, firstBefore, framed, opening } =
+          deliveredContext.buildForTask(
+            task,
+            peek,
+            blocks,
+            verification,
+            sentences,
+            numbers,
+            sentenceContexts,
+            draw !== undefined && !perCellWorkbook && !verification?.sheets ? open : [],
+            contextOf,
+            gate,
+          );
         const carried = peek ? marksCarried(blocks) : null;
         const resultOf = (sentence: Line) => {
           const result = carried?.(sentence).find(({ check }) => isSettled(check))?.check.id;
           return result === undefined ? {} : { result };
         };
         const workbookCells = perCellWorkbook ? workbookCellsOf(verification) : undefined;
+        const linked = linksTold(sentenceContexts, scope.documentIds, options.namesOf);
         const givenSentences = sentences.map((sentence, index) => {
           const ctx = sentenceContexts[index];
-          let frame: number | undefined;
-          if (ctx?.frame) {
-            const key = frameKeyOf(ctx.frame);
-            const existing = frameIds.get(key);
-            if (existing !== undefined) {
-              frame = existing;
-            } else {
-              frame = frames.length + 1;
-              frameIds.set(key, frame);
-              frames.push({ id: frame, ...ctx.frame });
-            }
-          }
+          const frame = frameOfIndex[index];
           const kept = perCellWorkbook
             ? resolvedBasis?.items.get(
                 workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
               )?.rowText
             : undefined;
-          const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
-          const text = perCellWorkbook ? sentence.text : (sentence.asked ?? sentence.said);
+          const rowText = rowTextAsGiven(kept, ctx?.cell, ctx?.sums?.beside);
+          const text = givenTextOf(sentence);
           // Only cells stored by the workbook as numbers are grouped; text cells (postcodes,
           // account/phone numbers, date codes) and Note markdown tables have no numeric type (#4038).
           const isNumericWorkbookCell =
@@ -1589,30 +1509,35 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           return {
             n: numbers[index] ?? index + 1,
             text,
+            ...(index === 0 && firstBefore && { before: firstBefore }),
             ...(grouped !== null && { grouped }),
+            ...(ctx?.takesOnly && { takesOnly: ctx.takesOnly }),
             id: lineId(sentence),
             ...(frame !== undefined && { frame }),
             ...(ctx?.cell !== undefined && { cell: ctx.cell }),
             ...(ctx?.row !== undefined && { row: ctx.row }),
             ...(ctx?.column !== undefined && { column: ctx.column }),
             ...(rowText && { rowText }),
-            ...(ctx?.sums?.gaps && { sums: ctx.sums.gaps }),
+            ...sumsGiven(ctx?.sums),
             ...(ctx?.clauses && clausesOf(blocks, text)),
+            ...linked.of(index),
             ...resultOf(sentence),
           };
         });
-        const readFrames = draw !== undefined && !perCellWorkbook && !verification?.sheets;
-        const framed =
-          frames.length > 0 ||
-          (readFrames && open.some((sentence) => contextOf(sentence.element).frame !== undefined));
-        const opening =
-          frames.some((each) => each.opening !== undefined) ||
-          (readFrames && open.some(({ element }) => contextOf(element).frame?.opening));
-        const holds = besideHolds((draw ? open : sentences).map((each) => contextOf(each.element)));
+        const uncountedHeadings =
+          !draw &&
+          !peek &&
+          !direct &&
+          verification === null &&
+          sentences.some((sentence) => sentence.element.nodeName === "heading")
+            ? uncountedNoteHeadings(sentences, markedSentences(blocks)).length
+            : 0;
+        const holds = besideHolds(draw ? open : sentences, contextOf, scope.documentIds);
         return {
           ok: true,
           value: {
             task,
+            ...(uncountedHeadings > 0 && { uncountedHeadings }),
             ...(frames.length > 0 && { frames }),
             sentences: givenSentences,
             ...(peek && {
@@ -1624,13 +1549,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(opening && { opening: true }),
             ...holds,
             ...(offer && !peek && { referenceOffer: offer }),
+            ...(slides && { slides }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
             ...(sheetFraming.length > 0 && { sheetFraming }),
             ...(draw && {
               drawn: {
-                cited: sentences.map((sentence) => sentence.cited),
+                cited: sentences.map((sentence) =>
+                  sentence.cited.filter((citation) =>
+                    !citation.documentId || !gate
+                      ? true
+                      : gate.keptInside(citation.documentId) === null,
+                  ),
+                ),
+                rowNames: rowNamesOf(sentences, verification),
                 documentIds: [...scope.documentIds],
+                ...linked.drawn,
               },
             }),
           },
@@ -1670,6 +1604,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     toJudge(mindId: string, unmarked = false): number {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
+      const gate = options.wallGateFor?.(mindId) ?? null;
       return content.read(mindId, (blocks) => {
         const note = noteReadOf(blocks);
         const { lines } = note;
@@ -1678,7 +1613,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const proposed = note.references()?.proposed;
         const carried = unmarked ? marksCarried(blocks) : null;
         return pending(blocks, lines, skipped, null, resolvedBasis).filter(
-          (line) => !proposed?.has(line.blockId) && !carried?.(line).length,
+          (line) =>
+            !proposed?.has(line.blockId) && !carried?.(line).length && !isWalledLine(line, gate),
         ).length;
       });
     },
@@ -1709,6 +1645,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         share.held.delete(line);
         share.left += 1;
       }
+    },
+
+    givenContext(mindId: string, task: string, n: number): string | undefined {
+      const page = given.get(task);
+      return page?.mindId === mindId
+        ? page.sentences[page.numbers.indexOf(n)]?.contextKey
+        : undefined;
     },
 
     /** How a page asks about a file's reference list and takes its answer (#4244). */
@@ -1747,10 +1690,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       titleOf: options.titleOf,
       keptOf: (task) => given.get(task),
       idOf: lineId,
-      readNote: (mindId) => content.read(mindId, noteReadOf),
+      readNote: (mindId) =>
+        content.read(mindId, (blocks) => ({ ...noteReadOf(blocks), mindId, blocks })),
       isPerCellWorkbook,
       contextKeyOf: (n, t, l: Line) =>
-        contextKeyOf(contextReader(n.verification, n.tableCache, t)(l.element)),
+        contextKeyOf(contextOfLines(n.verification, n.tableCache, t, n.mindId, n.blocks)(l)),
     }),
 
     /** Keeps only the sentences of `task` whose numbers are in `ns` (for bounded pages, #3941). */
@@ -1768,6 +1712,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }
       given.set(task, { ...known, sentences: nextSentences, numbers: nextNumbers });
     },
+
+    reconcileDelivered: deliveredContext.reconcile,
 
     /**
      * Marks sentences that exceed one bounded check result as Not checked ("too-long") and removes
@@ -1803,14 +1749,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { verification, lines, tableCache } = note;
         const resolvedBasis = resolvedIn(note, skipped);
         if (share) unlandMoved(share, blocks, note, skipped, scope.reader, resolvedBasis);
-        const contextOf = contextReader(verification, tableCache, options.titleOf?.(mindId) ?? "");
+        const contextOf = contextOfLines(
+          verification,
+          tableCache,
+          options.titleOf?.(mindId) ?? "",
+          mindId,
+          blocks,
+        );
         const taskLines = sentencesOf(
           task,
           mindId,
           note.byId(),
           () => pending(blocks, lines, skipped, scope.reader, resolvedBasis),
           resolvedBasis,
-          (sentence) => contextKeyOf(contextOf(sentence.element)),
+          (sentence) => contextKeyOf(contextOf(sentence)),
         );
         if (typeof taskLines === "string") return { ok: false, reason: taskLines };
         const kept = given.get(task);
@@ -1840,7 +1792,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             sentence.said,
             kept?.givenAt,
           );
-          markSentence(sentence.element, sentence.from, sentence.to, markedMark);
+          landResult(sentence, markedMark);
           if (share) {
             const id = lineId(sentence);
             share.landed.add(id);
@@ -1887,6 +1839,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     progress(mindId: string, share: CheckShare): { done: number; total: number; pending: number } {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
+      const gate = options.wallGateFor?.(mindId) ?? null;
       return content.read(mindId, (blocks) => {
         let done = 0;
         let total = 0;
@@ -1895,11 +1848,23 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
         unlandMoved(share, blocks, note, skipped, null, resolvedBasis);
+        const returned = new Set(
+          [...share.tasks.values()].filter((task) => task.givenBack).flatMap((task) => task.lines),
+        );
         for (const line of countedLines(note.references(), share, lines, lineId)) {
           const id = lineId(line);
           total += 1;
           // Where the same words had nothing to check elsewhere, no page gives this copy any more.
-          if (share.landed.has(id) || isLineSkipped(line, skipped, resolvedBasis)) done += 1;
+          if (
+            share.landed.has(id) ||
+            (note.verification === null &&
+              line.element.nodeName === "heading" &&
+              returned.has(id) &&
+              !share.held.has(id)) ||
+            isLineSkipped(line, skipped, resolvedBasis) ||
+            isWalledLine(line, gate)
+          )
+            done += 1;
           else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
         }
         return { done, total, pending };
@@ -1981,7 +1946,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : null;
           const isOpen = isPending(blocks, skipped, scope.reader, liveResolved, verified);
           const title = options.titleOf?.(mindId) ?? "";
-          const contextOf = contextReader(verification, tableCache, title);
+          const contextOf = contextOfLines(verification, tableCache, title, mindId, blocks);
           const framing = framingPartsReader(title);
           const tieState = openingTies.stateFor(share, effectiveRunKey);
           const kept = given.get(task);
@@ -1992,7 +1957,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             note.byId(),
             () => (narrow ? narrowLinesOf(lines, narrow) : lines.filter(isOpen)),
             liveResolved,
-            (sentence) => contextKeyOf(contextOf(sentence.element)),
+            (sentence) => contextKeyOf(contextOf(sentence)),
             share !== undefined && verification === null,
           );
           if (typeof taskLines === "string") return { ok: false, reason: taskLines };
@@ -2017,10 +1982,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             judged,
             isFileCheck: verification !== null,
             hasKept: kept?.mindId === mindId,
-            liveContextKey: (sentence) => contextKeyOf(contextOf(sentence.element)),
+            liveContextKey: (sentence) => contextKeyOf(contextOf(sentence)),
             framing,
             owned: (sentence) => !share || share.held.get(lineId(sentence)) === task,
           });
+          deliveredContext.addChangedBefore(task, sentences, numbers, verification, framingChanged);
           let handoutEval: ResolvedWorkbookBasis | undefined;
           if (perCellWorkbook && verification && liveTables && liveBases && liveResolved) {
             const batchNewSkips = new Set<string>();
@@ -2132,6 +2098,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const explainAgain: number[] = [];
           const explainAgainTexts: { n: number; text: string }[] = [];
           const explainToo: number[] = [];
+          const asks = createFigureAsks(explainAsked);
           const changesNotKept: LandedCheck["changesNotKept"] = [];
           const replacedOutsideScope: number[] = [];
           const rows = rowsReader();
@@ -2218,7 +2185,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               sentence.said,
             );
             if (workbookItem) deleteCellSkips(sentence.blockId, workbookItem.sentenceIndex);
-            markSentence(sentence.element, sentence.from, sentence.to, notCheckedMark);
+            landResult(sentence, notCheckedMark);
             verdicts.push({ id, verdict: "not_checked" });
             marked++;
             landedResult.add(n);
@@ -2238,13 +2205,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const planned: OutsidePlannedAction<Line>[] = [];
 
           for (const given of judged) {
-            const each = withoutLeftOutRun(given, leftOut);
-            const index = numbers.indexOf(each.n);
+            const index = numbers.indexOf(given.n);
             const sentence = index >= 0 ? sentences[index] : undefined;
             if (!sentence) {
-              if (!missingNumbers.has(each.n)) unknownSet.add(each.n);
+              if (!missingNumbers.has(given.n)) unknownSet.add(given.n);
               continue;
             }
+            const each = withoutStrayFigures(
+              withoutLeftOutRun(given, leftOut),
+              givenTextOf(sentence),
+            );
             if (reported.has(each.n)) continue;
             const id = lineId(sentence);
             // In a shared check a sentence lands from the one task that holds it (#3946).
@@ -2258,8 +2228,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               if (share && share.held.get(id) === task && share.held.delete(id)) share.left += 1;
               continue;
             }
-            if (each.sentBack === "now") {
-              if (explainAsked && inOtherLanguage(each.explanation, language)) {
+            const isAsked = asks.asks(id, each, givenTextOf(sentence), contextOf(sentence).sums);
+            if (isAsked || each.sentBack === "now") {
+              if (explainAsked && explainsInOther(each, givenTextOf(sentence), language)) {
                 explainAsked.add(id);
                 explainToo.push(each.n);
               }
@@ -2292,13 +2263,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               runPrevInvalid?.delete(id);
               continue;
             }
-            const sums = contextOf(sentence.element).sums?.checked(each.doesntAddUp);
-            // A total that doesn't add up states something, so its result is kept to say so.
-            const states = each.verdict === "nothing-to-check" && sums && doesntAddUp(sums);
+            const sums = contextOf(sentence).sums?.checked(each.doesntAddUp, each.worksOut);
             const decision = checkAnywayTracker.classify(
               effectiveRunKey,
               id,
-              states ? { ...each, verdict: "not-found" as const } : each,
+              needsNoSource(each, sums) ? { ...each, verdict: "not-found" as const } : each,
               sentence.always,
               narrow,
               language,
@@ -2323,6 +2292,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               scopeAllDocumentIds: scope.scopeAllDocumentIds,
               citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
               citedOutside: options.citedOutside,
+              wall: options.wallGateFor?.(mindId),
               length: sentence.said.length,
               sentence: sentence.asked ?? sentence.said,
               values,
@@ -2335,7 +2305,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
                   )
                 : undefined;
-            const workbookBasisHash = workbookItem?.basisHash;
             const readBy = rows.recordOf(each.rowsApply, workbookItem, handoutEval);
             const mark = outsidePendingMark({
               sums,
@@ -2346,15 +2315,18 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ...askedIn(sentence),
               scope: scope.check.marked,
               checkedAt: at,
-              judgedWith: verification
-                ? {
-                    file:
-                      workbookBasisHash ??
-                      judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
-                    ...(!verification.sheets && rowGivenWith(sentence.element, tableCache)),
-                    ...(readBy !== undefined && { rows: readBy }),
-                  }
-                : { frame: framing(sentence.element).frame },
+              judgedWith: outsideJudgedWith(
+                sentence,
+                verification,
+                tableCache,
+                options.documentVersions(),
+                deliveredContext.forNumber(task, each.n),
+                verification
+                  ? (workbookItem?.basisHash ??
+                      judgedWithOf(sentence, verification, skipped, handoutEval, tableCache))
+                  : framing(sentence.element).frame,
+                readBy,
+              ),
             });
             const { fullMark, givenChangeVal } = finishOutsideMark({
               ...resolved,
@@ -2369,9 +2341,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 reach,
               ),
               sentenceText: askedWords(askedIn(sentence)),
+              cells:
+                verification &&
+                (judgedRow(sentence, workbookCellsOf(verification), tableCache)?.cells ?? null),
+              isChoice: (words) => isChoice(sentence.element, words),
               chart: values !== null,
               worked,
             });
+            if (each.otherAmount) {
+              planned.push({ ...OTHER_AMOUNT, each, sentence, id, mark, workbookItem });
+              continue;
+            }
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = itself
               ? {
@@ -2489,16 +2469,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     addSkip(workbookSkipKey(item.sentence.blockId, basis.sentenceIndex, readBy));
                 }
               } else {
-                addSkip(item.sentence.key);
+                for (const key of answerKeys(item.sentence) ?? [item.sentence.key]) addSkip(key);
                 if (verification)
                   for (const row of rowKeysSaying(lines, item.sentence.key)) addSkip(row);
               }
-              unmarkSentence(
-                item.sentence.element,
-                item.sentence.from,
-                item.sentence.to,
-                "check-against-documents",
-              );
+              if (!viewKept(item.sentence))
+                unmarkSentence(
+                  item.sentence.element,
+                  item.sentence.from,
+                  item.sentence.to,
+                  "check-against-documents",
+                );
               clearUnrepaired(item.id);
               runPrevInvalid?.delete(item.id);
               landedResult.add(item.each.n);
@@ -2557,7 +2538,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               item.each.sentBack !== "before" &&
               !explainAsked.has(item.id) &&
               item.result.verdict !== "not-checked" &&
-              inOtherLanguage(item.each.explanation, language)
+              explainsInOther(item.each, givenTextOf(item.sentence), language)
             ) {
               explainAsked.add(item.id);
               explainAgain.push(item.each.n);
@@ -2575,12 +2556,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
             // A line judged as a sentence is no longer left out with its Block (#4244).
             else skipped.delete(blockLineKey(item.sentence.blockId, item.sentence.key));
-            markSentence(
-              item.sentence.element,
-              item.sentence.from,
-              item.sentence.to,
-              item.fullMark,
-            );
+            landResult(item.sentence, item.fullMark);
             marked++;
             verdicts.push({ id: item.id, verdict: verdictKindOf(item.result) });
             landedResult.add(item.each.n);
@@ -2623,7 +2599,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const id = lineId(sentence);
             if (landedResult.has(n)) {
               share.landed.add(id);
-              if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
+              const skippedHeading =
+                verification === null &&
+                sentence.element.nodeName === "heading" &&
+                isLineSkipped(sentence, skipped, liveResolved);
+              if (skippedHeading) share.landedResults.delete(id);
+              else if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
             } else if (
               framingChanged.has(n) &&
               share.held.get(id) === task &&
@@ -2690,6 +2671,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               changesNotKept,
               ...(replacedOutsideScope.length > 0 && { replacedOutsideScope }),
               ...rows.told(),
+              ...asks.told(),
               explainIn:
                 language !== null && explainAgain.length > 0
                   ? { language, sentences: explainAgain, texts: explainAgainTexts }
@@ -2756,6 +2738,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               verifiedAfter,
             )) {
               if (!needsCheck(sentence, sentence.always) || outsideNotChecked(sentence)) continue;
+              if (!countsNoteLine(sentence, marksByEl.get(sentence.element) ?? [])) continue;
               pendingKeys.add(sentence.key);
               const blockIds = blockIdsOf(sentence.element);
               for (const id of blockIds) remainingIds.add(id);
@@ -2821,6 +2804,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const ended = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
           return !(ended?.mindId === mindId && ended.ids.has(lineId(each)));
         };
+        const gate = options.wallGateFor?.(mindId) ?? null;
         return {
           ok: true,
           value: {
@@ -2840,7 +2824,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     verifiedNow,
                   );
                   const left = (each: Line) =>
-                    isNarrowLine(each, narrow) && open(each) && notEnded(each);
+                    isNarrowLine(each, narrow) &&
+                    !isWalledLine(each, gate) &&
+                    open(each) &&
+                    notEnded(each);
                   // Sentences are drawn in the Note's order: what is left is most likely after these.
                   const last = drawn.at(-1);
                   const after = last ? lines.indexOf(last) + 1 : 0;
@@ -2848,7 +2835,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }),
               unskipped: () =>
                 lines
-                  .filter((e) => !isLineSkipped(e, skippedNow, resolvedNow, narrow) && notEnded(e))
+                  .filter(
+                    (e) =>
+                      !isLineSkipped(e, skippedNow, resolvedNow, narrow) &&
+                      !isWalledLine(e, gate) &&
+                      notEnded(e),
+                  )
                   .map(lineId),
             },
           },
@@ -2867,44 +2859,24 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     /**
      * Marks any sentences still awaiting repair from unretainable evidence as not checked when a
      * check ends, and returns how many sentences ended with unkept evidence in this check (#3961).
+     * A check of only some sentences ends for those `within` it: the rest wait for their own.
      */
-    finalizeUnkept(mindId: string, share?: CheckShare, runKey?: string): number {
-      const isPrefix = runKey?.endsWith(":") ?? false;
-      const allRunKeys = () => [
-        ...new Set([...unrepairedByRun.keys(), ...unkeptByRun.keys(), ...prevInvalidByRun.keys()]),
-      ];
-      const keys =
-        runKey === undefined
-          ? allRunKeys()
-          : isPrefix
-            ? allRunKeys().filter((key) => key.startsWith(runKey))
-            : [runKey];
-      const pendingEntries: PendingUnkept[] = [];
-      const seenIds = new Set<string>();
-      for (const key of keys) {
-        const entries = unrepairedByRun.get(key);
-        let touched = false;
-        if (entries) {
-          for (const [id, entry] of entries) {
-            if (entry.mindId !== mindId) continue;
-            touched = true;
-            entries.delete(id);
-            if (!seenIds.has(id) && !share?.landed.has(id)) {
-              seenIds.add(id);
-              pendingEntries.push(entry);
-            }
-          }
-          if (entries.size === 0) unrepairedByRun.delete(key);
-        }
-        if (touched || runKey !== undefined) prevInvalidByRun.delete(key);
-      }
-      const partyUnkept = new Set<string>();
-      for (const key of keys) {
-        const ended = unkeptByRun.get(key);
-        if (!ended || ended.mindId !== mindId) continue;
-        for (const [id, reason] of ended.ids) if (reason === "evidence-unkept") partyUnkept.add(id);
-        unkeptByRun.delete(key);
-      }
+    finalizeUnkept(
+      mindId: string,
+      share?: CheckShare,
+      runKey?: string,
+      within?: SingleSentenceCheckScope,
+    ): number {
+      const inside =
+        within &&
+        content.read(
+          mindId,
+          (blocks) => new Set(narrowLinesOf(noteReadOf(blocks).lines, within).map(lineId)),
+        );
+      const { waiting: pendingEntries, ended: partyUnkept } = takeUnkept(
+        { unrepaired: unrepairedByRun, unkept: unkeptByRun, prevInvalid: prevInvalidByRun },
+        { mindId, runKey, landed: share?.landed, inside },
+      );
       if (pendingEntries.length === 0) return partyUnkept.size;
       const at = options.now().toISOString();
       const request = randomUUID();
@@ -2948,7 +2920,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             mindId,
             sentence.said,
           );
-          markSentence(sentence.element, sentence.from, sentence.to, full);
+          landResult(sentence, full);
           share?.landed.add(id);
           share?.landedResults.set(id, full.id);
           if (entry.ended.reason === "evidence-unkept") {

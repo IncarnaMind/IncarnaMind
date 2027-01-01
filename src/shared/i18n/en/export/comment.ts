@@ -19,7 +19,9 @@ export const messages = {
   "export.comment.sentence.documentsCover":
     "The Documents checked support {covered}, not the parts about {uncovered}.",
   "export.comment.sentence.needs-recheck.context":
-    "Needs re-check: what stands above it has changed since it was checked.",
+    "Needs re-check: the surrounding context has changed since it was checked.",
+  "export.comment.sentence.needs-recheck.document-not-cited":
+    "Needs re-check: a Document it was checked against is marked Not cited.",
   "export.comment.sentence.needs-recheck.document-removed":
     "Needs re-check: a Document it was checked against was deleted.",
   "export.comment.sentence.needs-recheck.edited": "Needs re-check: changed since it was checked.",
@@ -27,10 +29,12 @@ export const messages = {
     "Needs re-check: checked before each of its figures was checked with its own source.",
   "export.comment.sentence.needs-recheck.library":
     "Needs re-check: the Documents have changed since it was checked.",
+  "export.comment.sentence.needs-recheck.linked-page":
+    "Needs re-check: it links to a page that is new since it was checked.",
   "export.comment.sentence.needs-recheck.new-version":
     "Needs re-check: a Document it was checked against has a new version.",
   "export.comment.sentence.needs-recheck.reach":
-    "Needs re-check: it rests on a Document outside the Folders the agent reads.",
+    "Needs re-check: it rests on a Document outside the Folders the AI reads.",
   "export.comment.sentence.needs-recheck.referent":
     "Needs re-check: the record cite its Id. or supra refers back to has changed.",
   "export.comment.sentence.needs-recheck.scope":
@@ -38,19 +42,20 @@ export const messages = {
   "export.comment.sentence.needs-recheck.search-scope":
     "Needs re-check: the note’s Search scope has changed since.",
   "export.comment.sentence.notFound": "Not found in the Documents checked.",
-  "export.comment.sentence.inNote": "In this note: “{sentence}”",
+  "export.comment.sentence.inNote": "In this footnote: “{sentence}”",
+  "export.comment.sentence.inEndnote": "In this endnote: “{sentence}”",
   "export.comment.sentence.ownWorkings":
     "Unsupported: only the author’s own working file says this.",
-  "export.comment.sentence.placed": "{said} ({source})",
-  "export.comment.sentence.quoted": "{said} (“{quote}”, {source})",
+  "export.comment.sentence.placed": "{said} ({source}).",
+  "export.comment.sentence.quoted": "{said} (“{quote}”, {source}).",
   "export.comment.sentence.unsupported.citation":
     "Unsupported: the Citation supports {covered}, not the parts about {uncovered}.",
   "export.comment.sentence.unsupported.citations":
     "Unsupported: the Citations support {covered}, not the parts about {uncovered}.",
   "export.comment.sentence.unsupported.covers":
-    "Unsupported: the Documents support {covered}, not the parts about {uncovered} (“{quote}”, {source})",
+    "Unsupported: the Documents support {covered}, not the parts about {uncovered} (“{quote}”, {source}).",
   "export.comment.sentence.unsupported.differs":
-    "Unsupported: the Documents checked say something different (“{quote}”, {source})",
+    "Unsupported: the Documents checked say something different (“{quote}”, {source}).",
   "export.comment.sentence.unsupported.notConfirmed":
     "Unsupported: a passage may say otherwise, but the check couldn’t confirm it.",
   "export.comment.sentence.unsupported.notConfirmed.reason":

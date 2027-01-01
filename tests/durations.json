@@ -570,7 +570,6 @@
   "tests/core/unsupportedPart.test.ts": 0,
   "tests/core/untitledStreamedWrite.test.ts": 1,
   "tests/core/usageData.test.ts": 4.8,
-  "tests/core/usualAnswerWait.test.ts": 0.4,
   "tests/core/verbatimChecks.test.ts": 25.9,
   "tests/core/verify.test.ts": 8.8,
   "tests/core/verifySortFreshness.test.ts": 6.5,

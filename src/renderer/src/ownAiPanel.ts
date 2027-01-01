@@ -2,6 +2,7 @@
  * Asking goes to the User's own AI (#3373, #3612, #3767): a Note asks it from its foot, or says
  * there how to connect one (#3764), and ⌘J hands it the Note or the Document in front.
  */
+import { create } from "zustand";
 import type { AgentPairing, ChatReadiness, Meeting } from "../../core/api";
 import {
   agentsToAsk,
@@ -14,6 +15,7 @@ import {
   useNoteAgentsRead,
   useReadAgentsToAsk,
 } from "./askYourAi";
+import { askableKeyOf, useAskable } from "./askYourAiStore";
 import { useClaudeCodeInstallAvailability } from "./claudeCodeInstall";
 import { assistantTabOf, documentsOnScreenOf, groupsMerged } from "./layoutSlice";
 import { useAppStore } from "./store";
@@ -127,13 +129,73 @@ function useReadAskedOn(): void {
   useReadAgentsToAsk(on.mindId, on.documentId ?? undefined);
 }
 
+/**
+ * Whether who ⌘J should ask hasn't answered yet: either the connected AIs haven't loaded at all,
+ * or at least one is connected and the Note or Document in front hasn't answered yet (#1741).
+ */
+export function askablePendingNow(): boolean {
+  const { byMind } = useAskable.getState();
+  const all = byMind[""];
+  if (all === undefined) return true;
+  if (all.length === 0) return false;
+  const { layout } = useAppStore.getState();
+  const merged = groupsMerged();
+  const tab = assistantTabOf(layout, merged);
+  const mindId = tab?.item.kind === "mind" ? tab.item.mindId : null;
+  const [documentId = null] = documentsOnScreenOf(layout, merged);
+  if (mindId !== null && byMind[askableKeyOf(mindId)] === undefined) return true;
+  const on = askedOn(mindId, documentId, mindId === null ? null : agentsToAsk(mindId));
+  if (on.mindId === null && on.documentId === null) return false;
+  return byMind[askableKeyOf(on.mindId, on.documentId ?? undefined)] === undefined;
+}
+
 /** Reads now who can be asked, and about what ⌘J asks about. */
 export async function readAskedOnNow(): Promise<void> {
-  const { mindId, documentId } = askedOnOf(groupsMerged());
+  const { layout } = useAppStore.getState();
+  const merged = groupsMerged();
+  const tab = assistantTabOf(layout, merged);
+  const mindId = tab?.item.kind === "mind" ? tab.item.mindId : null;
+  const [documentId = null] = documentsOnScreenOf(layout, merged);
   await Promise.all([
     loadConnectedAgents(),
-    (mindId ?? documentId) !== null && preloadAgentsToAsk(mindId, documentId ?? undefined),
+    mindId !== null && preloadAgentsToAsk(mindId),
+    documentId !== null && preloadAgentsToAsk(null, documentId),
   ]);
+}
+
+interface PickedAgent {
+  pairingId: string;
+  whenTopId: string;
+}
+
+const usePickedPill = create<{ byMind: Readonly<Record<string, PickedAgent>> }>()(() => ({
+  byMind: {},
+}));
+
+/** Remembers the AI the User picked from a Note's Ask pill menu (#4120). */
+export function pickPillAgent(mindId: string, pairingId: string): void {
+  const topId = agentsToAsk(mindId)[0]?.id;
+  if (!topId) return;
+  usePickedPill.setState(({ byMind }) => {
+    const next = { ...byMind };
+    if (pairingId === topId) delete next[mindId];
+    else next[mindId] = { pairingId, whenTopId: topId };
+    return { byMind: next };
+  });
+}
+
+export function clearPickedPillAgents(): void {
+  usePickedPill.setState({ byMind: {} });
+}
+
+function withPickedFirst(
+  agents: readonly AgentPairing[],
+  picked: PickedAgent | undefined,
+): readonly AgentPairing[] {
+  if (!picked || agents[0]?.id !== picked.whenTopId) return agents;
+  const chosen = agents.find((each) => each.id === picked.pairingId);
+  if (!chosen || chosen.id === agents[0].id) return agents;
+  return [chosen, ...agents.filter((each) => each.id !== chosen.id)];
 }
 
 /**
@@ -145,8 +207,9 @@ export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
   useReadAgentsToAsk(mindId);
   const agents = useAgentsToAsk(mindId);
   const noteAgents = useNoteAgentsRead(mindId);
+  const picked = usePickedPill((state) => state.byMind[mindId]);
   if (noteAgents === null) return null;
-  return pillOf({ mindId, documentId: null }, agents, noteAgents);
+  return pillOf({ mindId, documentId: null }, withPickedFirst(agents, picked), noteAgents);
 }
 
 /**
@@ -156,7 +219,12 @@ export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
 export function ownAiPillNow(): OwnAiPill | null {
   const on = askedOnOf(groupsMerged());
   const outside = agentsToAsk(on.mindId, on.documentId ?? undefined);
-  return pillOf(on, outside, on.mindId !== null ? noteAgentsNow(on.mindId) : outside);
+  const picked = on.mindId === null ? undefined : usePickedPill.getState().byMind[on.mindId];
+  return pillOf(
+    on,
+    withPickedFirst(outside, picked),
+    on.mindId !== null ? noteAgentsNow(on.mindId) : outside,
+  );
 }
 
 /**

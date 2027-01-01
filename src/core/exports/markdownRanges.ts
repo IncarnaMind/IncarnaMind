@@ -80,6 +80,38 @@ export function renderTopBlocksWithRanges(
   return { body: rendered.join("\n\n"), blockRanges, headings };
 }
 
+const isBlankParagraph = (block: Block) =>
+  block.kind === "paragraph" &&
+  block.content.every(
+    (each) => each.kind === "break" || (each.kind === "text" && !each.text.trim()),
+  );
+
+/**
+ * The lists that come right after one of their own kind, blank paragraphs left out as Markdown
+ * leaves them out: written with the same marker the two would be read as one, numbered through.
+ * `levelTold`: a list that starts deeper has its level written above it, which parts it already.
+ */
+export function listsAfterTheirLike(blocks: readonly Block[], levelTold: boolean): Set<Block> {
+  const after = new Set<Block>();
+  let before: Block | undefined;
+  for (const block of blocks) {
+    if (isBlankParagraph(block)) continue;
+    const alike =
+      block.kind === "list" &&
+      before?.kind === "list" &&
+      block.ordered === before.ordered &&
+      !(levelTold && block.numbering?.level);
+    if (alike && before && !after.has(before)) after.add(block);
+    before = block;
+  }
+  return after;
+}
+
+/** A break after a paragraph's last words shows nothing, and Markdown would show its backslash. */
+export function withoutLastBreaks(content: readonly Inline[]): readonly Inline[] {
+  return content.slice(0, content.findLastIndex((each) => each.kind !== "break") + 1);
+}
+
 /** A column's cell in a table's delimiter row, which says how the column is aligned. */
 export function delimiter(align: TableAlign | undefined): string {
   switch (align) {
@@ -94,28 +126,37 @@ export function delimiter(align: TableAlign | undefined): string {
   }
 }
 
-/** Text with CriticMarkup's delimiters escaped, so only the writer opens or closes a change or its note. */
+/**
+ * Text with CriticMarkup's delimiters escaped, so only the writer opens or closes a change or its
+ * note. Not in a code span, which would show the backslash.
+ */
 export const notCriticMarkup = (text: string) =>
-  text.replace(/\{(?=\+\+|--|>>|~~|==)/g, "\\{").replace(/(\+\+|--|<<|~~|==)\}/g, "$1\\}");
+  text.replace(
+    /\\[\\`]|(`+)(?!`).*?(?<!`)\1(?!`)|(\{)(?=\+\+|--|>>|~~|==)|(\+\+|--|<<|~~|==)\}/gs,
+    (all, _code, opening, closing) => (opening ? "\\{" : closing ? `${closing}\\}` : all),
+  );
 
 export function codeSpan(text: string, inTable: boolean): string {
   const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
-  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  // A space at both ends is taken off when the code is read.
+  const pad = /^`|`$|^ .*[^ ].* $/s.test(text) ? " " : "";
   const code = inTable ? text.replace(/\|/g, "\\|") : text;
   return `${fence}${pad}${code}${pad}${fence}`;
 }
 
 /**
- * Escapes what would start a heading, a quote, a list or a thematic break at
- * the start of a line of a paragraph.
+ * Escapes what would start a heading, a quote, a list or a thematic break at the start of a line of
+ * a paragraph, without the spaces before its words: they show nothing, and would make a list item's
+ * own list no longer its own, or the line code.
  */
 export function escapeLineStart(line: string): string {
-  const indent = /^ {0,3}/.exec(line)?.[0] ?? "";
-  const rest = line.slice(indent.length);
-  if (/^(#{1,6}|[+-])([ \t]|$)/.test(rest) || rest.startsWith(">")) return `${indent}\\${rest}`;
-  if (/^(-+|=+)[ \t]*$/.test(rest)) return `${indent}\\${rest}`;
-  const ordered = /^(\d{1,9})[.)]([ \t]|$)/.exec(rest);
-  if (ordered?.[1]) return `${indent}${ordered[1]}\\${rest.slice(ordered[1].length)}`;
-  return line;
+  const text = line.replace(/^[ \t]+/, "");
+  // "\[" would begin a formula for readers that take LaTeX's brackets; its "\]" keeps it from being a link.
+  if (text.startsWith("\\[")) return text.slice(1);
+  if (/^(#{1,6}|[+-])([ \t]|$)/.test(text) || text.startsWith(">")) return `\\${text}`;
+  if (/^(-+|=+)[ \t]*$/.test(text)) return `\\${text}`;
+  const ordered = /^(\d{1,9})[.)]([ \t]|$)/.exec(text);
+  if (ordered?.[1]) return `${ordered[1]}\\${text.slice(ordered[1].length)}`;
+  return text;
 }

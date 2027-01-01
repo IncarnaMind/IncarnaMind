@@ -154,13 +154,25 @@ export const isMeetingNotesPurpose = (
 ): purpose is Extract<NoteRequestPurpose, { kind: "meeting-notes" }> =>
   purpose?.kind === "meeting-notes";
 
+export const keepUnlinkedProblem = (
+  purpose: NoteRequestPurpose | undefined,
+  reason: string,
+  linkable: boolean | undefined,
+): boolean => linkable === false && (reason !== "declined" || isMeetingNotesPurpose(purpose));
+
 /** Whether this request tells the AI `USER_TOKEN` for the User (#4864). */
 export const meetingTellsUserName = (
   purpose: NoteRequestPurpose | undefined,
-  meeting: { stopped?: boolean; documentId?: string | null; kind?: string } | null,
+  meeting: {
+    stopped?: boolean;
+    documentId?: string | null;
+    kind?: string;
+    noMe?: boolean;
+  } | null,
   authorName: string | null | undefined,
 ): boolean =>
   isMeetingNotesPurpose(purpose) &&
+  !meeting?.noMe &&
   Boolean(meeting?.stopped && meeting.documentId && meeting.kind !== "memo") &&
   (authorName?.trim() ?? "") !== "";
 

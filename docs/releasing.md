@@ -11,7 +11,7 @@ npm run dist         # the installers for the current system; never published
 
 ## Cutting a release
 
-Before you tag, run the [checks by hand](agents/checks.md#before-a-release-by-hand), the Windows sweep among them.
+Before you tag, run the [checks by hand](agents/checks.md#before-a-release-by-hand), the smoke sweep on Windows and macOS among them.
 
 1. Set the version, commit it and tag it: `npm version 1.2.3`. This updates `package.json` and `package-lock.json`, commits, and creates the tag `v1.2.3`.
 2. Push the commit and the tag: `git push && git push origin v1.2.3`.

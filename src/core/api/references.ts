@@ -1,4 +1,5 @@
 import type { CitationStyleId } from "../../shared/citationStyles";
+import type { RestatedQuote } from "../../shared/restated";
 import type { Language } from "../language";
 import type { CitationCheck, CitationCheckReason } from "./citationBasics";
 import type {
@@ -148,6 +149,8 @@ export interface Document {
   readAlike?: readonly string[];
   /** A Transcript's own: see `TranscriptVersions`. */
   transcript?: TranscriptVersions;
+  /** Quotes of it that stand elsewhere, or read otherwise, since the same file was read again. */
+  restated?: readonly RestatedQuote[];
   /**
    * The file, where the User keeps it on this computer: an absolute path.
    * IncarnaMind never changes the file. A web page's is its snapshot, in the
@@ -248,6 +251,8 @@ export interface Document {
    * web page, a Transcript).
    */
   properties: FileProperties | null;
+  /** The web address a page saved as a file names as its own (#5152). */
+  savedFrom?: string | null;
   /**
    * The Document's own title (#213), for when its file name is machine-made
    * (a UUID, "Untitled"): the title in its properties, else its first
@@ -341,6 +346,12 @@ export interface Document {
   updatedAt: string;
 }
 
+/** A Mind's snapshot as a source, just saved (#335). */
+export interface MindSourceSaved extends Document {
+  /** How many Blocks the User left out of what an AI is given, which the snapshot doesn't hold (ADR-0022). */
+  leftOut: number;
+}
+
 /** What taking a new snapshot of a Mind changed, and what Undo puts back (#335). */
 export interface MindSourceUpdate {
   document: Document;
@@ -352,6 +363,8 @@ export interface MindSourceUpdate {
   snapshotText: string;
   /** When this snapshot was taken, ISO 8601, UTC. */
   snapshotAt: string;
+  /** As `MindSourceSaved.leftOut`. */
+  leftOut: number;
 }
 
 /** What converting a file to the format IncarnaMind reads did (#762). */

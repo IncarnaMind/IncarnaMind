@@ -72,6 +72,7 @@ const NOTE_TURN_PROBLEMS = {
   declined: true,
   "settings-invalid": true,
   "settings-unreadable": true,
+  "git-bash": true,
 } as const satisfies Record<NoteTurnProblem, true>;
 
 const CLIENT_SET: ReadonlySet<string> = new Set(AGENT_CLIENT_IDS);

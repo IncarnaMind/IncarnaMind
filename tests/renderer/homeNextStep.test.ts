@@ -35,6 +35,7 @@ const health = (parts: Partial<NoteHealth> = {}): NoteHealth => ({
   notYetCited: [],
   citable: [],
   ownViews: [],
+  worksOut: [],
   checkable: 0,
   supported: 0,
   checkedAt: null,

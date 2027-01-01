@@ -2,8 +2,9 @@
 import * as Y from "yjs";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { FOOTNOTE_NODE } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import { layout } from "../../proposals/write";
-import { type TableLayout, tableCellContext } from "./figureOccurrences";
+import { type TableLayouts, tableCellContext } from "./figureOccurrences";
 import { readTextOf, sentenceSpansIn } from "./readText";
 import { wordsOf } from "./sentences";
 
@@ -14,7 +15,7 @@ export const holderOf = (element: Y.XmlElement): Y.XmlElement =>
   isFootnote(element) && element.parent instanceof Y.XmlElement ? element.parent : element;
 
 /** Where the sentence a footnote's number stands on is in its paragraph; null for anything else. */
-function notedSentence(footnote: Y.XmlElement): { from: number; to: number } | null {
+export function notedSentence(footnote: Y.XmlElement): { from: number; to: number } | null {
   const holder = holderOf(footnote);
   if (holder === footnote) return null;
   const start = layout(holder).find(({ node }) => node === footnote)?.start;
@@ -28,13 +29,11 @@ function notedSentence(footnote: Y.XmlElement): { from: number; to: number } | n
 }
 
 /** The sentence a footnote is said of, a cell's with what names it; null for any other element. */
-export function notedWords(
-  element: Y.XmlElement,
-  layouts?: Map<Y.XmlElement, TableLayout>,
-): string | null {
+export function notedWords(element: Y.XmlElement, layouts?: TableLayouts): string | null {
   const place = notedSentence(element);
-  if (!place) return null;
+  if (!place || (layouts?.isGiven && isLeftOut(element))) return null;
   const holder = holderOf(element);
+  if (layouts?.omit?.has(holder)) return null;
   const words = wordsOf(holder, place.from, place.to);
   return tableCellContext(holder, words, layouts) ?? words;
 }

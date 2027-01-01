@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
 import { shownClaims } from "../editor/claimChecks";
 import { scrollMindTo } from "../editor/reviewPick";
@@ -41,8 +41,12 @@ export function ExampleLine({ place, editor }: { place: string; editor: Editor }
   const noAi = noAiFor(connected);
   const paused = useNoAiDecision(noAi);
   // Shown, the example has been seen: an empty note of the User's own keeps no guide after that (#1940).
+  const told = useRef(false);
   useEffect(() => {
-    if (unseen) updateGettingStarted({ seen: true });
+    // Once: a save that is refused shows it as unseen again.
+    if (!unseen || told.current) return;
+    told.current = true;
+    updateGettingStarted({ seen: true });
   }, [unseen, updateGettingStarted]);
   const link =
     "inline-flex items-center gap-1.5 rounded-sm text-left text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0";

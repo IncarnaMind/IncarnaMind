@@ -27,6 +27,8 @@ export interface AgentPassage {
   documentId: string;
   /** The Document's name. */
   document: string;
+  /** The folder it is in, by its name alone, where another Document in reach has the same name. */
+  folder?: string;
   /** Where it is, e.g. "p. 12" or "slide 4"; null when the Document has no such units. */
   location: string | null;
   timedText?: string;

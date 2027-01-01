@@ -333,14 +333,16 @@ describe("A viewer refuses what its reader refuses (#762)", () => {
       documentOf({ kind: "html", name: "Huge.html", path: "/tmp/Huge.html" }),
       huge,
     );
-    expect(container.textContent).toContain("This file is too large to open here.");
+    expect(container.textContent).toContain(
+      "This file is too large to open: split it into smaller files",
+    );
     await show(
       "text",
       documentOf({ kind: "html", name: "Huge.html", path: "/tmp/Huge.html" }),
       huge,
       "zh-CN",
     );
-    expect(container.textContent).toContain("这个文件太大，无法在此打开。");
+    expect(container.textContent).toContain("这个文件太大，无法打开：请把它拆分成几个较小的文件");
   });
 
   const click = async (id: string) => {

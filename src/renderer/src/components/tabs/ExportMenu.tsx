@@ -26,7 +26,7 @@ import {
   SparkLineIcon,
   VerifyLineIcon,
 } from "../icons";
-import { menuClass, menuItemClass, menuRuleClass, tallMenuItemClass } from "../ui";
+import { menuClass, menuItemClass, menuRuleClass } from "../ui";
 import { openMenuFromRightClick, usePopoverMenu, useSubmenu } from "../usePopoverMenu";
 
 const MAIN_FORMATS: readonly ExportFormat[] = ["docx", "pdf"];
@@ -58,11 +58,11 @@ function Item({
       data-testid={testId}
       onClick={onClick}
       // A long hint (a style's name) wraps under itself rather than being cut short.
-      className={`${tallMenuItemClass} pl-2`}
+      className={`${menuItemClass} pl-2`}
     >
       {icon}
-      <span className="flex-1 whitespace-nowrap">
-        {label}
+      <span className="min-w-0 flex-1">
+        <span className="block whitespace-nowrap">{label}</span>
         {detail && <span className="block text-small leading-4 text-ink-secondary">{detail}</span>}
       </span>
       {hint && (
@@ -226,7 +226,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
                     role="menuitem"
                     data-testid="export-note-state"
                     data-state={running ? "running" : noteState?.kind}
-                    className={`${tallMenuItemClass} pl-2 text-ui leading-5 text-ink-secondary`}
+                    className={`${menuItemClass} pl-2 text-ui leading-5 text-ink-secondary`}
                     onClick={() => {
                       menu.close();
                       stateLine.run();

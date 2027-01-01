@@ -23,7 +23,13 @@ import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { recordCheckRead } from "../../src/shared/checkRead";
 import { readClaimCheck } from "../../src/shared/claimChecks";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import {
+  buildAgentShim,
+  connectLegacyAgent,
+  setAsideHeading,
+  startAgentsCore,
+} from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { replyingModel } from "../helpers/models";
@@ -93,6 +99,19 @@ function extractHandles(text: string): string[] {
   return [...text.matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map((m) => m[0]);
 }
 
+async function checkTaskWithoutTitle(
+  agent: Awaited<ReturnType<typeof connectLegacyAgent>>,
+  mindId: string,
+  title: string,
+) {
+  const read = async () =>
+    structured<{ task: string; sentences: { n: number; text: string }[] }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+  await setAsideHeading(agent, mindId, title);
+  return read();
+}
+
 describe("Supported marks with confirmed replaced quotes (#4376)", () => {
   beforeAll(async () => {
     await buildAgentShim();
@@ -102,7 +121,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
   test("confirms replaced quotes, gates walls and reach, and exports EN and ZH check records cleanly", async () => {
     const out = await createSourceFolder();
     const printed: { title: string; body: string }[] = [];
-    const { core } = await startAgentsCore(replyingModel("OK"), {
+    const { core } = await startAgentsCore(checkingModel({}), {
       printer: {
         async print(doc) {
           printed.push({ title: doc.title, body: doc.body });
@@ -248,6 +267,9 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
               mindId: mind.id,
               task: taskRes.task,
               results: [
+                ...taskRes.sentences
+                  .filter((sentence) => sentence.text === "Berth 4 Review")
+                  .map(({ n }) => ({ n, verdict: "nothing to check" })),
                 {
                   n: nOf(sReplaced),
                   verdict: "supported",
@@ -341,11 +363,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         );
         const enSentenceRow = (text: string) =>
           enRows.find((r) => r.Kind === "Sentence" && r.Sentence === text);
-        expect(enSentenceRow(sReplaced)?.["What it says"]).toBe(reason);
-        expect(enSentenceRow(sNoReplaced)?.["What it says"]).toBe("");
-        expect(enSentenceRow(sSameDocReplaced)?.["What it says"]).toBe("");
-        expect(enSentenceRow(sBadReplaced)?.["What it says"]).toBe("");
-        expect(enSentenceRow(sOlderMark)?.["What it says"]).toBe("");
+        expect(enSentenceRow(sReplaced)?.Details).toBe(reason);
+        expect(enSentenceRow(sNoReplaced)?.Details).toBe("");
+        expect(enSentenceRow(sSameDocReplaced)?.Details).toBe("");
+        expect(enSentenceRow(sBadReplaced)?.Details).toBe("");
+        expect(enSentenceRow(sOlderMark)?.Details).toBe("");
 
         const enReplacedRow = enRows.find(
           (r) => r.Kind === "Passage" && r.Sentence === sReplaced && r.Result === "Replaced",
@@ -363,10 +385,10 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         expect(enBlock(sReplaced)).toContain(reason);
         expect(enBlock(sReplaced)).toContain("Replaced");
         expect(enBlock(sReplaced)).toContain("2025-Estimate");
-        expect(enBlock(sNoReplaced)).not.toContain("What it says");
-        expect(enBlock(sSameDocReplaced)).not.toContain("What it says");
-        expect(enBlock(sBadReplaced)).not.toContain("What it says");
-        expect(enBlock(sOlderMark)).not.toContain("What it says");
+        expect(enBlock(sNoReplaced)).not.toContain("Details");
+        expect(enBlock(sSameDocReplaced)).not.toContain("Details");
+        expect(enBlock(sBadReplaced)).not.toContain("Details");
+        expect(enBlock(sOlderMark)).not.toContain("Details");
 
         // 3. ZH check record (CSV + PDF HTML).
         await core.updateSettings({ user: { language: "zh-CN" } });
@@ -377,11 +399,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         );
         const zhSentenceRow = (text: string) =>
           zhRows.find((r) => r.类型 === "句子" && r.句子 === text);
-        expect(zhSentenceRow(sReplaced)?.文档所述).toBe(reason);
-        expect(zhSentenceRow(sNoReplaced)?.文档所述).toBe("");
-        expect(zhSentenceRow(sSameDocReplaced)?.文档所述).toBe("");
-        expect(zhSentenceRow(sBadReplaced)?.文档所述).toBe("");
-        expect(zhSentenceRow(sOlderMark)?.文档所述).toBe("");
+        expect(zhSentenceRow(sReplaced)?.核对说明).toBe(reason);
+        expect(zhSentenceRow(sNoReplaced)?.核对说明).toBe("");
+        expect(zhSentenceRow(sSameDocReplaced)?.核对说明).toBe("");
+        expect(zhSentenceRow(sBadReplaced)?.核对说明).toBe("");
+        expect(zhSentenceRow(sOlderMark)?.核对说明).toBe("");
         const zhReplacedRow = zhRows.find(
           (r) => r.类型 === "段落" && r.句子 === sReplaced && r.核对结果 === "已被替代",
         );
@@ -396,7 +418,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         expect(zhBlock(sReplaced)).toContain(reason);
         expect(zhBlock(sReplaced)).toContain("已被替代");
         expect(zhBlock(sReplaced)).toContain("2025-Estimate");
-        expect(zhBlock(sNoReplaced)).not.toContain("文档所述");
+        expect(zhBlock(sNoReplaced)).not.toContain("核对说明");
         await core.updateSettings({ user: { language: "en" } });
 
         // 4. Walled replaced Document: move oldDoc behind a walled Folder while amendDoc stays open.
@@ -419,7 +441,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           (r) => r.Kind === "Sentence" && r.Sentence === sReplaced,
         );
         expect(walledSentence?.Result).toBe("Supported");
-        expect(walledSentence?.["What it says"]).toBe("");
+        expect(walledSentence?.Details).toBe("");
         expect(walledCsv).not.toContain("2025-Estimate");
         expect(walledCsv).not.toContain("£2.4 million");
         expect(walledCsv).not.toContain(reason);
@@ -682,7 +704,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       const sentenceRow = (text: string) =>
         rows.find((r) => r.Kind === "Sentence" && r.Sentence === text);
       expect(sentenceRow(sBoth)?.Document).toContain("June-2026-Amendment");
-      expect(sentenceRow(sBoth)?.["What it says"]).toBe(reason);
+      expect(sentenceRow(sBoth)?.Details).toBe(reason);
       expect(
         rows
           .filter((r) => r.Sentence === sBoth && r.Kind === "Passage")
@@ -692,8 +714,8 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           })),
       ).toEqual([{ result: "Replaced", doc: expect.stringContaining("2025-Estimate") }]);
 
-      expect(sentenceRow(sCitesOnly)?.["What it says"]).toBe("");
-      expect(sentenceRow(sSoleCite)?.["What it says"]).toBe("");
+      expect(sentenceRow(sCitesOnly)?.Details).toBe("");
+      expect(sentenceRow(sSoleCite)?.Details).toBe("");
       expect(rows.filter((r) => r.Result === "Replaced")).toHaveLength(1);
     } finally {
       await agent.close();
@@ -852,11 +874,9 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(probeCsv).not.toContain("ANNEX-W-SECRET-847");
       expect(probeHtml).not.toContain("ANNEX-W-SECRET-847");
       const probeRows = parseCsvRows(probeCsv);
+      expect(probeRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.Details).toBe("");
       expect(
-        probeRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.["What it says"],
-      ).toBe("");
-      expect(
-        probeRows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
+        probeRows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.Details,
       ).not.toContain("ANNEX-W-SECRET-847");
 
       // Duplicated Note's check record also withholds Annex W words.
@@ -894,9 +914,9 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       const knownRows = parseCsvRows(
         readFileSync(join(out, "Check record – Annex W Probe.csv"), "utf8"),
       );
-      expect(
-        knownRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.["What it says"],
-      ).toBe(supReason);
+      expect(knownRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.Details).toBe(
+        supReason,
+      );
       expect(
         knownRows.some(
           (r) =>
@@ -924,7 +944,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(walledSupSentence?.Result).toBe("Supported");
       expect(walledSupSentence?.Document).toBe("Kept inside its Folder");
       expect(walledSupSentence?.Quote).toBe("");
-      expect(walledSupSentence?.["What it says"]).toBe("");
+      expect(walledSupSentence?.Details).toBe("");
       expect(walledSupCsv).not.toContain("June-2026-Amendment");
       expect(walledSupCsv).not.toContain(supReason);
 
@@ -948,7 +968,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       );
       const deletedSentence = deletedRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup);
       expect(deletedSentence?.Result).toBe("Supported");
-      expect(deletedSentence?.["What it says"]).toBe(supReason);
+      expect(deletedSentence?.Details).toBe(supReason);
       const deletedReplaced = deletedRows.find(
         (r) => r.Kind === "Passage" && r.Sentence === sSup && r.Result === "Replaced",
       );
@@ -1105,12 +1125,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       await core.deleteDocument(deletedDoc.id);
       await core.setNotCited(notCitedDoc.id, true);
 
-      const taskEn = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: created.mindId },
-        }),
-      );
+      const taskEn = await checkTaskWithoutTitle(agent, created.mindId, "Replaced Feedback");
       const enReport = structured<{
         marked: number;
         unconfirmed: number[];
@@ -1219,11 +1234,10 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      const taskEnPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: createdEnPlural.mindId },
-        }),
+      const taskEnPlural = await checkTaskWithoutTitle(
+        agent,
+        createdEnPlural.mindId,
+        "Replaced Feedback EN Plural",
       );
       const enPlural = structured<{
         marked: number;
@@ -1275,12 +1289,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      const taskZh = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: createdZh.mindId },
-        }),
-      );
+      const taskZh = await checkTaskWithoutTitle(agent, createdZh.mindId, "Replaced Feedback ZH");
       const zhReport = structured<{
         marked: number;
         unconfirmed: number[];
@@ -1334,11 +1343,10 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      const taskZhPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: createdZhPlural.mindId },
-        }),
+      const taskZhPlural = await checkTaskWithoutTitle(
+        agent,
+        createdZhPlural.mindId,
+        "Replaced Feedback ZH Plural",
       );
       const zhPlural = structured<{
         marked: number;

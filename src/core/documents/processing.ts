@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { messageOf } from "../../shared/errorMessage";
 import type { TextUnit } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
@@ -40,12 +40,13 @@ import { ExtractionError, extractText, type PageReading, pdfMetadata } from "./e
 import { readableText } from "./fileProperties";
 import { officeProperties } from "./formats/coreProperties";
 import { extractCsv } from "./formats/csv";
-import { htmlTitleOf } from "./formats/html";
+import { htmlHeadOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
+import { mayHideText } from "./formats/wordHidden";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { ownText, processedOf } from "./laidOut";
-import { keywordRows } from "./ownText";
-import type { BuiltPassage } from "./passages";
+import { type KeywordJobPassage, keywordRows } from "./ownText";
+import type { BuiltPassage, PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { withReadDigest } from "./readDigest";
 import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
@@ -53,180 +54,7 @@ import { pagesReadBefore } from "./scan/pagesReadBefore";
 import { documentTitle } from "./title";
 import type { PictureProblem } from "./web/pictures";
 
-/**
- * The version of this pipeline: text extraction, Passage building, text
- * normalisation and keyword indexing. Bump it whenever any of them changes the
- * Passages or the index: Documents processed by an older version are
- * processed again at startup, going through the usual statuses.
- * 1: #25 (400/200 Passages, trigram index). 2: ADR-0009 (500/200 Passages,
- * normalised text, segmented keyword index, embeddings). 3: #30 (running
- * headers, footers and page numbers removed; page text stored for the
- * Citation check). 4: #31 (Passages built from whole lines, as the retrieval
- * prototype built them). 5: ADR-0011 (text stored as Units: Markdown by
- * section, plain text by blocks of lines; Word, PowerPoint, Excel and CSV
- * read). 6: ADR-0009's amendment (the keyword index reads traditional
- * Chinese characters as simplified ones; see `HAN_CURRENT_SINCE`). 7: #76
- * (a Word file's comments are read into the section their mark is in). 8:
- * #435 (a workbook's rows Units keep the number of each cell whose shown
- * text isn't that number written plainly). 9: #397 (a PDF's scanned pages
- * are read from their pictures; see `SCAN_CURRENT_SINCE`). 10: #756 (a saved
- * web page's pictures are read, their text in its section; see
- * `PICTURES_CURRENT_SINCE`). 11: #901 (a PDF's pages keep the name they
- * print, from its page labels or its headers and footers). 12: #1819 (a
- * scanned page's quarter-turn is normalized before it is read). 13: #740 (a
- * workbook records the hidden sheets and rows past the limit it left out).
- * 14: #1818 (PDF form fields are included in the pages' text). 15:
- * #2042 (a Document's name is in a keyword index of its own, not in each
- * Passage's row; see `NAME_INDEX_CURRENT_SINCE`). 16: #2110 (a PDF line break
- * beside CJK text or full-width punctuation is joined). 17: #2219 (a line the
- * page ended itself, such as a heading, keeps its break). 18: #1709 (explicit
- * deposition layouts keep their printed page and line anchors). 19: #1001 (a
- * PDF's page keeps the scale its running header wrote). 20: #2347 (a
- * workbook's rows Units keep each cell's formula beside its saved value, and
- * its first Unit its defined names and what of it wasn't read). 21: #2365 (a
- * Word section's headers and footers, and more forms of a scale, are read for
- * it). 22: #762 (pictures are read as scanned pages are; RTF and HTML files
- * are read). 23: #448 (the tables of a PDF's pages, a Word file's sections and a
- * deck's slides are kept with their Units as rows and columns; a Word table's
- * merged cells keep their columns; raised digits stay raised). 24: #1979 (a
- * workbook's rows Units name the rows the file strikes through or hides). 25:
- * #2620 (a Word file's, a deck's and a workbook's parts are read where its
- * package's relationships say they are, not only at their usual names). 26:
- * #2474 (a PDF page's raised footnote digit after an amount stays apart from
- * the amount, written as Unicode's superscript digit). 27: #2365 (a scale
- * marker reads a bracket's currency with its tail's scale and a Chinese
- * bracket's currency and scale, and a heading that only looks like a scale
- * states none). 28: #2426 (a web page's merged cells fill every column they
- * span, and a sheet's rows keep their blank cells at the end up to its last
- * column, so a table's rows line up with its heading row). 29: #3289 (a PDF
- * page larger than A4 with its own text is no longer read from its picture).
- * 30: #3412 (a workbook's formula that saved no result keeps its cell's number
- * format). 31: #3657 (a Markdown, RTF or HTML file with no headings numbers its
- * paragraphs, so a quote's Location names them). 32: #3288 (a PDF line beside
- * CJK text that stops well short of where its block's lines end, such as a
- * title or a heading with no full stop, keeps its break; one that reaches it
- * is joined, whatever the line under it). 33: #3962 (a CSV past the row or
- * cell limit records its cut rows in `unread_parts`, as workbooks do). 34:
- * #4032 (a text file's encoding is told from its bytes' evidence, and one whose
- * characters may be wrong records that in `unread_parts`; a file that is plainly
- * another kind than its name says is refused as misnamed). 35: #3989 (each
- * Passage's non-overlapping words are also indexed in `passages_own_fts`, see
- * `OWN_INDEX_CURRENT_SINCE`; Passages and Units themselves are unchanged). 36:
- * #3963 (a workbook's rows Units name the rows a filter or a collapsed group hides, and a sheet
- * whose part is missing or broken is named in `unread_parts`). 37: #3963 (a
- * workbook's formula cells carry the value Excel saved or the one worked out
- * from its inputs, a sheet whose part ends inside a row is named damaged, and
- * a damaged sheet is cut after the last row read whole). 38: #4908 (a deck's
- * chart text writes its dates as dates, gives a line without its own categories
- * its columns' ones, and names what the outer level of its categories covers).
- * 39: #5023 (a PDF's running header is no longer read into the headings of a
- * table that goes on under it). 40: #5023 (a Word file's paragraph is read with the number Word
- * draws before it; a radical a Mac font draws as an ideograph is read as that one, and #3702 a PDF
- * line set apart from the next by more than from its other lines keeps its break). 41: #5038 (a
- * scanned page or a picture with red ink on it is read once more without it, and a PDF page whose
- * fonts don't say what they draw is read from its picture; see `SCAN_CURRENT_SINCE`).
- * 42: #5038 (a row of a Chinese PDF's table or contents list keeps a line of its own).
- * 43: #5099 (a deck's text boxes keep the equations in them, one holding an equation was left out
- * whole, and SmartArt's words and an embedded object's alt text are read).
- */
-export const PROCESSING_VERSION = 43;
-
-/**
- * Per kind, the oldest version whose Passages and Units are still what this
- * version would build: a Document processed by an older one is processed
- * again at startup. Version 5 changed nothing for PDFs, whose Passages
- * (and embeddings) stay as they are; version 6 changed no Passage or Unit;
- * version 7 changed only Word files', which gain their comments; version 8
- * only Excel workbooks', whose rows Units gain their cells' numbers; version 9
- * only PDFs' scanned pages, which `SCAN_CURRENT_SINCE` reads again; version
- * 10 only web pages with saved pictures, which `PICTURES_CURRENT_SINCE` reads;
- * version 11 only PDFs', whose pages gain their printed names and whose
- * Passages come out as they were; version 12 only PDFs' scanned pages, whose
- * orientation `SCAN_CURRENT_SINCE` reads again; version 13 only workbooks',
- * which record the hidden sheets and rows past the limit they left out, their
- * Units as they were; version 14 only PDFs', whose pages include form fields.
- * Version 15 changed no Passage or Unit, only the keyword index (see
- * `NAME_INDEX_CURRENT_SINCE`). Version 16 only PDFs', whose wrapped CJK lines
- * are joined while other text and embeddings stay as they are. Version 17 only
- * PDFs', whose breaks the page ended itself (a heading's, say) stay. Version 18
- * only PDFs' too: a deposition's explicit "Page N" layout over numbered lines
- * gains printed page and line anchors and keeps its "Page N" lines, which
- * cleanup took for running headers; other PDFs' pages come out as they were.
- * Version 19 only PDFs' as well: a page keeps the scale its running header
- * wrote ("(£'000)", "All figures in thousands") for a calculated figure (#1001).
- * Version 20 only workbooks', whose Units gain their formulas; their text,
- * Passages and embeddings come out as they were. Version 21 Word files' and
- * PDFs': a Word section keeps the scale its header or footer writes, and a
- * PDF's running header the forms the reader now knows ("(000 omitted)",
- * "金额（万）"), each as the Unit's scale marker; their text, Passages and
- * embeddings come out as they were (#2365). Version 22 adds the kinds of
- * Document from #762: a picture's one page read from it, and RTF and HTML
- * files read as text with their headings. No other kind's Passage or Unit
- * changes. Version 23 PDFs', Word files' and decks': their Units keep their
- * tables' rows and columns, and a PDF's text comes out as it was. A Word
- * table's row keeps a tab for each of its grid's columns, also the empty ones
- * a merged cell leaves, a merged cell's text repeats down the rows it
- * continues, and digits a Word file or a deck sets raised or lowered are
- * superscript or subscript digits, not plain ones (#448). Version 24 only
- * workbooks', whose rows Units name the rows the file strikes through or
- * hides; their text, Passages and embeddings come out as they were (#1979).
- * Version 25 Word files', decks' and workbooks': one whose main part, styles,
- * comments or notes have names other than the usual ones is read, where it
- * failed or lost its headings before; one with the usual names comes out as
- * it was, its Passages and embeddings too (#2620). Version 26 only PDFs': a
- * page's raised footnote digit after an amount keeps apart from it, so its
- * Passages come out as they are now (#2474). Version 27 PDFs', Word files',
- * decks' and workbooks': their scale markers read the forms #2365 adds; their
- * text, Passages and embeddings come out as they were. Version 28 only web
- * pages', workbooks' and CSVs', whose table rows keep their blank and merged
- * cells; a Word file's come out as they were, its reader having kept them
- * since version 23 (#2426). Version 29 only PDFs' pages larger than A4 that
- * were read from their pictures although they had their own text, which
- * `SCAN_CURRENT_SINCE` reads again (#3289). Version 30 only workbooks', whose
- * formulas that saved no result keep their cells' number formats; a workbook
- * read before keeps showing them plainly until it is next read, so none is
- * read again for it (#3412). Version 31 Markdown, RTF and HTML files': one
- * with no headings numbers its paragraphs in its Units' anchors, so a new
- * Citation of it names its paragraph; its text and Passages come out as they
- * were, and a Citation made before keeps the whole file as its Location (#3657).
- * Version 32 only PDFs', whose breaks beside CJK text are judged by where each
- * line ends against its block's lines: a title or a heading keeps its break,
- * and a wrapped line cut before is joined (#3288). Version 34 text, Markdown, CSV
- * and HTML files': one in Big5, Shift-JIS, EUC-JP, EUC-KR, Windows-1252 or UTF-16
- * without its mark reads as written, a PDF or Office file under such a name is
- * refused, and one whose characters may be wrong says so; a UTF-8, GBK or marked
- * UTF-16 file's text and Passages come out as they were, so it keeps its
- * embeddings (#4032). Version 36 only workbooks': their rows Units name the rows a filter or a
- * collapsed group hides, and a sheet whose part is missing or broken is named as not read whole,
- * where it was left out without a word; one whose part won't inflate keeps the workbook's other
- * sheets, where the whole workbook failed. Their text, Passages and embeddings come out as they
- * were, so a Citation made before still finds its quote (#3963). Version 37 only workbooks': a
- * formula cell that saved no value carries the one worked out from its inputs, a sheet whose part
- * ends inside a row is named as not read whole, and a damaged sheet keeps every row read whole
- * before the damage, formulas with no saved value among them (#3963). Version 38 only decks', whose
- * charts' text changes (#4908); a deck without charts comes out as it was, embeddings too.
- * Version 39 only PDFs' whose table goes on under a running header set over its columns (#5023).
- * Version 40 Word files' with numbered paragraphs, which gain the numbers, their Units and the
- * quotes in them where they were, and PDFs' whose Mac font writes a radical for an ideograph or
- * whose lines are set apart (#3702); the others' text, Passages and embeddings come out as they were (#5023).
- * Version 42 only PDFs' with rows beside CJK text, which keep their breaks (#5038).
- * Version 43 only decks', which gain the lines of their equations and SmartArt; one with neither
- * comes out as it was, embeddings too (#5099).
- */
-export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 42,
-  text: 34,
-  markdown: 34,
-  docx: 40,
-  pptx: 43,
-  xlsx: 37,
-  csv: 34,
-  image: 22,
-  rtf: 31,
-  html: 34,
-  web: 28,
-  transcript: 7,
-};
+export { CURRENT_SINCE, PROCESSING_VERSION } from "./processingVersions";
 
 /**
  * The oldest version that tells a file plainly of another kind than its name says, and reads a
@@ -274,7 +102,7 @@ export const HAN_CURRENT_SINCE = 6;
  */
 export const NAME_INDEX_CURRENT_SINCE = 15;
 
-export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
+export { KEYWORDS_INDEX_VERSION, OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 
 /**
  * For a PDF with a page that has little or no text (a scan, maybe), or a
@@ -300,19 +128,6 @@ export const SCAN_CURRENT_SINCE = 41;
  */
 export const PICTURES_CURRENT_SINCE = 10;
 
-/**
- * The version of the metadata read: what a Document's creation date is
- * worked out from (see ./creationDate). A Document whose metadata was read
- * by an older version, or not at all (`metadata_version` 0, as every
- * Document from before migration 24 is), has it read again by a metadata
- * job, in the background, without being processed or embedded again. When
- * only the metadata read changes, bump this, not `PROCESSING_VERSION`.
- * 1: #53 (creation dates). 2: #213 (titles). 3: #286 (reference records).
- * 4: #706 (reference records from a PDF's first page). 5: #2458 (the file's
- * own dates and author, which a check of a sentence about the file cites).
- */
-export const METADATA_VERSION = 5;
-
 /** How many of a PDF's first pages a DOI or an arXiv id is looked for in (#286). */
 export const REFERENCE_PAGES = 2;
 
@@ -331,6 +146,8 @@ export interface ProcessingJob {
   priority?: true;
   /** Read again of the app's own accord, so never from a file that would first be downloaded. */
   unasked?: true;
+  /** Read after every other, beside none: the app stopped while it was read before (#5195). */
+  alone?: true;
 }
 
 /** Reading a PDF's scanned pages from their pictures (#397). */
@@ -358,12 +175,8 @@ export interface ScanJob {
 export const SCAN_HEAD = { pages: 12 } as const;
 
 /** Reads only a Document's metadata (its creation date): nothing is extracted or embedded. */
-export interface MetadataJob {
+export interface MetadataJob extends Pick<ProcessingJob, "documentId" | "kind" | "file" | "alone"> {
   task: "metadata";
-  documentId: string;
-  kind: DocumentKind;
-  /** The Document's file, where the User keeps it. */
-  file: string;
   /** The version indexed: the metadata is read only if the file still is that version. */
   contentHash: string;
   /** That version's first Unit, as stored: where a year is looked for if the metadata has no date. */
@@ -380,8 +193,10 @@ export interface KeywordsJob {
   documentId: string;
   /** The version indexed: nothing is written if the Document has another by then. */
   contentHash: string;
-  /** The live Passages, in reading order, with the text the words are made from. */
-  passages: { seq: number; text: string }[];
+  /** The live Passages, in reading order, with the text the words are made from and optional extra searchable words (e.g. Transcript speaker names). */
+  passages: KeywordJobPassage[];
+  /** For a workbook with worked-out formula values, its rows Units so `workedValuesIn` fills them. */
+  units?: PageText[];
 }
 
 /**
@@ -488,6 +303,7 @@ export interface VersionMetadata {
    * a web page, whose file is IncarnaMind's snapshot of it.
    */
   properties: FileProperties | null;
+  savedFrom?: string | null;
 }
 
 export type ProcessingResult =
@@ -506,7 +322,7 @@ export type ProcessingResult =
   | Stopped;
 
 export type MetadataResult =
-  | ({ outcome: "read" } & VersionMetadata)
+  | ({ outcome: "read"; mayHideText?: boolean } & VersionMetadata)
   /** The file is no longer the version indexed: nothing was read. */
   | { outcome: "changed" }
   | FileUnreadable
@@ -602,7 +418,7 @@ export function runJob(
     return Promise.resolve({
       outcome: "keywords",
       documentId: job.documentId,
-      passages: keywordRows(job.passages),
+      passages: keywordRows(job.passages, job.units),
     } satisfies KeywordsResult);
   }
   if (job.task === "text") return readText(job);
@@ -747,14 +563,7 @@ export async function processFile(
     processed,
     firstPages,
     unreadable: unreadableParts,
-  } = await processBytes(
-    job.kind,
-    bytes,
-    reading,
-    password,
-    readPicture,
-    job.readHiddenSheets === true,
-  );
+  } = await processBytes(job, bytes, reading, password, readPicture);
   if (unreadableParts.length > 0)
     channel?.log("documents.partsNotRead", { parts: unreadableParts.join(", ") });
   if (reading?.signal.aborted) return { outcome: "stopped" };
@@ -792,11 +601,12 @@ export async function readMetadata(job: MetadataJob, password?: string): Promise
   return {
     outcome: "read",
     ...(await readMetadataOf(job.kind, bytes, job.firstUnit, firstPages, password)),
+    ...(job.kind === "docx" && { mayHideText: await mayHideText(bytes) }),
   };
 }
 
-const hasMetadata = (kind: DocumentKind) =>
-  kind === "pdf" || kind === "docx" || kind === "pptx" || kind === "xlsx" || kind === "web";
+const WITH_METADATA: readonly DocumentKind[] = ["pdf", "docx", "pptx", "xlsx", "web", "html"];
+const hasMetadata = (kind: DocumentKind) => WITH_METADATA.includes(kind);
 
 /** The local calendar year now: no later creation date is plausible. */
 const thisYear = () => new Date().getFullYear();
@@ -833,6 +643,7 @@ async function readMetadataOf(
   let fromMetadata: (string | null)[] = [];
   let property: string | null = null;
   let properties: FileProperties | null = recordsNone(kind) ? NO_PROPERTIES : null;
+  let savedFrom: string | null = null;
   const parts: FileMetadata = { kind, firstPages: firstPages ?? [] };
   try {
     if (kind === "web") {
@@ -885,7 +696,7 @@ async function readMetadataOf(
       if (firstPages === null) parts.firstPages = pdf.firstPages;
     } else if (kind === "html") {
       // The page's own title, as its head says it; its text names it otherwise.
-      property = htmlTitleOf(bytes);
+      ({ title: property, savedFrom } = htmlHeadOf(bytes));
     } else if (hasMetadata(kind)) {
       const office = await officeProperties(bytes);
       fromMetadata = [office.created === null ? null : w3cDate(office.created)];
@@ -906,28 +717,29 @@ async function readMetadataOf(
     title: documentTitle(property, firstUnit),
     reference: readReference(parts),
     properties,
+    savedFrom,
   };
 }
 
 /** The file's text, processed, and its first pages as extracted (see `readMetadataOf`). */
 async function processBytes(
-  kind: DocumentKind,
+  job: ProcessingJob,
   bytes: Uint8Array,
   reading: PageReading | null,
   password: string | undefined,
   readPicture: ((src: string) => Promise<Uint8Array>) | null,
-  readHiddenSheets: boolean,
 ): Promise<{ processed: Processed; firstPages: string[]; unreadable: readonly string[] }> {
   try {
     const extracted = await extractText(
-      kind,
+      job.kind,
       bytes,
       reading,
       password,
       readPicture,
-      readHiddenSheets,
+      job.readHiddenSheets === true,
+      basename(job.file),
     );
-    return await withReadDigest(kind, bytes, processedOf(kind, extracted));
+    return await withReadDigest(job.kind, bytes, processedOf(job.kind, extracted));
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError

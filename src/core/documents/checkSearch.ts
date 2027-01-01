@@ -5,6 +5,7 @@
  * Document-name BM25, while keeping FTS5's Passage order inside each Document.
  */
 import type { Database } from "../storage";
+import { bestInOrder } from "./documentOrder";
 import { keywordQuery } from "./keywords";
 import { DOCUMENT_NAME_WEIGHT } from "./search";
 import { documentDataStamp, type PassageCatalog, passageCatalog } from "./searchCatalog";
@@ -261,12 +262,20 @@ function gatherCandidates(
     if (firstSeq >= 0) record(owner, firstSeq, 0, nameScore[owner] ?? 0);
   }
 
-  touchedDocs.sort((a, b) => (bestDocScore[a] ?? 0) - (bestDocScore[b] ?? 0) || a - b);
+  const matched = touchedDocs.map((d) => ({
+    d,
+    documentId: cat.docIds[d] ?? "",
+    score: bestDocScore[d] ?? 0,
+  }));
   const docs: GatheredDocument[] = [];
-  for (const d of touchedDocs.slice(0, MAX_CANDIDATE_DOCUMENTS)) {
-    const documentId = cat.docIds[d];
+  for (const { d, documentId } of bestInOrder(
+    db,
+    matched,
+    MAX_CANDIDATE_DOCUMENTS,
+    (a, b) => a.score - b.score,
+  )) {
     const hits = topByDoc.get(d);
-    if (documentId === undefined || !hits || hits.length === 0) continue;
+    if (!hits || hits.length === 0) continue;
     const ns = nameScore[d] ?? 0;
     docs.push({ documentId, nameBonus: ns < 0 ? -ns : 0, hits });
   }
@@ -303,7 +312,7 @@ export function checkKeywordSearch(
   }
   const dlBySeq = passageTokenLengths(db, textSeqs);
 
-  const scored: { seq: number; position: number; score: number }[] = [];
+  const scored: { seq: number; documentId: string; position: number; score: number }[] = [];
   for (const doc of docs) {
     let docTopRescaled = 0;
     let docTopFts = 0;
@@ -328,11 +337,13 @@ export function checkKeywordSearch(
       if (ftsPos <= 0 && doc.nameBonus <= 0) continue;
       scored.push({
         seq: hit.seq,
+        documentId: doc.documentId,
         position: hit.position,
         score: docTopRescaled - (docTopFts - ftsPos),
       });
     }
   }
-  scored.sort((a, b) => b.score - a.score || a.position - b.position || a.seq - b.seq);
-  return scored.slice(0, limit).map((each) => each.seq);
+  return bestInOrder(db, scored, limit, (a, b) => b.score - a.score || a.position - b.position).map(
+    ({ seq }) => seq,
+  );
 }

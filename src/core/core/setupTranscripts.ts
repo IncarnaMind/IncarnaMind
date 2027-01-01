@@ -2,9 +2,11 @@ import { NO_SCOPE } from "../../shared/searchScope";
 import { silentLogger } from "../activityLog";
 import { isMemo, linkTranscript, meetingRecord } from "../meetings";
 import { listParts, meetingFolder } from "../meetings/audioFiles";
+import { linkedTranscriptOf } from "../meetings/oneItem";
 import { createSharedScreens } from "../meetings/screens";
 import { createTranscripts } from "../meetings/transcript";
-import { meetingWords } from "../meetings/words";
+import { givenLinesOf, meetingWords } from "../meetings/words";
+import { unlessRefused } from "../refusedWrites";
 import { inToldSpelling, wordsInToldSpelling } from "../transcription/spelling";
 import type { Stage21 } from "./setupTranscriptionModels";
 
@@ -84,6 +86,7 @@ export function setupTranscripts(ctx: Stage21) {
             return null;
           }
         },
+        ofMeeting: (meetingId) => linkedTranscriptOf(db, meetingId),
         setSpeakers: (id, speakers) => {
           const updated = documents.setToldApart(id, speakers);
           if (updated) events.emit("documents.speakersChanged", [updated]);
@@ -94,7 +97,8 @@ export function setupTranscripts(ctx: Stage21) {
         late.listMeetings?.().find((each) => each.id === meetingId)?.audio.deletedAt != null,
       decoded: (modelId, decodeMs, audioSeconds) =>
         timings.step("transcribe", modelId, decodeMs, audioSeconds),
-      recordSpeed: speeds.record,
+      recordSpeed: (modelId, ratio) =>
+        unlessRefused(db, "Keeping how fast speech is read", () => speeds.record(modelId, ratio)),
       health: captureHealth,
       memo: (meetingId) => isMemo(db, meetingId),
       wordsOf: (meetingId, first) =>
@@ -107,6 +111,7 @@ export function setupTranscripts(ctx: Stage21) {
             folderName: (folderId) =>
               library.folders().find((folder) => folder.id === folderId)?.name ?? null,
             folderDocuments: (folderId) => library.treeDocumentIds(folderId),
+            givenLines: (mindId) => late.content.peek(mindId, givenLinesOf),
             attendees: (mindId) => late.calendars.attendeesOf(mindId),
           },
           first,
@@ -141,7 +146,8 @@ export function setupTranscripts(ctx: Stage21) {
         db
           .all<{ path: string }>(
             `SELECT path FROM documents
-             WHERE kind = 'transcript' AND source_kind = 'data-folder' AND purged_at IS NOT NULL`,
+             WHERE kind = 'transcript' AND source_kind = 'data-folder' AND purged_at IS NOT NULL
+               AND path IS NOT NULL`,
           )
           .map((row) => row.path),
       saved: (meetingId) => late.transcriptSaved(meetingId),

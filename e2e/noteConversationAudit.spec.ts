@@ -290,6 +290,14 @@ test("plan or key limit keeps draft and offers Settings > AI next to Try again, 
     expect(otherLineCount, "another Note's news must show as its own line").toBe(1);
     expect(otherLineEn).toMatch(/^October ferry brief/);
     expect(otherLineZh).toMatch(/^October ferry brief/);
+
+    // Back on the other Note, the line's own Open goes to what was written, and the line is done.
+    await openNote(window, meetingId);
+    const otherLine = box.getByTestId("note-ask-other-note");
+    await pointAndClick(window, otherLine.getByTestId("note-ask-open"));
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", writtenId);
+    await openNote(window, meetingId);
+    await expect(otherLine).toHaveCount(0);
   } finally {
     await app.close();
   }

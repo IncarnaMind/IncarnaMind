@@ -138,11 +138,42 @@ async function paired() {
       arguments: { title: "Tide notes", markdown: NOTE },
     }),
   );
+  const first = structured<Task>(
+    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+  );
+  const title = first.sentences.find((sentence) => sentence.text === "Tide notes");
+  if (!title) throw new Error("Missing Note heading");
+  await agent.callTool({
+    name: "report_check",
+    arguments: { mindId, task: first.task, results: [{ n: title.n, verdict: "nothing to check" }] },
+  });
   return { ...started, core, coast, agent, mindId, calls, tides };
 }
 
-const task = async (agent: Agent, mindId: string) =>
-  structured<Task>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+const task = async (agent: Agent, mindId: string): Promise<Task> => {
+  const drawn = structured<Task>(
+    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+  );
+  const labels: Record<string, string[]> = {
+    "Spring tides": ["Spring tides"],
+    "Credit memo": ["Credit memo", "Findings"],
+    Pasted: ["Pasted"],
+    Terminals: ["Terminals"],
+    "Long sentences": ["Long sentences"],
+    "Library summary": ["Library summary"],
+  };
+  const plain = drawn.sentences.filter((sentence) => labels[drawn.title]?.includes(sentence.text));
+  if (plain.length === 0) return drawn;
+  await agent.callTool({
+    name: "report_check",
+    arguments: {
+      mindId,
+      task: drawn.task,
+      results: plain.map(({ n }) => ({ n, verdict: "nothing to check" })),
+    },
+  });
+  return task(agent, mindId);
+};
 
 const report = (agent: Agent, mindId: string, given: string, results: unknown[]) =>
   agent.callTool({ name: "report_check", arguments: { mindId, task: given, results } });
@@ -226,7 +257,12 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
         { n: 4, verdict: "nothing to check" },
       ]),
     );
-    expect(reported).toMatchObject({ marked: 3, unconfirmed: [], unreported: [], next: COUNTED });
+    expect(reported).toMatchObject({
+      marked: 3,
+      unconfirmed: [],
+      unreported: [],
+      next: COUNTED,
+    });
 
     expect(await marks(core, mindId, coast.id)).toEqual([
       {
@@ -421,7 +457,7 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     });
 
     const again = await task(agent, mindId);
-    expect(again.sentences).toEqual([{ n: 1, text: SPRING_RANGE }]);
+    expect(again.sentences).toEqual([{ n: 1, text: SPRING_RANGE, before: SPRING }]);
     structured<Reported>(
       await report(agent, mindId, again.task, [{ n: 1, verdict: "supported", cites: [largest] }]),
     );
@@ -1074,6 +1110,37 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     }
   });
 
+  // protects=the change an agent gives for a sentence with a no-break space is kept, in the sentence's own words (#5175); fails_when=its ordinary space is refused as words the sentence doesn't hold
+  it("keeps a change whose words the sentence holds with a no-break space", async () => {
+    const { core, agent } = await paired();
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Pasted", markdown: "Neap\u00a0tides have the largest\u00a0range." },
+      }),
+    );
+    const given = await task(agent, mindId);
+    const largest = await cited(agent, "The range of a spring tide is the largest of the month.");
+    const reported = structured<Reported>(
+      await report(agent, mindId, given.task, [
+        {
+          n: 1,
+          verdict: "contradicted",
+          cites: [],
+          otherwise: [largest],
+          change: { replace: "Neap tides", with: "Spring tides" },
+          explanation: "Tides gives the largest range to spring tides.",
+        },
+      ]),
+    );
+    expect(reported).toMatchObject({ marked: 1, unconfirmed: [], unreported: [] });
+    const client = await connectToMind(core, mindId);
+    await client.settled();
+    const [span] = claimSpans(readMind(client), null);
+    expect(span?.sentence.text).toBe("Neap\u00a0tides have the largest\u00a0range.");
+    expect(span?.check.change).toEqual({ replace: "Neap\u00a0tides", with: "Spring tides" });
+  });
+
   // protects=a change is the sentence's words only: one holding a Citation token, a line break, the object character or more than a sentence is refused, and the agent is told why in plain words (#3715); fails_when=such a change is kept on the mark, or is dropped without a word
   it("refuses a change that holds a Citation token, a line break, the object character or more than a sentence, and says so", async () => {
     const { core, agent, mindId, tides } = await paired();
@@ -1570,6 +1637,13 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Margin in Q1 is 18%, Q2 is 12%, Q3 is 14%, and Q4 is 15%.",
       );
       const handled = new Set([1, b2.n, b5.n, e5.n]);
+      const q4Result = {
+        n: e5.n,
+        verdict: "contradicted",
+        cites: [marginCite],
+        explanation: "Q4 margin is 15%, not 18%.",
+        change: { replace: "18%", with: "15%" },
+      };
       const reported = structured<Reported>(
         await report(agent, mindId, given.task, [
           { n: 1, verdict: "nothing to check" },
@@ -1581,19 +1655,17 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
             change: { replace: "14000", with: "15000" },
           },
           { n: b5.n, verdict: "supported", cites: [marginCite] },
-          {
-            n: e5.n,
-            verdict: "contradicted",
-            cites: [marginCite],
-            explanation: "Q4 margin is 15%, not 18%.",
-            change: { replace: "18%", with: "15%" },
-          },
+          q4Result,
           ...given.sentences
             .filter((each) => !handled.has(each.n))
             .map((each) => ({ n: each.n, verdict: "nothing to check" })),
         ]),
       );
-      expect(reported).toMatchObject({ marked: 3, unreported: [], next: COUNTED });
+      expect(reported).toMatchObject({ marked: 2, unreported: [e5.n] });
+      // Its quote gives 18% too, for Q1, so it is asked again once, and says the same.
+      expect(
+        structured<Reported>(await report(agent, mindId, given.task, [q4Result])),
+      ).toMatchObject({ marked: 1, unreported: [], next: expect.stringContaining(COUNTED) });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -2916,18 +2988,19 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         budgetC2.n,
         actualB2.n,
       ]);
+      const revenueResult = {
+        n: revAmount.n,
+        verdict: "contradicted",
+        cites: [finCite],
+        explanation: "At £k scale, £110m would be 110,000.",
+        change: { replace: "110", with: "110,000" },
+      };
       const batch1 = structured<Reported>(
         await report(agent, mindId, given.task, [
           ...given.sentences
             .filter((each) => !handled.has(each.n))
             .map((each) => ({ n: each.n, verdict: "nothing to check" })),
-          {
-            n: revAmount.n,
-            verdict: "contradicted",
-            cites: [finCite],
-            explanation: "At £k scale, £110m would be 110,000.",
-            change: { replace: "110", with: "110,000" },
-          },
+          revenueResult,
           {
             n: revUnit.n,
             verdict: "contradicted",
@@ -2944,7 +3017,10 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: actualB2.n, verdict: "supported", cites: [finCite] },
         ]),
       );
-      expect(batch1.unreported).toEqual([budgetC2.n]);
+      expect(batch1.unreported).toEqual([revAmount.n, budgetC2.n]);
+      // The quote gives 110 too, so it is asked again once, and says the same.
+      const again = structured<Reported>(await report(agent, mindId, given.task, [revenueResult]));
+      expect(again.unreported).toEqual([budgetC2.n]);
 
       // Two-phase land: all 5 landed marks MUST start standing (not needs-recheck).
       const client = await connectToMind(core, mindId);

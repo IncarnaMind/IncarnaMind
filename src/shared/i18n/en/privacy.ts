@@ -85,7 +85,7 @@ export const messages = {
     "Downloads the built-in ordering model once, when there are Documents to search, and its GPU version if your computer can use it.",
   "privacy.traffic.text-recognition-model": "Text recognition model download",
   "privacy.traffic.text-recognition-model.tip":
-    "The built-in text recognition model is downloaded once, when a scan first needs reading. Scans are read here; nothing is sent.",
+    "The built-in text recognition model is downloaded once, when a scan or a picture in a file first needs reading. Both are read here; nothing is sent.",
   "privacy.traffic.title": "Other network traffic",
   "privacy.traffic.transcription-model": "Speech model download",
   "privacy.traffic.transcription-model.tip":

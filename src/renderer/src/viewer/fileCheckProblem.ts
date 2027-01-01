@@ -28,6 +28,8 @@ export function fileCheckProblem(
 ): {
   words: string;
   next: FileCheckNext;
+  settingsPage?: "ai" | "privacy";
+  actionLabel?: string;
   folderId?: string;
   sharedText?: SharedTextDocument;
 } | null {
@@ -78,6 +80,24 @@ export function fileCheckProblem(
         words: t(`error.check.savedAgain.${outcome.why}`, { name: outcome.name }),
         next: "again",
       };
+    case "none-notice": {
+      const { decision } = outcome;
+      const words = t(decision.wording.key, decision.wording.values);
+      if (decision.kind === "cant-read") {
+        return {
+          words,
+          next: "settings",
+          settingsPage: "ai",
+          actionLabel: t("meetings.notesAgent.settings"),
+        };
+      }
+      return {
+        words,
+        next: "settings",
+        settingsPage: decision.settings,
+        actionLabel: t(decision.actionLabel),
+      };
+    }
     case "own-ai-refused":
       return {
         words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {
@@ -116,6 +136,7 @@ export function fileCheckProblem(
 const CANT_START: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "missing",
   "signed-out",
+  "git-bash",
   "too-old",
 ]);
 
@@ -145,10 +166,18 @@ export function itemCheckButtonView(
     asked: { short: string; words: string; failed: boolean } | null;
     outcome: FileCheckOutcome | undefined;
     appRunning: boolean;
+    justChecked?: boolean;
   },
   t: Translate,
   language: Language,
 ): CheckButtonView {
+  // Reserve two-digit progress room before the file's sentence count arrives (#5269).
+  const minWidestSentences = 10;
+  const format = (value: number) => new Intl.NumberFormat(language).format(value);
+  const widestDefault = t("checkButton.checking", {
+    done: format(minWidestSentences),
+    total: format(minWidestSentences),
+  });
   const problem =
     input.outcome && !input.appRunning ? fileCheckProblem(input.outcome, t, language) : null;
   const askedFailed = input.asked?.failed === true;
@@ -187,10 +216,11 @@ export function itemCheckButtonView(
         asked: input.asked,
         failed: checkFailed ? problem.words : null,
         waiting: problem !== null || askedFailed,
-        justChecked: false,
+        justChecked: input.justChecked === true,
         wholeCheck: input.wholeCheck,
         ranToEnd: input.ranToEnd,
         stage: input.stage,
+        minWidestSentences,
       },
       t,
       language,
@@ -202,8 +232,8 @@ export function itemCheckButtonView(
       title: t("mindCheck.command"),
       tone: "neutral",
       mark: "check",
-      fresh: false,
-      widest: t("checkButton.checking.uncounted"),
+      fresh: input.justChecked === true,
+      widest: widestDefault,
     }
   );
 }

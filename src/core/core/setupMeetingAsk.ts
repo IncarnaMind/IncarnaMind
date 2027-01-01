@@ -2,8 +2,10 @@ import { displayName } from "../../shared/documentNames";
 import { translate } from "../../shared/i18n";
 import { HEARD_FROM, helpKindsFor, helpLabel, isMeetingHelpKind } from "../../shared/meetingHelp";
 import { mindScopeIn } from "../../shared/mindScope";
+import { saysMe } from "../../shared/saysMe";
 import { folderScope, hasSearchScope } from "../../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../../shared/speakers";
+import { transcriptCueLines } from "../../shared/units";
 import { createMeetingNotesContext } from "../agents/meetingNotesTemplate";
 import type { ConversationAskResult, Document, SearchScope } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
@@ -181,6 +183,19 @@ export function setupMeetingAsk(ctx: Stage24) {
     documentName: (documentId) => {
       const [transcript] = documents.getMany([documentId]);
       return transcript ? displayName(transcript) : null;
+    },
+    hasNoMe: (meetingId, documentId) => {
+      const version = documents.currentVersion(documentId);
+      const read = version
+        ? transcriptCueLines(documents.pageTexts(documentId, version, null, null))
+        : [];
+      // Just after Stop its file isn't read yet: its lines are still the recording's.
+      const said = read.length > 0 ? read : (transcripts?.confirmedCues(meetingId) ?? []);
+      const lines = said.flatMap((line) => {
+        const label = "label" in line ? line.label : line.speaker;
+        return label ? [{ startMs: line.startMs, label }] : [];
+      });
+      return lines.length > 0 && !saysMe(documents.speakersOf(documentId), lines);
     },
     listSkills: () => skills.list(),
     skillDraft: (skillId) => skills.draftOf(skillId),

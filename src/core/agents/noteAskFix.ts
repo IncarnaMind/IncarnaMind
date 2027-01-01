@@ -37,14 +37,9 @@ export function parseFixRequest(value: unknown): NoteFixRequest | null {
 
 export function formatFixRequest(
   fix: NoteFixRequest,
-  allowQuote: (sentence: AskedSentence) => boolean,
+  gate: (sentences: readonly AskedSentence[]) => AskedSentence[],
 ): string {
-  const gated = fix.sentences.map((each) => {
-    if (!each.quote || allowQuote(each)) return each;
-    const { quote: _, ...withoutQuote } = each;
-    return withoutQuote;
-  });
-  return fixRequestWords(gated, fix.language);
+  return fixRequestWords(gate(fix.sentences), fix.language);
 }
 
 export function syncFixRequestInDb(

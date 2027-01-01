@@ -12,7 +12,8 @@ import {
   REFERENCE_SERVICE_URLS,
 } from "../referenceRecords";
 import { createSourceHttp } from "../sources/http";
-import { createWordImports, wordErrorFields } from "../wordImports";
+import { wordErrorFields } from "../wordErrors";
+import { createWordImports } from "../wordImports";
 import type { Stage16 } from "./setupLibrary";
 
 export function setupReferences(ctx: Stage16) {
@@ -47,8 +48,10 @@ export function setupReferences(ctx: Stage16) {
     paceTimers,
     retention,
     settings,
+    sources,
     tags,
     tagsChanged,
+    webPages,
   } = ctx;
   // Reference records (#286): read from files as they're processed, edited by the User, and
   // filled by Look up, which sends a DOI or an arXiv id only, with consent, never in local mode.
@@ -119,7 +122,6 @@ export function setupReferences(ctx: Stage16) {
   });
   bind({ wordImports });
   wordImports.resume();
-  ctx.startupWork.track(wordImports.dropPurged().catch((error: unknown) => console.error(error)));
   ctx.startupWork.track(
     wordImports
       .addLooks()
@@ -206,6 +208,9 @@ export function setupReferences(ctx: Stage16) {
   } catch (error) {
     // The app still opens; what is due goes at the next start.
     console.error("Deleting what waited 30 days in Recently deleted failed.", error);
+  }
+  for (const drop of [sources.dropPurged, webPages.dropPurged, wordImports.dropPurged]) {
+    ctx.startupWork.track(drop().catch((error: unknown) => console.error(error)));
   }
   canvases
     .dropPurged()

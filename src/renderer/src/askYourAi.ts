@@ -12,10 +12,18 @@ import { create } from "zustand";
 import type { AgentAsk, AgentPairing, AgentRequest, SearchScope } from "../../core/api";
 import { saidNotInstalled } from "./agentNotInstalled";
 import { type AskedFor, rememberAsked } from "./askedAgent";
-import { openHomeIfHostedReaches, showNoAskableAgentNotice } from "./askScopeReach";
+import {
+  eligibleAgentsFor,
+  openHomeIfHostedReaches,
+  showNoAskableAgentNotice,
+} from "./askScopeReach";
+import {
+  ensureAgentsChangedPruned,
+  subscribeAgentsChanged,
+  trackStandaloneRead,
+} from "./askYourAiPrune";
 import {
   askableKeyOf,
-  folderReachable,
   isLatestRead,
   mergeConnectedAgents,
   NO_AGENTS,
@@ -58,7 +66,9 @@ const readRunsHere = (): Promise<readonly string[]> => {
 
 /** Seeds all connected agents at window startup without waiting on `ownAiRunsHere` (#1741). */
 export async function loadConnectedAgents(): Promise<void> {
+  ensureAgentsChangedPruned();
   const seq = nextReadSeq("");
+  const untrack = trackStandaloneRead("", () => void loadConnectedAgents());
   try {
     const [agents, noteAgents] = await Promise.all([
       core.listAgentsToAsk(null),
@@ -70,6 +80,8 @@ export async function loadConnectedAgents(): Promise<void> {
     else if (Array.isArray(noteAgents)) putNoteAgents("", noteAgents);
   } catch (error) {
     useAppStore.getState().reportError(error);
+  } finally {
+    untrack();
   }
 }
 
@@ -90,14 +102,17 @@ export function preloadAgentsToAsk(
   documentId?: string,
   maxWaitMs?: number,
 ): Promise<void> {
+  ensureAgentsChangedPruned();
   if (typeof core.listAgentsToAsk !== "function") return Promise.resolve();
   const { minds, library, reportError } = useAppStore.getState();
   const folderId =
     mindId !== null && documentId === undefined
       ? minds.find((each) => each.id === mindId)?.folderId
       : undefined;
+  const key = keyOf(mindId, documentId);
+  const untrack = trackStandaloneRead(key, () => void preloadAgentsToAsk(mindId, documentId));
   return runPreloadAgents({
-    key: keyOf(mindId, documentId),
+    key,
     readAgents: () => core.listAgentsToAsk(mindId, documentId),
     readNoteAgents: () =>
       documentId === undefined && hasNoteAgentsApi()
@@ -108,7 +123,7 @@ export function preloadAgentsToAsk(
     folderId,
     groups: library?.groups,
     maxWaitMs,
-  });
+  }).finally(untrack);
 }
 
 /** The clients a Note's own input can run here (ADR-0034), as last read. */
@@ -257,8 +272,9 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
         },
       );
     };
+    ensureAgentsChangedPruned();
     read();
-    const stop = core.on("agents.changed", read);
+    const stop = subscribeAgentsChanged(read);
     const stopLibrary = core.on("library.changed", read);
     const stopFlows = core.on("dataFlows.changed", read);
     return () => {
@@ -361,7 +377,13 @@ export async function askAgent(
     openChat = false,
     onScreen,
     partial,
-  }: { openChat?: boolean; onScreen?: readonly string[]; partial?: PartialFix } = {},
+    rethrow = false,
+  }: {
+    openChat?: boolean;
+    onScreen?: readonly string[];
+    partial?: PartialFix;
+    rethrow?: boolean;
+  } = {},
 ): Promise<boolean> {
   try {
     const at = new Date().toISOString();
@@ -411,39 +433,10 @@ export async function askAgent(
       );
     return true;
   } catch (error) {
+    if (rethrow) throw error;
     if (!(await saidNotInstalled(error, agent.client))) useAppStore.getState().reportError(error);
     return false;
   }
-}
-
-async function eligibleAgentsFor(
-  mindId: string | null,
-  documentId: string | undefined,
-  scope: SearchScope | undefined,
-): Promise<{ eligible: readonly AgentPairing[]; allExternal?: readonly AgentPairing[] }> {
-  if (mindId !== null || documentId !== undefined) {
-    return { eligible: await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : [])) };
-  }
-  const allExternal = await core.listAgentsToAsk(null);
-  if (!scope || (scope.folderIds.length === 0 && scope.documentIds.length === 0)) {
-    return { eligible: allExternal, allExternal };
-  }
-  if (allExternal.length === 0) return { eligible: [], allExternal };
-  const docReaderIds =
-    scope.documentIds.length > 0
-      ? new Set(
-          (await Promise.all(scope.documentIds.map((id) => core.listAgentsToAsk(null, id))))
-            .flat()
-            .map((each) => each.id),
-        )
-      : null;
-  const groups = useAppStore.getState().library?.groups ?? [];
-  const eligible = allExternal.filter(
-    (agent) =>
-      docReaderIds?.has(agent.id) ||
-      scope.folderIds.some((id) => folderReachable(groups, agent.folderIds, id)),
-  );
-  return { eligible, allExternal };
 }
 
 /**
@@ -460,11 +453,13 @@ export async function askFirstAgent(
     scope,
     onScreen,
     reportNone = false,
+    rethrow = false,
   }: {
     documentId?: string;
     scope?: SearchScope;
     onScreen?: readonly string[];
     reportNone?: boolean;
+    rethrow?: boolean;
   } = {},
 ): Promise<"asked" | "failed" | "none"> {
   try {
@@ -474,12 +469,26 @@ export async function askFirstAgent(
       if (reportNone) await showNoAskableAgentNotice(allExternal, { documentId, scope });
       return "none";
     }
-    return (await askAgent(agent, mindId, ask, scope, { onScreen })) ? "asked" : "failed";
+    return (await askAgent(agent, mindId, ask, scope, { onScreen, rethrow })) ? "asked" : "failed";
   } catch (error) {
-    useAppStore.getState().reportError(error);
-    return "failed";
+    if (rethrow) throw error;
+    return reportAskError(error);
   }
 }
+
+const reportAskError = (error: unknown): "failed" => {
+  useAppStore.getState().reportError(error);
+  return "failed";
+};
+
+export const askNoteByLink = (mindId: string, text: string): Promise<"asked" | "failed" | "none"> =>
+  askFirstAgent(mindId, { kind: "question", text })
+    .then(async (result) => {
+      if (result === "none" && (await core.listNoteAgents(mindId)).length === 0)
+        await showNoAskableAgentNotice(undefined, {});
+      return result;
+    })
+    .catch(reportAskError);
 
 /**
  * What the Ask pill and ⌘J hand over (#3612): the Note the User is in, or else the Document in
@@ -501,15 +510,15 @@ export const askOnPill = (
  * Ask about these Documents or this Folder, for a User with only their own AI (#3612): the line
  * names them, one Document as the one in front, and the User types their question there.
  */
-export async function askOwnAiAbout(scope: SearchScope): Promise<void> {
-  if (await openHomeIfHostedReaches(scope)) return;
-  const [only, ...more] = scope.documentIds;
-  const one = only !== undefined && more.length === 0 && scope.folderIds.length === 0;
-  await askFirstAgent(
-    null,
-    { kind: "question", text: "" },
-    one
-      ? { documentId: only, onScreen: [only], reportNone: true }
-      : { scope, onScreen: [], reportNone: true },
-  );
-}
+export const askOwnAiAbout = (scope: SearchScope): Promise<void> =>
+  openHomeIfHostedReaches(scope)
+    .then(async (opened) => {
+      if (opened) return;
+      const only =
+        scope.documentIds.length === 1 && scope.folderIds.length === 0 ? scope.documentIds[0] : "";
+      const target = only
+        ? { documentId: only, onScreen: [only], reportNone: true }
+        : { scope, onScreen: [], reportNone: true };
+      await askFirstAgent(null, { kind: "question", text: "" }, target);
+    })
+    .catch((error: unknown) => void reportAskError(error));

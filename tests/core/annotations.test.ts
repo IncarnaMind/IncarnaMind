@@ -6,9 +6,12 @@
 
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { describe, expect, test } from "vitest";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { reanchorSelections } from "../../src/core/answers/reanchorSelection";
+import type { PageText } from "../../src/core/documents/passages";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -16,8 +19,11 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
-import { docxOf } from "../helpers/office";
+import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
+import { tableLines } from "../helpers/picturedFiles";
+import { pictureReader } from "../helpers/pictureReader";
+import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 
 const MARKDOWN = `# Costs
 
@@ -978,4 +984,1147 @@ describe("annotations", () => {
       missing: false,
     });
   });
+
+  // protects=a User highlight on a PDF page follows its words when a cover page is inserted before it; fails_when=the highlight is marked missing instead of moving to the new page
+  test("a User highlight on a PDF page survives a cover page being inserted before it", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const path = await writeSourceFile(
+        sources,
+        "Report.pdf",
+        buildPdf([
+          { lines: ["Executive summary for the harbour works."] },
+          { lines: ["A contingency of 4% is held for weather delays."] },
+        ]),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("The Document wasn't added.");
+      const highlight = await core.createAnnotation({
+        documentId: document.id,
+        parts: [
+          {
+            unit: 2,
+            text: "A contingency of 4% is held for weather delays.",
+            linesBefore: 0,
+            linesAfter: 0,
+          },
+        ],
+        colour: "yellow",
+        note: "Check whether the roof is covered.",
+      });
+      expect(highlight).toMatchObject({ missing: false, check: "found", pageFrom: 2 });
+
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover page: Harbour Works 2026."] },
+          { lines: ["Executive summary for the harbour works."] },
+          { lines: ["A contingency of 4% is held for weather delays."] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+
+      const [after] = await core.listAnnotations(document.id);
+      expect(after).toMatchObject({
+        id: highlight.id,
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+        colour: "yellow",
+        note: "Check whether the roof is covered.",
+      });
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=a User highlight in a Markdown file follows its section when a new section is inserted above it; fails_when=the highlight is marked missing instead of moving to the new section
+  test("a User highlight in a Markdown file survives a new section being inserted above it", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const before = [
+        "# Costs",
+        "",
+        "## Contingency",
+        "",
+        "A contingency of 4% is held for weather delays.",
+        "",
+      ].join("\n");
+      const path = await writeSourceFile(sources, "Costs.md", before);
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("The Document wasn't added.");
+      const { pages } = await core.readDocumentText(document.id);
+      const unit = pages.find((each) => each.text.includes("contingency of 4%"))?.page ?? null;
+      expect(unit).toBe(2);
+
+      const highlight = await core.createAnnotation({
+        documentId: document.id,
+        parts: [
+          {
+            unit,
+            text: "A contingency of 4% is held for weather delays.",
+            before: "## Contingency\n\n",
+            after: "\n",
+          },
+        ],
+        colour: "yellow",
+      });
+      expect(highlight).toMatchObject({ missing: false, check: "found", pageFrom: 2 });
+
+      const after = [
+        "# Costs",
+        "",
+        "## Scope",
+        "",
+        "The works cover the northern berth.",
+        "",
+        "## Contingency",
+        "",
+        "A contingency of 4% is held for weather delays.",
+        "",
+      ].join("\n");
+      await writeFile(path, after);
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+
+      const [kept] = await core.listAnnotations(document.id);
+      expect(kept).toMatchObject({
+        id: highlight.id,
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+      });
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=a highlight follows added, removed, and moved pages, updates its stored anchor on move, and leaves citeSelection's strict unit check unchanged; fails_when=anchor keeps stale unit or citeSelection widens past its named unit
+  test("a User highlight follows added, removed, and moved pages, updates its anchor, and leaves citeSelection strict", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const target = "The northern breakwater requires forty tonnes of armour rock.";
+      const p1 = { lines: ["Summary of coastal defences."] };
+      const p2 = { lines: [target] };
+      const p3 = { lines: ["Hydrographic survey appendix."] };
+      const coverA = { lines: ["Cover sheet A."] };
+      const coverB = { lines: ["Cover sheet B."] };
+      const path = await writeSourceFile(sources, "Defences.pdf", buildPdf([p1, p2, p3]));
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("The Document wasn't added.");
+
+      const highlight = await core.createAnnotation({
+        documentId: document.id,
+        parts: [{ unit: 2, text: target, linesBefore: 0, linesAfter: 0 }],
+        colour: "green",
+        note: "Confirm quarry delivery.",
+      });
+      expect(highlight).toMatchObject({ pageFrom: 2, missing: false });
+
+      const rewrite = async (pages: Parameters<typeof buildPdf>[0]) => {
+        await writeFile(path, buildPdf(pages));
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [document.id]);
+        return (await core.listAnnotations(document.id))[0];
+      };
+
+      // Added cover before: moves 2 -> 3 and updates stored anchor to unit 3.
+      const movedOnce = await rewrite([coverA, p1, p2, p3]);
+      expect(movedOnce).toMatchObject({
+        id: highlight.id,
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+        colour: "green",
+        note: "Confirm quarry delivery.",
+      });
+      expect(movedOnce?.anchor?.parts[0]?.unit).toBe(3);
+
+      // Second cover before: moves 3 -> 4 starting from updated anchor.
+      const movedTwice = await rewrite([coverB, coverA, p1, p2, p3]);
+      expect(movedTwice).toMatchObject({ id: highlight.id, missing: false, pageFrom: 4 });
+      expect(movedTwice?.anchor?.parts[0]?.unit).toBe(4);
+
+      // Removed two pages before: moves 4 -> 2.
+      const movedBack = await rewrite([p1, p2, p3]);
+      expect(movedBack).toMatchObject({ id: highlight.id, missing: false, pageFrom: 2 });
+      expect(movedBack?.anchor?.parts[0]?.unit).toBe(2);
+
+      // Moved page to end: moves 2 -> 4.
+      const movedEnd = await rewrite([coverA, p1, p3, p2]);
+      expect(movedEnd).toMatchObject({ id: highlight.id, missing: false, pageFrom: 4 });
+      expect(movedEnd?.anchor?.parts[0]?.unit).toBe(4);
+
+      // New selections / Citations stay strict on their named unit.
+      const strict = await core.citeSelection({
+        documentId: document.id,
+        parts: [{ unit: 2, text: target }],
+      });
+      expect(strict).toMatchObject({ check: "not-found", checkReason: "quote-not-on-pages" });
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=repeated words follow their surrounding lines over the old page number and only prefer the old page number when nothing tells the places apart; fails_when=a highlight lands on another page's copy of the same words
+  test("repeated words follow surrounding text over the old page number, and prefer the old page only when indistinguishable", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const alpha = { lines: ["Alpha berth schedule", "Total: 500 GBP", "Signed by Alpha team."] };
+      const beta = { lines: ["Beta berth schedule", "Total: 500 GBP", "Signed by Beta team."] };
+      const path = await writeSourceFile(sources, "Totals.pdf", buildPdf([alpha, beta]));
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("The Document wasn't added.");
+
+      // Created without explicit before/after (as PdfView sends): core captures surrounding lines.
+      const highlight = await core.createAnnotation({
+        documentId: document.id,
+        parts: [{ unit: 2, text: "Total: 500 GBP", linesBefore: 1, linesAfter: 1 }],
+        colour: "blue",
+        note: "Beta total",
+      });
+      expect(highlight).toMatchObject({ missing: false, pageFrom: 2 });
+
+      // Cover inserted: old page 2 now holds Alpha's "Total: 500 GBP", Beta moved to page 3.
+      await writeFile(path, buildPdf([{ lines: ["Cover page for totals."] }, alpha, beta]));
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      const [onBeta] = await core.listAnnotations(document.id);
+      expect(onBeta).toMatchObject({
+        id: highlight.id,
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+        note: "Beta total",
+      });
+
+      // Line before edited while line after stays: still follows Beta to page 4.
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover A."] },
+          { lines: ["Cover B."] },
+          alpha,
+          { lines: ["Revised berth schedule", "Total: 500 GBP", "Signed by Beta team."] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      const [afterBeforeEdit] = await core.listAnnotations(document.id);
+      expect(afterBeforeEdit).toMatchObject({ id: highlight.id, missing: false, pageFrom: 4 });
+
+      // Bare duplicate pages with nothing to tell them apart: prefer old page when present, else not found.
+      const bare = { lines: ["Total: 500 GBP"] };
+      const barePath = await writeSourceFile(sources, "Bare.pdf", buildPdf([bare, bare]));
+      const [bareDoc] = await addAndProcess(core, [barePath]);
+      if (!bareDoc) throw new Error("Missing bare doc.");
+      const bareHighlight = await core.createAnnotation({
+        documentId: bareDoc.id,
+        parts: [{ unit: 2, text: "Total: 500 GBP" }],
+        colour: "yellow",
+      });
+      // Old page 2 still holds "Total: 500 GBP" -> prefers old page 2.
+      await writeFile(barePath, buildPdf([{ lines: ["Cover."] }, bare, bare]));
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [bareDoc.id]);
+      const [preferredOld] = await core.listAnnotations(bareDoc.id);
+      expect(preferredOld).toMatchObject({ id: bareHighlight.id, missing: false, pageFrom: 2 });
+
+      // Two covers push both bare copies off page 2 -> nothing tells pages 3 and 4 apart -> not found.
+      await writeFile(
+        barePath,
+        buildPdf([{ lines: ["Cover 1."] }, { lines: ["Cover 2."] }, bare, bare]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [bareDoc.id]);
+      const [ambiguous] = await core.listAnnotations(bareDoc.id);
+      expect(ambiguous).toMatchObject({ id: bareHighlight.id, missing: true, check: "not-found" });
+      expect(ambiguous?.anchor?.parts[0]?.unit).toBe(2);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=a highlight across two pages moves with both pages and becomes missing if its first or last part is deleted; fails_when=a cross-page highlight splits, drops, or stays found after losing one half
+  test("a cross-page highlight moves with both pages and is not found if either half is gone", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const firstHalf = "The dredge spoil shall be deposited beyond the outer marker";
+      const secondHalf = "and surveyed within fourteen days of completion.";
+      const path = await writeSourceFile(
+        sources,
+        "Span.pdf",
+        buildPdf([{ lines: ["Intro page."] }, { lines: [firstHalf] }, { lines: [secondHalf] }]),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("Missing span doc.");
+
+      const span = await core.createAnnotation({
+        documentId: document.id,
+        parts: [
+          { unit: 2, text: firstHalf },
+          { unit: 3, text: secondHalf },
+        ],
+        colour: "pink",
+        note: "Check survey window.",
+      });
+      expect(span).toMatchObject({ missing: false, pageFrom: 2, pageTo: 3 });
+
+      // Cover inserted: both pages shift to 3-4.
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover."] },
+          { lines: ["Intro page."] },
+          { lines: [firstHalf] },
+          { lines: [secondHalf] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      const [moved] = await core.listAnnotations(document.id);
+      expect(moved).toMatchObject({
+        id: span.id,
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+        pageTo: 4,
+        note: "Check survey window.",
+      });
+      expect(moved?.anchor?.parts.map((each) => each.unit)).toEqual([3, 4]);
+
+      // First half gone -> not found, anchor preserved at [3, 4].
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover."] },
+          { lines: ["Intro page."] },
+          { lines: ["Other text."] },
+          { lines: [secondHalf] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      const [lostFirst] = await core.listAnnotations(document.id);
+      expect(lostFirst).toMatchObject({ id: span.id, missing: true, check: "not-found" });
+      expect(lostFirst?.anchor?.parts.map((each) => each.unit)).toEqual([3, 4]);
+
+      // Last half gone -> still not found.
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover."] },
+          { lines: ["Intro page."] },
+          { lines: [firstHalf] },
+          { lines: ["Other end."] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      const [lostLast] = await core.listAnnotations(document.id);
+      expect(lostLast).toMatchObject({ id: span.id, missing: true, check: "not-found" });
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=a cross-page highlight survives picture words read on the first page when a cover page is inserted; fails_when=matchesInSlice joins picture OCR between the two pages' own text and marks the highlight missing
+  test("a cross-page highlight moves with its pages even when the first page has picture words", async () => {
+    const dataDir = await createTempDataFolder();
+    const { adapters } = pictureReader(tableLines([["Figure 1", "Harbour chart"]]));
+    const core = startCore(dataDir, adapters);
+    try {
+      const sources = await createSourceFolder();
+      const jpeg = readFileSync(join(__dirname, "../fixtures/scans/en-small.jpg"));
+      const firstHalf = "The dredge spoil shall be deposited beyond the outer marker";
+      const secondHalf = "and surveyed within fourteen days of completion.";
+      const pictured = {
+        lines: [firstHalf],
+        scan: jpeg,
+        scanAt: [384, 216, 72, 400] as [number, number, number, number],
+      };
+      const path = await writeSourceFile(
+        sources,
+        "PicturedSpan.pdf",
+        buildPdf([{ lines: ["Intro page."] }, { lines: [firstHalf] }, { lines: [secondHalf] }]),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("Missing pictured span doc.");
+
+      const span = await core.createAnnotation({
+        documentId: document.id,
+        parts: [
+          { unit: 2, text: firstHalf },
+          { unit: 3, text: secondHalf },
+        ],
+        colour: "pink",
+        note: "Across pictured page.",
+      });
+      expect(span).toMatchObject({ missing: false, pageFrom: 2, pageTo: 3 });
+
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover."] },
+          { lines: ["Intro page."] },
+          pictured,
+          { lines: [secondHalf] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      await vi.waitFor(
+        () =>
+          expect(
+            queryDatabase<{ pictures_read: string | null }>(
+              dataDir,
+              "SELECT pictures_read FROM documents WHERE id = ?",
+              [document.id],
+            )[0]?.pictures_read,
+          ).toContain("PP-OCR"),
+        15_000,
+      );
+
+      const [moved] = await core.listAnnotations(document.id);
+      expect(moved).toMatchObject({
+        id: span.id,
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+        pageTo: 4,
+        note: "Across pictured page.",
+      });
+    } finally {
+      core.close();
+    }
+  }, 30_000);
+
+  // protects=a drawn region with words moves to the words' new page at the same area while a picture region without words stays on its page number; fails_when=a word region stays behind or loses its area, or a picture region shifts pages
+  test("a drawn region with words follows them at the same place, while a picture region stays on its page", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const area = { x: 0.15, y: 0.25, width: 0.5, height: 0.12 };
+      const path = await writeSourceFile(
+        sources,
+        "Regions.pdf",
+        buildPdf([
+          { lines: ["Overview page."] },
+          { lines: ["The crane load limit is twenty-five tonnes."] },
+        ]),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("Missing regions doc.");
+
+      const withWords = await core.createAnnotation({
+        documentId: document.id,
+        parts: [{ unit: 2, text: "The crane load limit is twenty-five tonnes." }],
+        area,
+        unit: 2,
+        colour: "blue",
+      });
+      const pictureOnly = await core.createAnnotation({
+        documentId: document.id,
+        parts: [],
+        area,
+        unit: 2,
+        colour: "purple",
+      });
+
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover page."] },
+          { lines: ["Overview page."] },
+          { lines: ["The crane load limit is twenty-five tonnes."] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+
+      const after = await core.listAnnotations(document.id);
+      const movedWords = after.find((each) => each.id === withWords.id);
+      const keptPicture = after.find((each) => each.id === pictureOnly.id);
+      expect(movedWords).toMatchObject({
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+        pageTo: 3,
+        location: { kind: "page", from: 3, to: 3, area },
+      });
+      expect(movedWords?.anchor).toMatchObject({ unit: 3, area });
+      expect(movedWords?.anchor?.parts[0]?.unit).toBe(3);
+
+      expect(keptPicture).toMatchObject({
+        missing: false,
+        check: "cant-check",
+        checkReason: "picture",
+        pageFrom: 2,
+        location: { kind: "page", from: 2, to: 2, area },
+      });
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=highlights follow moved pages, sections, slides, and sheets across PDF, Markdown, Word, web, workbook, and deck in English and Chinese; fails_when=any format loses its highlight after content is inserted before it
+  test("highlights follow moved pages, sections, slides and sheets across formats in English and Chinese", async () => {
+    const slideOf = (lines: readonly string[]) => ({
+      shapes: sp({
+        id: 2,
+        name: "Text",
+        spPr: xfrm(914400, 914400, 7315200, 1828800),
+        body: txBody(lines.map((l) => para(l)).join("")),
+      }),
+    });
+
+    // 1. Chinese PDF pages (with repeated text disambiguated by surrounding Chinese lines)
+    {
+      const chinesePages: PageText[] = [
+        { page: 1, kind: "page", text: "封面：二零二六年港务报告。" },
+        { page: 2, kind: "page", text: "北区泊位\n应急准备金为百分之四。\n北区核对完毕。" },
+        { page: 3, kind: "page", text: "南区泊位\n应急准备金为百分之四。\n南区核对完毕。" },
+      ];
+      const [moved] = reanchorSelections(
+        {
+          currentVersion: () => "v2",
+          documentName: () => "港务报告.pdf",
+          pageTexts: () => chinesePages,
+          passagesCovering: () => [],
+        },
+        "doc-zh-pdf",
+        "v2",
+        [
+          {
+            quote: "应急准备金为百分之四。",
+            anchor: {
+              parts: [
+                {
+                  unit: 2,
+                  text: "应急准备金为百分之四。",
+                  before: "南区泊位\n",
+                  after: "\n南区核对完毕。",
+                },
+              ],
+            },
+          },
+        ],
+      );
+      expect(moved).toMatchObject({ check: "found", pageFrom: 3, pageTo: 3 });
+      expect(moved?.anchor.parts[0]?.unit).toBe(3);
+    }
+
+    // 2. Chinese Markdown
+    {
+      const core = startCore(await createTempDataFolder());
+      try {
+        const sources = await createSourceFolder();
+        const quote = "气候延误应急准备金按百分之四计提。";
+        const path = await writeSourceFile(
+          sources,
+          "费用.md",
+          `# 费用\n\n## 应急准备金\n\n${quote}\n`,
+        );
+        const [doc] = await addAndProcess(core, [path]);
+        if (!doc) throw new Error("Missing zh Markdown.");
+        const { pages } = await core.readDocumentText(doc.id);
+        const unit = pages.find((each) => each.text.includes(quote))?.page ?? null;
+        const created = await core.createAnnotation({
+          documentId: doc.id,
+          parts: [{ unit, text: quote, before: "## 应急准备金\n\n", after: "\n" }],
+          colour: "green",
+        });
+        await writeFile(
+          path,
+          `# 费用\n\n## 工程范围\n\n涵盖北侧泊位与防波堤。\n\n## 应急准备金\n\n${quote}\n`,
+        );
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [after] = await core.listAnnotations(doc.id);
+        expect(after).toMatchObject({ id: created.id, missing: false, pageFrom: (unit ?? 0) + 1 });
+      } finally {
+        core.close();
+      }
+    }
+
+    // 3. Word (.docx) in English and Chinese
+    for (const sample of [
+      {
+        name: "Terms.docx",
+        intro: "1. Scope",
+        introBody: "Works cover the eastern quay.",
+        added: "1.1 Definitions",
+        addedBody: "Defined terms follow the contract.",
+        heading: "2. Contingency",
+        quote: "A contingency of 4% is held for weather delays.",
+      },
+      {
+        name: "条款.docx",
+        intro: "一、范围",
+        introBody: "工程涵盖东侧码头。",
+        added: "一点一、定义",
+        addedBody: "术语依合同约定解释。",
+        heading: "二、应急准备",
+        quote: "气候延误应急准备金为百分之四。",
+      },
+    ]) {
+      const core = startCore(await createTempDataFolder());
+      try {
+        const sources = await createSourceFolder();
+        const path = await writeSourceFile(
+          sources,
+          sample.name,
+          docxOf([
+            { text: sample.intro, heading: 1 },
+            { text: sample.introBody },
+            { text: sample.heading, heading: 1 },
+            { text: sample.quote },
+          ]),
+        );
+        const [doc] = await addAndProcess(core, [path]);
+        if (!doc) throw new Error(`Missing ${sample.name}`);
+        const { pages } = await core.readDocumentText(doc.id);
+        const unit = pages.find((each) => each.text.includes(sample.quote))?.page ?? null;
+        expect(unit).toBeGreaterThanOrEqual(2);
+        const created = await core.createAnnotation({
+          documentId: doc.id,
+          parts: [{ unit, text: sample.quote }],
+          colour: "blue",
+        });
+        await writeFile(
+          path,
+          docxOf([
+            { text: sample.intro, heading: 1 },
+            { text: sample.introBody },
+            { text: sample.added, heading: 1 },
+            { text: sample.addedBody },
+            { text: sample.heading, heading: 1 },
+            { text: sample.quote },
+          ]),
+        );
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [after] = await core.listAnnotations(doc.id);
+        expect(after, sample.name).toMatchObject({
+          id: created.id,
+          missing: false,
+          check: "found",
+          pageFrom: (unit ?? 0) + 1,
+        });
+      } finally {
+        core.close();
+      }
+    }
+
+    // 4. Web page in English and Chinese
+    for (const sample of [
+      {
+        address: "https://reader.example/harbour-en",
+        title: "Harbour Engineering Brief",
+        intro:
+          "<section><h2>Overview</h2><p>The municipal port authority commissioned a multi-year review of breakwater stability, berth depth, and crane capacity across every northern and southern quay to prepare for heavier seasonal traffic.</p></section>",
+        heading: "Contingency",
+        quote: "A contingency of 4% is held for severe winter storms across the harbour.",
+        body: "Engineering inspectors review the reserve every quarter and report findings to the harbour board before dredging contracts are renewed for the coming year.",
+        addedSection:
+          "<section><h2>Background</h2><p>The harbour was expanded in 2024 with two new deepwater berths, upgraded mooring bollards, and reinforced concrete caissons designed to withstand fifty-year storm surges.</p></section>",
+      },
+      {
+        address: "https://reader.example/harbour-zh",
+        title: "港务工程简报",
+        intro:
+          "<section><h2>概述</h2><p>港务管理局针对南北两侧所有泊位开展了防波堤稳定性、航道水深与起重机荷载能力的年度专项评估，以应对冬季货运高峰期间持续增长的装卸需求。</p></section>",
+        heading: "应急预案",
+        quote: "港务工程针对冬季风暴预留了百分之四的专项应急资金以保障工期。",
+        body: "工程监理团队每季度复核一次准备金余额，并在新一年度疏浚合同续签前向港务委员会提交详细核查报告与施工建议。",
+        addedSection:
+          "<section><h2>背景</h2><p>该港区于二零二四年扩建了两座深水泊位并更新了防波堤，同时增设了加强型系缆柱和防冲刷护坡结构，用于抵御五十年一遇的风暴潮冲击。</p></section>",
+      },
+    ]) {
+      let currentHtml = `<html><head><title>${sample.title}</title></head><body><article><h1>${sample.title}</h1>${sample.intro}<section><h2>${sample.heading}</h2><p>${sample.quote} ${sample.body}</p></section></article></body></html>`;
+      const core = startCore(await createTempDataFolder(), {
+        webPages: {
+          fetch: async () =>
+            new Response(currentHtml, {
+              status: 200,
+              headers: { "Content-Type": "text/html; charset=utf-8" },
+            }),
+        },
+      });
+      try {
+        const saved = await core.saveWebPage({ address: sample.address });
+        if (saved.outcome !== "saved")
+          throw new Error(`Web page not saved: ${JSON.stringify(saved)}`);
+        await waitForProcessing(core, [saved.document.id]);
+        const { pages } = await core.readDocumentText(saved.document.id);
+        const unit = pages.find((each) => each.text.includes(sample.quote))?.page ?? null;
+        const created = await core.createAnnotation({
+          documentId: saved.document.id,
+          parts: [{ unit, text: sample.quote }],
+          colour: "yellow",
+        });
+        currentHtml = `<html><head><title>${sample.title}</title></head><body><article><h1>${sample.title}</h1>${sample.intro}${sample.addedSection}<section><h2>${sample.heading}</h2><p>${sample.quote} ${sample.body}</p></section></article></body></html>`;
+        const refreshed = await core.fetchWebPageAgain(saved.document.id);
+        if (refreshed.outcome !== "saved") {
+          throw new Error(`Web page not refreshed: ${JSON.stringify(refreshed)}`);
+        }
+        await waitForProcessing(core, [saved.document.id]);
+        const [after] = await core.listAnnotations(saved.document.id);
+        expect(after, sample.address).toMatchObject({
+          id: created.id,
+          missing: false,
+          check: "found",
+          pageFrom: (unit ?? 0) + 1,
+        });
+      } finally {
+        core.close();
+      }
+    }
+
+    // 5. Workbook (.xlsx) in English and Chinese (sheet inserted before)
+    for (const sample of [
+      {
+        name: "Costs.xlsx",
+        coverSheet: "Cover",
+        sheet: "Budget",
+        header: ["Item", "Amount"],
+        row: ["Breakwater contingency", "42000"],
+        quote: "Breakwater contingency",
+      },
+      {
+        name: "预算.xlsx",
+        coverSheet: "封面",
+        sheet: "明细",
+        header: ["项目", "金额"],
+        row: ["防波堤应急款", "42000"],
+        quote: "防波堤应急款",
+      },
+    ]) {
+      const core = startCore(await createTempDataFolder());
+      try {
+        const sources = await createSourceFolder();
+        const path = await writeSourceFile(
+          sources,
+          sample.name,
+          xlsxOf([{ name: sample.sheet, rows: [sample.header, sample.row] }]),
+        );
+        const [doc] = await addAndProcess(core, [path]);
+        if (!doc) throw new Error(`Missing ${sample.name}`);
+        const { pages } = await core.readDocumentText(doc.id);
+        const unit = pages.find((each) => each.text.includes(sample.quote))?.page ?? null;
+        expect(unit).toBe(1);
+        const created = await core.createAnnotation({
+          documentId: doc.id,
+          parts: [{ unit, text: sample.quote }],
+          colour: "green",
+        });
+        await writeFile(
+          path,
+          xlsxOf([
+            { name: sample.coverSheet, rows: [["Title", "2026"]] },
+            { name: sample.sheet, rows: [sample.header, sample.row] },
+          ]),
+        );
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [after] = await core.listAnnotations(doc.id);
+        expect(after, sample.name).toMatchObject({
+          id: created.id,
+          missing: false,
+          check: "found",
+          pageFrom: 2,
+        });
+      } finally {
+        core.close();
+      }
+    }
+
+    // 6. Deck (.pptx) in English and Chinese (slide inserted before)
+    for (const sample of [
+      {
+        name: "Briefing.pptx",
+        cover: "Harbour Briefing 2026",
+        slide1: "Executive overview",
+        quote: "Weather reserve stands at four percent.",
+      },
+      {
+        name: "汇报.pptx",
+        cover: "二零二六年港务汇报",
+        slide1: "总体概况",
+        quote: "气候应急准备金为百分之四。",
+      },
+    ]) {
+      const core = startCore(await createTempDataFolder());
+      try {
+        const sources = await createSourceFolder();
+        const path = await writeSourceFile(
+          sources,
+          sample.name,
+          pptxOf({ slides: [slideOf([sample.slide1]), slideOf([sample.quote])] }),
+        );
+        const [doc] = await addAndProcess(core, [path]);
+        if (!doc) throw new Error(`Missing ${sample.name}`);
+        const created = await core.createAnnotation({
+          documentId: doc.id,
+          parts: [{ unit: 2, text: sample.quote }],
+          colour: "purple",
+        });
+        expect(created).toMatchObject({ missing: false, pageFrom: 2 });
+        await writeFile(
+          path,
+          pptxOf({
+            slides: [slideOf([sample.cover]), slideOf([sample.slide1]), slideOf([sample.quote])],
+          }),
+        );
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [after] = await core.listAnnotations(doc.id);
+        expect(after, sample.name).toMatchObject({
+          id: created.id,
+          missing: false,
+          check: "found",
+          pageFrom: 3,
+        });
+      } finally {
+        core.close();
+      }
+    }
+  }, 60_000);
+
+  // protects=a short highlight with saved surroundings never jumps to an unrelated copy when its own words change or disappear, keeps its quote/note/page, and comes back when its words return; fails_when=a short quote jumps to another page's copy via a bare or scrap-context match
+  test("a short highlight never jumps to an unrelated copy and returns when its words come back", async () => {
+    const intro = { lines: ["Introduction to the lease."] };
+    const rate = {
+      lines: ["Charges", "The service charge rises by 5% each year.", "It is paid monthly."],
+    };
+    const discount = {
+      lines: ["Payments", "Early payment earns a discount of 5% on the invoice.", "Ask the agent."],
+    };
+    const pdfCases = [
+      {
+        name: "figure changed, same elsewhere",
+        before: [intro, rate, discount],
+        after: [
+          intro,
+          {
+            lines: ["Charges", "The service charge rises by 7% each year.", "It is paid monthly."],
+          },
+          discount,
+        ],
+        unit: 2,
+        text: "5%",
+        note: "Service charge cap",
+      },
+      {
+        name: "page deleted, same elsewhere",
+        before: [intro, rate, discount],
+        after: [intro, discount],
+        unit: 2,
+        text: "5%",
+        note: "Removed page",
+      },
+      {
+        name: "name changed, same elsewhere",
+        before: [
+          intro,
+          { lines: ["The tenant is Acme Ltd of Leeds."] },
+          { lines: ["Notices go to Acme Ltd by post."] },
+        ],
+        after: [
+          intro,
+          { lines: ["The tenant is Brown Ltd of Leeds."] },
+          { lines: ["Notices go to Acme Ltd by post."] },
+        ],
+        unit: 2,
+        text: "Acme Ltd",
+        note: "Tenant name",
+      },
+      {
+        name: "row total changed, last year same",
+        before: [{ lines: ["Rent 2025", "Total 1,200"] }, { lines: ["Rent 2026", "Total 1,200"] }],
+        after: [{ lines: ["Rent 2025", "Total 1,200"] }, { lines: ["Rent 2026", "Total 1,300"] }],
+        unit: 2,
+        text: "Total 1,200",
+        note: "2026 rent",
+      },
+      {
+        name: "duration changed, notice same",
+        before: [
+          intro,
+          { lines: ["The deposit is 3 months of rent."] },
+          { lines: ["The notice is 3 months in writing."] },
+        ],
+        after: [
+          intro,
+          { lines: ["The deposit is 2 months of rent."] },
+          { lines: ["The notice is 3 months in writing."] },
+        ],
+        unit: 2,
+        text: "3 months",
+        note: "Deposit term",
+      },
+      {
+        name: "page-edge short quote changed, same short edge on another page",
+        before: [intro, { lines: ["5% rent due."] }, { lines: ["5% rent due."] }],
+        after: [intro, { lines: ["7% rent due."] }, { lines: ["5% rent due."] }],
+        unit: 2,
+        text: "5%",
+        note: "Edge rate",
+      },
+    ];
+
+    for (const item of pdfCases) {
+      const core = startCore(await createTempDataFolder());
+      try {
+        const path = await writeSourceFile(
+          await createSourceFolder(),
+          "Lease.pdf",
+          buildPdf(item.before),
+        );
+        const [doc] = await addAndProcess(core, [path]);
+        if (!doc) throw new Error(`Missing doc for ${item.name}`);
+        const made = await core.createAnnotation({
+          documentId: doc.id,
+          parts: [{ unit: item.unit, text: item.text }],
+          colour: "yellow",
+          note: item.note,
+        });
+
+        await writeFile(path, buildPdf(item.after));
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [missing] = await core.listAnnotations(doc.id);
+        expect(missing, item.name).toMatchObject({
+          id: made.id,
+          missing: true,
+          check: "not-found",
+          quote: item.text,
+          note: item.note,
+          pageFrom: item.unit,
+        });
+
+        await writeFile(path, buildPdf(item.before));
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [back] = await core.listAnnotations(doc.id);
+        expect(back, `${item.name} restored`).toMatchObject({
+          id: made.id,
+          missing: false,
+          check: "found",
+          quote: item.text,
+          note: item.note,
+          pageFrom: item.unit,
+        });
+      } finally {
+        core.close();
+      }
+    }
+
+    // Chinese short quote ("三个月" in 押金 vs 通知期)
+    const zhCore = startCore(await createTempDataFolder());
+    try {
+      const before =
+        "# 租约\n\n## 押金\n\n承租人须支付三个月租金作为履约押金。\n\n## 通知期\n\n提前解约须提前三个月书面通知。\n";
+      const after =
+        "# 租约\n\n## 押金\n\n承租人须支付两个月租金作为履约押金。\n\n## 通知期\n\n提前解约须提前三个月书面通知。\n";
+      const path = await writeSourceFile(await createSourceFolder(), "租约.md", before);
+      const [doc] = await addAndProcess(zhCore, [path]);
+      if (!doc) throw new Error("Missing zh doc.");
+      const { pages } = await zhCore.readDocumentText(doc.id);
+      const depositUnit = pages.find((each) => each.text.includes("押金"))?.page ?? null;
+      const made = await zhCore.createAnnotation({
+        documentId: doc.id,
+        parts: [
+          {
+            unit: depositUnit,
+            text: "三个月",
+            before: "承租人须支付",
+            after: "租金作为履约押金。",
+          },
+        ],
+        colour: "blue",
+        note: "押金月数",
+      });
+
+      await writeFile(path, after);
+      await zhCore.reconcileDocuments();
+      await waitForProcessing(zhCore, [doc.id]);
+      const [missing] = await zhCore.listAnnotations(doc.id);
+      expect(missing).toMatchObject({
+        id: made.id,
+        missing: true,
+        check: "not-found",
+        quote: "三个月",
+        note: "押金月数",
+        pageFrom: depositUnit,
+      });
+
+      await writeFile(path, before);
+      await zhCore.reconcileDocuments();
+      await waitForProcessing(zhCore, [doc.id]);
+      const [back] = await zhCore.listAnnotations(doc.id);
+      expect(back).toMatchObject({
+        id: made.id,
+        missing: false,
+        check: "found",
+        pageFrom: depositUnit,
+      });
+    } finally {
+      zhCore.close();
+    }
+  }, 60_000);
+
+  // protects=a short highlight follows a cover page or one strong side (>=16 letters/digits, >=6 CJK), while a longer sentence still follows completely new neighbours; fails_when=a short quote fails to follow intact or strong-side context, or a longer sentence stops following new neighbours
+  test("a short highlight follows intact or strong one-sided context, and a longer sentence follows new neighbours", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const cover = { lines: ["Cover page."] };
+      const intro = { lines: ["Introduction to the lease."] };
+      const rate = {
+        lines: [
+          "Charges",
+          "The service charge rises by 5% each year.",
+          "It is paid monthly.",
+          "Payment is due on the first day of each quarter.",
+        ],
+      };
+      const discount = {
+        lines: [
+          "Payments",
+          "Early payment earns a discount of 5% on the invoice.",
+          "Ask the agent.",
+        ],
+      };
+      const tenant = { lines: ["The tenant is Acme Ltd of Leeds."] };
+      const path = await writeSourceFile(
+        sources,
+        "Follow.pdf",
+        buildPdf([intro, rate, discount, tenant]),
+      );
+      const [doc] = await addAndProcess(core, [path]);
+      if (!doc) throw new Error("Missing follow doc.");
+
+      const short = await core.createAnnotation({
+        documentId: doc.id,
+        parts: [{ unit: 2, text: "5%" }],
+        colour: "yellow",
+        note: "Rate",
+      });
+      const weakShort = await core.createAnnotation({
+        documentId: doc.id,
+        parts: [{ unit: 4, text: "Acme Ltd" }],
+        colour: "pink",
+        note: "Tenant",
+      });
+      const long = await core.createAnnotation({
+        documentId: doc.id,
+        parts: [{ unit: 2, text: "Payment is due on the first day of each quarter." }],
+        colour: "green",
+        note: "Whole sentence",
+      });
+
+      // 1. Cover page inserted: short "5%" follows via both sides.
+      await writeFile(path, buildPdf([cover, intro, rate, discount, tenant]));
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [doc.id]);
+      const afterCover = await core.listAnnotations(doc.id);
+      expect(afterCover.find((each) => each.id === short.id)).toMatchObject({
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+      });
+
+      // 2. Short quote with one strong side (>=16 chars) still follows;
+      //    short quote with only a weak side (<16 chars) ends missing;
+      //    longer sentence follows completely new neighbours.
+      await writeFile(
+        path,
+        buildPdf([
+          cover,
+          { lines: ["Cover 2."] },
+          intro,
+          { lines: ["Fees", "Annual adjustment is 5% each year.", "It is paid monthly."] },
+          {
+            lines: [
+              "Revised heading",
+              "Payment is due on the first day of each quarter.",
+              "New closing line.",
+            ],
+          },
+          discount,
+          { lines: ["The landlord is Acme Ltd of Leeds."] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [doc.id]);
+      const afterEdit = await core.listAnnotations(doc.id);
+      expect(afterEdit.find((each) => each.id === short.id)).toMatchObject({
+        missing: false,
+        check: "found",
+        pageFrom: 4,
+      });
+      expect(afterEdit.find((each) => each.id === weakShort.id)).toMatchObject({
+        missing: true,
+        check: "not-found",
+      });
+      expect(afterEdit.find((each) => each.id === long.id)).toMatchObject({
+        missing: false,
+        check: "found",
+        pageFrom: 5,
+      });
+
+      // 3. On its old page, a short quote survives a nearby edit via one matching side,
+      //    but stays missing if neither side matches (twin on the same page).
+      const fees = (rent: string, repairs: string) => ({
+        lines: ["Fees 2026", `Rent ${rent}`, `Repairs ${repairs}`],
+      });
+      const samePagePath = await writeSourceFile(
+        sources,
+        "SamePage.pdf",
+        buildPdf([intro, fees("1,200", "900"), { lines: ["The tenant is Acme Ltd of Leeds."] }]),
+      );
+      const [samePageDoc] = await addAndProcess(core, [samePagePath]);
+      if (!samePageDoc) throw new Error("Missing same-page doc.");
+      const rent = await core.createAnnotation({
+        documentId: samePageDoc.id,
+        parts: [{ unit: 2, text: "1,200" }],
+        colour: "yellow",
+      });
+      const tenantName = await core.createAnnotation({
+        documentId: samePageDoc.id,
+        parts: [{ unit: 3, text: "Acme Ltd" }],
+        colour: "blue",
+      });
+      for (const [rentVal, repairsVal, line, rentMissing] of [
+        ["1,200", "950", "The tenant is Acme Ltd, a company in Leeds.", false],
+        ["1,300", "1,200", "The occupier is Acme Ltd of Leeds.", true],
+      ] as const) {
+        await writeFile(
+          samePagePath,
+          buildPdf([intro, fees(rentVal, repairsVal), { lines: [line] }]),
+        );
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [samePageDoc.id]);
+        const list = await core.listAnnotations(samePageDoc.id);
+        expect(list.find((each) => each.id === rent.id)).toMatchObject({
+          missing: rentMissing,
+          pageFrom: 2,
+        });
+        expect(list.find((each) => each.id === tenantName.id)).toMatchObject({
+          missing: false,
+          check: "found",
+          pageFrom: 3,
+        });
+      }
+    } finally {
+      core.close();
+    }
+  }, 60_000);
 });

@@ -77,8 +77,13 @@ export interface UnitLabel {
   rows?: number[];
   /** rows: the sheet's first column (from 0): each line lists the cells from it, tab-separated. */
   column?: number;
-  /** rows: the Unit's first line repeats the sheet's header row, for context. */
+  /**
+   * rows: the Unit's first line repeats its table's header row, for context. Lines before the
+   * Unit's own rows may also repeat a merged cell that names the first of them (`repeatedLines`).
+   */
   header?: boolean;
+  /** rows: the rows that head its table's columns, outermost first, repeated in it or its own. */
+  headings?: number[];
   /** page: a scanned page, whose text was read from its picture (#397), not taken from the PDF. */
   scan?: UnitScan;
   /**
@@ -88,6 +93,8 @@ export interface UnitLabel {
    * may be no use has that text meanwhile (#5038).
    */
   pending?: true;
+  /** page: its lines that run at the edge of page after page, and are read here alone (#5198). */
+  running?: string[];
   /** page: its own name, from the PDF's page labels ("xii", "A-3") or the number its header or footer prints (#901). */
   printed?: string;
   /**
@@ -251,11 +258,15 @@ export interface UnitFigure {
   unread?: boolean;
 }
 
-/** A Word comment in a section's text: the target of its anchor ("comment3") and who wrote it. */
+/** A comment in a Unit's text: the target of its anchor ("comment3"), who wrote it, and for a cell note its cell. */
 export interface UnitComment {
   target: string;
   /** Null when the file names no author. */
   author: string | null;
+  /** For an Excel cell note: its cell reference ("D3"). */
+  cell?: string;
+  /** Row label and column heading of `cell`, when the sheet has them ("Venue, September"). */
+  cellLabel?: string;
 }
 
 /** A span of a Unit's text and what it stands for in the file, e.g. the cell "B12". */
@@ -371,6 +382,22 @@ export function parseCellRef(ref: string): { column: number; row: number } | nul
   return { column: column - 1, row: Number(match[2]) };
 }
 
+/** How many lines at the start of a block of rows repeat rows above it: headings and merged cells. */
+export function repeatedLines(label: UnitLabel | null | undefined): number {
+  const from = label?.from ?? 0;
+  const own = (label?.rows ?? []).findIndex((row) => row >= from);
+  return Math.max(own, 0);
+}
+
+/** The rows that head the columns of a block of rows, outermost first. */
+export function headingRows(label: UnitLabel | null | undefined): readonly number[] {
+  return label?.headings ?? (label?.header ? (label.rows ?? []).slice(0, 1) : []);
+}
+
+/** Whether a line of a block of rows repeats only the merged cells of a row above it. */
+export const repeatsMerged = (label: UnitLabel | null | undefined, line: number): boolean =>
+  line < repeatedLines(label) && !headingRows(label).includes(label?.rows?.[line] ?? 0);
+
 /**
  * The anchors of a block of rows: one per non-empty cell, from its text. Each
  * line is a row (`label.rows` gives its number) and lists its cells from the
@@ -447,6 +474,14 @@ export function transcriptCueLines(units: readonly UnitText[]) {
       : [],
   );
 }
+
+/** Passage grouping key: keeps each sheet's rows, sheet extras, and scanned pages in separate Passages. */
+export const unitGroup = (unit: UnitText): string =>
+  unit.kind === "rows" || (unit.kind === "section" && unit.label?.sheet !== undefined)
+    ? `${unit.kind}:${unit.label?.sheet ?? ""}`
+    : asPicture(unit)
+      ? "scan"
+      : "";
 
 /** Whether two Units can be cited together: the same kind, and for rows, the same sheet. */
 export function sameRun(

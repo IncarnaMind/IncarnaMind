@@ -33,10 +33,14 @@ const rowTitles = async (window: Page) => {
   return allItems(window).getByTestId("all-open").allTextContents();
 };
 
+/** Each a moment after the one before: All lists two of the same millisecond by name (#1741). */
 const mindsNamed = (window: Page, ...titles: string[]) =>
   window.evaluate(async (names) => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    for (const title of names) await core.createMind({ title });
+    for (const title of names) {
+      await core.createMind({ title });
+      await new Promise((done) => setTimeout(done, 5));
+    }
   }, titles);
 
 for (const language of LANGUAGES) {

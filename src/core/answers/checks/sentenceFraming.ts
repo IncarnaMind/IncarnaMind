@@ -2,12 +2,33 @@ import type * as Y from "yjs";
 import type { JudgedWith } from "../../api";
 import {
   type SectionsRead,
-  type SentenceFrame,
   sectionsRead,
   sentenceContext,
-  type TableLayout,
+  type TableLayouts,
+  wholeLayouts,
 } from "./figureOccurrences";
 import type { LineContext } from "./lineContext";
+import { joinsQuotation, namesPaper } from "./saidOfSources";
+
+/** Deduplicable structural frame shared by sentences under the same heading, lead-in, or table row (#3973, #4873). */
+export interface SentenceFrame {
+  heading?: string;
+  opening?: string;
+  above?: string;
+  table?: string;
+  headers?: string;
+  /** Of a file's table that marks no headings: its first row, which may be them (#3318). */
+  firstRow?: string;
+  rowLine?: string;
+  /** Opening paragraph of a long section when the section continues from an earlier list. */
+  sectionOpening?: string;
+  /** Note directly under the table. */
+  tableNote?: string;
+  /** Footnote or marker note attached to this sentence. */
+  notes?: string;
+  /** Slide number in `slides` for a verified presentation deck (#3455). */
+  slide?: number;
+}
 
 /** Two-part framing digests of one sentence (`frame` + optional `opening`, plus legacy `framing`, #4873). */
 export interface SentenceFramingParts {
@@ -18,7 +39,7 @@ export interface SentenceFramingParts {
 }
 
 interface FramingRead {
-  layouts: Map<Y.XmlElement, TableLayout>;
+  layouts: TableLayouts;
   sections: SectionsRead;
   digests: Map<string, string>;
 }
@@ -29,7 +50,11 @@ export function createFramingPartsReader(
   titlePart: string,
   fingerprint: (input: { claim: string; context: string }) => string,
 ): (element: Y.XmlElement) => SentenceFramingParts {
-  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
+  const read: FramingRead = {
+    layouts: wholeLayouts(),
+    sections: sectionsRead(false),
+    digests: new Map(),
+  };
   const known = new Map<Y.XmlElement, SentenceFramingParts>();
   const digest = (claim: string, context: string): string => {
     const key = `${claim}\u0000${context}`;
@@ -112,24 +137,56 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
         frame.table ?? "",
         frame.headers ?? frame.firstRow ?? "",
         frame.rowLine ?? "",
+        frame.sectionOpening ?? "",
+        frame.tableNote ?? "",
+        frame.notes ?? "",
+        frame.slide ?? "",
       ])
     : "";
 
 export interface BesideHolds {
   /** A line is a total its rows don't add up to (#2994). */
   sums?: boolean;
+  /** A line's figure is worked out from others in its table (#5150). */
+  workings?: boolean;
   /** A line names a clause of its own text (#5090). */
   clauses?: boolean;
+  /** A line cites an entry of its own text's reference list by its number (#5143). */
+  numbers?: boolean;
+  /** A line says which paper reported something, by author and year or by number (#5143). */
+  papers?: boolean;
+  /** A line quotes words with some left out between them (#5143). */
+  joined?: boolean;
   /** A line is of a table whose first row may be its headings (#3318). */
   firstRow?: boolean;
+  /** A line is a cell chosen from a list (#5137). */
+  lists?: boolean;
+  /** A line links to a web page saved among the Documents (#5152). */
+  links?: boolean;
 }
 
-/** What any of these lines are given beside their words, which a check's rules then speak of. */
-export const besideHolds = (lines: readonly LineContext[]): BesideHolds => ({
-  ...(lines.some(({ sums }) => sums?.gaps) && { sums: true }),
-  ...(lines.some(({ clauses }) => clauses) && { clauses: true }),
-  ...(lines.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
-});
+/** What any of these lines say or are given beside their words, which a check's rules then speak of. */
+export const besideHolds = <L extends { text: string }>(
+  lines: readonly L[],
+  contextOf: (line: L) => LineContext,
+  inScope?: ReadonlySet<string>,
+): BesideHolds => {
+  const given = lines.map(contextOf);
+  const numbers = given.some((each) => each.numbers);
+  return {
+    ...(given.some(({ sums }) => sums?.gaps) && { sums: true }),
+    ...(given.some(({ sums }) => sums?.workings) && { workings: true }),
+    ...(given.some(({ clauses }) => clauses) && { clauses: true }),
+    ...(numbers && { numbers: true }),
+    ...((numbers || lines.some(({ text }) => namesPaper(text))) && { papers: true }),
+    ...(lines.some(({ text }) => joinsQuotation(text)) && { joined: true }),
+    ...(given.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
+    ...(given.some(({ takesOnly }) => takesOnly) && { lists: true }),
+    ...(given.some(({ links }) => links?.some(({ documentId }) => inScope?.has(documentId))) && {
+      links: true,
+    }),
+  };
+};
 
 export const contextKeyOf = (ctx: LineContext): string => {
   const structural = ctx.frame
@@ -139,16 +196,23 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.frame.table ?? "",
         ctx.frame.headers ?? ctx.frame.firstRow ?? "",
         ctx.frame.rowLine ?? "",
+        ctx.frame.tableNote ?? "",
+        ctx.frame.notes ?? "",
+        ctx.frame.slide ?? "",
       ])
     : "";
   const opening = ctx.frame?.opening ?? "";
   const hasStructural =
     structural !== "" ||
+    ctx.sectionOpening !== undefined ||
     ctx.cell !== undefined ||
     ctx.row !== undefined ||
     ctx.column !== undefined ||
     ctx.sums?.gaps !== undefined ||
-    ctx.clauses !== undefined;
+    ctx.sums?.workings !== undefined ||
+    ctx.clauses !== undefined ||
+    ctx.numbers !== undefined ||
+    ctx.links !== undefined;
   if (!hasStructural && opening === "") return "";
   const structuralKey = hasStructural
     ? JSON.stringify([
@@ -157,7 +221,11 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.row ?? "",
         ctx.column ?? "",
         ...(ctx.sums?.gaps ?? []),
+        ...(ctx.sums?.workings ?? []),
         ...(ctx.clauses ?? []),
+        ...(ctx.numbers ?? []),
+        ...(ctx.links ?? []).map(({ on, documentId }) => `${on}\n${documentId}`),
+        ...(ctx.sectionOpening ? [ctx.sectionOpening.text] : []),
       ])
     : "";
   return JSON.stringify([structuralKey, opening]);

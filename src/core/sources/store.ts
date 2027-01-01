@@ -73,6 +73,19 @@ export function foundSourcesOfDocuments(
   return byDocument;
 }
 
+/** The live Document whose file was downloaded from `address`; null if none was. */
+export function documentFoundAt(db: Database, address: string): string | null {
+  return (
+    db.get<{ id: string }>(
+      `SELECT d.id FROM found_sources f JOIN documents d ON d.id = f.document_id
+       WHERE f.address = ? AND f.fetched_at IS NOT NULL AND f.deleted_at IS NULL
+         AND d.deleted_at IS NULL
+       ORDER BY f.fetched_at DESC`,
+      [address],
+    )?.id ?? null
+  );
+}
+
 export interface FoundSourceRow {
   documentId: string | null;
   recordId: string | null;

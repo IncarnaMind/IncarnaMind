@@ -121,6 +121,7 @@ describe("a file's check on what the viewer shows (#4972)", () => {
           beside: () => null,
           lineOf: () => null,
           openIn: null,
+          isOffList: () => false,
           keptInside: () => kept,
         },
         { shown, check: { change, ...(unsupported && { unsupported }) } } as never,

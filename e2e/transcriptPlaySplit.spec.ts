@@ -67,6 +67,7 @@ const WORDS = {
     name: "Sam",
     split: "Split the line",
     splitCommand: "Split the line here",
+    pauseCommand: "Pause the meeting audio",
     showTranscript: "Show the Transcript",
     showNotes: "Show notes",
   },
@@ -83,6 +84,7 @@ const WORDS = {
     name: "王丽",
     split: "已拆分这一行",
     splitCommand: "在此处拆分这一行",
+    pauseCommand: "暂停会议音频",
     showTranscript: "显示转写稿",
     showNotes: "显示笔记",
   },
@@ -300,6 +302,17 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(menu).toBeVisible();
       await window.keyboard.press("Escape");
       await expect(lines).toHaveCount(count + 1);
+
+      // ⌘K pauses what plays, and the player's × closes it.
+      const again = lines.nth(4).locator("[data-word]").nth(1);
+      await pointAndClick(window, again);
+      await expect(toggle).toHaveAttribute("title", words.pause);
+      await runCommand(window, "meeting.togglePlayback", words.pauseCommand);
+      await expect(toggle).toHaveAttribute("title", words.play);
+      await pointAndClick(window, player.getByTestId("transcript-player-close"));
+      await expect(player).toHaveCount(0);
+      await pointAndClick(window, again);
+      await expect(player).toBeVisible();
 
       // Once the audio is deleted, words don't offer to play, and the player goes.
       await window.evaluate(

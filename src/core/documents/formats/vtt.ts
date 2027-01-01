@@ -41,8 +41,8 @@ export interface Cue {
  * crash, the computer slept, IncarnaMind wasn't running, the audio was
  * deleted before it could catch up, no audio was recorded for it, the system's
  * permission prompt was waiting, a capture that stalled, the cloud service's
- * connection dropped (#141), or the User paused their microphone (the other
- * side's lines go on through it).
+ * connection dropped (#141), the speech couldn't be read twice (#5203), or the User
+ * paused their microphone (the other side's lines go on through it).
  */
 export type GapReason =
   | "restarted"
@@ -53,6 +53,7 @@ export type GapReason =
   | "permission"
   | "stalled"
   | "cloud"
+  | "unread"
   | "muted";
 
 export const GAP_REASONS: readonly GapReason[] = [
@@ -64,6 +65,7 @@ export const GAP_REASONS: readonly GapReason[] = [
   "permission",
   "stalled",
   "cloud",
+  "unread",
   "muted",
 ];
 

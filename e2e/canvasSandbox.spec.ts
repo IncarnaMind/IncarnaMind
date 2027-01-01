@@ -14,6 +14,7 @@ import {
   frontMind,
   launchApp,
   newMind,
+  pointAndClick,
   removeDataFolder,
   urlsOpened,
 } from "./app";
@@ -363,6 +364,11 @@ setInterval(() => { for (let i = 0; i < 8; i++) kept.push(new Uint8Array(16 * 10
       { timeout: 30_000 },
     );
     expect(await logLines("canvas.stopped")).toEqual([expect.stringContaining("memory")]);
+    // Shown again, it runs again, and is stopped again for the same reason.
+    await pointAndClick(window, window.getByTestId("canvas-show-again"));
+    await expect(window.getByTestId("canvas-stopped")).toHaveCount(0);
+    await expect(window.getByTestId("canvas-stopped")).toBeVisible({ timeout: 30_000 });
+    expect(await logLines("canvas.stopped")).toHaveLength(2);
     await window.locator(`[data-testid="mind-tab"][data-mind-id="${notes}"]`).click();
     await enterContent(window);
     await window.keyboard.type(" Still.");

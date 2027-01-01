@@ -39,6 +39,7 @@ import type { AgentPeerProcess } from "../adapters";
 import type { AgentToolName } from "../api";
 import { type AgentAccess, MAX_AROUND, MAX_CHANGE_CHARS, MAX_DRAFT_CHARS } from "./access";
 import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
+import { checkFrame, checkSentence, citedNumbers, referenceBlocks } from "./checkItemSchemas";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import {
   installWithheldToolDispatch,
@@ -128,74 +129,13 @@ const readPassageOut = z.object({ passageId: z.string(), location, text: z.strin
 const passageOut = z.object({
   passageId: z.string(),
   documentId: z.string(),
-  document: z.string(),
+  ...{ document: z.string(), folder: z.string().optional() },
   location,
   text: z.string(),
   timedText,
 });
 
-/** Deduplicated structural frame shared by sentences in a check response (#3973). */
-const checkFrame = z.object({
-  id: z.number(),
-  heading: z.string().optional().describe("Enclosing Note heading(s) above these sentences."),
-  opening: z
-    .string()
-    .optional()
-    .describe("Opening lines from the Note's top or outer sections above these sentences."),
-  above: z.string().optional().describe("Lead-in lines framing a list or table."),
-  table: z.string().optional().describe("Non-heading caption of the table."),
-  headers: z.string().optional().describe("Table column header row."),
-  firstRow: z.string().optional().describe("Table first row, which may be its header row."),
-  rowLine: z.string().optional().describe("Full table row containing the cell."),
-});
-
-/** A sentence for a check to judge, and in a check IncarnaMind started, its Passages (#3946). */
-const checkSentence = z.object({
-  n: z.number(),
-  text: z.string(),
-  grouped: z
-    .string()
-    .optional()
-    .describe("Same number as text, with thousands commas; copy change.replace from text."),
-  frame: z.number().optional().describe("Id of this sentence's entry in `frames`."),
-  cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
-  row: z.string().optional().describe("A table cell's row label."),
-  column: z.string().optional().describe("A table cell's column heading."),
-  rowText: z
-    .string()
-    .optional()
-    .describe("The cell's own row with its column headings and values."),
-  sums: z
-    .array(
-      z.object({
-        id: z.number(),
-        column: z.string().optional(),
-        total: z.string(),
-        rows: z.array(z.string()),
-        addsTo: z.string(),
-      }),
-    )
-    .optional()
-    .describe("Totals it states, the rows above each and what those add to."),
-  clauses: z
-    .array(z.string())
-    .optional()
-    .describe("What stands in the text at each clause it names: context, no source."),
-  passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
-  cited: z
-    .array(z.string())
-    .optional()
-    .describe("The [cite:…] of each quote it cites, to give in report_check's cites as it is."),
-});
-
 const checkPassage = passageOut.extend({ ref: z.string() });
-const referenceBlocks = z
-  .array(z.object({ b: z.number(), text: z.string() }))
-  .optional()
-  .describe(
-    "Paragraphs of the file's reference list to say which are entries of, in report_check.",
-  );
-
 const GIVEN_PASSAGES =
   "The Passages the sentences name by ref: those their Citations quote, then those a search for their words found.";
 const LEFT_TO_GIVE = "How many of the note's sentences are still to be given out after these.";
@@ -219,6 +159,7 @@ const checkCounts = z
     needLook: z.number().optional().describe("Need a look; omitted when 0."),
     notChecked: z.number().optional().describe("Not checked yet; omitted when 0."),
     ownViews: z.number().optional().describe("Writer's own views; omitted when 0."),
+    worksOut: z.number().optional().describe("Figures that add up; omitted when 0."),
   })
   .describe("Non-zero counts only; an omitted row is empty.");
 
@@ -737,7 +678,7 @@ export function createAgentServer(
       title: "Read a Note",
       description: filesMode
         ? FILES_MODE_TOOL_TEXT.readMind
-        : "Read a Note as Markdown (Citations inline as [cite:…]). With `named`: paragraphs prefixed ¶0 (title), ¶1… (tables/cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes; `(…)`=status, ✓ yours, ✗ removed. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
+        : "Read a Note as Markdown (Citations inline as [cite:…]). With `named`: paragraphs prefixed ¶0 (title), ¶1… (tables/cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes; `(…)` after a name=status, not Note text, ✓ yours, ✗ removed. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
       ...readMindSchemas,
       annotations: READ_ONLY,
     },
@@ -949,9 +890,14 @@ export function createAgentServer(
           .optional()
           .describe("Shared Note framing entries referenced by sentences[].frame."),
         sentences: z.array(activeCheckSentence),
+        citedNumbers,
         references: referenceBlocks,
         passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),
+        slides: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe("For a deck, each slide's text as the file holds it, keyed by slide number."),
         sheets: z
           .array(z.string())
           .optional()
@@ -1009,10 +955,15 @@ export function createAgentServer(
           .array(activeCheckSentence)
           .optional()
           .describe("The note's next sentences to judge."),
+        citedNumbers,
         references: referenceBlocks,
         passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),
         how: z.string().optional(),
+        slides: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe("For a deck, each slide's text as the file holds it, keyed by slide number."),
         sheets: z
           .array(z.string())
           .optional()
@@ -1055,7 +1006,7 @@ export function createAgentServer(
       title: "Run code over a file or the Library's lists",
       description: filesMode
         ? FILES_MODE_TOOL_TEXT.runAnalysis(Object.keys(DOCUMENT_KINDS).join("/"), filesDir)
-        : `Run Python for a figure no Passage states: totals/averages/counts over a sheet/CSV ({name, documentId} or {name, passageId}, row 1 headings) or Library ({name, library}: "documents" [name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path], "folders" [name, inside, path, documents], "notes" [name, folder, folder_path]). Code reads pandas DataFrame inputs["name"], outputs via result("name", value), and returns a run id for report_check.`,
+        : `Run Python for a figure no Passage states: totals/averages/counts over a sheet/CSV ({name, documentId} or {name, passageId}, row 1 headings) or Library ({name, library}: "documents" [name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path], "folders" [name, inside, path, documents], "notes" [name, folder, folder_path]). Code reads DataFrame inputs["name"], gives result("name", value, of=[input names]); returns a run id for report_check.`,
       inputSchema: z.object({
         title: z.string().optional(),
         inputs: z

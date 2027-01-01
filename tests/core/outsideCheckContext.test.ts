@@ -14,7 +14,14 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { called, citeOf, mindIdOf, type RunEnd, runner } from "../helpers/ownRunShared";
+import {
+  called,
+  citeOf,
+  mindIdOf,
+  pagedRulesRunner,
+  type RunEnd,
+  runner,
+} from "../helpers/ownRunShared";
 
 interface FramedEntry {
   id: number;
@@ -166,7 +173,7 @@ describe("outside check structural context (#3973)", () => {
   // protects=a 90-sentence Note of figure bullets under 30 headings sends each heading once in frames, searches Passages with that heading, and keeps drawn payloads inside DRAWN_RESULT_BYTES; fails_when=bullets reach the judge without their terminal heading, headings repeat per sentence, cross-terminal Passages swamp pre-search, or payload bytes exceed the draw limit
   it("deduplicates headings in frames on the 90-sentence Note, keeps drawn payloads under 36,000 bytes, and measures bytes added", async () => {
     const firstDraws: { bytes: number; given: FramedTask }[] = [];
-    const run = runner(async (agent, request): Promise<RunEnd> => {
+    const run = pagedRulesRunner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
       let call = await called(agent, "check_mind_yourself", { mindId });
       expect(call.refused).toBe(false);
@@ -175,6 +182,12 @@ describe("outside check structural context (#3973)", () => {
       while ((given.sentences ?? []).length > 0 && given.task) {
         const passages = new Map((given.passages ?? []).map((each) => [each.ref, each.text]));
         const results = given.sentences.map((sentence) => {
+          if (
+            sentence.text === "30个码头关键数据" ||
+            sentence.text.startsWith("Terminal report ")
+          ) {
+            return { n: sentence.n, verdict: "nothing to check" };
+          }
           const firstPassage =
             (sentence.passages ?? []).map((ref) => passages.get(ref) ?? "")[0] ?? "";
           const cite = citeOf(firstPassage, "Key figures.");
@@ -252,12 +265,16 @@ describe("outside check structural context (#3973)", () => {
         const direct = await called(agent, "check_mind_yourself", { mindId });
         expect(direct.refused).toBe(false);
         const directTask = direct.given as unknown as FramedTask;
-        expect(directTask.sentences).toHaveLength(90);
+        const body = directTask.sentences.filter(
+          (sentence) => /^[\d.]+[%年]/.test(sentence.text) || sentence.text.startsWith("全年"),
+        );
+        expect(body).toHaveLength(90);
+        expect(directTask.sentences).toHaveLength(121);
         expect(directTask.frames).toHaveLength(30);
         expect(directTask.how).toContain("When `frames` is included");
         for (let i = 0; i < 90; i++) {
           const term = terminals[Math.floor(i / 3)];
-          const frame = frameOf(directTask, directTask.sentences[i]);
+          const frame = frameOf(directTask, body[i]);
           expect(frame?.heading).toBe(term?.name);
           expect(frame?.above).toBeUndefined();
           expect(frame?.table).toBeUndefined();
@@ -267,7 +284,7 @@ describe("outside check structural context (#3973)", () => {
           title: directTask.title,
           task: directTask.task,
           sentences: directTask.sentences.map(({ frame: _f, ...rest }) => rest),
-          how: howToJudge(folder.id, false, false),
+          how: howToJudge(folder.id, false, false, { languages: "English" }),
           textEnds: directTask.textEnds,
         };
         const addedAll90Bytes = utf8Bytes(directTask) - utf8Bytes(strippedDirect);
@@ -288,7 +305,12 @@ describe("outside check structural context (#3973)", () => {
           expect(draw.given.how).toContain("When `frames` is included");
           const byRef = new Map((draw.given.passages ?? []).map((p) => [p.ref, p]));
           for (const sentence of draw.given.sentences) {
-            const expectedTerm = terminals[Math.floor((sentence.n - 1) / 3)];
+            if (
+              sentence.text === "30个码头关键数据" ||
+              sentence.text.startsWith("Terminal report ")
+            )
+              continue;
+            const expectedTerm = terminals[Math.floor((sentence.n - 3) / 4)];
             expect(frameOf(draw.given, sentence)?.heading).toBe(expectedTerm?.name);
             const docs = (sentence.passages ?? []).map((ref) => byRef.get(ref)?.document);
             expect(docs).toContain(expectedTerm?.name);
@@ -305,7 +327,7 @@ describe("outside check structural context (#3973)", () => {
   // protects=a Note without headings or with only a # heading matching its title stays byte-for-byte identical in check_mind_yourself on both direct and drawn paths; fails_when=any new key or instruction text appears when a Note has no structural framing
   it("keeps an unframed Note byte-for-byte unchanged on both direct and drawn paths", async () => {
     const drawnPayloads: FramedTask[] = [];
-    const run = runner(async (agent, request): Promise<RunEnd> => {
+    const run = pagedRulesRunner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
       const first = await called(agent, "check_mind_yourself", { mindId });
       expect(first.refused).toBe(false);
@@ -317,6 +339,9 @@ describe("outside check structural context (#3973)", () => {
           mindId,
           task: given.task,
           results: given.sentences.map((sentence) => {
+            if (sentence.text === "Plain notes") {
+              return { n: sentence.n, verdict: "nothing to check" };
+            }
             const cite = (sentence.passages ?? [])
               .map((ref) => citeOf(passages.get(ref) ?? "", sentence.text))
               .find((each): each is string => each !== null);
@@ -374,8 +399,9 @@ describe("outside check structural context (#3973)", () => {
           task: directTask.task,
           how: howToJudge(folder.id, false, false),
           sentences: [
-            { n: 1, text: "Spring tides happen twice a month." },
-            { n: 2, text: "Neap tides are smaller." },
+            { n: 1, text: "Plain notes" },
+            { n: 2, text: "Spring tides happen twice a month." },
+            { n: 3, text: "Neap tides are smaller." },
           ],
           textEnds: {
             begins: "Plain notes\nSpring tides happen twice a month.\nNeap tides are smaller.",
@@ -597,7 +623,12 @@ describe("outside check structural context (#3973)", () => {
         });
         expect(diffCheck.refused).toBe(false);
         const diffTask = diffCheck.given as unknown as FramedTask;
-        expect(frameOf(diffTask, diffTask.sentences[0])?.heading).toBe("Terminal A");
+        expect(
+          frameOf(
+            diffTask,
+            diffTask.sentences.find((each) => each.text.includes("84,871")),
+          )?.heading,
+        ).toBe("Terminal A");
 
         // 8. A Note with a line literally before its very first heading (written directly, no # title
         //    heading above it) also carries that pre-heading line into sentences under headings.
@@ -745,7 +776,8 @@ describe("outside check structural context (#3973)", () => {
         const first = await called(agent, "check_mind_yourself", { mindId });
         expect(first.refused).toBe(false);
         const firstTask = first.given as unknown as FramedTask;
-        expect(firstTask.sentences).toHaveLength(90);
+        expect(firstTask.sentences.filter((s) => s.text.startsWith("Metric "))).toHaveLength(90);
+        expect(firstTask.sentences).toHaveLength(97);
         expect(firstTask.frames).toHaveLength(6);
 
         // One-word edit to heading 3 (sentences 31..45) AND append an unrelated # heading at end.
@@ -755,26 +787,30 @@ describe("outside check structural context (#3973)", () => {
         const reported = await called(agent, "report_check", {
           mindId,
           task: firstTask.task,
-          results: firstTask.sentences.map((s) => ({
-            n: s.n,
-            verdict: "supported",
-            cites: [cite],
-            explanation: "Stated in Terminals.",
-          })),
+          results: firstTask.sentences.map((s) =>
+            s.text.startsWith("Metric ")
+              ? { n: s.n, verdict: "supported", cites: [cite], explanation: "Stated in Terminals." }
+              : { n: s.n, verdict: "nothing to check" },
+          ),
         });
-        expect(reported.refused).toBe(false);
+        expect(reported.refused, JSON.stringify(reported)).toBe(false);
         const body = reported.given as unknown as ReportedResult;
+        const affected = firstTask.sentences.filter((s) => s.text.startsWith("Metric 3."));
+        const affectedNumbers = affected.map((s) => s.n);
         expect(body.marked).toBe(75);
-        expect(body.changed).toEqual(Array.from({ length: 15 }, (_, i) => 31 + i));
+        // The edited heading is a line of the task too.
+        expect(body.changed).toEqual([(affectedNumbers[0] ?? 0) - 1, ...affectedNumbers]);
         expect(body.unreported).toEqual([]);
-        expect(body.next).toContain("31");
-        expect(body.next).toContain("45");
+        expect(body.next).toContain(String(affectedNumbers[0]));
+        expect(body.next).toContain(String(affectedNumbers.at(-1)));
 
         // Re-drawing returns ONLY the 15 sentences under heading 3 with its updated heading.
         const refreshed = await called(agent, "check_mind_yourself", { mindId });
         expect(refreshed.refused).toBe(false);
         const refreshedTask = refreshed.given as unknown as FramedTask;
-        expect(refreshedTask.sentences).toHaveLength(15);
+        expect(refreshedTask.sentences.filter((s) => s.text.startsWith("Metric "))).toHaveLength(
+          15,
+        );
         expect(refreshedTask.frames).toEqual([{ id: 1, heading: "Region 3 Revised" }]);
       } finally {
         await agent.close();
@@ -803,7 +839,7 @@ describe("outside check structural context (#3973)", () => {
         const first = await called(agent, "check_mind_yourself", { mindId, again: true });
         expect(first.refused).toBe(false);
         const firstTask = first.given as unknown as FramedTask;
-        const north = firstTask.sentences.filter((each) => each.text.startsWith("North "));
+        const north = firstTask.sentences.filter((each) => /^North \d+:/.test(each.text));
         expect(north).toHaveLength(20);
         expect(firstTask.sentences.length).toBeLessThan(120);
 
@@ -811,24 +847,30 @@ describe("outside check structural context (#3973)", () => {
         const reported = await called(agent, "report_check", {
           mindId,
           task: firstTask.task,
-          results: firstTask.sentences.map((each) => ({
-            n: each.n,
-            verdict: "supported",
-            cites: [cite],
-            explanation: "Stated in Terminals.",
-          })),
+          results: firstTask.sentences.map((each) =>
+            /^(North|South) \d+:/.test(each.text)
+              ? {
+                  n: each.n,
+                  verdict: "supported",
+                  cites: [cite],
+                  explanation: "Stated in Terminals.",
+                }
+              : { n: each.n, verdict: "nothing to check" },
+          ),
         });
-        expect(reported.refused).toBe(false);
-        expect((reported.given as unknown as ReportedResult).changed).toEqual(
-          north.map((each) => each.n),
-        );
+        expect(reported.refused, JSON.stringify(reported)).toBe(false);
+        const northNumbers = north.map((each) => each.n);
+        expect((reported.given as unknown as ReportedResult).changed).toEqual([
+          (northNumbers[0] ?? 0) - 1,
+          ...northNumbers,
+        ]);
 
         const next = await called(agent, "check_mind_yourself", { mindId, again: true });
         expect(next.refused).toBe(false);
         const nextTask = next.given as unknown as FramedTask;
         expect(
           nextTask.sentences
-            .filter((each) => each.text.startsWith("North "))
+            .filter((each) => /^North \d+:/.test(each.text))
             .map((each) => each.text),
         ).toEqual(north.map((each) => each.text));
         expect(nextTask.frames).toContainEqual(

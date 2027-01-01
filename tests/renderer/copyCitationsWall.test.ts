@@ -7,6 +7,7 @@ import {
   Mark,
   Node,
 } from "@tiptap/core";
+import { Fragment, Slice } from "@tiptap/pm/model";
 import { NodeSelection, Plugin } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import { updateYFragment } from "@tiptap/y-tiptap";
@@ -31,6 +32,7 @@ import {
   QUESTION_BLOCK,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
+import { sourceTableWalledFolder } from "../../src/core/checkRecord/analysisWall";
 import { renderHtml } from "../../src/core/exports/html";
 import { exportLabels } from "../../src/core/exports/labels";
 import { renderMarkdown } from "../../src/core/exports/markdown";
@@ -40,6 +42,8 @@ import {
   copyEditorNode,
   writeClipboardText,
 } from "../../src/renderer/src/clipboard";
+import { useComparisonCells } from "../../src/renderer/src/comparisonCellState";
+import { comparisonCellCopySlice } from "../../src/renderer/src/comparisonCells";
 import {
   COPY_INCOMPLETE_ATTRIBUTE,
   CopyCitations,
@@ -48,10 +52,12 @@ import {
   sourceContext,
 } from "../../src/renderer/src/editor/copyCitations";
 import { copiedText } from "../../src/renderer/src/editor/copyNotes";
+import { sanitizeCopiedSlice } from "../../src/renderer/src/editor/copySanitizer";
 import { footnoteTextExtensions } from "../../src/renderer/src/editor/FootnoteText";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
 import { NOTE_HTML_TYPE, shownHtml } from "../../src/renderer/src/editor/noteClipboard";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { rendererWallGate } from "../../src/renderer/src/walls";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 
 const storeState = vi.hoisted(() => ({
@@ -4086,5 +4092,810 @@ describe("a copied check's kept verdict under a wall (#4346)", () => {
         if (mark.type.name === "claimCheck") checks.push(mark.attrs.id);
     });
     expect(checks).toEqual(["chk-kept"]);
+  });
+});
+
+describe("checked sentences copied under a wall", () => {
+  test.each(["figure", "chip", "citation", "citation-after"] as const)(
+    "drops a check on a sentence with a walled %s, even from a partial selection",
+    (kind) => {
+      storeState.documents = [secretDoc, openDoc];
+      storeState.library = {
+        groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+        documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+      };
+      const check = {
+        id: "closed-check",
+        state: "supported",
+        text: "The figure Secret words was noted.",
+        versions: [{ documentId: openDoc.id, contentHash: openDoc.contentHash }],
+      };
+      const openCheck = { ...check, id: "open-check", text: "Open sentence." };
+      const atom =
+        kind === "figure"
+          ? {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: { id: "figure-1", figure: workbookTextFigure(secretCitation, "Secret words") },
+            }
+          : kind === "chip"
+            ? {
+                type: DOCUMENT_CHIP_NODE,
+                attrs: { documentId: secretDoc.id, documentName: secretDoc.name },
+              }
+            : { type: CITATION_NODE, attrs: secretCitation };
+      const editor = mountEditor({
+        content: {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                {
+                  type: "text",
+                  text: "The figure ",
+                  marks: [{ type: "claimCheck", attrs: check }],
+                },
+                ...(kind === "citation-after" ? [] : [atom]),
+                {
+                  type: "text",
+                  text: " was noted.",
+                  marks: [{ type: "claimCheck", attrs: check }],
+                },
+                ...(kind === "citation-after" ? [atom] : []),
+                {
+                  type: "text",
+                  text: " Open sentence.",
+                  marks: [{ type: "claimCheck", attrs: openCheck }],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const copy = (from: number, to: number) =>
+        editor.view.someProp("transformCopied", (transform) =>
+          transform(editor.state.doc.slice(from, to), editor.view),
+        );
+      const all = JSON.stringify(copy(0, editor.state.doc.content.size)?.toJSON());
+      const partial = JSON.stringify(copy(1, 7)?.toJSON());
+      expect(all).not.toContain("closed-check");
+      expect(all).toContain("open-check");
+      expect(partial).not.toContain("closed-check");
+      expect(all).not.toContain("Secret words");
+      expect(partial).not.toContain("Secret words");
+    },
+  );
+
+  test("drops a check stored on a figure in a sentence with a walled chip", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+    const check = {
+      id: "figure-check",
+      state: "supported",
+      text: "Open words and Secret Ledger.",
+      versions: [{ documentId: openDoc.id, contentHash: openDoc.contentHash }],
+    };
+    const editor = mountEditor({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: CALCULATED_FIGURE_NODE,
+                attrs: {
+                  id: "open-figure",
+                  figure: workbookTextFigure(openCitation, "Open words"),
+                  claimCheck: check,
+                },
+              },
+              { type: "text", text: " and " },
+              {
+                type: DOCUMENT_CHIP_NODE,
+                attrs: { documentId: secretDoc.id, documentName: secretDoc.name },
+              },
+              { type: "text", text: "." },
+            ],
+          },
+        ],
+      },
+    });
+    const copied = editor.view.someProp("transformCopied", (transform) =>
+      transform(editor.state.doc.slice(1, 2), editor.view),
+    );
+    expect(JSON.stringify(copied?.toJSON())).not.toContain("figure-check");
+    expect(JSON.stringify(copied?.toJSON())).toContain("Open words");
+  });
+});
+
+describe("comparison table cell copy under a wall", () => {
+  // protects=copying one cell, several cells, or all cells from a comparison table withholds walled rows' prose, source names, quotes, and hidden HTML data, matching CopyCitations; fails_when=a walled row's text or hidden attributes reach clipboard HTML or plain text
+  test("withholds walled row prose, citations, and hidden HTML data for one cell, several, and all", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en", user: { authorName: null } };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            id: "cmp-1",
+            questions: [
+              { id: "q1", text: "Revenue", label: "Revenue" },
+              { id: "q2", text: "Margin", label: "Margin" },
+            ],
+          },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: secretDoc.id, documentName: secretDoc.name },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q1", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [
+                        { type: "text", text: "Secret profit was $914,200 " },
+                        { type: CITATION_NODE, attrs: secretCitation },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q2", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "Confidential margin 42%" }],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: openDoc.id, documentName: openDoc.name },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q1", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [
+                        { type: "text", text: "Open revenue was $100,000 " },
+                        { type: CITATION_NODE, attrs: openCitation },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q2", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "Public margin 18%" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const editor = mountEditor({ content });
+    onTestFinished(() => useComparisonCells.getState().clearSelection("cmp-1"));
+    const handleOf = (documentId: string, questionId: string) => ({
+      editor,
+      tableId: "cmp-1",
+      documentId,
+      questionId,
+      anchor: editor.view.dom,
+      mindId: "mind-1",
+    });
+    const serialize = (handle: ReturnType<typeof handleOf>) => {
+      const slice = comparisonCellCopySlice(handle);
+      if (!slice) throw new Error("Expected a comparison cell copy slice.");
+      const serialized = editor.view.serializeForClipboard(slice);
+      return {
+        rawHtml: serialized.dom.innerHTML,
+        shown: shownHtml(serialized.dom.innerHTML),
+        text: serialized.text,
+      };
+    };
+
+    // 1. Copying one cell of a walled row.
+    const secretQ1 = handleOf(secretDoc.id, "q1");
+    useComparisonCells.getState().select(secretQ1, "single");
+    const oneWalled = serialize(secretQ1);
+    for (const out of [oneWalled.rawHtml, oneWalled.shown, oneWalled.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("$914,200");
+      expect(out).not.toContain("Secret Ledger");
+      expect(out).not.toContain(secretDoc.id);
+      expect(out).not.toContain("p-secret");
+      expect(out).toContain("Kept inside its Folder");
+    }
+
+    // 2. Copying several cells spanning walled and open rows.
+    const openQ1 = handleOf(openDoc.id, "q1");
+    useComparisonCells.getState().select(secretQ1, "single");
+    useComparisonCells.getState().select(openQ1, "range");
+    const several = serialize(secretQ1);
+    for (const out of [several.rawHtml, several.shown, several.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("$914,200");
+      expect(out).not.toContain("Secret Ledger");
+      expect(out).not.toContain(secretDoc.id);
+      expect(out).toContain("Kept inside its Folder");
+      expect(out).toContain("Open revenue was $100,000");
+      expect(out).toContain("Open Report");
+    }
+
+    // 3. Copying all cells of the table.
+    useComparisonCells.getState().selectAll(secretQ1);
+    const all = serialize(secretQ1);
+    for (const out of [all.rawHtml, all.shown, all.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("Confidential margin 42%");
+      expect(out).not.toContain("$914,200");
+      expect(out).not.toContain("Secret Ledger");
+      expect(out).not.toContain(secretDoc.id);
+      expect(out).toContain("Kept inside its Folder");
+      expect(out).toContain("Open revenue was $100,000");
+      expect(out).toContain("Public margin 18%");
+    }
+
+    // 4. Missing Library state fails closed for every row.
+    storeState.library = null;
+    const unloaded = serialize(secretQ1);
+    for (const out of [unloaded.rawHtml, unloaded.shown, unloaded.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("Open revenue was $100,000");
+      expect(out).not.toContain("Public margin 18%");
+      expect(out).not.toContain("Open Report");
+      expect(out).toContain("Kept inside its Folder");
+    }
+  });
+
+  // protects=an open Chart whose own claimCheck attribute rests on a walled Document is copied with claimCheck cleared to null under an active wall; fails_when=copied slice keeps the walled check attribute or Folder name on the Chart node.
+  test("open Chart clears a walled claimCheck attribute when copied under a wall", () => {
+    const schema = getSchema(noteExtensions());
+    const openChartNode = {
+      type: CHART_NODE,
+      attrs: {
+        id: "chart-open-1",
+        kind: "bar",
+        title: "Open Series",
+        drawn: null,
+        source: { kind: "figures" },
+        data: {
+          labelHeading: "Quarter",
+          series: ["Public"],
+          cutFrom: null,
+          cutRows: [],
+          rows: [
+            {
+              label: "Q1",
+              values: [
+                {
+                  shown: "100",
+                  value: 100,
+                  unit: { kind: "plain" },
+                  scale: 1,
+                  citation: openCitation,
+                  from: { kind: "text", line: 0 },
+                },
+              ],
+            },
+          ],
+        },
+        claimCheck: {
+          id: "chk-chart-walled",
+          request: "req-1",
+          action: "check-against-documents",
+          providerId: "scripted",
+          modelId: "scripted",
+          agent: null,
+          state: "not-checked",
+          reason: "kept-inside",
+          detail: "SecretVaultName",
+          text: "Open Series",
+          evidence: null,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          scope: { folderId: null, widened: true },
+          versions: [{ documentId: secretDoc.id, contentHash: secretDoc.contentHash }],
+          excluded: [],
+          checkedAt: "2026-10-12T14:30:00.000Z",
+        },
+      },
+    };
+    const pmDoc = schema.nodeFromJSON({ type: "doc", content: [openChartNode] });
+    const gate = rendererWallGate(
+      {
+        groups: [{ id: "wall-1", name: "SecretVaultName", parentId: null, keepInside: true }],
+        documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+      },
+      [secretDoc, openDoc],
+      null,
+    );
+    const sanitized = sanitizeCopiedSlice(new Slice(pmDoc.content, 0, 0), {
+      schema,
+      gate,
+      libraryLoaded: true,
+      documents: [secretDoc, openDoc],
+      walledFolderIds: new Set(["wall-1"]),
+      language: "en",
+      figureRuns: () => [],
+      sourceDoc: pmDoc,
+      selection: { from: 0, to: pmDoc.content.size },
+    });
+    const out = JSON.stringify(sanitized.content.toJSON());
+    expect(out).toContain("Open Series");
+    expect(out).not.toContain("SecretVaultName");
+    expect(sanitized.content.firstChild?.type.name).toBe(CHART_NODE);
+    expect(sanitized.content.firstChild?.attrs.claimCheck).toBeNull();
+  });
+
+  // protects=even with no wall active today, copying strips historical kept-inside claimCheck attributes (whose detail names a Folder) from any node type (chart, calculatedFigure, blockMath); fails_when=Folder name in an old kept-inside claimCheck survives copy when walls are off.
+  test("stripKeptInsideCheckMarks clears kept-inside claimCheck on chart, calculatedFigure, and blockMath when no wall is active", () => {
+    const schema = getSchema([
+      ...noteExtensions(),
+      Extension.create({
+        name: "testBlockMathCheck",
+        addGlobalAttributes() {
+          return [
+            {
+              types: ["blockMath"],
+              attributes: { claimCheck: { default: null } },
+            },
+          ];
+        },
+      }),
+    ]);
+    const keptInsideCheck = {
+      id: "chk-old",
+      request: "req-old",
+      action: "check-against-documents",
+      providerId: "scripted",
+      modelId: "scripted",
+      agent: null,
+      state: "not-checked",
+      reason: "kept-inside",
+      detail: "FormerVaultFolder",
+      text: "Check text",
+      evidence: null,
+      says: null,
+      unsupported: null,
+      calculation: null,
+      scope: { folderId: null, widened: true },
+      versions: [],
+      excluded: [],
+      checkedAt: "2026-10-12T14:30:00.000Z",
+    };
+    const openFigure = workbookFigure(openCitation, "$100", 100, "$100");
+    const pmDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: CHART_NODE,
+          attrs: {
+            id: "chart-hist",
+            kind: "bar",
+            title: "Open Historical Chart",
+            drawn: null,
+            source: { kind: "figures" },
+            data: {
+              labelHeading: "Period",
+              series: ["Val"],
+              cutFrom: null,
+              cutRows: [],
+              rows: [
+                {
+                  label: "Q1",
+                  values: [
+                    {
+                      shown: "100",
+                      value: 100,
+                      unit: { kind: "plain" },
+                      scale: 1,
+                      citation: openCitation,
+                      from: { kind: "text", line: 0 },
+                    },
+                  ],
+                },
+              ],
+            },
+            claimCheck: keptInsideCheck,
+          },
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: "fig-hist",
+                figure: openFigure,
+                analysisId: null,
+                claimCheck: keptInsideCheck,
+              },
+            },
+          ],
+        },
+        {
+          type: "blockMath",
+          attrs: { latex: "x = 1", claimCheck: keptInsideCheck },
+        },
+      ],
+    });
+    const gate = rendererWallGate(
+      {
+        groups: [{ id: "wall-1", name: "FormerVaultFolder", parentId: null, keepInside: false }],
+        documentWalls: {},
+      },
+      [openDoc],
+      null,
+    );
+    const sanitized = sanitizeCopiedSlice(new Slice(pmDoc.content, 0, 0), {
+      schema,
+      gate,
+      libraryLoaded: true,
+      documents: [openDoc],
+      walledFolderIds: new Set(),
+      language: "en",
+      figureRuns: () => [],
+      sourceDoc: pmDoc,
+      selection: { from: 0, to: pmDoc.content.size },
+    });
+    const out = JSON.stringify(sanitized.content.toJSON());
+    expect(out).not.toContain("FormerVaultFolder");
+    expect(sanitized.content.child(0).attrs.claimCheck).toBeNull();
+    expect(sanitized.content.child(1).firstChild?.attrs.claimCheck).toBeNull();
+    expect(sanitized.content.child(2).attrs.claimCheck).toBeNull();
+  });
+
+  test("copying, cutting, or dragging a Chart drawn from a walled Analysis table without selecting the table withholds it, and a missing source table stays closed", () => {
+    const runId = "run-walled-table-1";
+    const tableBlockId = "tbl-walled-analysis-1";
+    const openTableId = "tbl-open-plain-1";
+    const binding = { id: runId, table: { result: "summary" } };
+    const walledRun: RetainedFigureAnalysis = {
+      id: runId,
+      language: "python",
+      title: "Secret Analysis",
+      code: "return 888777",
+      codeSha256: "a".repeat(64),
+      ranAt: "2026-12-26T00:00:00.000Z",
+      inputs: [
+        {
+          kind: "range",
+          name: "ledger",
+          sha256: "b".repeat(64),
+          range: "A1:B2",
+          rows: 1,
+          columns: 2,
+          rowCount: 1,
+          cut: false,
+          citation: secretCitation,
+        },
+      ],
+      versions: null,
+      values: [],
+      tables: [
+        {
+          key: binding.table,
+          label: "Summary",
+          table: {
+            columns: ["Metric", "Value"],
+            rows: [["SecretRev", 888777]],
+            rowCount: 1,
+            columnCount: 2,
+          },
+          columns: [],
+        },
+      ],
+    };
+    const chartOf = (
+      blockId: string,
+      title: string,
+      value: number,
+      shown: string,
+      fromAnalysis = true,
+    ): JSONContent => ({
+      type: CHART_NODE,
+      attrs: {
+        id: `chart-${blockId}-${title}`,
+        kind: "bar",
+        title,
+        drawn: null,
+        source: { kind: "table", blockId },
+        data: {
+          labelHeading: "Metric",
+          series: ["Value"],
+          cutFrom: null,
+          cutRows: [],
+          rows: [
+            {
+              label: "Row",
+              values: [
+                {
+                  value,
+                  shown,
+                  unit: null,
+                  scale: null,
+                  citation: null,
+                  ...(fromAnalysis && { fromAnalysis: true as const }),
+                  from: { kind: "cell", row: 1, column: 1 },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          attrs: { id: tableBlockId, [ANALYSIS_TABLE_ATTRIBUTE]: binding },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Metric" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Value" }] }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "SecretRev" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "888777" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        chartOf(tableBlockId, "SECRET_ANALYSIS_CHART", 888777, "888777"),
+        chartOf("tbl-deleted-gone", "DELETED_TABLE_CHART", 555444, "555444", true),
+        chartOf("tbl-deleted-typed", "DELETED_TYPED_CHART", 333222, "333222", false),
+        {
+          type: "table",
+          attrs: { id: openTableId },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Metric" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Value" }] }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "OpenMetric" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "123" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        chartOf(openTableId, "OPEN_TABLE_CHART", 123, "123"),
+      ],
+    };
+
+    const editor = mountEditor({
+      content,
+      runs: [walledRun],
+    });
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    // Copy & cut (serializeForClipboard) of ONLY the walled Analysis chart withholds it.
+    let chartPos = 0;
+    let deletedChartPos = 0;
+    let deletedTypedPos = 0;
+    let openChartPos = 0;
+    editor.state.doc.forEach((child, offset) => {
+      if (child.type.name === CHART_NODE && child.attrs.title === "SECRET_ANALYSIS_CHART")
+        chartPos = offset;
+      if (child.type.name === CHART_NODE && child.attrs.title === "DELETED_TABLE_CHART")
+        deletedChartPos = offset;
+      if (child.type.name === CHART_NODE && child.attrs.title === "DELETED_TYPED_CHART")
+        deletedTypedPos = offset;
+      if (child.type.name === CHART_NODE && child.attrs.title === "OPEN_TABLE_CHART")
+        openChartPos = offset;
+    });
+
+    const selectNode = (pos: number) => {
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+      );
+    };
+
+    selectNode(chartPos);
+    const copiedChart = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedChart.dom.innerHTML).not.toContain("SECRET_ANALYSIS_CHART");
+    expect(copiedChart.dom.innerHTML).not.toContain("888777");
+    expect(copiedChart.text).not.toContain("888777");
+
+    // Drag of ONLY the walled Analysis chart withholds it in dataTransfer.
+    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+    editor.view.posAtCoords = () => ({ pos: chartPos, inside: -1 });
+    const dragged: Record<string, string> = {};
+    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEvent, "clientX", { value: 1 });
+    Object.defineProperty(dragEvent, "clientY", { value: 1 });
+    Object.defineProperty(dragEvent, "dataTransfer", {
+      value: {
+        files: [],
+        items: [],
+        types: [],
+        clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+        },
+        setDragImage: () => {},
+      },
+    });
+    editor.view.dom.dispatchEvent(dragEvent);
+    editor.view.posAtCoords = origPosAtCoords;
+    expect(Object.values(dragged).join("\n")).not.toContain("SECRET_ANALYSIS_CHART");
+    expect(Object.values(dragged).join("\n")).not.toContain("888777");
+
+    // Chart with fromAnalysis values whose source table is gone stays closed under a wall.
+    selectNode(deletedChartPos);
+    const copiedDeleted = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedDeleted.dom.innerHTML).not.toContain("DELETED_TABLE_CHART");
+    expect(copiedDeleted.dom.innerHTML).not.toContain("555444");
+
+    // Chart of typed numbers (no fromAnalysis value) whose table was deleted stays open.
+    selectNode(deletedTypedPos);
+    const copiedTyped = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedTyped.dom.innerHTML).toContain("DELETED_TYPED_CHART");
+    expect(copiedTyped.dom.innerHTML).toContain("333222");
+
+    // Chart whose plain (non-Analysis) table IS still in the Note remains open.
+    selectNode(openChartPos);
+    const copiedOpen = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedOpen.dom.innerHTML).toContain("OPEN_TABLE_CHART");
+
+    // Core sourceTableWalledFolder withholds missing tables only when a value is fromAnalysis.
+    const gate = rendererWallGate(storeState.library, [secretDoc, openDoc], null);
+    const yDoc = new Y.Doc();
+    const emptyFrag = yDoc.getXmlFragment("content");
+    expect(
+      sourceTableWalledFolder(
+        {
+          kind: "bar",
+          title: "Missing Analysis",
+          drawn: null,
+          source: { kind: "table", blockId: "tbl-deleted-gone" },
+          data: {
+            labelHeading: "Metric",
+            series: ["Value"],
+            rows: [
+              {
+                label: "Row",
+                values: [
+                  {
+                    value: 555444,
+                    shown: "555444",
+                    unit: null,
+                    scale: null,
+                    citation: null,
+                    fromAnalysis: true,
+                    from: { kind: "cell", row: 1, column: 1 },
+                  },
+                ],
+              },
+            ],
+            cutFrom: null,
+            cutRows: [],
+          },
+        },
+        gate,
+        emptyFrag,
+      ),
+    ).toBe("");
+    expect(
+      sourceTableWalledFolder(
+        {
+          kind: "bar",
+          title: "Missing Typed",
+          drawn: null,
+          source: { kind: "table", blockId: "tbl-deleted-typed" },
+          data: {
+            labelHeading: "Metric",
+            series: ["Value"],
+            rows: [
+              {
+                label: "Row",
+                values: [
+                  {
+                    value: 333222,
+                    shown: "333222",
+                    unit: null,
+                    scale: null,
+                    citation: null,
+                    from: { kind: "cell", row: 1, column: 1 },
+                  },
+                ],
+              },
+            ],
+            cutFrom: null,
+            cutRows: [],
+          },
+        },
+        gate,
+        emptyFrag,
+      ),
+    ).toBeNull();
+
+    // Direct sanitizeCopiedSlice on standalone chart fragment uses sourceDoc.
+    const chartNode = editor.state.doc.nodeAt(chartPos);
+    expect(chartNode).not.toBeNull();
+    if (chartNode) {
+      const slice = new Slice(Fragment.from(chartNode), 0, 0);
+      const sanitized = sanitizeCopiedSlice(slice, {
+        schema: editor.schema,
+        gate,
+        libraryLoaded: true,
+        documents: [secretDoc, openDoc],
+        walledFolderIds: new Set(["wall-1"]),
+        language: "en",
+        figureRuns: () => [walledRun],
+        sourceDoc: editor.state.doc,
+        selection: null,
+      });
+      const out = JSON.stringify(sanitized.content.toJSON());
+      expect(out).not.toContain("SECRET_ANALYSIS_CHART");
+      expect(out).not.toContain("888777");
+    }
   });
 });

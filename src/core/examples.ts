@@ -733,11 +733,9 @@ export function createExamples(options: ExamplesOptions) {
         groups: readonly ExampleGroup[] = [DEFAULT_GROUP],
       ): Promise<Examples | null> => {
         if (options.source === undefined || options.readValue(OFFERED_VALUE) === true) return null;
+        const [first, ...others] = hasMinds ? [] : groups;
+        const made = first ? await create(first) : null;
         options.writeValue(OFFERED_VALUE, true);
-        if (hasMinds) return null;
-        const [first, ...others] = groups;
-        if (!first) return null;
-        const made = await create(first);
         for (const group of others) await create(group);
         return made;
       },

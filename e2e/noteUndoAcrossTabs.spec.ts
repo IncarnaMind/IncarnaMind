@@ -876,7 +876,9 @@ test("in a Note's text ⌘Z keeps to the typing while focus outside text undoes 
     await expect(editor).not.toContainText("Typed.");
 
     await editor.click();
-    await redoTyped(window, undone);
+    // One more than was taken back: on a slow machine the ⌘Z too many above took back how
+    // `newMind` emptied the Note, a step of its own there.
+    await redoTyped(window, undone + 1);
     await expect(paragraphs(editor)).toHaveText(["Typed."]);
     expect(await examplesThere(window)).toBe(true);
 

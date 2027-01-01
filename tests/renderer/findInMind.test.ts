@@ -68,6 +68,33 @@ describe("findMatches", () => {
     expect(found(cited, "tide")).toEqual(["tide"]);
   });
 
+  test("splits every match accurately across thousands of alternating formatted runs", () => {
+    const runs: JSONContent[] = [];
+    for (let i = 0; i < 2_000; i++) {
+      runs.push(text("ti", i % 2 === 0 ? ["bold"] : undefined));
+      runs.push(text("de ", i % 2 === 1 ? ["bold"] : undefined));
+    }
+    const doc = docOf(runs);
+    const matches = findMatches(doc, "tide");
+    expect(matches).toHaveLength(2_000);
+    expect(matches[0]?.parts.map((part) => doc.textBetween(part.from, part.to))).toEqual([
+      "ti",
+      "de",
+    ]);
+    expect(matches.at(-1)?.parts.map((part) => doc.textBetween(part.from, part.to))).toEqual([
+      "ti",
+      "de",
+    ]);
+  });
+
+  // protects=words are found whatever kind of space stands between them, as text pasted from Word or a web page brings (#5175); fails_when=spaces are compared letter by letter
+  test("a space finds a no-break space, and the other way round, with Match case too", () => {
+    const doc = docOf([text("Spring\u00a0tides rise")]);
+    expect(found(doc, "spring tides")).toEqual(["Spring\u00a0tides"]);
+    expect(found(doc, "Spring tides", { matchCase: true })).toEqual(["Spring\u00a0tides"]);
+    expect(found(doc, "tides\u00a0rise", { wholeWord: true })).toEqual(["tides rise"]);
+  });
+
   test("an empty query finds nothing", () => {
     expect(findMatches(docOf([text("tides")]), "")).toEqual([]);
   });
@@ -247,5 +274,114 @@ describe("replace", () => {
     editor.commands.setContent({ type: "doc", content: paragraphs });
     expect(replaceAllInMind(editor, "tide", "wave", {})).toBe(10_000);
     expect(editor.state.doc.textContent.match(/wave/g)).toHaveLength(10_000);
+  });
+
+  test("finds and replaces inside footnotes alongside body text, and folds accents, width, ligatures and script with exact marks", () => {
+    const editor = headlessEditor();
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        paragraph(
+          text("ﬁne cafe\u0301 ＡＢＣ 財務報表 tide "),
+          { type: "footnote", content: [text("See tide and café here.")] },
+          text(" after tide."),
+        ),
+      ],
+    });
+    const doc = editor.state.doc;
+    expect(found(doc, "fine")).toEqual(["ﬁne"]);
+    expect(found(doc, "cafe")).toEqual(["cafe\u0301", "café"]);
+    expect(found(doc, "abc")).toEqual(["ＡＢＣ"]);
+    expect(found(doc, "财务报表")).toEqual(["財務報表"]);
+    expect(found(doc, "tide")).toEqual(["tide", "tide", "tide"]);
+    // Matches stay in document order (body before footnote, footnote, body after footnote).
+    const positions = findMatches(doc, "tide").map((m) => m.from);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+
+    expect(replaceAllInMind(editor, "tide", "wave", {})).toBe(3);
+    expect(found(editor.state.doc, "tide")).toEqual([]);
+    expect(found(editor.state.doc, "wave")).toEqual(["wave", "wave", "wave"]);
+    // Footnote content itself was replaced and body text after the footnote stayed intact.
+    expect(editor.state.doc.textContent).toContain("See wave and café here.");
+    expect(editor.state.doc.textContent).toContain("after wave.");
+  });
+
+  // protects=D751: what is marked is what is replaced; Find alone folds accents, width and traditional Chinese, while Match case or Replace matches as typed so Replace never alters unrelated words; fails_when=Replace all overwrites accented/traditional/width variants or Match case ignores accents
+  test("Find alone folds accents, width and traditional forms, while Match case and Replace match as typed", () => {
+    const editor = headlessEditor([...editorExtensions(), FindInMind]);
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        paragraph(text("Please resume or Resume. Send your résumé or Résumé.")),
+        paragraph(text("頭髮發現发，第1条 ①，5 m2 and 5 m².")),
+      ],
+    });
+
+    // Find alone folds accents, traditional Chinese, and width.
+    expect(found(editor.state.doc, "resume")).toEqual(["resume", "Resume", "résumé", "Résumé"]);
+    expect(found(editor.state.doc, "发")).toEqual(["髮", "發", "发"]);
+    expect(found(editor.state.doc, "1")).toEqual(["1", "①"]);
+    expect(found(editor.state.doc, "m2")).toEqual(["m2", "m²"]);
+
+    // Match case counts accents, width, traditional forms, and case.
+    expect(found(editor.state.doc, "résumé", { matchCase: true })).toEqual(["résumé"]);
+    expect(found(editor.state.doc, "resume", { matchCase: true, wholeWord: true })).toEqual([
+      "resume",
+    ]);
+
+    // Replace open (`exact: true`) counts accents, width and traditional forms, while case still folds unless Match case is on.
+    setFindQuery(editor, "resume", { exact: true });
+    expect(findStateOf(editor).matches).toHaveLength(2);
+    // Closing Replace (`exact: false`) finds folded matches again.
+    setFindQuery(editor, "resume", { exact: false });
+    expect(findStateOf(editor).matches).toHaveLength(4);
+    // Re-opening Replace narrows back to the exact set that Replace all will change.
+    setFindQuery(editor, "resume", { exact: true });
+    expect(findStateOf(editor).matches).toHaveLength(2);
+
+    expect(replaceAllInMind(editor, "resume", "continue", {})).toBe(2);
+    expect(editor.state.doc.textContent).toContain(
+      "Please continue or continue. Send your résumé or Résumé.",
+    );
+
+    expect(replaceAllInMind(editor, "发", "出", {})).toBe(1);
+    expect(editor.state.doc.textContent).toContain("頭髮發現出");
+
+    expect(replaceAllInMind(editor, "1", "2", {})).toBe(1);
+    expect(editor.state.doc.textContent).toContain("第2条 ①");
+
+    expect(replaceAllInMind(editor, "m2", "sqm", {})).toBe(1);
+    expect(editor.state.doc.textContent).toContain("5 sqm and 5 m².");
+  });
+
+  test("a combining accent in a bold run after a plain letter is covered by folded Find and rejected by exact/Match case (#5248)", () => {
+    const splitAccent = docOf([text("cafe"), text("\u0301", ["bold"]), text(" open")]);
+    const folded = findMatches(splitAccent, "cafe");
+    expect(folded).toHaveLength(1);
+    expect(folded[0]?.parts.map((p) => splitAccent.textBetween(p.from, p.to))).toEqual([
+      "cafe",
+      "\u0301",
+    ]);
+    expect(splitAccent.textBetween(folded[0]?.from ?? 0, folded[0]?.to ?? 0)).toBe("cafe\u0301");
+
+    // Match case and Replace (exact) never split a letter from a combining accent that follows it.
+    expect(findMatches(splitAccent, "cafe", { matchCase: true })).toEqual([]);
+    expect(findMatches(splitAccent, "cafe", { exact: true })).toEqual([]);
+    const exactFull = findMatches(splitAccent, "cafe\u0301", { exact: true });
+    expect(exactFull).toHaveLength(1);
+    expect(exactFull[0]?.parts.map((p) => splitAccent.textBetween(p.from, p.to))).toEqual([
+      "cafe",
+      "\u0301",
+    ]);
+
+    // Same for a single-run decomposed accent.
+    const singleRun = docOf([text("cafe\u0301")]);
+    expect(findMatches(singleRun, "cafe", { exact: true })).toEqual([]);
+    expect(findMatches(singleRun, "cafe", { matchCase: true })).toEqual([]);
+    expect(found(singleRun, "cafe")).toEqual(["cafe\u0301"]);
+
+    // An inline node between the letter and the accent still separates them.
+    const separated = docOf([text("cafe"), citation("q", "found"), text("\u0301", ["bold"])]);
+    expect(found(separated, "cafe")).toEqual(["cafe"]);
   });
 });

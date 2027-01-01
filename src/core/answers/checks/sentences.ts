@@ -6,6 +6,7 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
+import { analysisCaptionTitle } from "../../../shared/analysisCaption";
 import { isLeftBlank } from "../../../shared/blankLines";
 import { chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
@@ -28,10 +29,10 @@ import {
   sliceInlineText,
 } from "../../../shared/inlineText";
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
-import { perBlockText, perElement } from "../../../shared/memo";
+import { perBlockText, perElement, perNote } from "../../../shared/memo";
 import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
-import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
+import { INLINE_NODE, numbersItsLine, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { isUnitLine } from "../../../shared/unitLines";
@@ -63,6 +64,7 @@ import {
   type WaitingSentences,
   WORD_ATOM_NODE,
 } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
 import { askedIn } from "./checkingMark";
@@ -70,9 +72,11 @@ import { earlierCutsOf } from "./earlierCuts";
 import {
   type FigureOccurrence,
   figuresInMind,
+  givenLayouts,
   headingAbove,
+  namedAsGiven,
   readAbove,
-  type TableLayout,
+  type TableLayouts,
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
@@ -157,7 +161,11 @@ function projectedRange(
     const starts = new Map<number, number>();
     const ends = new Map<number, number>();
     for (const piece of pieces)
-      if (piece.kind === "citation" || piece.kind === "removed") {
+      if (
+        piece.kind === "citation" ||
+        piece.kind === "removed" ||
+        (piece.kind === "atom" && piece.shown === "")
+      ) {
         starts.set(piece.from, piece.to);
         ends.set(piece.to, piece.from);
       }
@@ -181,11 +189,26 @@ export function wordsOf(element: Y.XmlElement, from = 0, to = textOf(element).le
   return wordsReader(element)(from, to);
 }
 
+type WordsReader = (from: number, to: number) => string;
+
 /**
  * The words of any stretch of a Block, its text projected once for them all, so a paragraph of many
  * sentences costs no more than its length (#2512).
  */
-export function wordsReader(element: Y.XmlElement): (from: number, to: number) => string {
+export function wordsReader(element: Y.XmlElement): WordsReader {
+  let root: unknown = element.parent;
+  while (root instanceof Y.XmlElement) root = root.parent;
+  if (!(root instanceof Y.XmlFragment)) return wordsReaderOf(element);
+  const known = wordsReaders(root);
+  const reader = known.get(element) ?? wordsReaderOf(element);
+  known.set(element, reader);
+  return reader;
+}
+
+// By Note, not by element: what a change holding the Block deletes is left out of its words too.
+const wordsReaders = perNote((_blocks) => new WeakMap<Y.XmlElement, WordsReader>());
+
+function wordsReaderOf(element: Y.XmlElement): WordsReader {
   if (element.nodeName === CHART_NODE) {
     const text = textOf(element);
     return () => text;
@@ -224,7 +247,9 @@ export const claimTextOf = (sentence: SelectedSentence): string =>
  */
 export function checkText(
   sentence: SelectedSentence,
-  layouts?: Map<Y.XmlElement, TableLayout>,
+  layouts: TableLayouts = givenLayouts(),
+  omit?: ReadonlySet<Y.XmlElement>,
+  ownWords?: string,
 ): {
   claim: string;
   projection?: InlineTextProjection;
@@ -237,7 +262,10 @@ export function checkText(
   );
   // A table cell's words alone don't say what its figure is; its table's header row and cell labels do (#3825).
   // Charts keep their own figure context so chart prompts stay unchanged.
-  const words = wrapsRead(wordsOf(sentence.element));
+  // Of a Block the User left out, a model is given the words they chose alone.
+  const words = wrapsRead(
+    ownWords ?? (isLeftOut(sentence.element) ? claimTextOf(sentence) : wordsOf(sentence.element)),
+  );
   const around =
     sentence.element.nodeName === CHART_NODE
       ? (sentence.figures?.find((figure) => figure.label)?.context ?? words)
@@ -246,9 +274,11 @@ export function checkText(
   return {
     claim: claimTextOf(sentence),
     ...(sentence.projection && { projection: sentence.projection }),
-    context: [...readAbove(sentence.element).map(wrapsRead), around].join("\n\n"),
-    near: [headingAbove(sentence.element).heading, around].filter(Boolean).join("\n\n"),
-    ...(worked.length > 0 && { figures: withAboveNow(worked, sentence.element) }),
+    context: [...readAbove(sentence.element, omit).map(wrapsRead), around].join("\n\n"),
+    near: [headingAbove(sentence.element, omit).heading, around].filter(Boolean).join("\n\n"),
+    ...(worked.length > 0 && {
+      figures: withAboveNow(namedAsGiven(worked, sentence.element, layouts), sentence.element),
+    }),
   };
 }
 
@@ -315,29 +345,13 @@ export function citedQuoteOf(attributes: Readonly<Record<string, unknown>>): Cit
   };
 }
 
-/** The Citations in `from`..`to` of a Block, by their attributes. */
-function citationNodesIn(
-  element: Y.XmlElement,
-  from: number,
-  to: number,
-): Record<string, unknown>[] {
-  return layout(element).flatMap(({ node, start }) =>
-    start >= from &&
-    start < to &&
-    node instanceof Y.XmlElement &&
-    node.nodeName === CITATION_NODE &&
-    isInText(node)
-      ? [node.getAttributes()]
+/** A Block's Citations in its text, by their attributes and where each starts. */
+const citationNodesOf = (element: Y.XmlElement) =>
+  layout(element).flatMap(({ node, start }) =>
+    node instanceof Y.XmlElement && node.nodeName === CITATION_NODE && isInText(node)
+      ? [{ start, attributes: node.getAttributes() as Record<string, unknown> }]
       : [],
   );
-}
-
-/** What the Citations in `from`..`to` of a Block quote. */
-const citedIn = (element: Y.XmlElement, from: number, to: number): CitedQuote[] =>
-  citationNodesIn(element, from, to).flatMap((attributes) => citedQuoteOf(attributes) ?? []);
-
-const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
-  citationNodesIn(element, from, to).map(citationAttributesOf);
 
 const isTableCellParagraph = (element: Y.XmlElement): boolean =>
   cellAround(element)?.nodeName === "tableCell";
@@ -362,11 +376,15 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
     footnote: isFootnote(element),
     results: earlierCutsOf(element),
   });
-  const spans = frame.spans.map((span) => ({
-    ...span,
-    cited: citedIn(element, span.from, span.extent),
-    citations: citationsIn(element, span.from, span.extent),
-  }));
+  const nodes = citationNodesOf(element);
+  const spans = frame.spans.map((span) => {
+    const inside = nodes.filter(({ start }) => start >= span.from && start < span.extent);
+    return {
+      ...span,
+      cited: inside.flatMap(({ attributes }) => citedQuoteOf(attributes) ?? []),
+      citations: inside.map(({ attributes }) => citationAttributesOf(attributes)),
+    };
+  });
   return { text: frame.projection.said, pieces: frame.pieces, projection: frame.projection, spans };
 }
 
@@ -385,39 +403,52 @@ export function inAnalysisTable(element: Y.XmlElement): boolean {
   return false;
 }
 
-/** An Analysis table's caption line that only names its table (`onlyNamesItsTable`). */
-export const isTableCaption = (element: Y.XmlElement): boolean =>
-  element
-    .toArray()
-    .some((node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE) &&
-  onlyNamesItsTable(textOf(element));
+/** An Analysis table's unedited generated caption. */
+export const isTableCaption = (element: Y.XmlElement): boolean => {
+  const nodes = element.toArray();
+  const markers = nodes.filter(
+    (node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE,
+  );
+  if (
+    markers.length !== 1 ||
+    nodes.some((node) => node instanceof Y.XmlElement && node !== markers[0])
+  )
+    return false;
+  const marker = markers[0];
+  if (!(marker instanceof Y.XmlElement)) return false;
+  const title = analysisCaptionTitle(element.doc, marker.getAttributes());
+  return title !== null && wordsOf(element).replaceAll(INLINE_NODE, "").trim() === title.trim();
+};
 
 /**
  * A sentence that only names the Document it cites says where, not what (#3093), and a line left to
- * be filled in says nothing yet, as one that only gives a table's unit (#5023) or a dash for no
- * figure (`TableReading`): no check reads them.
+ * be filled in says nothing yet, as one that only gives a table's unit (#5023), a dash for no figure
+ * or a form's question beside its answer (`TableReading`): no check reads them.
  */
 const statesNothing = (
   element: Y.XmlElement,
-  span: { text: string; citations: readonly CitedSource[] },
+  span: { text: string; citations: readonly CitedSource[]; from: number; to: number },
   tables: TableReading,
 ) =>
   onlyNamesItsSource(span.text, span.citations) ||
   isLeftBlank(span.text) ||
   isUnitLine(span.text, cellAround(element) !== null) ||
-  tables.isNoFigure(element, span.text);
+  tables.isNoFigure(element, span.text) ||
+  tables.isFormLabel(element) ||
+  (tables.isRowName(element) &&
+    !marksOfElement(element).some((mark) => mark.from < span.to && mark.to > span.from));
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>
   inTableHeader(element) || inAnalysisTable(element) || isTableCaption(element);
 
-const isText = (el: Y.XmlElement, h: boolean) =>
-  (el.nodeName === "paragraph" || isFootnote(el) || (h && el.nodeName === "heading")) &&
+const isText = (el: Y.XmlElement, headings = false) =>
+  (el.nodeName === "paragraph" || isFootnote(el) || (headings && el.nodeName === "heading")) &&
   !notSentences(el);
 
 /**
  * The sentences each stretch touches, each whole and once: a sentence a
- * stretch only touches is checked all the same. Headings aren't checked.
+ * stretch only touches is checked all the same.
  */
 export function selectedSentences(
   blocks: Y.XmlFragment,
@@ -449,7 +480,7 @@ export function selectedSentences(
         } else sentences.push(sentence);
         continue;
       }
-      if (!isText(element, Boolean(blocks.doc && verificationOf(blocks.doc)))) continue;
+      if (!isText(element, true)) continue;
       const { text, spans } = claimFrame(element, tables.perCellWorkbook);
       const start = index === 0 ? from.offset : 0;
       const end = index === last - first ? to.offset : Infinity;
@@ -534,17 +565,21 @@ export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "bl
 }
 
 /**
- * Every sentence of the Mind's paragraphs, in order, but those holding a change still waiting.
- * With `headings`, its headings' too: in someone else's file a heading, such as a slide's title,
- * may state a claim, and whether it does is the model's to decide (#3412). `figures: false` leaves
- * out the figures in them, slow to read on a large sheet.
+ * Every sentence of the Mind's text Blocks, in order, but those holding a change still waiting.
+ * `headings` selects a file's table reading; `noteHeadings` includes headings with Note table rules.
+ * `figures: false` leaves out the figures in them, slow to read on a large sheet.
  */
 export function everySentence(
   blocks: Y.XmlFragment,
-  options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string>; figures?: boolean } = {},
+  options: {
+    headings?: boolean;
+    noteHeadings?: boolean;
+    onlyBlockIds?: ReadonlySet<string>;
+    figures?: boolean;
+  } = {},
 ): SelectedSentence[] {
   const figures = options.onlyBlockIds || options.figures === false ? null : figuresByBlock(blocks);
-  const tables = tableReading(blocks.doc);
+  const tables = tableReading(blocks.doc, !options.headings);
   return textBlocks(blocks, { charts: true, notes: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string" || options.onlyBlockIds?.has(blockId) === false)
@@ -553,7 +588,7 @@ export function everySentence(
       const sentence = chartSentence(element, figures?.get(blockId) ?? []);
       return sentence && waitingChangesIn(element, 0, 1).length === 0 ? [sentence] : [];
     }
-    if (!isText(element, Boolean(options.headings))) return [];
+    if (!isText(element, options.headings || options.noteHeadings)) return [];
     const frame = claimFrame(element, tables.perCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
     return checkableSentenceSpans(frame)
@@ -578,7 +613,7 @@ export function everySentence(
 export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const tables = tableReading(blocks.doc);
   return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
-    if (busy || !isText(element, false)) return [];
+    if (busy || !isText(element)) return [];
     return checkableSentenceSpans(claimFrame(element, tables.perCellWorkbook)).flatMap((span) =>
       statesNothing(element, span, tables) ? [{ element, from: span.from, to: span.extent }] : [],
     );
@@ -813,7 +848,7 @@ const marksOfBlock = cachedPerBlockByRow(
 );
 
 /** Every check's mark in one of a Block's paragraphs or charts, in order. */
-const marksOfElement = perElement((element): readonly MarkedSentence[] => {
+export const marksOfElement = perElement((element): readonly MarkedSentence[] => {
   const found = new Map<string, MarkedSentence>();
   const counts = (check: unknown) => !isFootnote(element) || madeForFootnote(check);
   const add = (raw: unknown, from: number, to: number, check = readClaimCheck(raw)) => {

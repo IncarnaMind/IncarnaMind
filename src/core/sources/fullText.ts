@@ -12,6 +12,8 @@ import type { FullText, TextSection } from "./types";
 /** The largest PDF downloaded: far more than a paper, less than a scanned book. */
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 
+export const PDF_TIMEOUT_MS = 60_000;
+
 /**
  * An open-access PDF anywhere on the web (a publisher's or a repository's),
  * downloaded once, as adding a web page fetches it (#261): without cookies,
@@ -30,7 +32,7 @@ export async function downloadOpenPdf(
     intervalMs: 1000,
     accept: "application/pdf",
     signal,
-    timeoutMs: 60_000,
+    timeoutMs: PDF_TIMEOUT_MS,
     userAgent: BROWSER_USER_AGENT,
     maxBytes: MAX_PDF_BYTES,
   });

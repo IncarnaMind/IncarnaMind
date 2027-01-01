@@ -157,7 +157,7 @@ for (const language of ["en", "zh-CN"] as const) {
           handedHint: "Claude Code 制作的文件，供你核对；你引用它之前，它不作为来源。",
           cite: "作为引用来源",
           differs: "Total · 2027：保存的是 17,300，重新计算为 16,300",
-          needLook: "需要留意 2 处",
+          needLook: "2 处需要留意",
         };
 
   test(`a deck and a workbook Claude Code handed over (${language}): the card asks Claude Code to fix what it flagged`, async () => {

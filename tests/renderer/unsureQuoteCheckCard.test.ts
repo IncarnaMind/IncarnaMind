@@ -7,6 +7,7 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
 import type {
   CitationAttributes,
   ClaimCheckAttributes,
@@ -14,7 +15,7 @@ import type {
   ScannedQuote,
   ScannedText,
 } from "../../src/core/api";
-import { CLAIM_CHECK_MARK } from "../../src/core/api";
+import { CLAIM_CHECK_MARK, MIND_WORD_FIELD } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { type ClaimCheckShown, readClaimCheck, storedCheck } from "../../src/shared/claimChecks";
@@ -125,9 +126,10 @@ async function renderCard(options: {
   detail: string | null;
   sentence: string;
   evidence?: CitationAttributes | null;
-  documents?: { id: string; name: string; contentHash: string }[];
+  documents?: { id: string; name: string; contentHash: string; path?: string }[];
   check?: Partial<ClaimCheckAttributes>;
   shown?: ClaimCheckShown;
+  importedFrom?: { name: string; documentId?: string | null };
 }) {
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({
@@ -179,11 +181,22 @@ async function renderCard(options: {
   const { ClaimCard }: { ClaimCard: ComponentType<Record<string, unknown>> } = await import(
     cardPath
   );
+  const doc = new Y.Doc();
+  if (options.importedFrom) {
+    doc.getMap(MIND_WORD_FIELD).set("file", {
+      name: options.importedFrom.name,
+      sha256: "abc",
+      size: 100,
+      part: "word/document.xml",
+      documentId: options.importedFrom.documentId ?? null,
+    });
+  }
   await act(async () => {
     root?.render(
       createElement(ClaimCard, {
         rootRef: { current: null },
         claim,
+        doc,
         heading: options.language === "zh-CN" ? "未核对" : "Not checked",
         onSourcePickerChange: noop,
         checking: false,
@@ -259,7 +272,7 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       language: "zh-CN" as const,
       word: "61,200",
       unsureNamed: "无法核对这段引文：“61,200”识别自扫描件或图片，请对照原件核对。",
-      unsureUnnamed: "无法核对这段引文：它识别自扫描件或图片，请对照原件核对。",
+      unsureUnnamed: "无法核对这段引文：识别自扫描件或图片，请对照原件核对。",
     },
   ])(
     "formats reasonText accurately ($language)",
@@ -843,9 +856,104 @@ describe("a sentence Not checked for resting on what the check leaves out (#5070
     expect(countIt()).toBeNull();
   });
 
+  test.each(["en", "zh-CN"] as const)(
+    "on a Note imported from a file, names that file instead of the checked document (%s)",
+    async (language) => {
+      await renderCard({
+        language,
+        reason: "cites-itself",
+        detail: null,
+        sentence: "The lease runs for ten years.",
+        documents: [draft],
+        importedFrom: { name: "Lease.docx", documentId: "doc-imported" },
+        check: {
+          excluded: [{ documentId: draft.id, documentName: draft.name, reason: "same-text" }],
+        },
+      });
+      expect(line()?.textContent).toContain("Lease.docx");
+      expect(line()?.textContent).not.toContain("checked document");
+      expect(line()?.textContent).not.toContain("正在核对的文档");
+
+      await renderCard({
+        language,
+        reason: "cites-itself",
+        detail: null,
+        sentence: "The lease runs for ten years.",
+        documents: [draft],
+        importedFrom: { name: "Lease.docx", documentId: "doc-imported" },
+        check: {
+          excluded: [
+            { documentId: draft.id, documentName: draft.name, reason: "checked-document" },
+          ],
+        },
+      });
+      expect(line()?.textContent).toContain("Lease.docx");
+      expect(line()?.textContent).not.toContain("checked document");
+      expect(line()?.textContent).not.toContain("正在核对的文档");
+
+      await renderCard({
+        language,
+        reason: "cites-itself",
+        detail: null,
+        sentence: "The lease runs for ten years.",
+        documents: [draft],
+        importedFrom: { name: "Lease.docx", documentId: draft.id },
+        check: {
+          excluded: [
+            { documentId: draft.id, documentName: draft.name, reason: "checked-document" },
+          ],
+        },
+      });
+      expect(line()?.textContent).toBe(
+        translate(language, "evidence.excluded.importedFile", { name: draft.name }),
+      );
+    },
+  );
+
   // protects=a check that failed for another reason names no draft; fails_when=the line shows on every Not checked card
   test("says nothing of it when the check failed for another reason", async () => {
     await show("en", "shared-text", "consent-widened");
     expect(line()).toBeNull();
   });
+
+  test.each([
+    { language: "en", name: "Sales", folder: "2026-11", other: "2026-10" },
+    { language: "zh-CN", name: "销售表", folder: "11月", other: "10月" },
+  ] as const)(
+    "names the folder of a source another file has the name of ($language)",
+    async (each) => {
+      const source = { id: "now", name: each.name, contentHash: "hash-now" };
+      const options = {
+        language: each.language,
+        reason: "unsure-word",
+        detail: null,
+        sentence: "North 454.",
+        evidence: {
+          passageId: "p",
+          documentId: source.id,
+          documentName: each.name,
+          contentHash: source.contentHash,
+          pageFrom: 1,
+          pageTo: 1,
+          location: { kind: "page", from: 1, to: 1 },
+          quote: "North 454",
+          check: "found",
+          checkReason: null,
+          unsure: [],
+        },
+      } as const;
+      const folder = () => container.querySelector('[data-testid="claim-source-folder"]');
+      const now = { ...source, path: `/r/${each.folder}/s.xlsx` };
+      const before = { ...source, id: "before", path: `/r/${each.other}/s.xlsx` };
+      await renderCard({ ...options, documents: [now, before] } as never);
+      expect(container.querySelector('[data-testid="claim-source"]')?.textContent).toBe(each.name);
+      expect(folder()?.textContent).toBe(each.folder);
+      expect(
+        container.querySelector('[data-testid="claim-open-quote"]')?.getAttribute("title"),
+      ).toContain(`${each.name} · ${each.folder}`);
+
+      await renderCard({ ...options, documents: [now] } as never);
+      expect(folder()).toBeNull();
+    },
+  );
 });

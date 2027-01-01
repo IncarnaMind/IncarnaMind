@@ -66,6 +66,14 @@ export async function applyVerifiedNoteMode(
   return after;
 }
 
+/** A line of a seeded meeting: "me" on the microphone, a voice's number on the other side. */
+export interface SpokenLine {
+  voice: "me" | number;
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+
 export interface LiveCoreHost {
   addDocuments(paths: string[], options?: { groupId?: string }): Promise<string[]>;
   addLinkedFolder(path: string): Promise<AddedLinkedFolder>;
@@ -134,6 +142,11 @@ export interface LiveCoreHost {
      * of speech each, for meetings of hundreds of lines (#4341).
      */
     inTurn?: boolean;
+    /**
+     * Said as timed, one Transcript line for each, in place of `lines`; the voices told apart as
+     * given where the host was opened with `tellSpeakersApart` (#3602).
+     */
+    spoken?: readonly SpokenLine[];
   }): Promise<{ meetingId: string; mindId: string; transcriptDocumentId: string }>;
   setMeetingWriteupTemplate?(meetingId: string, templateId: string | null): Promise<unknown>;
   close(): Promise<void>;

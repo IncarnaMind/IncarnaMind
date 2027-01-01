@@ -160,7 +160,7 @@ registerMenu(
 // Delete is last, after the tab's own items.
 registerMenu("tab", ["mind.delete", "canvas.delete"], 2);
 
-registerMenu("answer", ["answer.copy", "answer.regenerate", "block.delete"]);
+registerMenu("answer", ["answer.copy", "block.delete"]);
 
 // A Block's own actions show where its kind has them: a table's, a chart's, an Answer's source.
 registerMenu("block", [
@@ -214,7 +214,6 @@ registerMenu("citation", [
   "citation.update",
   "citation.keepOld",
   "citation.pageChecked",
-  "answer.regenerate",
   "citation.signOff",
   "citation.signOffRemove",
   "document.openLivePage",

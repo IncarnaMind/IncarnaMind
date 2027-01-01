@@ -101,6 +101,7 @@ import {
   slideOf,
   workbookTablesFromBlocks,
 } from "./standing";
+import { unitsCacheFor, unitsGiven } from "./unitLinesAbove";
 import { slideBlocks, slideText } from "./verifySlides";
 import { createTableCache } from "./verifyTables";
 import {
@@ -618,6 +619,9 @@ export function createVerify(options: VerifyOptions) {
               ...(reach !== null && { outside: true as const }),
               judgedWith: {
                 file: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
+                ...(!verification.slides &&
+                  !verification.sheets &&
+                  unitsGiven(sentence, said.claim, unitsCacheFor(tableCache))),
               },
             });
             // A line whose sort couldn't be read is shown not checked, never as checked (#3506).
@@ -772,6 +776,7 @@ export function createVerify(options: VerifyOptions) {
     const leftOut = leftOutOfTotals(engine);
     const unread =
       chosen.allSheets && (await leftUnreadOf(options, options.document(document.id), { units }));
+    const lists = await options.readCellLists(document.id);
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
@@ -865,6 +870,7 @@ export function createVerify(options: VerifyOptions) {
           formulaBlocks,
           typedBlocks,
           ...(Object.keys(cells).length > 0 && { cells }),
+          ...(lists.length > 0 && { lists }),
           checked: sum((formulas) => formulas.checked),
           unsaved: sum((formulas) => formulas.unsaved),
           unchecked: sum((formulas) => formulas.unchecked),
@@ -911,6 +917,17 @@ export function createVerify(options: VerifyOptions) {
               pages,
               await options.readTables(document.id),
               scannedOf(read?.units ?? []),
+              [
+                name,
+                await options.readPdfTitle(document.id),
+                document.reference?.sources.title !== "file"
+                  ? document.reference?.fields.title
+                  : null,
+                document.path
+                  .split(/[\\/]/u)
+                  .at(-1)
+                  ?.replace(/\.[^.]+$/u, ""),
+              ].filter((title): title is string => Boolean(title)),
             );
     const unread = await leftUnreadOf(options, document, { slides, word, units: read?.units });
     if (markdown) {

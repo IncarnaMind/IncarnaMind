@@ -177,10 +177,10 @@ export function hydrateTurnRows(
       for (const row of deps.db.all<{ conversation_id: string; count: number }>(
         `SELECT conversation_id, COUNT(*) AS count
          FROM own_ai_turns
-         WHERE conversation_id IN (${candidateConvIds.map(() => "?").join(", ")})
+         WHERE conversation_id IN (SELECT value FROM json_each(?))
            AND deleted_at IS NULL
          GROUP BY conversation_id`,
-        candidateConvIds,
+        [JSON.stringify(candidateConvIds)],
       )) {
         if (row.count === 1) singleTurnConvs.add(row.conversation_id);
       }
@@ -193,10 +193,10 @@ export function hydrateTurnRows(
         }>(
           `SELECT conversation_id, mind_id, mind_title
            FROM own_ai_conversation_notes
-           WHERE conversation_id IN (${singleIds.map(() => "?").join(", ")})
+           WHERE conversation_id IN (SELECT value FROM json_each(?))
              AND deleted_at IS NULL
            ORDER BY touched_at, rowid`,
-          singleIds,
+          [JSON.stringify(singleIds)],
         )) {
           const singleTurn = legacyRowsByConv.get(each.conversation_id)?.[0];
           if (!singleTurn || each.mind_id === "" || each.mind_id === singleTurn.mind_id) continue;

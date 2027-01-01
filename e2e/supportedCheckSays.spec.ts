@@ -78,7 +78,7 @@ const COPY = {
     colSentence: "Sentence",
     colResult: "Result",
     colDocument: "Document",
-    colSays: "What it says",
+    colSays: "Details",
     supported: translate("en", "claim.state.supported"),
     replacedLabel: translate("en", "claim.group.replaced"),
     contradicted: translate("en", "claim.state.contradicted"),
@@ -109,7 +109,7 @@ const COPY = {
     colSentence: "句子",
     colResult: "核对结果",
     colDocument: "文档",
-    colSays: "文档所述",
+    colSays: "核对说明",
     supported: translate("zh-CN", "claim.state.supported"),
     replacedLabel: translate("zh-CN", "claim.group.replaced"),
     contradicted: translate("zh-CN", "claim.state.contradicted"),
@@ -646,6 +646,128 @@ for (const language of ["en", "zh-CN"] as const) {
           await window.keyboard.press("Escape");
           await expect(card).toBeHidden();
         }
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`a checked sentence names its other Citation kept inside (${language})`, async () => {
+    const copy = COPY[language];
+    const openPath = join(sources, `${copy.docName}.pdf`);
+    const keptPath = join(sources, `${copy.oldDocName}.pdf`);
+    await writeFile(openPath, AMENDMENT_PDF);
+    await writeFile(keptPath, ESTIMATE_PDF);
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 900, 800);
+      await addDocuments(window, [openPath, keptPath]);
+      const docs = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+      );
+      const open = docs.find((doc) => doc.name.includes(copy.docName));
+      const kept = docs.find((doc) => doc.name.includes(copy.oldDocName));
+      if (!open || !kept) throw new Error("Documents were not added.");
+      await window.evaluate(
+        async ({ docId, name }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const folder = await bridge.createLibraryGroup({
+            name,
+            description: "",
+            keepInside: true,
+          });
+          await bridge.assignDocumentGroup(docId, folder.id);
+        },
+        { docId: kept.id, name: copy.vaultName },
+      );
+      await newMind(window);
+      await nameMind(window, copy.noteTitle);
+      const citation = (doc: typeof open, quote: string) => ({
+        passageId: `passage-${doc.id}`,
+        documentId: doc.id,
+        documentName: doc.name,
+        contentHash: doc.contentHash,
+        location: null,
+        quote,
+        check: "found",
+        checkReason: null,
+      });
+      const openCitation = citation(open, copy.replacedQuote);
+      const keptCitation = citation(kept, copy.oldQuote);
+      await window.getByTestId("mind-editor").evaluate(
+        (dom, data) => {
+          (dom as unknown as { editor: Editor }).editor.commands.setContent({
+            type: "doc",
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  {
+                    type: "text",
+                    text: data.sentence,
+                    marks: [
+                      {
+                        type: "claimCheck",
+                        attrs: {
+                          id: "mixed-kept-citation",
+                          request: "mixed-kept-citation",
+                          action: "check-against-documents",
+                          state: "supported",
+                          text: data.sentence,
+                          evidence: data.open,
+                          says: null,
+                          unsupported: null,
+                          calculation: null,
+                          reason: null,
+                          detail: null,
+                          providerId: null,
+                          modelId: "claude-sonnet-5-5",
+                          agent: "Claude Code",
+                          citedCaseUnchecked: false,
+                          citedCaseFound: false,
+                          scope: { folderId: null, widened: false },
+                          versions: [
+                            {
+                              documentId: data.open.documentId,
+                              contentHash: data.open.contentHash,
+                            },
+                          ],
+                          excluded: [],
+                          checkedAt: data.checkedAt,
+                        },
+                      },
+                    ],
+                  },
+                  { type: "citation", attrs: data.open },
+                  { type: "citation", attrs: data.kept },
+                ],
+              },
+            ],
+          });
+        },
+        {
+          sentence: copy.replacedSentence,
+          open: openCitation,
+          kept: keptCitation,
+          checkedAt: CHECKED_AT,
+        },
+      );
+      const mark = window.getByTestId("claim-mark").first();
+      await markShownFor(window, mark);
+      await pointAndClick(window, mark);
+      const card = window.getByTestId("claim-card");
+      await expect(card).toBeVisible();
+      await expect(card.getByTestId("claim-cited-kept-inside")).toHaveText(kept.name);
+      await expect(card.getByTestId("claim-kept-inside")).toHaveText(copy.keptInside);
+      if (language === "en") {
+        await motionSettled(window);
+        await test.info().attach("mixed-citation-kept-inside", {
+          body: await window.screenshot(),
+          contentType: "image/png",
+        });
       }
     } finally {
       await app.close();

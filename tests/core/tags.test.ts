@@ -85,6 +85,27 @@ describe("Stored Tags on Documents", { timeout: 30_000 }, () => {
     await expect(core.listDocuments({ tagId: randomUUID() })).rejects.toThrow(NotFoundError);
   });
 
+  // protects=a Tag shown by its kind's name comes back from Recently deleted with its Documents; fails_when=its empty stored name is taken for a Tag that is gone
+  test("a kind Tag is restored with its links", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const document = await addDocument(core, "Attention.md", PAPER_TEXT);
+    const book = seedTag(dataDir, {
+      name: "",
+      kind: "book",
+      madeByUser: false,
+      deletedAt: new Date().toISOString(),
+    });
+    const link = { source: "user", confidence: null, needsReview: false } as const;
+
+    await core.restore([
+      { kind: "tag", id: book.id, links: [{ documentId: document.id, tagId: book.id, link }] },
+    ]);
+
+    expect((await core.listTags()).map((tag) => tag.name)).toEqual(["Book"]);
+    expect(ids(await core.listDocuments({ tagId: book.id }))).toEqual([document.id]);
+  });
+
   test("stored kind Tags show their kind's name in the interface language and keep a User's rename", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir, { now: () => new Date("2026-10-06T10:00:00.000Z") });

@@ -90,6 +90,7 @@ const ANOTHER_CAN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "certificate",
   "safety",
   "signed-out",
+  "git-bash",
   "missing",
   "too-old",
   "unreachable",

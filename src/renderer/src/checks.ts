@@ -22,6 +22,7 @@ import {
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { parseQuotedWords, type QuotedWordsOnPage, quotedWordsAt } from "../../shared/citations";
+import { offersFoundCitation } from "../../shared/citedNow";
 import { endOwnedCheckHold, isCheckHoldOwned, resetCheckHolds } from "./checkHoldSync";
 import { core } from "./core";
 import { citationDecision, citationsOf, partDecisions } from "./editor/alreadyCited";
@@ -51,6 +52,7 @@ import {
 } from "./editor/followClaimCheck";
 import { useEdits } from "./editWithAi";
 import { modelInUseOf } from "./modelInUse";
+import { useNotices } from "./notices";
 
 export { checkRestorer, restoreCheckAt };
 
@@ -419,6 +421,10 @@ export async function checkSentences(
           }),
       ),
     );
+    if (result.kind === "failed") {
+      setCheckCardOpen(followPlace ?? mindId, true);
+      if (editor.isDestroyed) useNotices.getState().showError(result.error);
+    }
   } else stopFollowing(false);
   if (result.kind === "checked") setFor("smallModel", mindId, result.smallModel ? true : null);
 }
@@ -434,7 +440,9 @@ export function stopCheck(mindId: string): void {
   const remote = remoteByMind.get(mindId);
   const ids = remote && !localByMind.has(mindId) ? [...remote.keys()] : [running.requestId];
   for (const requestId of ids) {
-    void core.cancelCheck(requestId);
+    void core.cancelCheck(requestId).catch((error: unknown) => {
+      useNotices.getState().showError(error);
+    });
   }
   // A Check waiting for its Documents has sent nothing yet: it ends here, and the steps after its
   // wait find it gone (#3906).
@@ -608,6 +616,9 @@ export function addPartCitations(
 export function foundCitationInserts(state: EditorState): CitationInserts {
   return shownClaims(state).flatMap((claim) => {
     if (claim.kind === "chart") return [];
+    const heading =
+      !claim.footnote && state.doc.resolve(claim.sentence.from).parent.type.name === "heading";
+    if (!offersFoundCitation(heading)) return [];
     const parts = foundElsewhere(claim)
       ? [...waitingParts(claim)]
       : canBeCited(

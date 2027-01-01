@@ -1,5 +1,6 @@
 import { liveDocumentOf, withShownName } from "../../../shared/citations";
 import { mindName } from "../../../shared/naming";
+import { uncheckedCount } from "../../answers/checks/checkTask";
 import type { Effect } from "../../api";
 import { isKnownKind } from "../../mindAccess";
 import { citationOf } from "../citationAttributes";
@@ -18,6 +19,7 @@ import type { AgentAccess } from "./interface";
 import type { createNotePaging } from "./notePaging";
 import type { createNoteTold } from "./noteTold";
 import type { AdmittedPairing, AgentProposeInput } from "./noteTypes";
+import { plainReadChanges } from "./plainNoteRead";
 import type { createAccessScope } from "./scope";
 import { clip } from "./text";
 
@@ -65,7 +67,7 @@ export function createNoteReadWrite(
     const own = wrote(pairing, mind.id);
     const naming = namingOf(own, mind.id);
     const { note, settled, doc } = deps.mindBlocks(mind.id, (blocks) => ({
-      note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
+      note: namedNote(blocks, namedWords(pairing, inScope, cited, live, mind.id), naming),
       settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
       doc: blocks.doc,
     }));
@@ -80,6 +82,7 @@ export function createNoteReadWrite(
       settled,
       doc,
       kept,
+      chosen: naming.chosen,
       title: mind.title || mind.autoTitle || t("mind.untitled"),
     };
   };
@@ -101,6 +104,7 @@ export function createNoteReadWrite(
           rendered.title,
           rendered.own,
           rendered.kept.kept,
+          rendered.chosen,
           rendered.inScope,
           rendered.live,
         ),
@@ -125,6 +129,7 @@ export function createNoteReadWrite(
             mind.title || mind.autoTitle || t("mind.untitled"),
             wrote(pairing, mind.id),
             peekKeptLine(mind.id).kept,
+            namingOf(false, mind.id).chosen,
             new Set(scopeOf(pairing, undefined)),
             deps.liveDocuments(),
           );
@@ -153,7 +158,7 @@ export function createNoteReadWrite(
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
       const known = deps.minds().find((mind) => mind.id === mindId);
-      return call("read_mind", known ? mindName(known) : "", effects, (pairing) => {
+      return call("read_mind", known ? mindName(known) : "", effects, (pairing, hears) => {
         const id = text(input?.mindId, "mindId", 200);
         const offset = whole(input?.offset, "offset", 0, Number.MAX_SAFE_INTEGER, 0);
         if (input?.named !== undefined && typeof input.named !== "boolean") {
@@ -174,7 +179,7 @@ export function createNoteReadWrite(
             offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
               ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
               : null;
-          const unchecked = left?.ok ? left.value.sentences.length : 0;
+          const unchecked = left?.ok ? uncheckedCount(left.value) : 0;
           const next =
             unchecked === 0
               ? null
@@ -226,42 +231,49 @@ export function createNoteReadWrite(
           offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
             ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
             : null;
-        const unchecked = left?.ok ? left.value.sentences.length : 0;
-        const next =
+        const unchecked = left?.ok ? uncheckedCount(left.value) : 0;
+        let next =
           unchecked === 0
             ? null
             : t(unchecked === 1 ? "agents.read.unchecked.one" : "agents.read.unchecked", {
                 count: unchecked,
               });
-        const markdown = deps.mindMarkdown(mind.id, (attributes) => {
-          const citation = withShownName(citationOf(attributes), live);
-          // A Document deleted and added again is its Citations' source, as Export › Word names it.
-          const documentId = liveDocumentOf(citation, live)?.id ?? citation.documentId;
-          if (!inScope.has(documentId)) {
-            return { source: t("agents.mind.outsideCitation"), unverified: false };
-          }
-          const where = label(
-            citation.location,
-            citation.pageFrom,
-            citation.pageTo,
-            documentId,
-            citation.quote,
-          );
-          const source = where ? `${citation.documentName}, ${where}` : citation.documentName;
-          cited.push(documentId);
-          if (citation.check !== "found") return { source, unverified: true };
-          // Made before Citations kept their Passage, or of a Document deleted since, whose Passage
-          // went with it: checked, but nothing to mint from.
-          if (citation.passageId === "" || documentId !== citation.documentId)
-            return { source, unverified: false };
-          return {
-            ...(!conversationFiles && {
-              agentCite: citeTag(mint(pairing, citation).token),
-            }),
-            source,
-            unverified: false,
-          };
-        });
+        const applied = plainReadChanges(mind.id, grant, hears, deps.mindBlocks);
+        if (applied.waiting)
+          next = [next, t("agents.mind.waitingNotInText")].filter(Boolean).join(" ");
+        const markdown = deps.mindMarkdown(
+          mind.id,
+          (attributes) => {
+            const citation = withShownName(citationOf(attributes), live);
+            // A Document deleted and added again is its Citations' source, as Export › Word names it.
+            const documentId = liveDocumentOf(citation, live)?.id ?? citation.documentId;
+            if (!inScope.has(documentId)) {
+              return { source: t("agents.mind.outsideCitation"), unverified: false };
+            }
+            const where = label(
+              citation.location,
+              citation.pageFrom,
+              citation.pageTo,
+              documentId,
+              citation.quote,
+            );
+            const source = where ? `${citation.documentName}, ${where}` : citation.documentName;
+            cited.push(documentId);
+            if (citation.check !== "found") return { source, unverified: true };
+            // Made before Citations kept their Passage, or of a Document deleted since, whose Passage
+            // went with it: checked, but nothing to mint from.
+            if (citation.passageId === "" || documentId !== citation.documentId)
+              return { source, unverified: false };
+            return {
+              ...(!conversationFiles && {
+                agentCite: citeTag(mint(pairing, citation).token),
+              }),
+              source,
+              unverified: false,
+            };
+          },
+          applied.shown,
+        );
         const kept = keptLine(mind.id);
         return {
           result: fittedPage(mind, markdown, offset, (part) => ({ ...part, next, ...kept })),

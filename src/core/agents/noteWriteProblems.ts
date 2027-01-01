@@ -3,6 +3,7 @@ export const NOTE_WRITE_PROBLEMS = [
   "too-many",
   "change-count",
   "paragraph",
+  "left-out",
   "empty-text",
   "markup",
   "formula",

@@ -8,6 +8,27 @@ on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, linked-folders, refusals)
+        type: choice
+        default: all
+        options:
+          - all
+          - random-files
+          - sent-files
+          - given-files
+          - kept-inside
+          - linked-folders
+          - refusals
+      first_seed:
+        description: First seed for shard 1 of sent-files, given-files, kept-inside and linked-folders (blank for nightly default)
+        type: string
+        default: ""
+      count:
+        description: Seeds per shard for sent-files, given-files, kept-inside and linked-folders (blank for default)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -23,6 +44,7 @@ concurrency:
 
 jobs:
   ci:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     uses: ./.github/workflows/ci.yml
     permissions:
       actions: read
@@ -36,6 +58,7 @@ jobs:
   # (ADR-0025) run in the same job so Nightly uses one macOS runner, even if an earlier step fails.
   packaged-macos:
     name: Packaged app (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: macos-latest
     timeout-minutes: 65
     steps:
@@ -83,6 +106,7 @@ jobs:
   # secrets are kept in the packaged app, and its first start adds it to the login items (#3758).
   packaged-windows:
     name: Packaged app (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -127,9 +151,11 @@ jobs:
 
   # The way of a new User on Windows, from the first run to a checked Word file. The Linux shards
   # above can't see what only Windows does: its file locks, PowerShell, window buttons and fonts
-  # (#4983). Every spec there takes 8 hours, so the rest runs before a release (windows-sweep.yml).
+  # (#4983). Every spec there takes 8 hours, so the rest runs before a release (smoke-sweep.yml).
+  # The last four are here for the meeting panel's field, which Linux doesn't show (#2925).
   specs-windows:
     name: Smoke specs (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     uses: ./.github/workflows/specs.yml
     with:
       os: windows
@@ -142,9 +168,12 @@ jobs:
         e2e/checkInConversation.spec.ts e2e/agentsSettings.spec.ts e2e/settings.spec.ts
         e2e/export.spec.ts e2e/exportChecks.spec.ts e2e/savedWordFile.spec.ts
         e2e/failedWrite.spec.ts e2e/aiWriteUndo.spec.ts e2e/lazyStartup.spec.ts
+        e2e/quickNote.spec.ts e2e/askBar.spec.ts e2e/callHelpThread.spec.ts
+        e2e/meetingInAppModel.spec.ts
 
   packaged-linux:
     name: Packaged app (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -176,6 +205,7 @@ jobs:
   # them (docs/agents/checks.md).
   lifecycle-windows:
     name: Packaged startup, quit and updates (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -214,8 +244,9 @@ jobs:
   # The OS sandbox's own tests and the app's bundled Python/pandas checks (Linux).
   sandbox-and-python-linux:
     name: OS sandbox and bundled Python (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 105
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -245,14 +276,37 @@ jobs:
       # the test that checks the cells a figure skips against pandas itself (#2577).
       - name: Build the app's Python
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs -e "import('./scripts/pythonRuntime.ts').then(({ preparePythonRuntime }) => preparePythonRuntime('resources/python'))"
-      - run: npx vitest run tests/main/analysisPandasMissing.test.ts
+      - run: npx vitest run tests/main/analysisPandasMissing.test.ts tests/main/analysisSeveralInputs.test.ts
         env:
           INCARNAMIND_TEST_PYTHON_ENGINE: required
+      # An AI program that breaks at other seeded points each night (#5179): a failure names the seed.
+      - run: npx vitest run tests/main/programMisbehaves.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          STRAY_CASES: "60"
+          STRAY_SEED: ${{ github.run_number }}
+      # Calls whose every word is known, others each night (#5203): a failure names the seed.
+      - run: npx vitest run tests/core/keptCalls.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          CALLS: "110"
+          CALL_SEED: ${{ github.run_number }}
+      # The app stopped at other seeded moments each night (#5195): a failure names the day and the case.
+      - run: npx vitest run tests/core/stoppedApp.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          STOP_SEED: ${{ github.run_number }}
+          STOP_DAYS: "24"
+          STOP_CASES: "12"
+          STOP_TOGETHER: "4"
+          STOP_TIME_SEEDS: "8"
+          STOP_CALENDAR_DAYS: "8"
 
   # Real-binary ACP isolation checks for Qwen Code 0.29.1 against localhost
   # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).
   acp-real-macos:
     name: Real Qwen Code ACP checks (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: macos-latest
     timeout-minutes: 25
     env:
@@ -277,11 +331,326 @@ jobs:
           INCARNAMIND_QWEN_PACKAGE: ${{ runner.temp }}/cli-harnesses/node_modules/@qwen-code/qwen-code
           INCARNAMIND_QWEN_REQUIRED: "1"
 
+  # New files each night, corrected and sent in random order, and opened in LibreOffice (#5189).
+  # A failure names its seeds: SENT_FILES="<seed>:1" runs one again.
+  sent-files:
+    name: Files corrected and sent (${{ matrix.shard }}/4)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'sent-files' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: libreoffice-writer libreoffice-impress
+      - run: |
+          COUNT="${INPUT_COUNT:-400}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            BASE="$INPUT_FIRST_SEED"
+          else
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 1000))
+          fi
+          START=$((BASE + (SHARD - 1) * COUNT))
+          echo "Running SENT_FILES=${START}:${COUNT}"
+          SENT_FILES="${START}:${COUNT}" npx vitest run tests/core/sentFiles.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          SENT_FILES_OFFICE: "1"
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
+  # Random table edits beside pending changes, clean copies, Markdown, and short-row Word files:
+  # a failure names its seed (`TABLE_WORDS_SEED=<seed> TABLE_WORDS_RUNS=1`).
+  table-words:
+    name: Table words kept
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'sent-files' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: |
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START="$INPUT_FIRST_SEED"
+          else
+            START=$((GITHUB_RUN_NUMBER * 1000 + 1))
+          fi
+          echo "Running TABLE_WORDS_SEED=${START} TABLE_WORDS_RUNS=120 TABLE_WORDS_STEPS=25"
+          TABLE_WORDS_SEED="${START}" TABLE_WORDS_RUNS="120" TABLE_WORDS_STEPS="25" npx vitest run tests/core/tableWordsKept.test.ts
+        env:
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+
+  # New files each night, compared with what their maker put in them, one in ten of the Word files
+  # and workbooks printed to PDF by LibreOffice too (#5198). A failure names its seeds:
+  # GIVEN_FILES="<seed>:1" runs one again.
+  given-files:
+    name: Files read whole (${{ matrix.shard }}/2)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'given-files' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: libreoffice-writer libreoffice-calc poppler-utils fonts-noto-cjk hyphen-en-us
+      - run: |
+          COUNT="${INPUT_COUNT:-400}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[0-9]+$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            BASE="$INPUT_FIRST_SEED"
+          else
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 1000))
+          fi
+          START=$((BASE + (SHARD - 1) * COUNT))
+          echo "Running GIVEN_FILES=${START}:${COUNT}"
+          GIVEN_FILES="${START}:${COUNT}" npx vitest run tests/core/givenFiles.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          GIVEN_FILES_OFFICE: "1"
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
+  # Seeded random walk of kept-inside Folders across moves, renames, versions, deletes and wall
+  # toggles. A failure names its seeds: KEPT_INSIDE="<seed>:1" runs one again.
+  kept-inside:
+    name: Kept-inside Folders (${{ matrix.shard }}/2)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'kept-inside' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: |
+          COUNT="${INPUT_COUNT:-100}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            BASE="$INPUT_FIRST_SEED"
+          else
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 1000))
+          fi
+          START=$((BASE + (SHARD - 1) * COUNT))
+          echo "Running KEPT_INSIDE=${START}:${COUNT}"
+          KEPT_INSIDE="${START}:${COUNT}" npx vitest run tests/core/keptInsideWalk.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
+  # Seeded random days in a Linked folder with the real OS watcher on Linux, macOS and Windows.
+  # A failure names its seed: LINKED_FOLDERS="<seed>:1" runs that day again.
+  linked-folders:
+    name: Random Linked-folder days (${{ matrix.label }})
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'linked-folders' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux
+          - os: macos-latest
+            label: macOS
+          - os: windows-latest
+            label: Windows
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - shell: bash
+        run: |
+          COUNT="${INPUT_COUNT:-35}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START="$INPUT_FIRST_SEED"
+          else
+            START=$((GITHUB_RUN_NUMBER * 1000 + 1))
+          fi
+          echo "Running LINKED_FOLDERS=${START}:${COUNT}"
+          LINKED_FOLDERS="${START}:${COUNT}" npx vitest run tests/core/linkedFolderDays.test.ts
+        env:
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
+  # Whole-task user journeys (#332) on all three systems, each in one built-app run with the User's
+  # own AI over MCP and a mid-run restart.
+  journeys-linux:
+    name: Whole-task journeys (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: linux
+      batch: -journeys
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts e2e/studentJourney.spec.ts e2e/engineerJourney.spec.ts
+
+  journeys-windows:
+    name: Whole-task journeys (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: windows
+      batch: -journeys
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts e2e/studentJourney.spec.ts e2e/engineerJourney.spec.ts
+
+  journeys-macos:
+    name: Whole-task journeys (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: macos
+      batch: -journeys
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts e2e/studentJourney.spec.ts e2e/engineerJourney.spec.ts
+
+  # Seeded random User whose saves and IPC calls are refused (~15 min per system).
+  refusals-linux:
+    name: Refused saves walk (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'refusals' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick nightly refusal seeds
+        shell: bash
+        run: |
+          base=$(( (${{ github.run_number }} % 1000) * 12 + 1 ))
+          echo "REFUSAL_SEEDS=${base},$((base+1)),$((base+2)),$((base+3))" >> "$GITHUB_ENV"
+          echo "REFUSAL_STEPS=120" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-nightly-linux
+          script: stress:refusals
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: refusals-nightly-linux-report
+          path: test-results/refusals/
+          retention-days: 7
+
+  refusals-windows:
+    name: Refused saves walk (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'refusals' }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick nightly refusal seeds
+        shell: bash
+        run: |
+          base=$(( (${{ github.run_number }} % 1000) * 12 + 5 ))
+          echo "REFUSAL_SEEDS=${base},$((base+1)),$((base+2)),$((base+3))" >> "$GITHUB_ENV"
+          echo "REFUSAL_STEPS=120" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-nightly-windows
+          script: stress:refusals
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: refusals-nightly-windows-report
+          path: test-results/refusals/
+          retention-days: 7
+
+  refusals-macos:
+    name: Refused saves walk (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'refusals' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick nightly refusal seeds
+        shell: bash
+        run: |
+          base=$(( (${{ github.run_number }} % 1000) * 12 + 9 ))
+          echo "REFUSAL_SEEDS=${base},$((base+1)),$((base+2)),$((base+3))" >> "$GITHUB_ENV"
+          echo "REFUSAL_STEPS=120" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-nightly-macos
+          script: stress:refusals
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: refusals-nightly-macos-report
+          path: test-results/refusals/
+          retention-days: 7
+
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, table-words, given-files, kept-inside, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

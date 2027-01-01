@@ -21,7 +21,7 @@ import { checkingModel } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { xlsxOf } from "../helpers/office";
@@ -71,15 +71,10 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
     expect(twoHundred).toContain("200,000 rows");
     expect((twoHundred ?? "").length).toBeLessThan(180);
 
-    // A workbook whose only unread part is a hidden sheet stays null unless includeHidden is set.
-    expect(
-      notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] }),
-    ).toBeNull();
-    expect(
-      notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] }, false, {
-        includeHidden: true,
-      }),
-    ).toBe('1 hidden sheet ("Secret") not read.');
+    // A workbook whose only unread part is a hidden sheet still says so.
+    expect(notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] })).toBe(
+      '1 hidden sheet ("Secret") not read.',
+    );
 
     // At the whole-file limit, never tell the model to use run_analysis for the whole file.
     const pastWhole = notReadLineOfParts(
@@ -188,10 +183,10 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
 
   test("updated rows-cut and CSV unread count strings read cleanly in English and Simplified Chinese", () => {
     expect(translate("en", "claim.reason.rows-cut", { detail: "Sales.xlsx" })).toBe(
-      "Not checked: “Sales.xlsx” is over 200,000 rows. Split into smaller sheets or files and check again.",
+      "“Sales.xlsx” is over 200,000 rows. Split into smaller sheets or files and check again.",
     );
     expect(translate("zh-CN", "claim.reason.rows-cut", { detail: "Sales.xlsx" })).toBe(
-      "未核对：“Sales.xlsx”超出了 200,000 行上限。将其拆分为更小的工作表或文件后再重新核对。",
+      "“Sales.xlsx”超出了 200,000 行上限。拆分为更小的工作表或文件后再重新核对。",
     );
     const csvUnread = [
       {
@@ -611,6 +606,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
           },
         }),
       );
+      await removeCreatedTitle(core, mindId, "Huge Summary");
       const task = structured<{ task: string; sentences: { n: number }[] }>(
         await client.callTool({
           name: "check_mind_yourself",

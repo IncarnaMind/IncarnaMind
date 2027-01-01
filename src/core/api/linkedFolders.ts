@@ -212,6 +212,10 @@ export interface UnreadParts {
   sheetsNotRead: string[];
   /** Sheets whose part is missing or broken, so the file may be damaged (#3963). */
   damagedSheets?: string[];
+  /** Chart-only sheets from which no text could be taken. */
+  chartSheets?: string[];
+  /** Formula cells saved with no result that couldn't be worked out. */
+  notWorkedFormulas?: number;
   /** Some bytes could not be decoded and became the replacement character (#4032). */
   characters?: true;
   /** The encoding label used when a text file's encoding couldn't be told for sure (#4032). */
@@ -220,6 +224,14 @@ export interface UnreadParts {
   attachments?: string[];
   /** Files embedded in a Word file (a workbook, say), by name, which aren't read (#4032). */
   embedded?: string[];
+  /** A Word file holds hidden text, which its pages don't show and isn't read (#5198). */
+  hiddenText?: true;
+  /** A Word file's headers hold words beyond page numbers, dates or the title, left unread. */
+  headers?: true;
+  /** A Word file's footers hold words beyond page numbers, dates or the title, left unread. */
+  footers?: true;
+  /** A PowerPoint deck's slide footers hold text, left unread. */
+  slideFooters?: true;
 }
 
 /** A file in a Search scope that couldn't be read, with why (#740). */

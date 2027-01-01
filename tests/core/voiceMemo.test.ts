@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -21,10 +22,12 @@ import { readVtt } from "../../src/core/documents/formats/vtt";
 import { wordsAdded } from "../../src/core/meetings/memo";
 import { shownPassages, transcriptCitations } from "../helpers/citations";
 import { createTempDataFolder, saveProviderUnasked, startCore } from "../helpers/core";
+import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, readMind, shownWithAiText, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 import { fakeSeparator, transcribingCore, transcriptOf, until } from "../helpers/transcription";
+import { sourceInMemo } from "../helpers/voiceWall";
 
 const SECOND = 1000;
 const SAID = [
@@ -49,11 +52,17 @@ function tidyingModel(
   {
     failing = () => false,
     seen,
-  }: { failing?: () => boolean; seen?: (call: ModelCall) => void } = {},
+    searchFirst = false,
+  }: { failing?: () => boolean; seen?: (call: ModelCall) => void; searchFirst?: boolean } = {},
 ) {
+  let searched = false;
   return scriptedModel((call) => {
     seen?.(call);
     if (!isTidy(call)) return { text: "OK" };
+    if (searchFirst && !searched) {
+      searched = true;
+      return { calls: [{ tool: "search_documents", input: { query: "garden" } }] };
+    }
     if (failing()) return { error: { status: 500, message: "The model is overloaded." } };
     const shown = shownPassages(block(call.prompt, "live-transcript") ?? "");
     const citations = transcriptCitations(call, shown, quotes);
@@ -163,6 +172,93 @@ async function wavsIn(dataDir: string): Promise<string[]> {
 }
 
 describe("Record a voice memo (#1568)", { timeout: 60_000 }, () => {
+  test.each(["chip", "figure", "chart"] as const)(
+    "does not send a kept-inside %s in a memo's heading or line",
+    async (kind) => {
+      const calls: ModelCall[] = [];
+      const model = tidyingModel(
+        "# The garden\n\nSo I was thinking about the garden this morning [^1].",
+        { 1: SAID[0] as string },
+        { seen: (call) => calls.push(call), searchFirst: true },
+      );
+      const into: JSONContent[] = [];
+      const { core, memo } = await recordedMemo({
+        model,
+        into,
+        before: async (started) => {
+          const folder = await createTempDataFolder();
+          const [secret] = await addAndProcess(started, [
+            await writeSourceFile(folder, "Secret ledger.md", "Figure 987654."),
+          ]);
+          if (!secret) throw new Error("missing Document");
+          const vault = await started.createLibraryGroup({ name: "Vault", description: "" });
+          await started.updateLibraryGroup(vault.id, {
+            name: "Vault",
+            description: "",
+            keepInside: true,
+          });
+          await started.assignDocumentGroup(secret.id, vault.id);
+          into.push(...sourceInMemo(kind, secret));
+        },
+      });
+      try {
+        await settledFill(core, memo);
+        expect(calls.filter(isTidy).length).toBeGreaterThan(0);
+        expect(JSON.stringify(calls)).not.toContain("Secret ledger");
+        expect(JSON.stringify(calls)).not.toContain("987654");
+        expect(JSON.stringify(calls)).not.toContain("Vault");
+        expect(JSON.stringify(calls)).toContain("Existing heading");
+        if (kind !== "chart") expect(JSON.stringify(calls)).toContain("Kept inside its Folder");
+        expect(
+          calls.some((call) => call.results.some((result) => result.tool === "search_documents")),
+        ).toBe(true);
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  test.each(["chip", "figure", "chart"] as const)(
+    "an open %s keeps the same memo request with an unrelated wall",
+    async (kind) => {
+      const request = async (unrelatedWall: boolean) => {
+        const calls: ModelCall[] = [];
+        const model = tidyingModel(
+          "# The garden\n\nSo I was thinking about the garden this morning [^1].",
+          { 1: SAID[0] as string },
+          { seen: (call) => calls.push(call) },
+        );
+        const into: JSONContent[] = [];
+        const { core, memo } = await recordedMemo({
+          model,
+          into,
+          before: async (started) => {
+            const root = await createTempDataFolder();
+            const [doc] = await addAndProcess(started, [
+              await writeSourceFile(root, "Open ledger.md", "Figure 987654."),
+            ]);
+            if (!doc) throw new Error("missing Document");
+            if (unrelatedWall)
+              await started.createLibraryGroup({
+                name: "Elsewhere",
+                description: "",
+                keepInside: true,
+              });
+            into.push(...sourceInMemo(kind, doc));
+          },
+        });
+        try {
+          await settledFill(core, memo);
+          const first = calls.find(isTidy);
+          if (!first) throw new Error("missing memo request");
+          return { system: first.system, prompt: first.prompt };
+        } finally {
+          await core.close();
+        }
+      };
+      expect(await request(true)).toEqual(await request(false));
+    },
+  );
   // protects=a memo records the microphone at once, in a new Mind with no title in the Folder given, its lines name no one and no speaker pass runs, even with a separator; fails_when=it waits for a start, records the computer's sound, titles its Mind, or labels its lines; no_claim=the window's flow, which e2e/voiceMemo.spec.ts covers.
   test("records the microphone at once, in an untitled Mind, and its lines name no one", async () => {
     const { core, memo, speakerPasses } = await recordedMemo();
@@ -247,6 +343,10 @@ describe("Record a voice memo (#1568)", { timeout: 60_000 }, () => {
     }
     const mind = (await core.listMinds()).find((each) => each.id === memo.mindId);
     expect(mind?.autoTitle).toBe("The garden");
+    const transcriptId = (await core.listMeetings()).find((each) => each.id === memo.id)?.transcript
+      ?.documentId;
+    const transcript = (await core.listDocuments()).find((each) => each.id === transcriptId);
+    expect(transcript?.name).toBe("Transcript · The garden");
 
     // The acceptance test: every word of the note was said.
     const said = new Set(wordsOf(await transcriptText(core, memo.id)));

@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
+import { resolveCheckTaskPassages } from "../../src/core/agents/checkTaskPassages";
 import { PassageStatements } from "../../src/core/agents/passageStatements";
-import { resolveCheckTaskPassages } from "../../src/core/agents/workbookRowPassages";
 import { ALL_SHARED_ID } from "../../src/core/api";
 import { checkKeywordSearch } from "../../src/core/documents/checkSearch";
 import { openDatabase } from "../../src/core/storage";

@@ -115,7 +115,6 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "settings.ai": settingsPageIcons.ai,
   "settings.meetings": settingsPageIcons.meetings,
   "settings.privacy": settingsPageIcons.privacy,
-  "answer.regenerate": RegenerateSmallIcon,
   "block.delete": TrashLineIcon,
   "block.includeInContext": SparkLineIcon,
   "block.openSource": ConversationLineIcon,

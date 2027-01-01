@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
 import { AGENT_TOOLS } from "../../src/core/api";
+import * as agentCommand from "../../src/main/agentCommand";
 import {
   effectiveActionEffect,
   findOpenCode,
@@ -30,6 +31,8 @@ import {
   opencodeStatus,
   opencodeVersion,
   parseOpenCodeAgents,
+  verifyOpenCodeConfigIsolation,
+  verifyOpenCodeSealedPermissions,
 } from "../../src/main/opencode";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -684,6 +687,27 @@ describe("inspectOpenCodePermissions via debug agents --standalone", () => {
 });
 
 describe("OpenCode version and ACP capability guard", () => {
+  it("keeps a Check stopped with no answer when its isolation probes do not answer", async () => {
+    const stopped = vi.spyOn(agentCommand, "short").mockResolvedValue({ kind: "no-answer" });
+    try {
+      expect(
+        await verifyOpenCodeConfigIsolation("opencode", bin, [bin], "instructions", "{}", {}),
+      ).toBe("no-answer");
+      expect(await verifyOpenCodeSealedPermissions("opencode", bin, "incarnamind", [], "{}")).toBe(
+        "no-answer",
+      );
+    } finally {
+      stopped.mockRestore();
+    }
+  });
+  it("says it is unknown when its version gives no answer", async () => {
+    const stopped = vi.spyOn(agentCommand, "short").mockResolvedValue({ kind: "no-answer" });
+    try {
+      expect(await opencodeStatus("opencode")).toEqual({ status: { kind: "unknown" } });
+    } finally {
+      stopped.mockRestore();
+    }
+  });
   // protects=versions below 2.4.2 are rejected by --version BEFORE `opencode acp` is ever spawned, with OPENCODE_DISABLE_PROJECT_CONFIG=1 set on every OpenCode spawn; fails_when=acp is started for 2.4.1 or project config isn't disabled
   it("guards < 2.4.2 without ever invoking opencode acp and sets OPENCODE_DISABLE_PROJECT_CONFIG=1", async () => {
     expect(LOWEST_OPENCODE).toBe("2.4.2");

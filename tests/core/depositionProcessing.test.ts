@@ -187,8 +187,9 @@ describe("deposition anchors through document processing", () => {
     expect(pages).toHaveLength(3);
     pages.forEach((page, index) => {
       const printed = 45 + index;
-      expect(page.text.startsWith(`Page ${printed}\n`)).toBe(true);
-      expect(page.text).not.toContain("HEADER");
+      const header = index === 0 ? "SMITH DEPOSITION - HEADER 45\n" : "";
+      expect(page.text.startsWith(`${header}Page ${printed}\n`)).toBe(true);
+      expect(page.text.includes("HEADER")).toBe(index === 0);
       const marker = page.anchors?.find((anchor) => anchor.target === `deposition:page:${printed}`);
       expect(marker && page.text.slice(marker.start, marker.end)).toBe(`Page ${printed}`);
     });

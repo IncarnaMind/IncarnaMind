@@ -2,7 +2,7 @@ import type { messages as english } from "../en/outputLocation";
 
 export const messages = {
   "outputLocation.body.tip":
-    "导出的文件和任务保存的文件都放在这里。未经你同意，IncarnaMind 不会写入其他位置。",
+    "导出的文件和另存的副本都放在这里。未经你同意，IncarnaMind 不会写入其他位置。",
   "outputLocation.change": "更改…",
   "outputLocation.default": "默认：新文件保存在这里。",
   "outputLocation.defaultName": "文稿 › IncarnaMind",

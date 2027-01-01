@@ -57,6 +57,13 @@ describe("what a program said of its failure, for the screen (#4995)", () => {
       said: "The tide gauge is closed today.",
     });
     expect(acpFailedWith("signed-out", error)).toEqual({ reason: "signed-out" });
+    // The reply already ends with it, as Goose sends its error as the AI's words first (#5179).
+    expect(
+      acpFailedWith("service", error, "Looking.\n\nThe tide gauge is closed today.\n"),
+    ).toEqual({
+      reason: "service",
+    });
+    expect(acpFailedWith("service", error, "Looking.")).toMatchObject({ said: error.message });
   });
 });
 

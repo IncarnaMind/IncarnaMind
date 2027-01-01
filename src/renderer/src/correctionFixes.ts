@@ -21,6 +21,7 @@ import {
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { checkedCitation } from "../../shared/claimParts";
+import { plainSpaces } from "../../shared/plainSpaces";
 import { askedWords, sameWords } from "../../shared/raisedWords";
 import { INLINE_NODE } from "../../shared/sentences";
 import { standsIn } from "../../shared/sourceWords";
@@ -85,10 +86,10 @@ function editOf(
   const choice = correction.choices[0];
   const evidence = checkedCitation(choice?.evidence);
   if (!choice || !evidence) return null;
-  const old = correction.from;
+  const old = plainSpaces(correction.from);
   const start = span?.start ?? 0;
   // The check was asked 10², which the text holds as "102": found in the one, placed in the other.
-  const words = askedWords(wordsNow(claim.sentence)).slice(start, span?.end);
+  const words = plainSpaces(askedWords(wordsNow(claim.sentence)).slice(start, span?.end));
   const index = words.indexOf(old);
   if (index < 0 || index !== words.lastIndexOf(old)) return null;
   const at = start + index;

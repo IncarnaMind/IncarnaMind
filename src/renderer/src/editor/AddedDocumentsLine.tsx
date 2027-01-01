@@ -16,6 +16,7 @@ import {
 import { useChecks } from "../checks";
 import { ProblemLine } from "../components/ProblemLine";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useLanguage, useT } from "../i18n";
 import { startMindCheck, useMindCheck } from "../mindCheck";
 import { useAppStore } from "../store";
@@ -59,7 +60,7 @@ export function useWatchDocumentsSince(
         .documentsAddedSinceChecks(targetId)
         .then((found) => live && setAdded(targetId, found))
         .catch((error: unknown) => {
-          console.warn(`Couldn't count the Documents added since ${targetId}'s checks.`, error);
+          logCaught(error);
         });
     }, COUNT_IDLE_MS);
     return () => {

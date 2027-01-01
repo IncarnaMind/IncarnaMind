@@ -2,6 +2,7 @@
 import type { AudioSource, CoreApiMethod, UnsavedAtEnd } from "../core/api";
 import type { CanvasAsk, CanvasFrameNews } from "./canvases";
 import type { MenuCommandId } from "./commands";
+import type { DrawnItem } from "./drawnItem";
 import type { GeneralHelpKind } from "./meetingHelp";
 import type { ConversationAt, PanelCommand, PanelState } from "./meetingPanel";
 import type {
@@ -115,6 +116,11 @@ export interface FilesBridge {
   /** Shows the data folder's `logs/` in the system's file manager, e.g. to attach the log to a bug report. */
   openLogsFolder(): Promise<void>;
   /**
+   * Save a problem report…: the system's save dialog, then one text file of the app's versions,
+   * steps and errors, shown in the file manager. False when they chose nowhere.
+   */
+  saveProblemReport(): Promise<boolean>;
+  /**
    * Shows the system's open dialog for a Skill to import: a folder, or a zip
    * file. Resolves with its absolute path, or null if the User cancelled.
    */
@@ -201,6 +207,13 @@ export interface FilesBridge {
   setEditMenu(state: EditMenuState): void;
   /** Pastes where the focus is, as Edit › Paste does, for a menu's Paste: the page can't read the clipboard. */
   paste(): void;
+  /**
+   * The corrections the computer's own spelling checker has for a word, best first, or null when it
+   * is spelled right or the checker is off, as on Windows and Linux (ADR-0022).
+   */
+  spellingOf(word: string): string[] | null;
+  /** Adds a word to the computer's own dictionary, so no app marks it as misspelled again. */
+  addToDictionary(word: string): void;
   /** The Mind File › Export names: its name, or null when no Mind is open, which disables the item. */
   setExportMenu(mindName: string | null): void;
   /** Whether the examples are removed: Help › Show the examples again appears only then. */
@@ -258,8 +271,14 @@ export interface FilesBridge {
   showPermissionGuide(source: AudioSource): Promise<GuidePlacement>;
   /** Closes the guide, and the steps in the window. */
   closePermissionGuide(): void;
+  /** What stopped a window the last time a tab drew it: drawn again only when the User says so. */
+  stoppedItems(): Promise<DrawnItem[]>;
+  /** A tab begins to draw this. */
+  drawing(item: DrawnItem): void;
   /** Restarts IncarnaMind after the User grants screen/system audio permission (#3756). */
   restartForPermission(): void;
+  /** Restarts IncarnaMind, which then offers to restore the Library from its newest good copy. */
+  restartToRestore(): void;
   /** Calls `listener` with the guide's state, now and when it changes; null when there is none. Returns how to stop. */
   onPermissionGuide(listener: (state: PermissionGuideState | null) => void): () => void;
   /** Calls `listener` with the update's card, now and when it changes; null when none shows. Returns how to stop. */
@@ -323,6 +342,7 @@ export const FILES_CHANNELS = {
   saveMeetingRecording: "files:saveMeetingRecording",
   openDataFolder: "files:openDataFolder",
   openLogsFolder: "files:openLogsFolder",
+  saveProblemReport: "files:saveProblemReport",
   pickSkill: "files:pickSkill",
   openDocumentExternally: "files:openDocumentExternally",
   showDocumentInFolder: "files:showDocumentInFolder",
@@ -348,6 +368,8 @@ export const FILES_CHANNELS = {
   discardSummaryDrafts: "app:discardSummaryDrafts",
   /** From the page: paste where the focus is (`paste`). */
   paste: "app:paste",
+  /** From the page: a word for the computer's own dictionary (`addToDictionary`). */
+  addToDictionary: "app:addToDictionary",
   exportMenu: "app:exportMenu",
   examplesRemoved: "app:examplesRemoved",
   /** From the main process: a command chosen in the application menu. */
@@ -379,6 +401,9 @@ export const FILES_CHANNELS = {
   showPermissionGuide: "app:showPermissionGuide",
   closePermissionGuide: "app:closePermissionGuide",
   restartForPermission: "app:restartForPermission",
+  stoppedItems: "app:stoppedItems",
+  drawing: "app:drawing",
+  restartToRestore: "app:restartToRestore",
   /** From the page: what the guide's state is now; the main process answers on `permissionGuide`. */
   permissionGuideWanted: "app:permissionGuideWanted",
   /** From the main process: the guide's state (`PermissionGuideState`), or null. */

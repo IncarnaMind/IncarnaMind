@@ -1,5 +1,5 @@
 import type { VirtualElement } from "@floating-ui/dom";
-import type { Editor } from "@tiptap/core";
+import { type Editor, posToDOMRect } from "@tiptap/core";
 import { useRef, useState } from "react";
 import { useT } from "../i18n";
 import { Popover } from "./Popover";
@@ -58,13 +58,6 @@ export function LinkField({
 /** Where the selection is on screen, for a field to sit under when there is no button to anchor to. */
 export function caretAnchor(editor: Editor): VirtualElement {
   const { from, to } = editor.state.selection;
-  return {
-    getBoundingClientRect() {
-      const start = editor.view.coordsAtPos(from);
-      const end = editor.view.coordsAtPos(to);
-      const left = Math.min(start.left, end.left);
-      const top = Math.min(start.top, end.top);
-      return new DOMRect(left, top, Math.max(end.right, start.right) - left, end.bottom - top);
-    },
-  };
+  // Another window can shorten the Note under an open field: this keeps the place inside it.
+  return { getBoundingClientRect: () => posToDOMRect(editor.view, from, to) };
 }

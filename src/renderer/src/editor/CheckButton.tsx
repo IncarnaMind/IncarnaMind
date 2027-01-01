@@ -49,16 +49,27 @@ function Mark({ mark }: { mark: CheckButtonView["mark"] }) {
  * changing, its Stop going and the result it ends in move nothing beside them until the User types
  * (#2519).
  */
-function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): number | null {
+function useHeldWidth(
+  room: RefObject<HTMLElement | null>,
+  held: boolean,
+  measureKey: string,
+): number | null {
   const [width, setWidth] = useState<number | null>(null);
+  const lastKey = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!held) {
-      if (width !== null) setWidth(null);
+      lastKey.current = null;
+      setWidth((prev) => (prev === null ? prev : null));
       return;
     }
-    const next = nextHeldWidth(width, room.current?.getBoundingClientRect().width ?? 0);
-    if (next !== width) setWidth(next);
-  });
+    if (lastKey.current === measureKey) return;
+    lastKey.current = measureKey;
+    const measured = room.current?.getBoundingClientRect().width ?? 0;
+    setWidth((prev) => {
+      const next = nextHeldWidth(prev, measured);
+      return next === prev ? prev : next;
+    });
+  }, [room, held, measureKey]);
   return width;
 }
 
@@ -91,6 +102,14 @@ function CheckEnded({ view }: { view: CheckButtonView }) {
   );
 }
 
+/** True after `running` ends until `key` changes or a new run begins, to keep the pill's width. */
+export function useJustCheckedRun(key: string, running: boolean): boolean {
+  const [state, setState] = useState({ key, running, ended: false });
+  if (state.key !== key) setState({ key, running, ended: false });
+  else if (state.running !== running) setState({ key, running, ended: !running });
+  return state.ended;
+}
+
 /**
  * The Note's Check (#3794): the word Check and the sentences not checked yet, dark while they
  * wait, which checks in one press; while it runs, how far it has got, with Stop; then what the
@@ -118,7 +137,27 @@ export function CheckButton({
 }) {
   const t = useT();
   const room = useRef<HTMLSpanElement>(null);
-  const held = useHeldWidth(room, view.fresh);
+  const ghost = useRef<HTMLSpanElement>(null);
+  const heldKey = `${view.kind}\0${view.mark}\0${view.words}\0${view.count ?? ""}\0${view.short ?? ""}\0${onStop !== null ? 1 : 0}\0${place}`;
+  const held = useHeldWidth(room, view.fresh, heldKey);
+  useLayoutEffect(() => {
+    const element = room.current;
+    const sample = ghost.current;
+    if (place !== "strip" || !element || !sample || !element.closest(".viewer-header")) return;
+    const measure = () => {
+      const width = Math.ceil(sample.getBoundingClientRect().width);
+      if (width > 0) element.style.setProperty("--note-check-reserve", `${width}px`);
+      else element.style.removeProperty("--note-check-reserve");
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(sample);
+    return () => {
+      observer.disconnect();
+      element.style.removeProperty("--note-check-reserve");
+    };
+  }, [place]);
   const opensCard = view.kind !== "check" && view.kind !== "unavailable" && !view.disabled;
   return (
     <span
@@ -167,7 +206,7 @@ export function CheckButton({
         </button>
       )}
       {place === "strip" && (
-        <span aria-hidden="true" className="note-check-ghost">
+        <span ref={ghost} aria-hidden="true" className="note-check-ghost">
           <span className="note-check-button">
             <span className="note-check-dot" />
             <span className="note-check-words" data-words={view.widest} />

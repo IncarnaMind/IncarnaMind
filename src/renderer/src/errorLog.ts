@@ -1,7 +1,9 @@
 import type { RendererErrorReport } from "../../shared/bridge";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type { PanelName } from "../../shared/panels";
-import { files } from "./core";
+import { isNoAskableAgentKey } from "./askNoneNotice";
+import { files, wasAskedError } from "./core";
+import { describeError } from "./errors";
 import { type ErrorNotice, useNotices } from "./notices";
 
 /** Chromium's notice that layout took two passes: harmless, and frequent. */
@@ -40,13 +42,18 @@ const PROGRAM_OR_SELECTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
   "error.noteAsk.quoteUnverifiable",
   "error.noteAsk.tooMuchForProgram",
   "error.noteAsk.fixAllTooMuchForProgram",
+  "error.noteAsk.typedInProposal",
   "error.agent.selectionTooLong",
 ]);
 
 const FORMATTED_MAX_NOTE_ASK_CHARS = new Intl.NumberFormat("en").format(MAX_NOTE_ASK_CHARS);
 
 function isExpectedUserRefusal(notice: ErrorNotice): boolean {
-  if (!notice.directInvalidInput || !notice.wording) return false;
+  if (!notice.wording) return false;
+  if (notice.call === null && !notice.programError && isNoAskableAgentKey(notice.wording.key)) {
+    return true;
+  }
+  if (!notice.directInvalidInput) return false;
   if (notice.wording.key === "error.noteAsk.tooLong") {
     return (
       notice.wording.values?.max === MAX_NOTE_ASK_CHARS ||
@@ -62,7 +69,18 @@ function isExpectedUserRefusal(notice: ErrorNotice): boolean {
  */
 export function installErrorLog(): void {
   window.addEventListener("error", (event) => report("error", event.error ?? event.message));
-  window.addEventListener("unhandledrejection", (event) => report("rejection", event.reason));
+  window.addEventListener("unhandledrejection", (event) => {
+    const { className } = describeError(event.reason);
+    if (
+      wasAskedError(event.reason) &&
+      className !== "AbortError" &&
+      className !== "FileWriteCancelledError"
+    ) {
+      useNotices.getState().showError(event.reason);
+      return;
+    }
+    report("rejection", event.reason);
+  });
   // A notice's Details are plain words, so the technical text of what it says goes to the log.
   useNotices.subscribe((state, before) => {
     for (const notice of state.errors) {

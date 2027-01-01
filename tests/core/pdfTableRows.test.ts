@@ -5,6 +5,7 @@ import { DATABASE_FILE } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { storedTurned } from "../helpers/givenPrint";
 import { buildPdf, type PdfPage, widthOf } from "../helpers/pdf";
 
 type Placed = NonNullable<PdfPage["placed"]>[number];
@@ -58,6 +59,23 @@ const STATES = [
 const joined = (cells: readonly string[][]) => cells.map((row) => row.join(" "));
 
 describe("a Chinese PDF's page", { timeout: 30_000 }, () => {
+  // protects=a page stored on its side and shown upright, as printers and scanners store a wide one, keeps its rows and its tables (#5198); fails_when=its rows run together, or a figure loses its column's heading
+  test("a table on a page stored on its side reads as on an upright one", async () => {
+    const pdf = Buffer.from(buildPdf([{ placed: rows(CUSTOMERS, [78, -270, -370, -470]) }]));
+    const folder = await createTempDataFolder();
+    const core = startCore(await createTempDataFolder());
+    const [upright, turned] = await addAndProcess(core, [
+      await writeSourceFile(folder, "客户.pdf", pdf),
+      await writeSourceFile(folder, "客户（横排）.pdf", storedTurned(pdf)),
+    ]);
+    if (!upright || !turned) throw new Error("The files weren't added.");
+    const [page] = (await core.readDocumentText(upright.id)).pages;
+    expect(page?.text).toBe(joined(CUSTOMERS).join("\n"));
+    expect(page?.label?.tables).toHaveLength(1);
+    expect((await core.readDocumentText(turned.id)).pages).toEqual([page]);
+    await core.close();
+  });
+
   // protects=each row of a printed Chinese table is a line of its own, so a figure is never read beside the next row's name; fails_when=the rows are joined as wrapped text, as "回款天数鲜邻便利 9,800 12,600 45万悦超市"; no_claim=a table whose cells wrap, or one drawn column by column
   test.each([
     ["cells set at the left", CUSTOMERS, [78, 216, 316, 416], 24],

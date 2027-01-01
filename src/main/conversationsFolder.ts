@@ -256,9 +256,10 @@ export function createMover(root: string, deleted: (key: string) => boolean = ()
       console.warn("A conversation's file was in both places, so the one moved is kept beside.");
       return await put(source, nodePath.join(to, await freeName(to, name)), kind);
     } catch (error) {
-      console.warn("A conversation's files couldn't be moved out of the data folder yet:", {
-        code: codeOf(error),
-      });
+      console.warn(
+        "A conversation's files couldn't be moved out of the data folder yet:",
+        codeOf(error),
+      );
       return false;
     }
   }

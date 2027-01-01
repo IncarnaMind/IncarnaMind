@@ -4,7 +4,7 @@ import type { PagePicture } from "../../adapters";
 import type { SlidePlace } from "../formats/pptx";
 import { FILLS, repeatedPictures } from "../largePictures";
 import { loadPdfJs, type PdfJs, pdfjsDataUrls } from "../pdfjs";
-import { type CanvasFactory, eachPicture, pagePicture } from "../scan/pages";
+import { type CanvasFactory, eachPicture, pagePicture, pictureObjects } from "../scan/pages";
 import { PICTURE_LIMITS } from "../web/pictures";
 import { LEAST_SIDE, largeEnough, type NextPicture, type TextBox } from "./found";
 
@@ -14,7 +14,9 @@ const TOUCHING = 0.004;
 const MOST_JOINED = 400;
 
 interface Placed extends SlidePlace {
-  name: string;
+  /** What tells it from the file's others (see `pictureObjects`). */
+  object: string;
+  /** Its own size, "640x480"; "" when not given. */
   pixels: string;
 }
 
@@ -40,7 +42,7 @@ function boxOf(points: readonly (readonly [number, number])[], viewport: Viewpor
 
 async function placedOn(page: PDFPageProxy, ops: PdfJs["OPS"]): Promise<Placed[]> {
   const viewport = page.getViewport({ scale: 1 });
-  const placed: Placed[] = [];
+  const placed: (Omit<Placed, "object"> & { name: string })[] = [];
   await eachPicture(page, ops, ([a, b, c, d, e, f], [name, width, height]) => {
     placed.push({
       ...boxOf(
@@ -56,7 +58,11 @@ async function placedOn(page: PDFPageProxy, ops: PdfJs["OPS"]): Promise<Placed[]
       pixels: typeof width === "number" && typeof height === "number" ? `${width}x${height}` : "",
     });
   });
-  return placed;
+  const objectOf = await pictureObjects(
+    page,
+    placed.map(({ name }) => name),
+  );
+  return placed.map(({ name, ...at }) => ({ ...at, object: objectOf(name) }));
 }
 
 const touch = (a: SlidePlace, b: SlidePlace): boolean =>

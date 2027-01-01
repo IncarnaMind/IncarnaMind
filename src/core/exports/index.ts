@@ -42,6 +42,7 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { pendingProposals, proposalRequestOf } from "../../shared/proposals";
 import { versionsNow } from "../../shared/readAlike";
+import { asReadNow } from "../../shared/restated";
 import { sentWords } from "../../shared/sentWords";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceContext, type SourceDocument, sourcesOf } from "../../shared/sources";
@@ -75,15 +76,15 @@ import {
   type SharePagePreview,
   WORD_CHANGE_ID,
 } from "../api";
+import { analysisRunWalledFolder, withheldAnalysisTableText } from "../checkRecord/analysisWall";
+import { walledFirstLineOptions } from "../checkRecord/firstLineWall";
 import { checkedByLine } from "../checkRecord/labels";
+import { createWallGate, gateCitation, type WallGate } from "../checkRecord/wallGate";
 import {
-  canShowPassage,
-  createWallGate,
-  gateCitation,
-  isWallBlocked,
-  type WallGate,
-} from "../checkRecord/wallGate";
-import { wallWording } from "../checkRecord/wallWording";
+  wallWording,
+  withheldChipText,
+  withheldComparisonRowName,
+} from "../checkRecord/wallWording";
 import {
   keptInsideLabel,
   unnamedSourcesOf,
@@ -109,14 +110,15 @@ import {
 } from "../mindText";
 import { withTabSections } from "../noteTabs";
 import { withTheirChangesAccepted } from "../shownChanges";
+import { replaceWalledCharts } from "./chartWall";
 import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
 import { checksCounted, eachWithoutSources, nameTold, sourcesTold } from "./commentsTell";
-import { gatedFigureText, withheldFootnoteText } from "./figures";
+import { withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
 import { leftUncheckedComment } from "./leftUnchecked";
-import { picturesBeside } from "./markdown";
 import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
+import { picturesBeside } from "./markdownPictures";
 import { commentsForWord, myCommentsIncluded } from "./noteComments";
 import { parseExportOptions } from "./parseOptions";
 import { sentencesToComment } from "./pieces";
@@ -323,14 +325,14 @@ export function createExports(deps: ExportsDependencies) {
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
     let checkedOf: (attributes: Partial<CitationAttributes>) => string[] = () => [];
     const footnote = (attributes: Record<string, unknown>): Footnote => {
-      const cited = attributes as Partial<CitationAttributes>;
+      const cited = asReadNow(attributes as Partial<CitationAttributes>, documents);
       if (typeof cited.documentId === "string" && cited.documentId !== "") {
         // The Document its note names: one with the same content added again once it was deleted.
         named?.add(liveDocumentOf(cited, documents)?.id ?? cited.documentId);
       }
+      const checked = checkedOf(attributes);
       const found = footnoteOf(cited, documents, kept, language, deps, gate);
-      const checked = checkedOf(cited);
-      const note = checked.length > 0 ? { ...found, checked } : found;
+      const note = { ...found, ...(checked.length > 0 && { checked }) };
       attributesOf.set(note, cited);
       return note;
     };
@@ -344,10 +346,7 @@ export function createExports(deps: ExportsDependencies) {
       (style.form === "numbered" && !listed) || (format === "share-page" && parsed.citationCards);
 
     const t: Translate = (key, params) => translate(language, key, params);
-    const wallFigureWriting = {
-      gate,
-      ...wallWording(t),
-    };
+    const wallFigureWriting = { gate, ...wallWording(t) };
     const live = new Set(documents.map((document) => document.id));
     let name = mindName(mind);
     let resolvedTitle = mindName(mind);
@@ -370,29 +369,17 @@ export function createExports(deps: ExportsDependencies) {
       },
       ...(!gate.seesAllDocuments && {
         withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
+        withheldAnalysisTable: (table) => withheldAnalysisTableText(table, gate, wallFigureWriting),
+        withheldDocumentChip: (element) => withheldChipText(element, gate, wallFigureWriting),
       }),
       trimBeforeCitation,
       trimBeforeFootnote: true,
       comparisonText: (key, params) => translate(language, key, params),
-      comparisonRowName: (documentId) => {
-        if (documentId === "") return undefined;
-        const outcome = gate.checkId(documentId);
-        return isWallBlocked(outcome) ? withheldDocumentLabel(t) : undefined;
-      },
+      comparisonRowName: (id) =>
+        withheldComparisonRowName(id, gate, { withheldLabel: wallFigureWriting.withheldLabel }),
       // A table whose cells the User changed is no longer all the Analysis's: no note says it is.
       tableNote: (run, table) => {
-        if (
-          !gate.seesAllDocuments &&
-          run.inputs.some((each) =>
-            each.kind === "figure"
-              ? !canShowPassage(each.input.citation, gate) ||
-                (each.input.unitStatement !== null &&
-                  !canShowPassage(each.input.unitStatement.citation, gate))
-              : !canShowPassage(each.citation, gate),
-          )
-        ) {
-          return null;
-        }
+        if (!gate.seesAllDocuments && analysisRunWalledFolder(run, gate) !== null) return null;
         return table.doc &&
           tableShownIn(table.doc, nodeOf(table), language, null).state.kind === "differs"
           ? null
@@ -422,7 +409,7 @@ export function createExports(deps: ExportsDependencies) {
       const gatedFirstLine =
         !gate.seesAllDocuments && mind.title === ""
           ? firstLineOf(fragment, {
-              figureText: (element) => gatedFigureText(element, wallFigureWriting),
+              ...walledFirstLineOptions(wallFigureWriting),
             })
           : null;
       resolvedTitle =
@@ -458,7 +445,7 @@ export function createExports(deps: ExportsDependencies) {
           const t: Translate = (key, params) => translate(language, key, params);
           if (location?.kind === "properties") return propertyWords(location, t, language);
           if (location?.kind === "library") return factWords(location.fact, t, language);
-          return passage.quote ?? "";
+          return passage.quote ? (deps.readableQuote(passage) ?? passage.quote) : "";
         },
       });
       readOptions.sentenceChecks = parsed.withoutSources ? eachWithoutSources(failed) : failed;
@@ -466,12 +453,17 @@ export function createExports(deps: ExportsDependencies) {
       const { review } = readOptions;
       const waiting = pendingProposals(fragment);
       return {
-        read: readBlocks(fragment, readOptions),
+        read: replaceWalledCharts(
+          readBlocks(fragment, readOptions),
+          gate,
+          withheldDocumentLabel(t),
+          doc,
+          fragment,
+        ),
         questions: countQuestions(fragment),
         hiddenColumns: fragment.toArray().reduce((count, child) => {
-          if (!(child instanceof Y.XmlElement) || child.nodeName !== COMPARISON_TABLE_NODE) {
+          if (!(child instanceof Y.XmlElement) || child.nodeName !== COMPARISON_TABLE_NODE)
             return count;
-          }
           return (
             count +
             comparisonQuestionsOf(child.getAttributes()).filter(
@@ -967,6 +959,12 @@ export function createExports(deps: ExportsDependencies) {
     ): Promise<MindExport> {
       const prepared = prepare(mindId, options, othersComments, named);
       const file = await write(prepared, named !== undefined);
+      deps.log.info("export.done", {
+        format: prepared.format,
+        intoWordFile: prepared.word !== null,
+        citations: prepared.preview.citations,
+        bytes: file.data.byteLength,
+      });
       const { gate } = prepared;
       return { ...file, ...unnamedSourcesOf(gate), unnamedDocuments: gate.walled };
     },
@@ -1002,6 +1000,7 @@ export function createExports(deps: ExportsDependencies) {
     let checkComments = 0;
     let footnotes = 0;
     let aiTextMarked = false;
+    let hasAiText = false;
     /** Comments a new .docx has no words for, told before saving like a Word file's losses (#328). */
     let lostComments: MindComment[] = [];
     if (format === "markdown") {
@@ -1012,9 +1011,8 @@ export function createExports(deps: ExportsDependencies) {
         withPictures(blocks, language, deps),
       ]);
       const citationMarks = deps.wordCitationTracker?.(prepared.mindId) ?? undefined;
-      ({ data, commented, checkComments, footnotes, aiTextMarked, lostComments } = renderDocx(
-        drawn,
-        {
+      ({ data, commented, checkComments, footnotes, aiTextMarked, hasAiText, lostComments } =
+        renderDocx(drawn, {
           title,
           labels,
           chinese: prepared.chineseFonts,
@@ -1026,8 +1024,7 @@ export function createExports(deps: ExportsDependencies) {
           lineSpacing: prepared.lineSpacing,
           marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
           citationMarks,
-        },
-      ));
+        }));
       if (citationMarks) data = await citationMarks.readBack(data);
       citationMarks?.commit();
     } else if (format === "html" || format === "share-page") {
@@ -1070,7 +1067,9 @@ export function createExports(deps: ExportsDependencies) {
           ? aiTextMarked
             ? true
             : null
-          : false
+          : hasAiText
+            ? false
+            : null
         : null;
     return {
       ...preview,
@@ -1132,34 +1131,39 @@ export function createExports(deps: ExportsDependencies) {
     try {
       if (state) Y.applyUpdate(doc, state);
       const { exportWordPatch } = await import("./wordPatch");
-      const { data, report, commented, checkComments, footnotes, aiTextMarked, takenOut } =
-        await exportWordPatch({
-          bytes: await deps.wordPackage(prepared.mindId),
-          blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
-          readOptions: prepared.readOptions,
-          labels: exportLabels(language),
-          style,
-          bibliography: prepared.bibliography,
-          listed: prepared.listed,
-          bibliographyHeading: translate(language, "bibliography.title"),
-          sources: sourcesIn(prepared),
-          formatCitations: thin.format,
-          figures: figureWritingOf(prepared),
-          withPictures: (blocks) => withPictures(blocks, language, deps),
-          review: await reviewChoices(prepared, true),
-          comments: prepared.comments,
-          takeOut: prepared.options.cleanCopy
-            ? "all"
-            : new Set(
-                prepared.earlierCheckComments.flatMap(({ word }) =>
-                  word ? [String(word.id)] : [],
-                ),
-              ),
-          marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
-          bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
-          citationMarks: (reserved) =>
-            deps.wordCitationTracker?.(prepared.mindId, reserved) ?? null,
-        });
+      const {
+        data,
+        report,
+        commented,
+        checkComments,
+        footnotes,
+        aiTextMarked,
+        hasAiText,
+        takenOut,
+      } = await exportWordPatch({
+        bytes: await deps.wordPackage(prepared.mindId),
+        blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
+        readOptions: prepared.readOptions,
+        labels: exportLabels(language),
+        style,
+        bibliography: prepared.bibliography,
+        listed: prepared.listed,
+        bibliographyHeading: translate(language, "bibliography.title"),
+        sources: sourcesIn(prepared),
+        formatCitations: thin.format,
+        figures: figureWritingOf(prepared),
+        withPictures: (blocks) => withPictures(blocks, language, deps),
+        review: await reviewChoices(prepared, true),
+        comments: prepared.comments,
+        takeOut: prepared.options.cleanCopy
+          ? "all"
+          : new Set(
+              prepared.earlierCheckComments.flatMap(({ word }) => (word ? [String(word.id)] : [])),
+            ),
+        marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+        bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
+        citationMarks: (reserved) => deps.wordCitationTracker?.(prepared.mindId, reserved) ?? null,
+      });
       deps.log.info("export.word", {
         notKept: report.notKept.length,
         unknownParts: report.unknownParts.length,
@@ -1173,7 +1177,9 @@ export function createExports(deps: ExportsDependencies) {
           ? aiTextMarked
             ? true
             : null
-          : prepared.preview.markAiText,
+          : hasAiText
+            ? prepared.preview.markAiText
+            : null,
         myComments: prepared.preview.myComments - lostMine(lost),
         footnotes,
         data,

@@ -11,7 +11,7 @@ import {
   openFolderInAll,
 } from "./all";
 import {
-  addDocuments,
+  clickEditItem,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -36,6 +36,7 @@ import {
   showSourceLocations,
   tabMenu,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Undo, the remaining gaps (#606): a Mind made from a Document, in a Folder, with ⌘N or the
@@ -224,8 +225,7 @@ async function typedWordIsOneStep(window: Page, field: Locator, before: string):
 test("typing in a multi-line field is one step: a form in a dialog, and a form in a page", async () => {
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
-  await addDocuments(window, [join(sources, "Tides.txt")]);
+  // No Document is added: the sidebar's "Reading…" line, leaving mid-word, ends Chromium's step (#1741).
   await read(window, (core) => core.createLibraryGroup({ name: "Finance", description: "Rent" }));
 
   // A dialog: the addresses of web pages.
@@ -306,6 +306,53 @@ async function linkPapers(window: Page, app: ElectronApplication) {
   await expect.poll(async () => (await linked())?.status).toBe("watching");
   return { row: linkedFolderRow(window, "Papers"), linked };
 }
+
+test("Undo in the input with nothing of its own left never takes words out of a Note, a footnote or another box", async () => {
+  const { app, window } = await launchWithOwnAi(dataDir);
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  await newMind(window);
+  const note = window.getByTestId("mind-editor");
+  await window.keyboard.type("Neap tides are small.");
+  await runCommand(window, "footnote.insert", "Insert Footnote");
+  await window.keyboard.type("Twice a month.");
+  await window.keyboard.press("Enter");
+  const footnote = window.getByTestId("footnote-area").getByTestId("footnote-text");
+  const find = window.getByTestId("find-field");
+  const input = window.getByTestId("note-ask-input");
+  await pointAndClick(window, input);
+  await window.keyboard.type("When is the neap tide?");
+
+  const texts = [note.locator(":scope > p").first(), footnote, find];
+  const said = () =>
+    Promise.all(
+      texts.map((text) =>
+        text.evaluate((each) => ("value" in each ? String(each.value) : each.textContent)),
+      ),
+    );
+  await window.keyboard.press("ControlOrMeta+f");
+  await expect(find).toBeFocused();
+  await window.keyboard.type("tide");
+  const undos = {
+    key: () => undo(window),
+    menu: () => clickEditItem(app, "edit.undo"),
+  };
+  for (const text of texts)
+    for (const [how, press] of Object.entries(undos)) {
+      await pointAndClick(window, text);
+      await window.keyboard.press("End");
+      await window.keyboard.type(" x");
+      const before = await said();
+      expect(before.filter((each) => each?.endsWith(" x")).length, how).toBeGreaterThan(0);
+      await pointAndClick(window, input);
+      for (let times = 0; times < 3; times += 1) await press();
+      await expect(input, how).toBeFocused();
+      expect(await said(), how).toEqual(before);
+      await window.keyboard.press("End");
+      await window.keyboard.type("!");
+      await expect(input, how).toHaveValue(/!$/);
+    }
+});
 
 test("pausing a Linked folder: ⌘Z sets it back as it was, ⇧⌘Z does it again, with the line in English and Chinese", async () => {
   const { app, window } = await launchApp(dataDir);

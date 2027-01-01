@@ -1,4 +1,4 @@
-import type { AgentHandedFileInfo, AgentSavedFile, Effect } from "../../api";
+import type { AgentHandedFileInfo, AgentSavedFile, Effect, Mind } from "../../api";
 import type { CheckReportUsage } from "../../ownAiUsage";
 import type { AgentCanvasListed } from "../canvases";
 import type { RulesDeliveryOutcome } from "../checkRulesPaging";
@@ -101,7 +101,7 @@ export interface AgentProposed extends AgentToldCitations {
   waitingInNote: number;
   /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
-  /** What the change took out beyond the names it gave: a table with its rows, or paragraphs (#4033). */
+  /** What else was taken out, or words this change still shows as removed. */
   removed?: string;
   /** Paragraph names this call wrote, as stretches (e.g. "¶12 to ¶19"), or waiting notice (#4033). */
   wrote?: string;
@@ -242,6 +242,8 @@ export interface Done<T> {
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
   checkReport?: CheckReportUsage;
+  /** A report of a shared check that leaves nothing to tell or ask its program (#4036). */
+  nothingAsked?: boolean;
   usageMeta?: {
     mindId?: string | null;
     isContinuation?: boolean;
@@ -254,4 +256,11 @@ export interface Done<T> {
 export interface Lent {
   mindIds: ReadonlySet<string>;
   documentIds: readonly string[];
+}
+
+export interface MindIndexDeps {
+  /** The Minds there are. */
+  minds(): Mind[];
+  /** Mind ids whose stored updates contain `text`'s bytes, in one SQL scan. */
+  mindsHolding?(text: string): ReadonlySet<string>;
 }

@@ -11,12 +11,6 @@ import { DOMParser } from "linkedom";
 import { beforeAll, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE, type ProposalRequest } from "../../src/core/api";
-import { noteHandle } from "../../src/renderer/src/commands/handles";
-import {
-  type Command,
-  type CommandContext,
-  offered,
-} from "../../src/renderer/src/commands/registry";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   ProposalReview,
@@ -24,7 +18,7 @@ import {
   resolveInEditor,
 } from "../../src/renderer/src/editor/proposalReview";
 import { BRIDGE_KEY, FILES_BRIDGE_KEY } from "../../src/shared/bridge";
-import { recordProposalRequest, targetHash } from "../../src/shared/proposals";
+import { recordProposalRequest } from "../../src/shared/proposals";
 import { textOriginOf } from "../../src/shared/textOrigins";
 
 /** A page for the editor, with what ProseMirror's copy makes its HTML in. */
@@ -55,15 +49,12 @@ Object.assign(globalThis, {
 });
 
 let windowExtensions: Extension[] = [];
-let regenerate: Command | undefined;
 beforeAll(async () => {
-  const [{ CopyCitations }, { NoteKeymap }, { proposalCommands }] = await Promise.all([
+  const [{ CopyCitations }, { NoteKeymap }] = await Promise.all([
     import("../../src/renderer/src/editor/copyCitations"),
     import("../../src/renderer/src/editor/noteKeymap"),
-    import("../../src/renderer/src/commands/proposals"),
   ]);
   windowExtensions = [NoteKeymap, CopyCitations];
-  regenerate = proposalCommands.find((each) => each.id === "proposal.regenerate");
 });
 
 const change = { id: "agent-change", request: "agent-request" };
@@ -124,19 +115,6 @@ const noteWithAgentParagraph = () =>
     { [change.request]: byAgent },
   );
 
-/** The position just after the first `words` in the editor's text. */
-function after(editor: Editor, words: string): number {
-  let found = -1;
-  editor.state.doc.descendants((node, pos) => {
-    if (found >= 0 || !node.isText) return found < 0;
-    const at = node.text?.indexOf(words) ?? -1;
-    if (at >= 0) found = pos + at + words.length;
-    return false;
-  });
-  if (found < 0) throw new Error(`"${words}" isn't in the note.`);
-  return found;
-}
-
 test("accepting an agent's change marks its words third-party, and ⌘Z takes the mark back with it", () => {
   const { doc, editor } = noteWithAgentParagraph();
   expect(pendingIn(editor.state).map((each) => each.id)).toEqual([change.id]);
@@ -158,74 +136,6 @@ test("rejecting it marks nothing", () => {
   expect(pendingIn(editor.state)).toEqual([]);
   expect(textOriginOf(doc, "theirs")).toBeNull();
   expect(textOriginOf(doc, "mine")).toBeNull();
-});
-
-test("⌘K offers Regenerate for the assistant's change out of date, and none for an agent's", async () => {
-  const marks = (id: string, request: string, removes: string) => {
-    const ref = { id, request, target: targetHash(removes) };
-    return {
-      removed: [{ type: "proposalDelete", attrs: ref }],
-      added: [{ type: "proposalInsert", attrs: ref }],
-    };
-  };
-  const agent = marks(change.id, change.request, "twice");
-  const assistant = marks("assistant-change", "assistant-request", "small");
-  const { doc, editor } = noteWith(
-    [
-      {
-        type: "paragraph",
-        attrs: { id: "agent" },
-        content: [
-          text("Tides rise "),
-          text("twice", agent.removed),
-          text("two times", agent.added),
-          text(" a day."),
-        ],
-      },
-      {
-        type: "paragraph",
-        attrs: { id: "assistant" },
-        content: [
-          text("Neap tides are "),
-          text("small", assistant.removed),
-          text("weak", assistant.added),
-          text("."),
-        ],
-      },
-    ],
-    {
-      [change.request]: byAgent,
-      "assistant-request": {
-        source: "edit-with-ai",
-        providerId: "anthropic",
-        modelId: "claude-haiku-5-5",
-        createdAt: "2026-11-01T09:00:00.000Z",
-        action: "improve",
-        instruction: "",
-      },
-    },
-  );
-  // Commands find the note by the Block the cursor is in once the editor is made.
-  await new Promise<void>((resolve) => editor.on("create", () => resolve()));
-  noteHandle.current = { editor, mindId: "mind", doc, place: "mind" };
-  onTestFinished(() => {
-    noteHandle.current = null;
-  });
-  // The User types among the words each change takes out: both are out of date.
-  editor.view.dispatch(editor.state.tr.insertText("e", after(editor, "twic")));
-  editor.view.dispatch(editor.state.tr.insertText("l", after(editor, "smal")));
-  expect(pendingIn(editor.state).map((each) => [each.id, each.outOfDate])).toEqual([
-    [change.id, true],
-    ["assistant-change", true],
-  ]);
-
-  if (!regenerate) throw new Error("No Regenerate command.");
-  const inChange = (blockId: string, words: string): CommandContext => {
-    editor.commands.setTextSelection(after(editor, words));
-    return { selection: [], focus: { kind: "block", id: blockId }, surface: "palette" };
-  };
-  expect(offered(regenerate, inChange("assistant", "sma"))).toBe(true);
-  expect(offered(regenerate, inChange("agent", "twi"))).toBe(false);
 });
 
 test("a copy of an agent's words has its brackets as they read, in text and in HTML", () => {

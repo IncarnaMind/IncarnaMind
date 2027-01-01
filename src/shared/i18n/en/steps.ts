@@ -1,8 +1,6 @@
 export const messages = {
   // What an old Answer's Tool calls did (#391).
   "steps.check.checkTheRest": "Check the rest",
-  "steps.check.checkTheRest.cancel": "Cancel",
-  "steps.check.checkTheRest.go": "Check",
   "steps.live.readDocument.around": "Reading around {passage} in “{document}”…",
   "steps.live.readDocument.opening": "Reading the opening of “{document}”…",
   "steps.live.readDocument.pages": "Reading pages {pages} of “{document}”…",

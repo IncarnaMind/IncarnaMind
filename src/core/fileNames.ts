@@ -8,8 +8,8 @@ import { isHeldToReplace } from "./heldFile";
 /** Longest a file name made from a title gets, before its extension. */
 const MAX_NAME_LENGTH = 120;
 
-/** Names Windows keeps for devices, with or without an extension. */
-const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+/** Names Windows keeps for devices, with or without an extension (or a dot in the name). */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?=\s*(?:\.|$))/i;
 
 /** How many names a save tries ("Tides 2.docx", "Tides 3.docx"…) before giving up. */
 const MAX_TRIES = 1000;
@@ -36,7 +36,7 @@ export function safeFileName(title: string, fallback: string): string {
     MAX_NAME_LENGTH,
   ).replace(/[\s.]+$/, "");
   if (!name) return fallback;
-  return WINDOWS_DEVICE.test(name) ? `${name}_` : name;
+  return name.replace(WINDOWS_DEVICE, "$1_");
 }
 
 /** A temporary file's name: dot, a random id and "partial", or, from older versions, the file's name before the id. */
@@ -73,6 +73,36 @@ export async function removeStalePartials(folder: string): Promise<void> {
           await rm(path, { force: true }).catch(() => {});
       }),
   );
+}
+
+/**
+ * A file being written in the data folder, named after the one it becomes, with a random id or the
+ * process that writes it; the first, by older versions.
+ */
+const UNFINISHED =
+  /^secrets\.json\.tmp$|\.\d+\.\d+\.tmp$|\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:part|partial|tmp)$/;
+
+/** What the app downloads: big, and looked after by what uses it. */
+const DOWNLOADED = new Set(["models", "runtimes"]);
+
+/**
+ * Takes out what an earlier run left unfinished anywhere in the data folder, stopped between
+ * writing a file and giving it its name (#5195). Told by when the file was last touched, as a
+ * version's file is dated back to its version while it is written.
+ */
+export async function removeUnfinished(dataDir: string): Promise<void> {
+  // A folder that can't be read, or went meanwhile, is left.
+  const entries = await readdir(dataDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const path = join(dataDir, entry.name);
+    if (entry.isDirectory()) {
+      if (!DOWNLOADED.has(entry.name)) await removeUnfinished(path);
+    } else if (entry.isFile() && UNFINISHED.test(entry.name)) {
+      const info = await stat(path).catch(() => null);
+      // One that can't be removed now is tried again at the next run.
+      if (info && info.ctimeMs < STARTED) await rm(path, { force: true }).catch(() => {});
+    }
+  }
 }
 
 /**
@@ -237,7 +267,7 @@ export async function replaceFile(
   const temporary = join(dirname(path), `.${randomUUID()}.partial`);
   try {
     try {
-      const file = await open(temporary, "wx");
+      const file = await open(temporary, "wx", mode);
       try {
         await file.writeFile(data);
         if (mode !== undefined) await file.chmod(mode);

@@ -18,6 +18,9 @@ export const messages = {
     "IncarnaMind 找不到上一处修改结束的段落：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddWaiting":
     "你在这篇笔记上的上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.chartKeptInside": "{name} 无法在此修改。",
+  "agents.propose.chartOwnFigures":
+    "{name} 是自带数据的图表，无法直接改写。如需修改其中的数字，可移除 {name}（remove: true），再在 {name}+ 添加数据表格并紧接新图表，或直接告知用户。",
   "agents.propose.citationClosest":
     "未添加：{typed} 不是此处给出的引用标识。最接近的是：{closest}。请换上正确的那一个，无需再次搜索。",
   "agents.propose.citationClosestItem": "{cite}（“{quote}”，“{document}”）",
@@ -66,6 +69,8 @@ export const messages = {
   "agents.propose.elsewhere.user": "你读取这篇笔记后，用户修改了其他部分；如需用到，请重新读取。",
   "agents.propose.keptTyping":
     "你上一次修改从这篇笔记删去的一段又回来了：用户当时正在其中输入。不要告诉用户它已删除。",
+  "agents.propose.checklist":
+    "{name} 是列表中的一项，而列表只能整个改成待办清单：在一次调用中把其中每一项都写成 - [ ] 或 - [x]，或者各项都不带方框。",
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.figureHandle":
@@ -119,11 +124,17 @@ export const messages = {
   "agents.propose.previousWritingTimedOutNoTool":
     "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。",
   "agents.propose.namesMore": "另外 {count} 个段落",
+  "agents.propose.removedShown.one":
+    "{names} 已删除；在用户保留修改前，它仍在笔记中以删除线显示并保留名称。",
+  "agents.propose.removedShown.other":
+    "{names} 已删除；在用户保留修改前，它们仍在笔记中以删除线显示并保留名称。",
   "agents.propose.namesNoRecord":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",
   "agents.propose.namesNoRecordFrom":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取此处（from: {from}，to: {to}）。",
   "agents.propose.noParagraphs": "笔记中没有 {name}：这篇笔记没有可命名的段落。请用 ¶0+ 写入。",
+  "agents.propose.leftOut":
+    "用户没有把 {name} 给 AI 看，所以这里不能改它，请让它留在原处。用户若想改，可以在该段的菜单里打开“{command}”，或选中文字再提问。",
   "agents.propose.outOfRange": "笔记中没有 {name}：段落为 ¶1 到 ¶{count}。",
   "agents.propose.outOfRange.titleOnly":
     "笔记中没有 {name}：¶0 是标题（最后一段），还没有正文段落。请用 ¶0+ 写在标题之后。",
@@ -205,6 +216,8 @@ export const messages = {
     "笔记中有 {count} 句现在没有核对结果：结束前用 check_mind_yourself 核对，它只给出这些句子。",
   "agents.propose.unchecked.one":
     "笔记中有 1 句现在没有核对结果：结束前用 check_mind_yourself 核对，它只给出这一句。",
+  "agents.propose.keptMoved":
+    "{handle} 属于它所在的那一句话。请把它留在那句话的文字里，再重新发送修改。",
   "agents.propose.unplaced":
     "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [:…] 或 [cite:…]。",
   "agents.propose.unreadName":

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { ALL_SHARED_ID } from "../../src/core/api";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { structured } from "../helpers/checkInConversation";
 import { checkingModel } from "../helpers/checks";
@@ -99,5 +100,51 @@ describe("The place a fix is asked for in the User's own file (#4972)", () => {
     expect(cells).toContain("2. On cell B3 of the sheet “Berths”: ");
     expect(await requestFor("Harbour plan", [TWICE])).toContain(`On slide 2: “${TWICE}”`);
     expect(await requestFor("Harbour plan", [NOTED])).toContain(`On slide 4: “${NOTED}”`);
+  }, 90_000);
+
+  it("opens search and citation updates from a file's sentence card", async () => {
+    const { core } = await startAgentsCore(
+      checkingModel({ "North — Boats: 42": { verdict: "unsupported" } }),
+    );
+    const folder = await createSourceFolder();
+    const [file] = await addAndProcess(core, [
+      await writeSourceFile(folder, "Berths.xlsx", berths()),
+    ]);
+    if (!file) throw new Error("Expected the file");
+    await core.setAgentsEnabled(true);
+    const { pairing } = await core.connectAgent({
+      name: "Test program",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    const { start, client } = await checkFile(core, file.id);
+    if (!client) throw new Error(`File not checked: ${JSON.stringify(appResult(start))}`);
+    await client.settled();
+    for (const mindId of [null, client.targetId]) {
+      for (const kind of ["web-search", "update-citation"] as const) {
+        const sentence = "42";
+        const composed =
+          kind === "web-search"
+            ? { kind, sentence, language: "en" as const }
+            : {
+                kind,
+                sentence,
+                documentId: file.id,
+                documentName: file.name,
+                newQuote: null,
+                language: "en" as const,
+              };
+        const result = await core.askAgent({
+          pairingId: pairing.id,
+          mindId,
+          onScreen: [file.id],
+          openChat: true,
+          ask: { kind: "question", text: sentence, composed },
+        });
+        expect(result.kind).toBe("copy");
+        if (result.kind === "copy") expect(result.text).toContain(sentence);
+      }
+    }
   }, 90_000);
 });

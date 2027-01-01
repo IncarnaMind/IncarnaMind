@@ -11,11 +11,12 @@
 import { readFigures } from "../../shared/figures";
 import { memoized } from "../../shared/memo";
 import { isRecord } from "../../shared/record";
-import type { UnitText } from "../../shared/units";
+import { headingRows, type UnitText } from "../../shared/units";
 import { documentTables } from "../analysis/documentTables";
 import { sheetsOf, shownSheetRows } from "../analysis/ranges";
 import type { QuoteCell } from "../api";
-import { type Cell, headerRow, looksLikeFigure } from "../documents/formats/grid";
+import { type Cell, looksLikeFigure } from "../documents/formats/grid";
+import { headerRow } from "../documents/formats/sheetHeadings";
 
 export type { QuoteCell };
 
@@ -211,9 +212,9 @@ function inGrid(quote: string, said: readonly Word[], grid: Grid): QuoteCell[][]
   );
 }
 
-/** A sheet's or CSV's rows under its header row, as a grid from column A. */
+/** Each table of a sheet or CSV: its rows under its header row, as a grid from column A. */
 function sheetGrids(units: readonly UnitText[]): Grid[] {
-  return sheetsOf(units).map((sheet) => {
+  return sheetsOf(units).flatMap((sheet) => {
     const shown = shownSheetRows(units, sheet);
     const lineOf = (row: number) => {
       const line = shown.get(row);
@@ -233,11 +234,17 @@ function sheetGrids(units: readonly UnitText[]): Grid[] {
     let firstRow: number | null = null;
     for (const row of shown.keys()) if (firstRow === null || row < firstRow) firstRow = row;
     const header = sheet === null ? firstRow : headerRow(cells);
-    const below = [...shown.keys()].filter((row) => header === null || row > header);
-    return {
-      headings: header === null ? [] : lineOf(header),
-      rows: below.sort((a, b) => a - b).map(lineOf),
-    };
+    // A Unit says which rows head its table; one read before it did is under the sheet's header.
+    const tables = new Map<number | null, number[]>();
+    for (const row of [...shown.keys()].sort((a, b) => a - b)) {
+      const heading = headingRows(shown.get(row)?.label).at(-1) ?? header;
+      if (heading === null || row > heading)
+        tables.set(heading, [...(tables.get(heading) ?? []), row]);
+    }
+    return [...tables].map(([heading, rows]) => ({
+      headings: heading === null ? [] : lineOf(heading),
+      rows: rows.map(lineOf),
+    }));
   });
 }
 

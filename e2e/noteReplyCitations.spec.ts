@@ -29,6 +29,7 @@ import {
   noteCheck,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   toggleConversationFromPageMenu,
@@ -219,13 +220,24 @@ test("English: Document reply carries Citations (including not-found), checks on
 
     // 5. Open the reply and press "Check 2" -> runs through User's own AI (NO built-in model set up!)
     //    -> lands "1 needs a look" with inline ClaimMarks and read-only ClaimCard.
-    await nextRun("check-reply-mixed");
+    //    A first press while Claude Code can't reach its service says so, with Try again.
+    await nextRun("offline");
     await pointAndClick(window, handle);
     await expect(panel).toBeVisible();
     const checkedTurn = panel.getByTestId("note-column-turn").last();
     const openedCheck = checkedTurn.getByTestId("reply-check").getByTestId("note-check");
     await pointAndClick(window, openedCheck);
+    await expect(openedCheck).toContainText("Check failed", { timeout: 20_000 });
+    await pointAndClick(window, openedCheck);
+    const tryAgain = window.getByTestId("reply-check-try-again");
+    await expect(tryAgain).toBeVisible();
+    await motionSettled(window);
+    await capture(window, "332-reply-check-failed-en-1440");
+    await nextRun("check-reply-mixed");
+    await pointAndClick(window, tryAgain);
     await expect(openedCheck).toHaveAttribute("data-state", "look", { timeout: 20_000 });
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("reply-check-card")).toHaveCount(0);
     await expect(openedCheck).toContainText("1 needs a look");
     const mark = checkedTurn.locator('[data-testid="claim-mark"][data-check="contradicted"]');
     await expect(mark).toBeVisible({ timeout: 10_000 });
@@ -334,7 +346,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     const replyCheckBtn = citedTurn.getByTestId("reply-check").getByTestId("note-check");
     await pointAndClick(window, replyCheckBtn);
     await expect(replyCheckBtn).toHaveAttribute("data-state", "look", { timeout: 20_000 });
-    await expect(replyCheckBtn).toContainText("需要留意 1 处");
+    await expect(replyCheckBtn).toContainText("1 处需要留意");
 
     const mark = citedTurn.locator('[data-testid="claim-mark"][data-check="contradicted"]');
     await expect(mark).toBeVisible({ timeout: 10_000 });
@@ -380,6 +392,9 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     ).toHaveCount(1);
     await motionSettled(window);
     await capture(window, "3889-put-checked-in-note-zh-1440");
+    await runCommandNamed(window, "edit.undoApplied", "command.edit.undoApplied");
+    await expect(editor).not.toContainText("07:40 班次多数工作日会晚点");
+    await expect(editor).toContainText("季度汇报草稿。");
   } finally {
     await app.close();
   }

@@ -486,7 +486,8 @@ test("narrow, the toolbar's Find is in ⋯; with a Note in front, ⌘F finds in 
     await bridge.changeLayout("main", { type: "resize", widths: [400, room - 400] });
   });
   const viewer = window.getByTestId("viewer");
-  await expect.poll(() => widthOf(viewer)).toBeCloseTo(400, 0);
+  // The least a first group takes, a little wider on macOS, whose window buttons it holds.
+  await expect.poll(() => widthOf(viewer)).toBeLessThan(420);
   await expect(viewer.getByTestId("viewer-docx")).toContainText("Harbour report");
   await expect(viewer.getByTestId("viewer-find")).toBeHidden();
   await viewer.getByTestId("document-file-menu").click();

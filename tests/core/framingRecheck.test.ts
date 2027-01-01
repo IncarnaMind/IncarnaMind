@@ -40,15 +40,16 @@ import { citationState } from "../../src/shared/citations";
 import { claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
 import { keepCheckAsView } from "../../src/shared/claimParts";
 import { translate } from "../../src/shared/i18n";
-import { countingCheckOf } from "../../src/shared/markKeys";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
+import { elementsOf, rewriteChecks } from "../helpers/claimMarks";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { refuseWrites } from "../helpers/failingStorage";
+import { fillDisk } from "../helpers/fullDisk";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
@@ -309,14 +310,6 @@ const CHECKED = { words: "Checked", title: "Checked", tone: "success", mark: "ch
 
 // --- The Note, as the User edits it ---------------------------------------------------------
 
-function* elementsOf(parent: Y.XmlFragment | Y.XmlElement): Generator<Y.XmlElement> {
-  for (const child of parent.toArray()) {
-    if (!(child instanceof Y.XmlElement)) continue;
-    yield child;
-    yield* elementsOf(child);
-  }
-}
-
 const wordsOf = (element: Y.XmlElement): string =>
   element
     .toArray()
@@ -429,30 +422,6 @@ const storedChecks = (client: MindClient) =>
   new Map(
     claimSpans(readMind(client), null).map((span) => [span.sentence.text.trim(), span.check]),
   );
-
-/** Rewrites every check in the Note, as a build that keeps other attributes writes it. */
-function rewriteChecks(
-  client: MindClient,
-  change: (check: ClaimCheckAttributes) => ClaimCheckAttributes,
-) {
-  client.doc.transact(() => {
-    for (const element of elementsOf(client.blocks))
-      for (const text of element.toArray()) {
-        if (!(text instanceof Y.XmlText)) continue;
-        let offset = 0;
-        for (const run of text.toDelta() as {
-          insert: unknown;
-          attributes?: Record<string, unknown>;
-        }[]) {
-          const length = typeof run.insert === "string" ? run.insert.length : 1;
-          const key = countingCheckOf(run.attributes)?.key;
-          const check = key ? readClaimCheck(run.attributes?.[key]) : null;
-          if (key && check) text.format(offset, length, { [key]: change(check) });
-          offset += length;
-        }
-      }
-  });
-}
 
 const withoutRecord = ({ judgedWith: _, ...check }: ClaimCheckAttributes) => check;
 
@@ -879,7 +848,9 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     expect(await it.again()).toEqual(["The Alder ferry opens each day."]);
     const stored = storedChecks(it.client);
     expect(stored.get("The Alder ferry opens each day.")?.judgedWith).toEqual(
-      way === OUTSIDE ? { frame: expect.any(String) } : { framing: expect.any(String) },
+      way === OUTSIDE
+        ? { frame: expect.any(String), links: "[]" }
+        : { framing: expect.any(String) },
     );
     expect(stored.get(BIRCH)?.judgedWith).toBeUndefined();
   });
@@ -1009,11 +980,11 @@ const PINNED_DIGESTS = [
 ];
 
 const PINNED_FRAME_DIGESTS = [
-  [ALDER, { frame: "yWpPnyjMIDV_OpZR_d-JHx" }],
-  [BIRCH, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ" }],
-  [CEDAR, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ" }],
-  [PELLIN_FERRY, { frame: "Hiv_QGkmA2dxMbS6JBEoaj" }],
-  [DOGWOOD, { frame: "5qrVDL8_N_6KU_HnpHRoXx" }],
+  [ALDER, { frame: "yWpPnyjMIDV_OpZR_d-JHx", links: "[]" }],
+  [BIRCH, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ", links: "[]" }],
+  [CEDAR, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ", links: "[]" }],
+  [PELLIN_FERRY, { frame: "Hiv_QGkmA2dxMbS6JBEoaj", links: "[]" }],
+  [DOGWOOD, { frame: "5qrVDL8_N_6KU_HnpHRoXx", links: "[]" }],
 ];
 
 // protects=what a Note's results store as what framed each sentence stays compatible across upgrades: legacy `framing` digests stay untouched for old results and Check this Note, while outside checks store structural `frame` digests (#3986, #4873); fails_when=a change to the framing's rules, bounds, normalization or hashing changes a stored digest
@@ -1271,6 +1242,29 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     });
     expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
       ...ROW_CHECKED,
+      waited: false,
+    });
+  });
+
+  // protects=what frames a Note's results is worked out once and used while storage refuses to keep it, so Home's row says what the Note says (#5195); fails_when=the row waits for as long as the disk is full, or shows Checked
+  test("storage refuses what was worked out for the row: it is used all the same", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    await core.close();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+
+    const reopened = startCore(dataDir, { build: "the next build" });
+    onTestFinished(() => reopened.close());
+    onTestFinished(fillDisk(dataDir, ["mind_reframed_results"]));
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
+      waited: true,
+    });
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
       waited: false,
     });
   });
@@ -1548,8 +1542,8 @@ describe("the frame the User's own AI is handed with a sentence", () => {
     expect(frames.get(ALDER)?.above).not.toContain(USD);
     expect(frames.get(ALDER)?.above).toContain(LOG.at(-1));
     expect([...storedChecks(client)].map(([text, check]) => [text, check.judgedWith])).toEqual([
-      [ALDER, { frame: "05kT7_rRjl051n7hh19E6T" }],
-      [BIRCH, { frame: "05kT7_rRjl051n7hh19E6T" }],
+      [ALDER, { frame: "05kT7_rRjl051n7hh19E6T", links: "[]" }],
+      [BIRCH, { frame: "05kT7_rRjl051n7hh19E6T", links: "[]" }],
     ]);
   });
 });

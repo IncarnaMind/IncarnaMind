@@ -19,6 +19,7 @@ import {
   motionRunning,
   motionSettled,
   newMind,
+  pointAndClick,
   removeDataFolder,
   runCommand,
   setMotionSpeed,
@@ -365,6 +366,15 @@ test("in Chinese: footnotes typed with an input method number together with an A
   await expect(citationRow).toHaveAttribute("data-number", "3");
   await expect(citationRow).toHaveAttribute("data-check", "found");
   await expect(citationRow).toContainText("Tides");
+  // Its number goes to the Citation in the text, the caret after it.
+  await pointAndClick(window, citationRow.locator(".footnote-area-number"));
+  await expect(editor).toBeFocused();
+  expect(
+    await editor.evaluate((dom) => {
+      const { $from } = (dom as unknown as { editor: Editor }).editor.state.selection;
+      return [$from.nodeBefore?.type.name, $from.parent.textContent];
+    }),
+  ).toEqual(["citation", expect.stringContaining("Spring tides happen")]);
 
   // A footnote holding a found Citation: the Answer's, copied into a new footnote's text.
   const copied = await editor.evaluate((dom) => {
@@ -419,7 +429,7 @@ test("in Chinese: footnotes typed with an input method number together with an A
   expect(Object.keys(footnotes)).toEqual(["1", "2", "3", "4"]);
   expect(footnotes["1"]).toBe("每月两次。");
   expect(footnotes["2"]).toBe("小潮在上下弦月");
-  expect(footnotes["3"]).toBe("参见 Tides，第 2 页");
+  expect(footnotes["3"]).toBe("参见（Tides，第 2 页）");
   expect(footnotes["4"]).toBe("Tides，第 2 页");
   const paragraphs = paragraphsOf(part(files, "word/document.xml")).map((each) => each.text);
   // Side by side, each number is set apart, as Word would show them as one: 123 (#3466).

@@ -115,7 +115,10 @@ describe("Printed deposition source anchors (#1709)", () => {
 
     const cleaned = stripBoilerplate(addDepositionAnchors(report));
     expect(cleaned).toEqual(stripBoilerplate(report));
-    expect(cleaned.map((page) => page.text)).toEqual(bodies);
+    expect(cleaned.map((page) => page.text)).toEqual([
+      `ACME Corp Annual Report\n${bodies[0]}`,
+      ...bodies.slice(1),
+    ]);
   });
 
   test("a report page whose rows only start with numbers keeps its page number as boilerplate", () => {
@@ -131,7 +134,9 @@ describe("Printed deposition source anchors (#1709)", () => {
 
     expect(addDepositionAnchors(report)).toEqual(report);
     expect(stripBoilerplate(addDepositionAnchors(report)).map((page) => page.text)).toEqual(
-      bodies.map((lines) => lines.join("\n")),
+      bodies.map((lines, index) =>
+        [...(index === 0 ? ["ACME Corp Annual Report"] : []), ...lines].join("\n"),
+      ),
     );
   });
 

@@ -4,11 +4,12 @@ import { clientInSentence } from "../../../../shared/agentNames";
 import type { AgentConnectOutcome } from "../../agentConnection";
 import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
+import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { WorksRow } from "../firstRun/SetupPanel";
 import { ClaimMarkIcon } from "../icons";
-import { ProblemMark } from "../ProblemLine";
+import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { buttonStyle } from "../ui";
 import { clientName, doneWords, helpUrl, setupProblem, takesParts } from "./agentWords";
 import { LaunchDetails } from "./LaunchDetails";
@@ -35,14 +36,21 @@ export function ConnectManyResult({
   const language = useLanguage();
   const reportError = useAppStore((state) => state.reportError);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyErrors, setCopyErrors] = useState<Readonly<Record<string, unknown>>>({});
   const [retrying, setRetrying] = useState<AgentClientId | null>(null);
 
   const copy = async (id: string, text: string) => {
+    setCopyErrors((prev) => {
+      if (!(id in prev)) return prev;
+      const { [id]: _gone, ...rest } = prev;
+      return rest;
+    });
     try {
       await writeClipboardText(text);
       setCopiedId(id);
     } catch (error) {
-      reportError(error);
+      setCopiedId((prev) => (prev === id ? null : prev));
+      setCopyErrors((prev) => ({ ...prev, [id]: error }));
     }
   };
 
@@ -231,6 +239,14 @@ export function ConnectManyResult({
                 {copiedId === pairing.id ? t("agents.pairing.copied") : t("agents.pairing.copy")}
               </button>
             </div>
+            {copyErrors[pairing.id] !== undefined && (
+              <ProblemLine
+                testId="connect-many-copy-problem"
+                className="px-3 text-small leading-[18px] text-ink-meta"
+              >
+                {errorMessage(copyErrors[pairing.id], t)}
+              </ProblemLine>
+            )}
             {takesParts(pairing.client) && (
               <div className="px-3">
                 <LaunchDetails pairingId={pairing.id} />

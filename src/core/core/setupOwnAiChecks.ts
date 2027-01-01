@@ -4,7 +4,7 @@ import { mindName } from "../../shared/naming";
 import { verificationOf } from "../../shared/verification";
 import { silentLogger } from "../activityLog";
 import type { OwnAiClient } from "../adapters";
-import { checkNoteOfVersion } from "../agentFiles/earlierCheckNotes";
+import { checkNoteOfVersion, checkNotesOfDocuments } from "../agentFiles/earlierCheckNotes";
 import { HOSTED_CHECK_SENDS, serviceOf } from "../agents";
 import { replyTurnIdOf } from "../agents/askedChecks";
 import { formatDocumentUnitsText } from "../agents/conversationFilesFormat";
@@ -14,7 +14,6 @@ import { createHostedConsent } from "../agents/hostedConsent";
 import { createHostedReach } from "../agents/hostedReach";
 import { createItemCheckers } from "../agents/itemCheckers";
 import { createNoteCheckShares } from "../agents/noteCheckShares";
-import { createNoteQuoteGate } from "../agents/noteQuoteGate";
 import { createResolveAskScope } from "../agents/noteScopeReach";
 import { noteTitles } from "../agents/noteTitles";
 import { ownCheckCoreFeedback } from "../agents/ownCheckFeedback";
@@ -24,9 +23,11 @@ import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { createFixedSince } from "../answers/checks/fixedSince";
 import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
+import { takeViewsBack } from "../answers/checks/landingKeep";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
+import { setupNoteRequestGate } from "./setupNoteRequestGate";
 
 export function setupOwnAiChecks(ctx: Stage33) {
   const {
@@ -50,12 +51,10 @@ export function setupOwnAiChecks(ctx: Stage33) {
     filesClosing,
     gatedAutoTitle,
     handedMarks,
-    hasWallOutside,
     keepResults,
     late,
     library,
     lifetime,
-    mayRecheckIn,
     meetings,
     mindExists,
     minds,
@@ -66,7 +65,6 @@ export function setupOwnAiChecks(ctx: Stage33) {
     transcripts,
     usageData,
     wall,
-    walledFolderName,
   } = ctx;
   const hostedConsent = createHostedConsent(consent);
   const { ownAi } = adapters;
@@ -92,7 +90,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       const live = byId.get(mindId);
       return live !== undefined
         ? { title: live, deleted: false }
-        : { title: fallback || untitled, deleted: true };
+        : { title: fallback || translate(settings.get().language, "mind.deleted"), deleted: true };
     };
   };
   let activeBuiltInChecks = 0;
@@ -179,6 +177,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     ),
     askAgainForAdded: (targetId, added) => checks.askAgainForAdded(targetId, added),
     noModelSetUp: noModelForChecks,
+    takeViewsBack: (mindId, ids) => content.edit(mindId, (blocks) => takeViewsBack(blocks, ids)),
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
@@ -210,6 +209,8 @@ export function setupOwnAiChecks(ctx: Stage33) {
       const mindId = checkNoteOfVersion(db, documentId, contentHash);
       return mindId !== null && mindExists(mindId) ? mindId : null;
     },
+    noteTargetsOfDocuments: (documentIds) =>
+      checkNotesOfDocuments(db, documentIds).filter(mindExists),
     noteState: (mindId) => content.state(mindId),
     checksFile: (mindId) =>
       mindExists(mindId) &&
@@ -218,17 +219,14 @@ export function setupOwnAiChecks(ctx: Stage33) {
         (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
       ),
   });
-  bind({ checkItems, checkRunning: () => checkItems.anyRunning() });
-  const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable } = createNoteQuoteGate({
-    liveDocuments: () => documents.names(),
-    readableDocumentIds: (pairingId, mindId, documentIds) =>
-      agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds,
-    mayRecheckIn,
-    walledFolderName,
-    hasWallOutside,
-    peekMind: checkTargets.peek,
+  bind({
+    checkItems,
+    checkRunning: () => checkItems.anyRunning(),
+    stopFileChecks: checkItems.stopFileChecks,
   });
-  bind({ allowFixQuote });
+  const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable, sentenceGateFor } =
+    setupNoteRequestGate(ctx);
+  bind({ allowDocumentQuote, allowFixQuote, sentenceGateFor });
   const resolveAskScope = createResolveAskScope({
     db,
     readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
@@ -284,6 +282,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     ...files,
     everInstalledOwnAi,
     fixQuoteVerifiable,
+    sentenceGateFor,
     hosted,
     hostedConsent,
     hostedNoteStatus,

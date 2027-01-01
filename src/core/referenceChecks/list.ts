@@ -1,6 +1,8 @@
 /** The references a check looks up in a Mind's Blocks, as ../../shared/referenceEntries sends them. */
 import * as Y from "yjs";
+import { answerKeysIn, standingAnswers } from "../../shared/formAnswers";
 import { projectInlineText } from "../../shared/inlineText";
+import { keptBlockOf } from "../../shared/keptList";
 import { perElement, perNote } from "../../shared/memo";
 import { mindCheckOf, skippedNow } from "../../shared/mindCheck";
 import {
@@ -14,23 +16,15 @@ import {
 import type { ListBlock, ListedReference } from "../../shared/referenceList";
 import { isRowSkipKey } from "../../shared/rowResults";
 import { INLINE_NODE } from "../../shared/sentences";
-import { recutKeysOf, withRecuts } from "../../shared/skippedRecuts";
+import { ALL_LINES_READS, recutKeysOf, withRecuts } from "../../shared/skippedRecuts";
+import { formLinesOf, opensNumbered } from "../answers/checks/formLines";
 import { inlinePieces } from "../answers/checks/inlinePieces";
 import { textOf } from "../answers/checks/readText";
-import { BLOCK_ID_ATTRIBUTE } from "../api";
-import { textBlocks } from "../proposals/write";
+import { BLOCK_ID_ATTRIBUTE, WORD_BLOCK_NODE } from "../api";
+import { textBlocks, textBlocksOf } from "../proposals/write";
 
-/** Whether a Block opens an item of a numbered list. */
-const opensNumbered = (element: Y.XmlElement): boolean => {
-  const item = element.parent;
-  if (!(item instanceof Y.XmlElement) || item.nodeName !== "listItem") return false;
-  const list = item.parent;
-  return list instanceof Y.XmlElement && list.nodeName === "orderedList" && item.get(0) === element;
-};
-
-/** A Mind's Blocks as the reference list reads them. */
-export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
-  textBlocks(blocks).flatMap(({ element }) => {
+const textLinesOf = (block: Y.XmlElement): ListBlock[] =>
+  textBlocksOf(block).flatMap(({ element }) => {
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     return typeof id === "string"
       ? [
@@ -44,6 +38,22 @@ export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
       : [];
   });
 
+const isKept = (each: unknown) => each instanceof Y.XmlElement && each.nodeName === WORD_BLOCK_NODE;
+
+const linesOf = (block: unknown): ListBlock[] => {
+  if (!(block instanceof Y.XmlElement)) return [];
+  if (isKept(block)) {
+    const kept = keptBlockOf(block.nodeName, block.getAttributes());
+    return kept ? [kept] : [];
+  }
+  const holdsKept = block.createTreeWalker(isKept).next().done === false;
+  return holdsKept ? block.toArray().flatMap(linesOf) : textLinesOf(block);
+};
+
+/** A Mind's Blocks as the reference list reads them. */
+export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
+  blocks.toArray().flatMap(linesOf);
+
 /** The entries a Mind's model named, or its shape confirms where the model wasn't asked (#4382). */
 export const referenceList = (blocks: Y.XmlFragment): ListedReference[] =>
   referencesToSend(referenceCandidatesOf(listBlocksOf(blocks)), readReferenceAnswers(blocks.doc))
@@ -55,6 +65,9 @@ export const proposalIn = perNote((blocks) => referenceProposalOf(listBlocksOf(b
 const recutKeysIn = perElement((element) =>
   recutKeysOf(projectInlineText(inlinePieces(element)).text),
 );
+const allRecutKeysIn = perElement((element) =>
+  recutKeysOf(projectInlineText(inlinePieces(element)).text, true),
+);
 
 /** `skipped` with the lines of a Mind cut from those it holds (#5013). */
 export const withRecutsIn = (blocks: Y.XmlFragment, skipped: ReadonlySet<string>): Set<string> =>
@@ -62,28 +75,40 @@ export const withRecutsIn = (blocks: Y.XmlFragment, skipped: ReadonlySet<string>
     skipped,
     textBlocks(blocks, { notes: true }).map(({ element }) => ({
       blockId: element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? "",
-      keys: () => recutKeysIn(element),
+      keys: () =>
+        blocks.doc && (mindCheckOf(blocks.doc)?.reads ?? 0) >= ALL_LINES_READS
+          ? allRecutKeysIn(element)
+          : recutKeysIn(element),
     })),
   );
 
 /**
  * What a Mind's last check left out, as it stands now (#4244): a line left out with its Block only
- * while code still reads that Block as a reference entry and it still says what the model named.
+ * while code still reads that Block as a reference entry and it still says what the model named, or
+ * while it still answers the same question.
  */
 export const skippedIn = (blocks: Y.XmlFragment): Set<string> => {
   const skipped = (blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? [];
   if (skipped.length === 0) return new Set();
   return withRecutsIn(
     blocks,
-    skippedNow(skipped, () => standingBlocks(proposalIn(blocks), skipped)),
+    skippedNow(
+      skipped,
+      () =>
+        new Set([
+          ...standingBlocks(proposalIn(blocks), skipped),
+          ...standingAnswers(() => formLinesOf(blocks), skipped),
+        ]),
+    ),
   );
 };
 
 /**
- * `keys` with each reference Block's `blockTextKey` as it reads now (#4244): what a check that
+ * `keys` with the `blockTextKey` of each reference Block and answer as it reads now (#4244): what a check that
  * rewrites its record keeps, so a Block left out that still says the same stays left out, as a table row does (#4956).
  */
 export const withBlockTextKeys = (blocks: Y.XmlFragment, keys: Iterable<string>): Set<string> => {
   const rows = ((blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? []).filter(isRowSkipKey);
-  return new Set([...keys, ...rows, ...blockTextKeysOf(proposalIn(blocks))]);
+  const answers = answerKeysIn(formLinesOf(blocks));
+  return new Set([...keys, ...rows, ...blockTextKeysOf(proposalIn(blocks)), ...answers]);
 };

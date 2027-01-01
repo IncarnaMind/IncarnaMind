@@ -5,6 +5,7 @@
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import type { Document, LookedPlace } from "../../../core/api";
+import { isOffList, listAt } from "../../../shared/cellLists";
 import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { commands } from "../commands/registry";
 import type { FileCard } from "../editor/fileCardContext";
@@ -121,6 +122,12 @@ export function useFileCard(
           }
         );
       },
+      isOffList(checkId, text, change) {
+        const { workbook } = file?.verification ?? {};
+        const mark = file?.marks.find((each) => each.checkId === checkId);
+        const address = workbook?.cells?.[mark?.blockId ?? ""];
+        return isOffList(listAt(workbook?.lists, address), text, change);
+      },
       lineOf(checkId) {
         const mark = marks.find((each) => each.checkId === checkId);
         // An old version's lines never change.
@@ -145,6 +152,6 @@ export function useFileCard(
             }
           : null,
     }),
-    [document, tab, order, marks, placeOf, walls, oldVersion, opens, t],
+    [document, tab, file, order, marks, placeOf, walls, oldVersion, opens, t],
   );
 }

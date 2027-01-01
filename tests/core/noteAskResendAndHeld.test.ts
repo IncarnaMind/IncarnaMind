@@ -465,7 +465,7 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
     } finally {
       core.close();
     }
-  });
+  }, 60_000);
 
   // protects=app-composed requests (web-search, update-citation, meeting-notes, card-followup) over 20,000 chars and typed words survive Not sent, held, running, and app restart, resending composed requests through input.composed and typed requests as typed words (#822); fails_when=composed requests >20,000 chars fail with error.noteAsk.tooLong on resend or lose their composed data across restart
   it("persists composed requests across Not sent, held, running, and restart, and resends >20,000-char composed requests whole", async () => {

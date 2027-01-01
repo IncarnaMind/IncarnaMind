@@ -16,7 +16,6 @@ export function apiChecks(
   | "acceptSuggestion"
   | "getSuggestionStatus"
   | "editWithAi"
-  | "regenerateProposal"
   | "cancelEdit"
   | "respondToEditAsk"
   | "checkSentences"
@@ -96,7 +95,6 @@ export function apiChecks(
     acceptSuggestion: async (input) => suggestions.accept(input),
     getSuggestionStatus: () => suggestions.status(),
     editWithAi: (input) => edits.editWithAi(input),
-    regenerateProposal: (input) => edits.regenerateProposal(input),
     cancelEdit: async (requestId) => edits.cancel(requestId),
     respondToEditAsk: async (input) => {
       if (!isRecord(input) || typeof input.requestId !== "string") {

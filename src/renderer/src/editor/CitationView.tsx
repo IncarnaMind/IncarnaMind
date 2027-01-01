@@ -43,6 +43,7 @@ import {
   isTranscriptLocation,
   openKind,
 } from "../../../shared/locations";
+import { asReadNow } from "../../../shared/restated";
 import { checkedByMe } from "../../../shared/signOffs";
 import { useAnswers } from "../answers";
 import { CallStartsContext, useTranscriptStart } from "../callStarts";
@@ -78,7 +79,6 @@ import { recordUsage, useAppStore } from "../store";
 import { useKeptInside } from "../turnWall";
 import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
-import { CheckTheRest } from "./CheckTheRest";
 import { CitationGroupCard } from "./CitationGroupCard";
 import { ChangedWords, CitationQuotedWords, StandsAlone } from "./CitationQuotedWords";
 import { CitationRunPager, focusRunStep } from "./CitationRunPager";
@@ -111,7 +111,6 @@ import {
   InFootnoteContext,
   JudgedAnswerContext,
   MindIdContext,
-  RegenerateAnswerContext,
   ReplyCitationOpensContext,
   SignOffsContext,
   useCitedOrigin,
@@ -204,7 +203,6 @@ export function CitationView({
   const language = useLanguage();
   // None in the assistant, whose Answers are read only and say how they are written again.
   const mindId = useContext(MindIdContext);
-  const regenerateHere = useContext(RegenerateAnswerContext);
   const judgedAnswer = useContext(JudgedAnswerContext);
   const replyOpens = useContext(ReplyCitationOpensContext);
   const attributes = node.attrs as CitationAttributes;
@@ -234,13 +232,11 @@ export function CitationView({
   );
   // Kept inside a wall, nothing of the new version was read: the card says Kept inside and its last result.
   const recheck = looked !== null && looked !== "failed" && "keptInside" in looked ? null : looked;
-  const shown = withShownName(attributes, documents);
+  const shown = withShownName(asReadNow(attributes, documents), documents);
   const location = cardLocation(shown, documents);
   const onScreen = location?.kind === "screen" ? location : null;
   const speakers = citedSpeakers(attributes, documents);
-  const where = location
-    ? formatLocation(location, t, { speakers, quote: attributes.quote })
-    : null;
+  const where = location ? formatLocation(location, t, { speakers, quote: shown.quote }) : null;
   const recheckAsked = editor.isEditable && needsRecheck(state, attributes, recheck);
   // Kept over, or moved to, only the version the card showed: a check still of an older one, or failed, isn't it.
   const lookedAt =
@@ -661,7 +657,6 @@ export function CitationView({
   const menuId = useId();
   const objectMenu = useObjectMenu({ kind: "citation", id: menuId });
   const canOpen = Boolean(state.documentId ?? attributes.documentId) && !onScreen;
-  const canRegenerate = state.check === "not-found" && regenerateHere !== null;
   const webDocument = documents?.find((each) => each.id === state.documentId && each.web);
   const here = {
     ...(canOpen && {
@@ -673,12 +668,6 @@ export function CitationView({
     ...(choices.update && { "citation.update": choices.update }),
     ...(choices.keepOld && { "citation.keepOld": choices.keepOld }),
     ...(choices.pageChecked && { "citation.pageChecked": choices.pageChecked }),
-    ...(canRegenerate && {
-      "answer.regenerate": () => {
-        dismiss();
-        regenerateHere();
-      },
-    }),
     ...(webDocument && {
       "document.openLivePage": () => {
         commands
@@ -721,9 +710,9 @@ export function CitationView({
       getPos,
       gone: recheckAsked && quoteGone,
       badge: badgeText,
-      quote: attributes.quote ?? "",
-      pageFrom: attributes.pageFrom ?? null,
-      pageTo: attributes.pageTo ?? null,
+      quote: shown.quote ?? "",
+      pageFrom: shown.pageFrom ?? null,
+      pageTo: shown.pageTo ?? null,
       changed: changed?.parts ?? null,
       here: () => hereRef.current,
       fix: hasFix
@@ -738,9 +727,9 @@ export function CitationView({
     markerCheck,
     recheckAsked,
     badgeText,
-    attributes.quote,
-    attributes.pageFrom,
-    attributes.pageTo,
+    shown.quote,
+    shown.pageFrom,
+    shown.pageTo,
     changed,
     hasFix,
     t,
@@ -1083,11 +1072,6 @@ export function CitationView({
                 onPageChecked={choices.pageChecked}
                 onUseDocumentWording={choices.useDocumentWording}
                 otherCall={otherCall}
-                checkAgainOf={
-                  state.check === "not-checked" && state.reason !== "small-model" && !otherCall
-                    ? judgedAnswer
-                    : null
-                }
                 onRemove={
                   editor.isEditable
                     ? () => {
@@ -1134,7 +1118,6 @@ function CitationCard({
   onPageChecked,
   onUseDocumentWording,
   otherCall,
-  checkAgainOf,
   onRemove,
   menu,
   signOff,
@@ -1175,8 +1158,6 @@ function CitationCard({
   onUseDocumentWording: (() => void) | null;
   /** Left unchecked as another call's, which a help reply's check never reads (#3005). */
   otherCall: boolean;
-  /** An Answer's Citation not checked: the Answer whose sentences Check again judges (#2311). */
-  checkAgainOf: { id: string; conversationId: string } | null;
   /** Null where the text can't be changed, such as an Answer in the assistant. */
   onRemove: (() => void) | null;
 }) {
@@ -1269,7 +1250,6 @@ function CitationCard({
   const actions = citationCardActions({
     wording: state.check === "not-found" && !!onUseDocumentWording,
     update: !!onUpdate,
-    checkAgain: !!checkAgainOf,
     keep: !!onKeep,
     pageChecked: !!onPageChecked,
     open: !!(state.documentId ?? attributes.documentId),
@@ -1455,23 +1435,6 @@ function CitationCard({
             {t("citation.update")}
           </button>
         )}
-        {actions.checkAgain && checkAgainOf && (
-          <CheckTheRest
-            answer={checkAgainOf}
-            label={t("claim.checkAgain")}
-            testId="citation-check-again"
-            action={(action) => (
-              <button
-                type="button"
-                data-testid={action.testId}
-                className="citation-card-action citation-card-action--primary"
-                onClick={action.onClick}
-              >
-                {action.label}
-              </button>
-            )}
-          />
-        )}
         {actions.keep && onKeep && (
           <button
             type="button"
@@ -1507,7 +1470,7 @@ function CitationCard({
             <button
               type="button"
               data-testid="citation-open"
-              className={`citation-card-action${checkAgainOf || onPageChecked ? "" : " citation-card-action--primary"}`}
+              className={`citation-card-action${onPageChecked ? "" : " citation-card-action--primary"}`}
               onClick={() => onOpen(removed || showsQuote)}
             >
               {t(removed ? "citation.open.removed" : `citation.open.${opens}`)}

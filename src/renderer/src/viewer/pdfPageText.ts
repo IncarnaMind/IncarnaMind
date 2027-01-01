@@ -3,13 +3,28 @@
  * or the file's own and then the lines read from the pictures on it (#5038).
  */
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { drawnApart } from "../../../shared/drawnApart";
 import { readPdfPageText } from "../../../shared/pdfFormText";
 import type { TextPiece } from "../../../shared/quoteMatch";
+import type { PageTextSource } from "./pdfFind";
 import { type ScannedPage, scannedTextLayer } from "./scannedText";
 
 type Signatures = Awaited<ReturnType<PDFDocumentProxy["getSignatures"]>>;
 
 const ownPieces = new WeakMap<PDFDocumentProxy, Map<number, TextPiece[]>>();
+const combinedPieces = new WeakMap<ScannedPage, WeakMap<TextPiece[], TextPiece[]>>();
+const pieceSources = new WeakMap<readonly TextPiece[], PageTextSource>();
+
+/** Maps a cached page piece list to a stable `PageTextSource` so PDF Find reuses its prepared page. */
+export function sourceForPieces(pieces: readonly TextPiece[]): PageTextSource {
+  const cached = pieceSources.get(pieces);
+  if (cached) return cached;
+  const source: PageTextSource = {
+    items: pieces.map((piece) => ({ str: piece.text, hasEOL: piece.breakAfter })),
+  };
+  pieceSources.set(pieces, source);
+  return source;
+}
 
 async function ownPiecesOf(
   pdf: PDFDocumentProxy,
@@ -24,9 +39,14 @@ async function ownPiecesOf(
   const known = pages.get(page);
   if (known) return known;
   const { content } = await readPdfPageText(await pdf.getPage(page), signatures);
-  const pieces = content.items.flatMap((entry) =>
-    "str" in entry ? [{ text: entry.str, breakAfter: entry.hasEOL }] : [],
-  );
+  const runs = content.items.flatMap((entry) => ("str" in entry ? [entry] : []));
+  const pieces = runs.map((run, index) => {
+    const next = runs[index + 1];
+    return {
+      text: run.str,
+      breakAfter: run.hasEOL || (next !== undefined && next.str !== "" && drawnApart(run, next)),
+    };
+  });
   const last = pieces.at(-1);
   if (last) last.breakAfter = true;
   pages.set(page, pieces);
@@ -48,7 +68,18 @@ export async function pagePieces(
 ): Promise<PagePieces> {
   if (scanned && !scanned.beside) return { own: scanned.pieces, all: scanned.pieces };
   const own = await ownPiecesOf(pdf, page, signatures);
-  return { own, all: scanned ? [...own, ...scanned.pieces] : own };
+  if (!scanned) return { own, all: own };
+  let byOwn = combinedPieces.get(scanned);
+  if (!byOwn) {
+    byOwn = new WeakMap();
+    combinedPieces.set(scanned, byOwn);
+  }
+  let all = byOwn.get(own);
+  if (!all) {
+    all = [...own, ...scanned.pieces];
+    byOwn.set(own, all);
+  }
+  return { own, all };
 }
 
 /** What pages are searched for words the core found in them: their own text first, as the core does. */

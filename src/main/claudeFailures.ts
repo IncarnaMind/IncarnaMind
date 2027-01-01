@@ -1,5 +1,4 @@
 import type { OwnAiFailure } from "../core/adapters";
-import type { OwnAiProgress } from "../core/agents/ownAiProgress";
 
 /**
  * The CLI's own categories of a failed request, for words IncarnaMind says; others say nothing.
@@ -57,36 +56,15 @@ export const claudeUnansweredOf = (result: Record<string, unknown>): OwnAiFailur
 };
 
 /** Why a request failed as the log keeps it: its status and code, never words a page may have given. */
-export const failedRequestOf = ({ api_error_status, result }: Record<string, unknown>) => ({
-  status: typeof api_error_status === "number" ? api_error_status : null,
-  code: /\(([A-Z][A-Z0-9_]{3,60})\)/.exec(String(result ?? ""))?.[1] ?? null,
-});
+export const failedRequestOf = ({ api_error_status, result }: Record<string, unknown>): string => {
+  const status = typeof api_error_status === "number" ? api_error_status : "none";
+  const code = /\(([A-Z][A-Z0-9_]{3,60})\)/.exec(String(result ?? ""))?.[1] ?? "none";
+  return `status ${status}, code ${code}`;
+};
 
-/** It tries a request 10 times over some minutes: the first two are over in seconds. */
-const TOLD_FROM_ATTEMPT = 3;
-
-/** Whether Claude Code can't reach its service now, told once it has tried for a while. */
-export function createReach(tell: (step: OwnAiProgress) => void) {
-  let lost = false;
-  let told = false;
-  const say = (now: boolean) => {
-    if (told === now) return;
-    told = now;
-    tell({ kind: "unreached", now });
-  };
-  return {
-    lost: () => lost,
-    retries({ error_status, attempt }: Record<string, unknown>) {
-      lost = error_status === null || NETWORK_OWN.has(error_status);
-      if (!lost) say(false);
-      else if (Number(attempt) >= TOLD_FROM_ATTEMPT) say(true);
-    },
-    answered() {
-      lost = false;
-      say(false);
-    },
-  };
-}
+/** Whether a try of Claude Code's own, of the 10 it makes over some minutes, never got to its service. */
+export const claudeUnreached = ({ error_status }: Record<string, unknown>): boolean =>
+  error_status === null || NETWORK_OWN.has(error_status);
 
 /** What Claude Code wrote itself of a request that failed, never the model's words. */
 export const failedWordsOf = (

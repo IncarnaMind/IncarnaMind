@@ -17,6 +17,7 @@ import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiFailure, OwnAiLimit, OwnAiProgress, OwnAiStatus } from "../core/adapters";
+import type { OwnAiRunRequest } from "../core/agents/ownAiRunRequest";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
@@ -33,7 +34,9 @@ import {
   UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
+import { instructionsWithRules } from "./checkRules";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
+import { instructionsGiven, instructionsInFolder, sendsText, toml } from "./codexInstructions";
 import {
   type CodexUserProvider,
   hasConflictingProviderAuth,
@@ -43,10 +46,11 @@ import {
   serializeCodexProviderConfig,
   stringField,
 } from "./codexProvider";
+import { codexExecTries, codexFailureSaid } from "./codexSaid";
 import { keptBytes, told } from "./keptBytes";
-import { codexPlanLimitSaid, extractOwnAiLimit } from "./ownAiLimit";
 import { traceProgram } from "./requestProgramTrace";
 import { bareNames, codexStrayItem } from "./sealedRunCalls";
+import { followTries } from "./serviceTries";
 import { setAddressInSettings } from "./systemProxy";
 
 /**
@@ -121,17 +125,6 @@ const FEATURES_OFF = [
   "in_app_chat",
   "in_app_local_automation",
 ];
-
-/**
- * A value of Codex's `-c key=value`, which it reads as TOML: a JSON string or array is one. What
- * Windows' cmd.exe acts on is written as a TOML escape, so a path holding `&` or `%` reaches Codex
- * whole through npm's `codex.cmd`, whose `%*` reads the command line a second time.
- */
-const toml = (value: string | readonly string[]) =>
-  JSON.stringify(value).replace(
-    /[&|<>^%!()\u007f]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
 
 export type { CodexUserProvider };
 
@@ -224,7 +217,9 @@ async function prepareProviderLaunch(
   folder: Folder,
   path: string,
   signal: AbortSignal,
-): Promise<ProviderLaunch | "managed-settings" | "settings-invalid" | "check-unsupported"> {
+): Promise<
+  ProviderLaunch | "managed-settings" | "settings-invalid" | "check-unsupported" | "no-answer"
+> {
   if (!needsProviderConfigFile(userProvider)) {
     return {
       args: userProvider.model ? ["-c", `model=${toml(userProvider.model)}`] : [],
@@ -240,6 +235,7 @@ async function prepareProviderLaunch(
   // provider settings in argv or falling back to OpenAI.
   if (userProvider.provider?.requires_openai_auth === true && !environment.OPENAI_API_KEY) {
     const login = await short(path, ["login", "status"], { signal });
+    if (login.kind === "no-answer") return "no-answer";
     console.info(
       "Codex custom provider requires OpenAI account sign-in and cannot run in an isolated temp CODEX_HOME.",
     );
@@ -322,14 +318,17 @@ export async function codexStatus(
   path: string,
   onEnvKey?: (key: string) => void,
   onAuthMode?: (mode: "account" | "custom-provider") => void,
+  onVersion?: (version: string) => void,
 ): Promise<OwnAiStatus> {
   const version = await short(path, ["--version"]);
   if (version.kind === "absent") return { kind: "missing" };
+  if (version.kind === "no-answer") return { kind: "unknown" };
   const found = version.kind === "exited" ? version.out.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
   if (version.kind !== "exited" || version.code !== 0 || !found) {
     console.info("Codex gave no version, so it runs no check here; the check goes by its link.");
     return { kind: "unsupported" };
   }
+  onVersion?.(found);
   if (older(found, LOWEST_CODEX)) return { kind: "too-old", found, lowest: LOWEST_CODEX };
   const auth = await inspectCodexAuth(path);
   if (auth.state === "account" || auth.state === "custom-provider") {
@@ -360,8 +359,8 @@ export async function codexStatus(
     }
     return { kind: "signed-out" };
   }
-  console.info("Codex didn't say whether it is signed in; the check goes by its link.");
-  return { kind: "unsupported" };
+  console.info("Codex didn't say whether it is signed in.");
+  return { kind: "unknown" };
 }
 
 /** Removes the folders of runs whose app is gone: Codex's log database in one holds Note text. */
@@ -452,12 +451,13 @@ async function readBundledModels(
   path: string,
   folder: Folder,
   signal: AbortSignal,
-): Promise<Record<string, unknown>[] | null> {
+): Promise<Record<string, unknown>[] | "no-answer" | null> {
   const printed = await short(path, ["debug", "models", "--bundled"], {
     env: { CODEX_HOME: folder.codexHome },
     cwd: folder.work,
     signal,
   });
+  if (printed.kind === "no-answer") return "no-answer";
   if (printed.kind !== "exited" || printed.code !== 0) return null;
   try {
     return modelsOf(JSON.parse(printed.stdout));
@@ -525,7 +525,7 @@ function overrides(
   folder: Folder,
   server: AgentLaunch,
   tools: readonly string[],
-  instructions: string,
+  instructions: readonly string[],
   catalogName = CATALOG,
   providerArgs: readonly string[] = [],
 ): string[] {
@@ -559,9 +559,7 @@ function overrides(
     ...set("sqlite_home", toml(join(folder.root, "sqlite"))),
     ...set("log_dir", toml(join(folder.root, "logs"))),
     ...set("model_catalog_json", toml(join(folder.root, catalogName))),
-    // As TOML, a line break is written `\n`: none reaches the command line, which on Windows
-    // cmd.exe would cut at it.
-    ...set("developer_instructions", toml(instructions)),
+    ...instructions,
     ...providerArgs,
   ];
 }
@@ -607,12 +605,14 @@ async function preflight(
   folder: Folder,
   server: AgentLaunch,
   tools: readonly string[],
-  instructions: string,
+  instructions: readonly string[],
   defaults: Defaults,
   userProvider: CodexUserProvider | null,
   providerLaunch: ProviderLaunch,
   signal: AbortSignal,
-): Promise<boolean> {
+  /** What must be in what it would send, besides. */
+  holding?: string,
+): Promise<"ready" | "unsupported" | "no-answer"> {
   const expected = [
     ...RESOURCE_TOOLS.map((tool) => `functions.${tool}`),
     ...tools.map((tool) => `mcp__${SERVER}.${tool}`),
@@ -621,6 +621,7 @@ async function preflight(
     userProvider?.model !== null && userProvider?.model !== undefined
       ? [null]
       : [null, ...(defaults.apiKey === defaults.signedIn ? [] : [defaults.signedIn])];
+  let holds = true;
   const offered = await Promise.all(
     pins.map(async (model) => {
       const printed = await short(
@@ -637,19 +638,27 @@ async function preflight(
           signal,
         },
       );
-      return printed.kind === "exited" && printed.code === 0 ? toolsOffered(printed.stdout) : null;
+      if (printed.kind === "no-answer") return "no-answer" as const;
+      if (printed.kind !== "exited" || printed.code !== 0) return null;
+      if (holding !== undefined && !sendsText(printed.stdout, holding)) holds = false;
+      return toolsOffered(printed.stdout);
     }),
   );
+  if (offered.includes("no-answer")) return "no-answer";
   const unexpected = offered.find(
     (names) => names === null || JSON.stringify([...names].sort()) !== JSON.stringify(expected),
   );
-  if (unexpected === undefined) return true;
-  if (signal.aborted) return false;
+  if (unexpected === undefined && holds) return "ready";
+  if (signal.aborted) return "unsupported";
+  if (unexpected === undefined || holding !== undefined) {
+    console.info("Codex didn't take a check's rules from its folder; its pages bring them.");
+    return "unsupported";
+  }
   console.info(
     "Codex's preflight didn't list the check's Tools alone; the check goes by its link. It listed:",
     unexpected === null ? "(nothing it could read)" : [...unexpected].sort().join(" "),
   );
-  return false;
+  return "unsupported";
 }
 
 export interface CodexRun {
@@ -658,6 +667,8 @@ export interface CodexRun {
   server: AgentLaunch;
   tools: readonly string[];
   instructions: string;
+  /** A whole check's rules, for the session's own instructions where Codex takes them (#4036). */
+  rules?: OwnAiRunRequest["rules"];
   prompt: string;
   trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   signal: AbortSignal;
@@ -697,6 +708,7 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
     run.signal.throwIfAborted();
     const models = await readBundledModels(run.path, folder, run.signal);
     run.signal.throwIfAborted();
+    if (models === "no-answer") return { kind: "failed", reason: "no-answer" };
     if (!models) {
       console.info("Codex gave no model catalog IncarnaMind can read; the check goes by its link.");
       return { kind: "failed", reason: "unsupported" };
@@ -728,25 +740,44 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
       console.info("Codex gave no model catalog IncarnaMind can read; the check goes by its link.");
       return { kind: "failed", reason: "unsupported" };
     }
-    const offered = await preflight(
-      run.path,
-      folder,
-      run.server,
-      run.tools,
-      run.instructions,
-      defaults,
-      userProvider,
-      providerLaunch,
-      run.signal,
-    );
+    const offers = (instructions: readonly string[], holding?: string) =>
+      preflight(
+        run.path,
+        folder,
+        run.server,
+        run.tools,
+        instructions,
+        defaults,
+        userProvider,
+        providerLaunch,
+        run.signal,
+        holding,
+      );
+    let text = run.instructions;
+    let instructions = instructionsGiven(text);
+    let offered: "ready" | "unsupported" | "no-answer" = "unsupported";
+    if (run.rules) {
+      const whole = instructionsWithRules(run.instructions, run.rules);
+      const inFolder = await instructionsInFolder(folder.work, whole);
+      offered = await offers(inFolder, whole);
+      run.signal.throwIfAborted();
+      if (offered === "no-answer") return { kind: "failed", reason: "no-answer" };
+      if (offered === "ready") {
+        text = whole;
+        instructions = inFolder;
+        run.rules.held();
+      }
+    }
+    if (offered !== "ready") offered = await offers(instructions);
     run.signal.throwIfAborted();
-    if (!offered) {
+    if (offered === "no-answer") return { kind: "failed", reason: "no-answer" };
+    if (offered !== "ready") {
       return {
         kind: "failed",
         reason: providerLaunch.useTempCodexHome ? "check-unsupported" : "unsupported",
       };
     }
-    return await execute(run, folder, defaults.execCatalog, providerLaunch);
+    return await execute(run, folder, text, instructions, defaults.execCatalog, providerLaunch);
   } finally {
     await rm(folder.root, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
       console.warn("Could not remove the folder of a Codex run:", errorCode(error)),
@@ -757,6 +788,8 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
 async function execute(
   run: CodexRun,
   folder: Folder,
+  text: string,
+  instructions: readonly string[],
   execCatalog: string,
   providerLaunch: ProviderLaunch,
 ): Promise<CodexEnd> {
@@ -776,14 +809,7 @@ async function execute(
         "--skip-git-repo-check",
         "--sandbox",
         "read-only",
-        ...overrides(
-          folder,
-          run.server,
-          run.tools,
-          run.instructions,
-          execCatalog,
-          providerLaunch.args,
-        ),
+        ...overrides(folder, run.server, run.tools, instructions, execCatalog, providerLaunch.args),
         "-",
       ],
       { cwd: folder.work, env: childEnv, processGroup: true },
@@ -796,15 +822,15 @@ async function execute(
   if (child === null) return { kind: "failed", reason: "unsupported" };
   const program = traceProgram("codex-exec", run.trace);
   const stopStderr = program?.stderr(child);
-  program?.instructions(run.instructions);
+  program?.instructions(text);
   let begun = false;
   let reply = "";
   let notice = "";
-  let toldHeard = 0;
   // The calls of IncarnaMind's Tools under way: the run waits on them silently.
   const calls = new Set<string>();
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
+  const tries = followTries(progress, codexExecTries);
   const bare = bareNames("Codex", run.tools, run.trace);
   const allowed = (item: Record<string, unknown>) =>
     item.type === "mcp_tool_call" &&
@@ -824,6 +850,8 @@ async function execute(
         (message.type === "item.started" && object(message.item).type === "mcp_tool_call") ||
         (message.type === "item.completed" && object(message.item).type === "agent_message"),
       stallMs: run.stallMs,
+      progressed: tries.progressed,
+      stuck: tries.stuck,
       busy: () => calls.size > 0,
       begin(stdin) {
         program?.send({ prompt: run.prompt });
@@ -831,10 +859,6 @@ async function execute(
       },
       onMessage(message) {
         program?.receive(message);
-        if (performance.now() - toldHeard >= 1_000) {
-          toldHeard = performance.now();
-          progress?.({ kind: "heard" });
-        }
         switch (message.type) {
           case "thread.started":
             return undefined;
@@ -850,14 +874,9 @@ async function execute(
             return begun ? { kind: "finished", reply } : undefined;
           case "turn.failed": {
             const cause = String(object(message.error).message ?? notice).slice(0, 300);
-            if (!begun) return { kind: "failed", reason: "unsupported", cause };
-            if (codexPlanLimitSaid(cause)) {
-              const limit = extractOwnAiLimit([cause]);
-              return { kind: "failed", reason: "plan-limit", ...(limit && { limit }), cause };
-            }
-            const authError =
-              /unauthorized|invalid[_ ]api[_ ]key|authentication failed|not logged in/i.test(cause);
-            return { kind: "failed", reason: authError ? "signed-out" : "service", cause };
+            const named = codexFailureSaid(cause);
+            if (named) return { ...named, cause };
+            return { kind: "failed", reason: begun ? "service" : "unsupported", cause };
           }
           case "item.started":
           case "item.updated":
@@ -917,7 +936,8 @@ async function execute(
       },
     });
   } catch (error) {
-    run.trace?.current()?.record("error", traceError(error));
+    if (!run.signal.aborted) run.trace?.current()?.record("error", traceError(error));
+    else if (begun) run.trace?.current()?.modelRequestsUnsaid();
     // Ended before its turn started (settings this Codex didn't take, a server that didn't start,
     // something it printed that no turn of a check shows): nothing reached the model, so the check
     // goes by its link.

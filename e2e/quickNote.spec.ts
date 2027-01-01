@@ -1,4 +1,5 @@
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { translate } from "../src/shared/i18n";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -8,6 +9,7 @@ import {
   panelOf,
   pointAndClick,
   pressHeldKeys,
+  pressToClose,
   recordMeeting,
   removeDataFolder,
   runCommand,
@@ -210,7 +212,7 @@ test("quick note: the panel never takes the keyboard by itself: not as it appear
 
 test("quick note: ⌃⌥N opens a collapsed or closed panel with the cursor in the field, the meeting's keys still ask while the field has the keyboard, and collapsing gives it back", async () => {
   test.setTimeout(90_000);
-  const { app, panel, meetingApp } = await recording();
+  const { app, window, panel, meetingApp } = await recording();
   await pointAndClick(panel, panel.getByTestId("panel-collapse"));
   await expect(panel.getByTestId("panel-pill")).toBeVisible();
 
@@ -230,16 +232,25 @@ test("quick note: ⌃⌥N opens a collapsed or closed panel with the cursor in t
 
   // Closed, it opens again for the field.
   await pointAndClick(panel, panel.getByTestId("panel-expand"));
-  await pointAndClick(panel, panel.getByTestId("panel-close"));
-  await expect.poll(() => panel.isClosed()).toBe(true);
+  await pressToClose(panel, panel.getByTestId("panel-close"));
   await pressHeldKeys(app, "note");
   const opened = await panelOf(app);
   await expect(fieldOf(opened)).toBeFocused();
   await expect.poll(() => keyboardOf(app, opened, meetingApp)).toEqual(TAKEN);
+
+  // ⌘K does the same: Quick note opens it in Note, and Ask about this call puts the field in Ask.
+  await pressToClose(opened, opened.getByTestId("panel-close"));
+  await runCommand(window, "meeting.quick-note", "Quick note");
+  const again = await panelOf(app);
+  await expect(fieldOf(again)).toBeFocused();
+  await expect(again.getByTestId("field-mode-note")).toBeChecked();
+  await runCommand(window, "meeting.question", translate("en", "meetings.question"));
+  await expect(again.getByTestId("field-mode-ask")).toBeChecked();
+  await expect(fieldOf(again)).toBeFocused();
   await app.close();
 });
 
-test('quick note: "/su" lists Sum up so far first and Enter asks it; Esc closes the list and clears the "/"; a "/" later in a line opens nothing', async () => {
+test('quick note: "/su" lists Sum up so far first and Enter asks it, as a click on a row does; Esc closes the list and clears the "/"; a "/" later in a line opens nothing', async () => {
   test.setTimeout(90_000);
   const { app, window, panel } = await recording();
   const field = fieldOf(panel);
@@ -263,6 +274,16 @@ test('quick note: "/su" lists Sum up so far first and Enter asks it; Esc closes 
   await expect(list).toBeVisible();
   await panel.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+
+  await panel.keyboard.type("/what");
+  await pointAndClick(
+    panel,
+    list.getByTestId("help-prompt").filter({ hasText: "What to ask next" }),
+  );
+  await expect(list).toHaveCount(0);
+  await expect(suggestion.last().getByTestId("help-heading")).toContainText("What to ask next");
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
 
@@ -358,7 +379,7 @@ test('quick note: closing the panel with a line in the field puts it in the Note
   const { app, window, panel } = await recording();
   await pointAndClick(panel, fieldOf(panel));
   await panel.keyboard.insertText("问一下上线时间");
-  await pointAndClick(panel, panel.getByTestId("panel-close"));
+  await pressToClose(panel, panel.getByTestId("panel-close"));
   await expect
     .poll(async () => (await noteLines(window)).map(([text]) => text))
     .toContain("问一下上线时间");

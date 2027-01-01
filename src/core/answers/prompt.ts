@@ -76,14 +76,6 @@ export function languageInstruction(
     : "- Write the Answer in the language of the Question itself, not the Documents'.";
 }
 
-const ON_SCREEN = "On screen now:";
-
-/** The line just before the Question when Documents are open on screen (#1334); "" for none. */
-export function onScreenLine(names: readonly string[]): string {
-  if (names.length === 0) return "";
-  return `${ON_SCREEN} ${names.map((name) => `"${listedName(name)}"`).join(", ")}`;
-}
-
 const inAttribute = (text: string) => listedName(text).replace(/"/g, "'");
 
 /** A sheet range as the model reads it: its header row, then its rows, tab-separated as the sheet has them. */

@@ -2,6 +2,7 @@ import { copyFile, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   expectDocumentCount,
@@ -1317,6 +1318,43 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
       .toBeLessThan(0.35);
   };
 
+  /**
+   * Shows the Document in a group at the least width any takes. The first group also holds the
+   * sidebar's button and the last one Windows' window buttons, so it is the middle one of three.
+   */
+  const inNarrowestGroup = async (look: () => Promise<void>) => {
+    await window.evaluate(async (least) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const now = async () => (await bridge.getLayout("main")).groups;
+      const [viewed, noted] = await now();
+      const note = noted?.tabs.find((tab) => tab.item.kind === "mind");
+      if (!viewed || !note) throw new Error("No Document beside a Note.");
+      await bridge.changeLayout("main", {
+        type: "split",
+        tabId: note.id,
+        side: "left",
+        copy: true,
+        groupId: viewed.id,
+      });
+      const room = (document.querySelector('[data-testid="tab-groups"]')?.clientWidth ?? 0) - 2;
+      await bridge.changeLayout("main", {
+        type: "resize",
+        widths: [370, least, room - 370 - least],
+      });
+    }, GROUP_MIN_WIDTH);
+    await expect(window.getByTestId("tab-group")).toHaveCount(3);
+    await expect.poll(() => widthOf(viewer)).toBeCloseTo(GROUP_MIN_WIDTH, 0);
+    await look();
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const [first, viewed] = (await bridge.getLayout("main")).groups;
+      if (!first || !viewed) throw new Error("No groups.");
+      await bridge.changeLayout("main", { type: "closeGroup", groupId: first.id });
+      await bridge.changeLayout("main", { type: "focus", groupId: viewed.id });
+    });
+    await expect(window.getByTestId("tab-group")).toHaveCount(2);
+  };
+
   const viewer = window.getByTestId("viewer");
   const header = viewer.getByTestId("viewer-header");
   for (const language of ["en", "zh-CN"] as const) {
@@ -1338,7 +1376,7 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     }
 
     // Verify fractional x.5 widths right below every fold threshold: zero half-pixel gap,
-    // every hidden tool offered at the TOP of ⋯, and page steps still visible at 306px.
+    // every hidden tool offered at the TOP of ⋯, and page steps still visible at the least width.
     await setWindowSize(app, window, 1440, 800);
     await ensureSidebarOpen();
 
@@ -1388,20 +1426,22 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     expect(firstIdAt354).toBe("viewer-menu-keep");
     await window.keyboard.press("Escape");
 
-    await setExactViewerWidth(306);
-    await assertHeaderClear(header, `${language} at 306px minimum pane`);
-    await pointAndClick(window, header.getByTestId("document-file-menu"));
-    await pointAndClick(window, actions.getByTestId("viewer-menu-area-select"));
-    const activeArea = header.getByTestId("viewer-area-select");
-    await expect(activeArea).toBeVisible();
-    await expect(activeArea).toHaveAttribute("aria-pressed", "true");
-    await assertHeaderClear(header, `${language} at 306px while selecting`);
-    await pointAndClick(window, activeArea);
-    await expect(activeArea).toBeHidden();
+    await inNarrowestGroup(async () => {
+      await assertHeaderClear(header, `${language} at the least width`);
+      await expect(header.getByTestId("pdf-zoom-in")).toBeHidden();
+      await pointAndClick(window, header.getByTestId("document-file-menu"));
+      await pointAndClick(window, actions.getByTestId("viewer-menu-area-select"));
+      const activeArea = header.getByTestId("viewer-area-select");
+      await expect(activeArea).toBeVisible();
+      await expect(activeArea).toHaveAttribute("aria-pressed", "true");
+      await assertHeaderClear(header, `${language} at the least width while selecting`);
+      await pointAndClick(window, activeArea);
+      await expect(activeArea).toBeHidden();
+    });
   }
 
   // Also cover uncheckable files (an image and a transcript): their disabled Check pill still
-  // counts as Check for the fold widths, and 306px never overflows.
+  // counts as Check for the fold widths, and the least width never overflows.
   await setLanguage(window, "en");
   await setWindowSize(app, window, 1440, 800);
   await ensureSidebarOpen();
@@ -1416,8 +1456,7 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
       window.getByTestId("document-file-actions").getByTestId("viewer-menu-keep"),
     ).toBeVisible();
     await window.keyboard.press("Escape");
-    await setExactViewerWidth(306);
-    await assertHeaderClear(header, `${name} at 306px minimum pane`, false);
+    await inNarrowestGroup(() => assertHeaderClear(header, `${name} at the least width`, false));
   }
 
   await app.close();

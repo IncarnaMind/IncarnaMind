@@ -10,8 +10,10 @@ import { quoteInUnits } from "../../../shared/locations";
 import { readableQuoteText } from "../../../shared/readableQuote";
 import { normaliseText } from "../../../shared/text";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { useCitedPage } from "../viewer/citedPageSaved";
 import { lineBox, type PageBox } from "../viewer/scannedText";
 
 /** What the core says of the Citation's quote: null until it answers, or when it isn't a scan's. */
@@ -34,7 +36,7 @@ export function useScannedQuote(attributes: CitationAttributes): ScannedQuote | 
           if (current) setScanned(answer);
         },
         // A card that can't say it was a scan is the card as it always was.
-        (error: unknown) => console.error(error),
+        (error: unknown) => logCaught(error),
       );
     return () => {
       current = false;
@@ -75,7 +77,7 @@ export function useReadableQuote(
           if (current && text) setRead({ quote, vault, text });
         },
         // A card that can't read the Document's text shows the quote as it can read it alone.
-        (error: unknown) => console.error(error),
+        (error: unknown) => logCaught(error),
       );
     return () => {
       current = false;
@@ -167,42 +169,17 @@ const dataUrlOf = (page: DrawnPage): string => {
  */
 function useScanPicture(attributes: CitationAttributes, scanned: ScannedText | null) {
   const { documentId, contentHash, pageFrom, pageTo, location, quote } = attributes;
-  const [drawn, setDrawn] = useState<DrawnPage | null>(null);
   // What is saved of a slide or a Word section is drawn with more than the page its lines are placed on.
   const placed = location?.kind !== "slide" && location?.kind !== "section";
   const one = placed && pageFrom !== null && pageTo !== null && pageFrom === pageTo;
-  useEffect(() => {
-    if (!documentId || !one || !quote || !scanned) return;
-    if (scanned.contentHash !== (contentHash ?? scanned.contentHash)) return;
-    let current = true;
-    let timer: number | undefined;
-    let tries = 0;
-    const stop = () => {
-      window.clearTimeout(timer);
-      current = false;
-    };
-    // The page is drawn in the background once its Citation is made: ask again for a while.
-    const ask = () => {
-      core
-        .readCitedPage({
-          documentId,
-          contentHash: contentHash ?? scanned.contentHash,
-          pageFrom,
-          pageTo,
-          location,
-        })
-        .then(
-          (page) => {
-            if (!current) return;
-            if (page) setDrawn(page);
-            else if (tries++ < 20) timer = window.setTimeout(ask, 600);
-          },
-          (error: unknown) => console.error(error),
-        );
-    };
-    ask();
-    return stop;
-  }, [documentId, contentHash, pageFrom, pageTo, location, quote, one, scanned]);
+  const version = scanned ? (contentHash ?? scanned.contentHash) : null;
+  const active =
+    Boolean(documentId && one && quote && scanned && version) && scanned?.contentHash === version;
+  const drawn = useCitedPage(
+    active && documentId && version && pageFrom !== null && pageTo !== null
+      ? { documentId, contentHash: version, pageFrom, pageTo, location }
+      : null,
+  );
   return useMemo((): ScanPicture | null => {
     if (!drawn || !scanned || pageFrom === null) return null;
     const page = scanned.pages.find((each) => each.page === pageFrom);
@@ -317,7 +294,7 @@ export function useScannedText(documentId: string | null): ScannedText | null {
         if (current) setScanned(text);
       },
       // A card that can't read the pages shows the quote alone.
-      (error: unknown) => console.error(error),
+      logCaught,
     );
     return () => {
       current = false;

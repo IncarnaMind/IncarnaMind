@@ -9,6 +9,7 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 const state = vi.hoisted(() => ({
   language: "en" as "en" | "zh-CN",
   format: "docx" as "docx" | "pdf",
+  topModal: null as HTMLDialogElement | null,
   preview: {
     fileName: "Memo.docx",
     pictures: [],
@@ -122,6 +123,7 @@ vi.mock("../../src/renderer/src/components/useScrollFade", () => ({
 
 vi.mock("../../src/renderer/src/components/useModal", () => ({
   useModal: () => undefined,
+  useTopModal: () => state.topModal,
 }));
 
 vi.mock("../../src/renderer/src/escapeDismiss", () => ({
@@ -486,4 +488,36 @@ describe("Export dialog Include questions visibility (#4303)", () => {
       expect(container.querySelector('[data-testid="export-include-questions"]')).not.toBeNull();
     });
   }
+});
+
+describe("ExportResultLine behind a modal dialog", () => {
+  afterEach(() => {
+    state.topModal = null;
+    vi.useRealTimers();
+  });
+
+  // protects=an export that finishes while a modal dialog (such as Settings) is open does not draw unreachable buttons behind the modal or expire its 10s dismiss timer unseen, and shows once the modal closes; fails_when=export-result renders while a modal is open or disappears before the modal closes
+  test("waits until a modal dialog closes before showing and starting its dismiss timer", async () => {
+    vi.useFakeTimers();
+    state.language = "en";
+    state.topModal = document.createElement("dialog") as unknown as HTMLDialogElement;
+
+    await act(() => {
+      useExports.setState({ result: { ...BASE_SAVED, at: Date.now() } });
+      root?.render(createElement(ExportResultLine, { mindId: MIND.id }));
+    });
+    expect(container.querySelector('[data-testid="export-result"]')).toBeNull();
+
+    await act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(useExports.getState().result).not.toBeNull();
+
+    state.topModal = null;
+    await act(() => {
+      root?.render(createElement(ExportResultLine, { mindId: MIND.id }));
+    });
+    expect(container.querySelector('[data-testid="export-result"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="export-open"]')).not.toBeNull();
+  });
 });

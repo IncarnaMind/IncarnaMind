@@ -107,6 +107,37 @@ async function exported(core: Core, mindId: string): Promise<string> {
 }
 
 describe("Edit with AI", () => {
+  // protects=a Note deleted while an edit waits keeps its original words and has no new Proposal on Restore; fails_when=the edit reopens its deleted rows as an empty Note.
+  test("deleting a Note while an edit is waiting keeps its words on Restore", async () => {
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const { core, mind, client } = await setUp(
+      editingModel(async ({ passage }) => {
+        calls++;
+        await waiting;
+        return `${passage} Added.`;
+      }),
+    );
+    const original = paragraph(text("Words to keep."));
+    writeMind(client, [original]);
+    await client.settled();
+    const editing = core
+      .editWithAi(wholeParagraph(client, mind.id, original.attrs.id, "improve"))
+      .catch(() => null);
+    await expect.poll(() => calls).toBe(1);
+    await core.deleteMind(mind.id);
+    release();
+    await editing;
+    await core.restore([{ kind: "mind", id: mind.id }]);
+    const restored = await connectToMind(core, mind.id);
+    expect(shownWithChanges(restored)).toEqual(["Words to keep."]);
+    expect(pendingProposals(restored.blocks)).toEqual([]);
+    core.close();
+  });
+
   test("a request comes back as Proposals, one per place that changed, and nothing changes until they are accepted", async () => {
     const calls: EditCall[] = [];
     const { core, mind, client } = await setUp(
@@ -144,6 +175,42 @@ describe("Edit with AI", () => {
     expect(await exported(core, mind.id)).toContain(
       "The tides here are strong and really regular.",
     );
+  });
+
+  // protects=a sentence that holds a no-break space, as French or text pasted from Word does, is changed only where its words change (#5175); fails_when=each such space reads as a change of its own
+  test("a no-break space the model gives back as an ordinary one is no change", async () => {
+    const { core, mind, client } = await setUp(
+      editingModel(() => "The tides here are strong and regular."),
+    );
+    const note = paragraph(text("The\u00a0tides here are\u00a0very strong\u00a0and regular."));
+    writeMind(client, [note]);
+    await client.settled();
+
+    const result = await core.editWithAi(wholeParagraph(client, mind.id, note.attrs.id, "shorten"));
+
+    expect(result).toMatchObject({ kind: "proposed", proposals: 1 });
+    expect(shownWithChanges(client)).toEqual([
+      "The\u00a0tides here are\u00a0[-very -]strong\u00a0and regular.",
+    ]);
+  });
+
+  // protects=full-width spaces, which a reader sees, are changed when the User asks for it, alone or with other words (#5175); fails_when=they count as ordinary ones, so the change shows nothing; no_claim=an indent at a paragraph's start, which never goes to the model
+  test.each([
+    ["alone", "六点", "出席：张伟[-\u3000-]{+ +}李娜，六点开放。"],
+    ["with other words", "七点", "出席：张伟[-\u3000李娜，六-]{+ 李娜，七+}点开放。"],
+  ])("a full-width space made an ordinary one is a change: %s", async (_case, time, expected) => {
+    const { core, mind, client } = await setUp(
+      editingModel(() => `出席：张伟 李娜，${time}开放。`),
+    );
+    const names = paragraph(text("出席：张伟\u3000李娜，六点开放。"));
+    writeMind(client, [names]);
+    await client.settled();
+
+    await core.editWithAi(
+      wholeParagraph(client, mind.id, names.attrs.id, "instruction", "全角空格改成半角"),
+    );
+
+    expect(shownWithChanges(client)).toEqual([expected]);
   });
 
   test("words added come after those they replace, with the marks of the words they replace", async () => {
@@ -558,6 +625,26 @@ describe("Edit with AI", () => {
     ]);
   });
 
+  test.each([
+    ["en", "Revenue fell by 12 percent.", "Revenue fell by 8 percent."],
+    ["zh-CN", "收入下降了12%。", "收入下降了8%。"],
+  ])("fixing a heading keeps its level (%s)", async (_language, before, after) => {
+    const { core, mind, client } = await setUp(editingModel(() => after));
+    const block = headingOf(before);
+    writeMind(client, [block]);
+    await client.settled();
+    const result = await core.editWithAi(
+      wholeParagraph(client, mind.id, block.attrs.id, "fix-sentence", "The source says 8 percent."),
+    );
+    expect(result.kind).toBe("proposed");
+    await resolveChanges(client, "accept");
+    expect(readMind(client).firstChild?.toJSON()).toMatchObject({
+      type: "heading",
+      attrs: { level: 2 },
+      content: [{ type: "text", text: after }],
+    });
+  });
+
   test("fix-sentence is refused with nothing to rest the rewrite on (#3383)", async () => {
     const calls: EditCall[] = [];
     const { core, mind, client } = await setUp(editingModel(({ passage }) => passage, calls));
@@ -943,6 +1030,24 @@ describe("Edit with AI", () => {
       ]);
     },
   );
+
+  test("a paragraph with a no-break space goes when the reply quotes it with an ordinary one (#5175)", async () => {
+    const { core, mind, client } = await setUp(
+      editingModel(() => "<removed>Work is full time, Monday to Friday.</removed>"),
+    );
+    const hours = paragraph(text("Work\u00a0is full time, Monday to\u00a0Friday."));
+    writeMind(client, [hours, paragraph(text("Pay is monthly."))]);
+    await client.settled();
+
+    await core.editWithAi(
+      wholeParagraph(client, mind.id, hours.attrs.id, "instruction", "Lose this one"),
+    );
+
+    expect(shownWithChanges(client)).toEqual([
+      "- Work\u00a0is full time, Monday to\u00a0Friday.",
+      "Pay is monthly.",
+    ]);
+  });
 
   // protects=a reply with no text and no quote changes nothing, whatever the request asks: with a reason it is a decline, nothing to propose with the reason said (#2180, #2589), without one it failed; fails_when=an empty reply to "Remove it" takes the paragraph out, or one to another request is written as text, or a decline is a failure; no_claim=how a real model words its reason.
   test("a reply of no text but why changes nothing and says its reason, whatever the request asks, and nothing is taken out", async () => {
@@ -1926,43 +2031,16 @@ describe("Changes out of date", () => {
     expect(shownWithChanges(client)).toEqual([
       "The tides are strong and [-really-]{+truly+} regular.",
     ]);
-
-    // Regenerate makes it again, as it was asked, from the words as they are now.
-    expect(
-      await core.regenerateProposal({
-        requestId: "again",
-        mindId: mind.id,
-        proposalId: stale ?? "",
-      }),
-    ).toMatchObject({ kind: "proposed", proposals: 1, outOfDate: 0 });
-    expect(calls.at(-1)).toMatchObject({ passage: "really", action: "improve" });
-    // A few words in a sentence: the model sees the words around them, to fit between and not repeat.
-    expect(calls.at(-1)?.prompt).toContain(
-      "<before>\nThe tides are strong and\n</before>\n\n<passage>\nreally\n</passage>\n\n<after>\nregular.\n</after>",
-    );
-    expect(calls.at(-1)?.system).toContain(
-      "The new text must fit between the words before and after it. Never repeat those words in it.",
-    );
     // A whole paragraph has no words around it.
     expect(calls[0]?.prompt).not.toContain("<before>");
     expect(calls[0]?.prompt).not.toContain("<after>");
-    expect(shownWithChanges(client)).toEqual([
-      "The tides are strong and [-really-]{+truly+} regular.",
-    ]);
-    expect(pendingProposals(client.blocks).map((proposal) => proposal.id)).not.toContain(stale);
-    expect(outOfDateProposals(client.blocks).size).toBe(0);
-    await resolveChanges(client, "accept");
-    expect(shownWithChanges(client)).toEqual(["The tides are strong and truly regular."]);
   });
 
-  test("a change out of date can be rejected; Regenerate keeps it when the model fails, and takes it away when there is nothing to change", async () => {
-    let reply: (passage: string) => string = () => "The tides are strong.";
-    const { core, mind, client } = await setUp(editingModel(({ passage }) => reply(passage)));
+  test("a change out of date can be rejected", async () => {
+    const { core, mind, client } = await setUp(editingModel(() => "The tides are strong."));
     const note = paragraph(text("The tides are very strong."));
     writeMind(client, [note]);
     await client.settled();
-    const again = (proposalId: string) =>
-      core.regenerateProposal({ requestId: `again-${++ids}`, mindId: mind.id, proposalId });
 
     await core.editWithAi(wholeParagraph(client, mind.id, note.attrs.id, "shorten"));
     expect(shownWithChanges(client)).toEqual(["The tides are [-very -]strong."]);
@@ -1972,29 +2050,9 @@ describe("Changes out of date", () => {
     await client.settled();
     const [stale] = pendingProposals(client.blocks).map((proposal) => proposal.id);
     expect([...outOfDateProposals(client.blocks)]).toEqual([stale]);
-
-    // The model fails: the change stays as it was.
-    reply = () => {
-      throw new Error("The model is down.");
-    };
-    expect(await again(stale ?? "")).toMatchObject({ kind: "failed" });
-    expect(shownWithChanges(client)).toEqual(["The tides are [-veery -]strong."]);
-
-    // The model gives the words back as they are: there is no change to make, so it goes.
-    reply = (passage) => passage;
-    expect(await again(stale ?? "")).toEqual({ kind: "unchanged" });
-    expect(shownWithChanges(client)).toEqual(["The tides are veery strong."]);
-    expect(await again(stale ?? "")).toEqual({ kind: "changed" });
-
-    // Rejecting one out of date works as for any change.
-    reply = () => "The tides are strong.";
-    await core.editWithAi(wholeParagraph(client, mind.id, note.attrs.id, "shorten"));
-    words.insert("The tides are v".length, "e");
-    await client.settled();
-    expect(outOfDateProposals(client.blocks).size).toBe(1);
     expect(await resolveChanges(client, "accept")).toEqual([]);
     expect(await resolveChanges(client, "reject")).toHaveLength(1);
-    expect(shownWithChanges(client)).toEqual(["The tides are veeery strong."]);
+    expect(shownWithChanges(client)).toEqual(["The tides are veery strong."]);
   });
 
   test("a change goes out of date when the words it removes are edited, not when the User writes in what it adds or elsewhere", async () => {
@@ -3861,27 +3919,6 @@ describe("An edit the User asked for (#880)", () => {
       });
     }
     expect(recorded.reduce((sum, entry) => sum + entry.characters, 0)).toBe(added.length);
-  });
-
-  test("Regenerate on a change isn't an edit the User asked for: its updates aren't named", async () => {
-    const { core, mind, client } = await setUp(editingModel(() => "The tides are strong."));
-    const note = paragraph(text("The tides are very strong."));
-    writeMind(client, [note]);
-    await client.settled();
-    const asked = await core.editWithAi(wholeParagraph(client, mind.id, note.attrs.id, "shorten"));
-    expect(asked).toMatchObject({ kind: "proposed" });
-    const [first] = pendingProposals(client.blocks);
-    const causes: (EditCause | undefined)[] = [];
-    const stop = core.on("mind.update", (event) => causes.push(event.cause));
-
-    await core.regenerateProposal({
-      requestId: "again",
-      mindId: mind.id,
-      proposalId: first?.id ?? "",
-    });
-    stop();
-
-    expect(causes.every((cause) => cause === undefined)).toBe(true);
   });
 });
 
@@ -7612,14 +7649,13 @@ describe("Unnamed structured blocks, stored proposal requests, and removal-only 
     ]);
   });
 
-  test("reads stored earlier-version answer and answer-added proposal requests and treats conversational replies over removesOnly regenerations as unchanged", async () => {
-    const { core, mind, client } = await noteOf(
+  test("reads stored earlier-version answer and answer-added proposal requests", async () => {
+    const { client } = await noteOf(
       plain(["Rent is 1,200 a month.", "Water is 30 a month."]),
       () => "That sentence is not present in the passage.",
     );
 
-    // Seed stored proposal request metadata as an earlier version wrote it (`source: "answer"`, `source: "answer-added"`, and a `removesOnly` edit-with-ai proposal)
-    const reqEdit = "req-removes-only";
+    // Seed stored proposal request metadata as an earlier version wrote it (`source: "answer"`, `source: "answer-added"`).
     client.doc.transact(() => {
       const requests = client.doc.getMap<unknown>(MIND_PROPOSAL_REQUESTS_FIELD);
       requests.set("req-answer", {
@@ -7639,23 +7675,6 @@ describe("Unnamed structured blocks, stored proposal requests, and removal-only 
         instruction: "Remove the note",
         removesOnly: true,
       });
-      requests.set(reqEdit, {
-        source: "edit-with-ai",
-        providerId: "prov-1",
-        modelId: "local-model",
-        createdAt: "2026-03-01T10:00:00.000Z",
-        action: "instruction",
-        instruction: "Remove the mention of electricity",
-        removesOnly: true,
-      });
-      const first = client.blocks.get(0);
-      if (first instanceof Y.XmlElement) {
-        first.setAttribute(PROPOSAL_ATTRIBUTE, {
-          id: "prop-rem-1",
-          request: reqEdit,
-          kind: "delete",
-        } as unknown as string);
-      }
     });
     await client.settled();
 
@@ -7675,16 +7694,6 @@ describe("Unnamed structured blocks, stored proposal requests, and removal-only 
       action: "instruction",
       instruction: "Remove the note",
       removesOnly: true,
-    });
-
-    const regenerated = await core.regenerateProposal({
-      requestId: "regen-1",
-      mindId: mind.id,
-      proposalId: "prop-rem-1",
-    });
-    expect(regenerated).toMatchObject({
-      kind: "unchanged",
-      said: "That sentence is not present in the passage.",
     });
   });
 });

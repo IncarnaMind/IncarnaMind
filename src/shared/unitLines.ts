@@ -1,4 +1,11 @@
-import { readStatedUnits } from "./figures";
+import {
+  currencyScaleMarker,
+  FiguresNotRead,
+  pageScale,
+  readFigures,
+  readStatedUnits,
+} from "./figures";
+import { memoized } from "./memo";
 
 /** The words that label a table's unit, as a line above it does. */
 export const UNIT_LABEL_WORDS =
@@ -30,3 +37,28 @@ export function isUnitLine(text: string, inTable = false): boolean {
   rest = rest.replace(LABELS, "").replace(PER, "");
   return !/[\p{L}\p{N}]/u.test(rest);
 }
+
+function readStatesUnitOrScale(text: string): boolean {
+  const line = text.trim();
+  if (line === "") return false;
+  if (isUnitLine(line)) return true;
+  try {
+    const stated = readStatedUnits(line);
+    const hasScale =
+      stated.length > 0 || pageScale(line) !== null || currencyScaleMarker(line) !== null;
+    if (!hasScale) return false;
+    return readFigures(line).every((figure) =>
+      stated.some((unit) => figure.start >= unit.start && figure.end <= unit.end),
+    );
+  } catch (error) {
+    if (error instanceof FiguresNotRead) return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether a line states a unit or scale for figures below it without stating a figure of its own:
+ * standalone unit lines ("单位：万元", "(in thousands)") and prose unit statements
+ * ("All amounts below are in USD thousands.", "以下金额单位为千美元").
+ */
+export const statesUnitOrScale = memoized(512, (text: string) => text, readStatesUnitOrScale);

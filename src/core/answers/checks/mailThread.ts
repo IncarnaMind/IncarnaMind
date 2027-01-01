@@ -10,7 +10,7 @@ import { perNote } from "../../../shared/memo";
 import { verificationOf } from "../../../shared/verification";
 import { textBlocks } from "../../proposals/write";
 import { textOf } from "./readText";
-import { everySentence, keptAsView, markedSentences, type SelectedSentence } from "./sentences";
+import type { SelectedSentence } from "./sentences";
 
 function quoteOf(element: Y.XmlElement): { quoted: boolean; mail: boolean } {
   let quoted = false;
@@ -63,12 +63,4 @@ export function outsideMailThread(blocks: Y.XmlFragment, element: Y.XmlElement):
   }
   const to = textOf(element).length;
   return to > from ? [...out, { from, to }] : out;
-}
-
-/** The Note's own sentences a contradiction watch reads: none the User keeps as their view. */
-export function sentencesToWatch(blocks: Y.XmlFragment): readonly SelectedSentence[] {
-  const marks = markedSentences(blocks);
-  return withoutMailThread(blocks, everySentence(blocks)).filter(
-    (sentence) => !keptAsView(marks, sentence),
-  );
 }

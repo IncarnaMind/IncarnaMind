@@ -37,8 +37,8 @@ describe("on a full disk", () => {
     });
   }, 30_000);
 
-  // protects=a page opens on a full disk though the window's tabs can't be kept, and they are kept with the next change; fails_when=going to a page throws because its tab can't be written.
-  test("a page still opens, and its tab is kept with the next change", async () => {
+  // protects=a page opens on a full disk though the window's tabs can't be kept, and they are kept with the next change or at the quit (#5195); fails_when=going to a page throws because its tab can't be written.
+  test("a page still opens, and its tab is kept with the next change, or as the app quits", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir);
@@ -53,8 +53,13 @@ describe("on a full disk", () => {
     expect(shown(await core.changeLayout("main", { type: "open", item }))).toContainEqual(item);
     free();
     await core.changeLayout("main", { type: "open", item: { kind: "library" } });
+    const freed = fillDisk(dataDir);
+    await core.changeLayout("main", { type: "open", item: { kind: "home" } });
+    freed();
     await core.close();
     const again = startCore(dataDir);
-    expect(shown(await again.getLayout("main"))).toContainEqual(item);
+    const tabs = shown(await again.getLayout("main"));
+    expect(tabs).toContainEqual(item);
+    expect(tabs).toContainEqual({ kind: "home" });
   }, 30_000);
 });

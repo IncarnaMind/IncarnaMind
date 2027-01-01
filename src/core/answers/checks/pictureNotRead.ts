@@ -52,7 +52,7 @@ function askedOf(blocks: Y.XmlFragment, checkId: string, title: string): Asked |
     verification,
     createTableCache(),
     title,
-  )(marked.element);
+  )({ ...marked, text: marked.check.text });
   const frames = new Map<number, AgentCheckFrame>(frame ? [[1, { id: 1, ...frame }]] : []);
   const sentence = {
     n: 1,

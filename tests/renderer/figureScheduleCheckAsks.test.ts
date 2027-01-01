@@ -99,7 +99,9 @@ vi.mock("../../src/renderer/src/components/ExportResultLine", () => ({
 }));
 vi.mock("../../src/renderer/src/components/SearchPicker", () => ({ SearchPicker: () => null }));
 vi.mock("../../src/renderer/src/exports", () => ({ exportFigureSchedule: vi.fn() }));
-vi.mock("../../src/renderer/src/checks", () => ({ stopCheck: vi.fn() }));
+vi.mock("../../src/renderer/src/checks", () => ({ useChecks: () => false }));
+vi.mock("../../src/renderer/src/askedAgent", () => ({ useAskedAgent: () => null }));
+vi.mock("../../src/renderer/src/itemCheck", () => ({ stopItemCheck: vi.fn() }));
 vi.mock("../../src/renderer/src/editor/figureActions", () => ({
   addFigureCitation: vi.fn(),
   changeFiguresToSource: started.change,

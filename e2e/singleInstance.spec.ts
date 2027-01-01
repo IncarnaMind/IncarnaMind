@@ -824,7 +824,7 @@ for (const language of ["en-US", "zh-CN"]) {
 
 for (const { language, succeeds, quitDelay } of [
   { language: "en", succeeds: true, quitDelay: 0 },
-  { language: "en", succeeds: true, quitDelay: 6_000 },
+  { language: "en", succeeds: true, quitDelay: 12_000 },
 ] as const) {
   test(`an update ${succeeds ? "succeeds" : "fails after a second start"}, closes its owned core and reopens (${language}, quit delay ${quitDelay} ms)`, async () => {
     test.setTimeout(120_000);

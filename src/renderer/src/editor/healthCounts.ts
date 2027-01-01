@@ -36,8 +36,8 @@ import { isLeftOut } from "../../../shared/mailThread";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import { countSentence, countTable, type NoteHealth } from "../../../shared/noteHealth";
 import { isLabelAlone } from "../../../shared/rowResults";
-import { onlyNamesItsTable } from "../../../shared/sentences";
-import { withRecuts } from "../../../shared/skippedRecuts";
+import { INLINE_NODE, isClaim } from "../../../shared/sentences";
+import { ALL_LINES_READS, withRecuts } from "../../../shared/skippedRecuts";
 import { leavesCheckShort } from "../../../shared/unreadKinds";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
@@ -53,6 +53,7 @@ import {
   workbookCellClaim,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
+import { blankAnswersOf } from "./blankAnswers";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
 import { footnotePlaces } from "./footnotePlaces";
@@ -60,6 +61,7 @@ import type { KeptPlace } from "./keptMarks";
 import { lineText, mailThreadOnPage } from "./mailThread";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { sentencesOf } from "./paragraphSentences";
+import { isSwitchedOff } from "./questionSchema";
 import { recutKeysOn, skippedOn } from "./referenceBlocks";
 import {
   cellsOfCheckedRow,
@@ -71,7 +73,7 @@ import {
   rowsLeftOutIn,
   tablesIn,
 } from "./rowResults";
-import { inValueCell, noFigureCells } from "./tableGrids";
+import { formLabelCells, inValueCell, noFigureCells, rowNameCells } from "./tableGrids";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
@@ -109,6 +111,7 @@ export interface SentenceInput {
   omitted?: readonly KeptMark[];
   /** Whether the Note keeps the run a bound table names; one it lost is counted as a typed table. */
   tableKept?: (table: ProseMirrorNode) => boolean;
+  captionTitle?: (attributes: Record<string, unknown>) => string | null;
   /** A verified file's metadata, used for per-cell workbook framing and unified skip keys (#3920). */
   verification?: Verification | null;
   /** A verified workbook's cells when no full `Verification` is supplied (unit tests). */
@@ -117,6 +120,8 @@ export interface SentenceInput {
   headings?: boolean;
   /** The User asked for the mail thread below their draft to be checked too (`mailThreadChecked`). */
   threadChecked?: boolean;
+  wasChecked?: boolean;
+  checkReads?: number;
 }
 
 export interface NoteHealthInput extends SentenceInput {
@@ -142,7 +147,9 @@ export interface SentencePlace {
   blockId: unknown;
   /** It is in a table cell. */
   inTable: boolean;
+  hasFigures?: boolean;
   heading?: boolean;
+  noteHeading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -167,12 +174,19 @@ const inBlocks = (
   return false;
 };
 
-const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
-  let holds = false;
+const isGeneratedCaption = (
+  paragraph: ProseMirrorNode,
+  titleOf: SentenceInput["captionTitle"],
+): boolean => {
+  let marker: ProseMirrorNode | null = null;
+  let other = false;
   paragraph.forEach((child) => {
-    if (child.type.name === ANALYSIS_TABLE_NODE) holds = true;
+    if (child.type.name === ANALYSIS_TABLE_NODE && !marker) marker = child;
+    else if (!child.isText) other = true;
   });
-  return holds;
+  if (!marker || other) return false;
+  const title = titleOf?.((marker as ProseMirrorNode).attrs);
+  return title != null && lineText(paragraph).replaceAll(INLINE_NODE, "").trim() === title.trim();
 };
 
 /** Hears each sentence a check reads, a footnote's where its number stands, and each Analysis's table. */
@@ -184,14 +198,23 @@ function eachSentence(
 ): void {
   const input = { ...given, claims: given.claims.filter((claim) => !claim.footnote) };
   const heard: { at: number; hear(): void }[] = [];
+  const switchedOff: { from: number; to: number }[] = [];
+  doc.forEach((node, from) => {
+    if (isSwitchedOff(node)) switchedOff.push({ from, to: from + node.nodeSize });
+  });
   const visit = (place: SentencePlace) => {
+    if (
+      place.claim === null &&
+      switchedOff.some(({ from, to }) => place.from >= from && place.from < to)
+    )
+      return;
     heard.push({ at: place.from, hear: () => hear(place) });
   };
   const visitTable = (table: ProseMirrorNode, at: number) => {
     heard.push({ at, hear: () => hearTable?.(table, at) });
   };
   const disjointClaims = claimsDisjoint(input.claims);
-  const skipped = skippedOn(doc, input.skipped ?? []);
+  const skipped = skippedOn(doc, input.skipped ?? [], (input.checkReads ?? 0) >= ALL_LINES_READS);
   const appRecordLines =
     input.appRecordLines && input.appRecordLines.size > 0
       ? withRecuts(input.appRecordLines, recutKeysOn(doc))
@@ -227,8 +250,15 @@ function eachSentence(
   >();
   let tableHeadings: string[] = [];
   let tableAt: { node: ProseMirrorNode; pos: number } | null = null;
-  const inNoFigureCell = (cellPos: number | null) =>
-    tableAt !== null && cellPos !== null && noFigureCells(tableAt.node).has(cellPos - tableAt.pos);
+  const saysNothing = (cellPos: number | null, words: string, isKept: boolean) => {
+    if (tableAt === null || cellPos === null) return false;
+    const at = cellPos - tableAt.pos;
+    return (
+      (perCellWorkbook && isDash(words) && noFigureCells(tableAt.node).has(at)) ||
+      ((perCellWorkbook || inNote) && formLabelCells(tableAt.node).has(at)) ||
+      (inNote && !isKept && rowNameCells(tableAt.node).has(at))
+    );
+  };
   const walk = (
     node: ProseMirrorNode,
     pos: number,
@@ -389,12 +419,7 @@ function eachSentence(
       descendToTables();
       return;
     }
-    if (
-      node.type.name === "paragraph" &&
-      holdsTableMarker(node) &&
-      onlyNamesItsTable(lineText(node))
-    )
-      return;
+    if (node.type.name === "paragraph" && isGeneratedCaption(node, input.captionTitle)) return;
     if (node.type.name === CHART_NODE) {
       const chart = readChart(node.attrs);
       if (chartPoints(chart).length === 0 || fromAnalysisOnly(chart)) return;
@@ -405,6 +430,7 @@ function eachSentence(
       const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
       visit({
         kind: "chart",
+        hasFigures: true,
         from,
         to,
         text,
@@ -449,8 +475,10 @@ function eachSentence(
       const words = sentence.text;
       const { hasFigures } = sentence;
       const claim = claimOverlapping(input.claims, disjointClaims, from, to);
+      if (isHeading && input.headings !== true && claim === null) continue;
+      const isKept = keptOn(kept, { from, to, text: words });
       if (claim === null && isLeftOut(leftOut, sentence.from - 1)) continue;
-      if (claim === null && perCellWorkbook && isDash(words) && inNoFigureCell(cellPos)) continue;
+      if (claim === null && saysNothing(cellPos, words, isKept)) continue;
       if (
         perCellWorkbook &&
         cellInfo &&
@@ -492,9 +520,10 @@ function eachSentence(
         check: claim?.shown ?? null,
         // As the core sends it: a value cell's figure is never left out by another sentence's words.
         skipped: skippedByWorkbook || keptOn(input.omitted ?? [], { from, to, text: words }),
-        kept: keptOn(kept, { from, to, text: words }),
+        kept: isKept,
         allLines:
-          input.headings === true && (!table || (cellPos !== null && rowStarts.has(cellPos))),
+          inNote ||
+          (input.headings === true && (!table || (cellPos !== null && rowStarts.has(cellPos)))),
       });
       visit({
         from,
@@ -504,7 +533,9 @@ function eachSentence(
         citations: sentence.cited.map((each) => ({ ...each, pos: pos + each.pos })),
         blockId,
         inTable: table,
+        hasFigures,
         ...(isHeading && { heading: true }),
+        ...(isHeading && inNote && { noteHeading: true }),
         state,
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
         ...(skippedByWorkbook && { skippedByCheck: true }),
@@ -524,10 +555,20 @@ function eachSentence(
 
 export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHealth {
   const health = emptyHealth();
+  let substantive = Boolean(
+    input.wasChecked ||
+      input.verification ||
+      input.workbook ||
+      input.headings ||
+      input.claims.length ||
+      input.kept?.length,
+  );
   eachSentence(
     doc,
     input,
-    (place) =>
+    (place) => {
+      if (isClaim(place.text) || place.hasFigures || place.citations.length || place.claim)
+        substantive = true;
       countSentence(
         health,
         {
@@ -539,14 +580,25 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
         },
         input.unexamined,
         input.unchecked,
-      ),
+      );
+    },
     (table, pos) => {
       const shown = input.tableShown?.(table);
-      if (shown) countTable(health, pos, shown);
+      if (shown) {
+        substantive = true;
+        countTable(health, pos, shown);
+      }
     },
   );
+  if (!substantive) {
+    const quiet = emptyHealth();
+    quiet.unreadPlaces = unreadPlacesOf(doc);
+    quiet.blankAnswers = blankAnswersOf(doc);
+    return quiet;
+  }
   health.lookClaims.sort((a, b) => a - b);
   health.unreadPlaces = unreadPlacesOf(doc);
+  health.blankAnswers = blankAnswersOf(doc);
   return health;
 }
 
@@ -608,11 +660,21 @@ export function sentencesToCheck(
   within?: (place: SentencePlace) => boolean,
   omitted: readonly KeptMark[] = [],
   threadChecked = false,
+  captionTitle?: SentenceInput["captionTitle"],
+  checkReads?: number,
 ): SentencePlace[] {
   const places: SentencePlace[] = [];
   eachSentence(
     state.doc,
-    { claims: shownClaims(state), skipped, kept: keptSpans(state), omitted, threadChecked },
+    {
+      claims: shownClaims(state),
+      skipped,
+      kept: keptSpans(state),
+      omitted,
+      threadChecked,
+      captionTitle,
+      checkReads,
+    },
     (place) => {
       if (place.state.kind === "to-check" && (!within || within(place))) places.push(place);
     },

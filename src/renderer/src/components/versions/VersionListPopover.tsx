@@ -3,9 +3,11 @@ import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import type { ItemVersion, ItemVersionList, VersionTarget } from "../../../../core/api";
 import { type FoldedVersionRow, foldAutosaves } from "../../../../core/versions/folding";
 import { Popover } from "../../editor/Popover";
+import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
 import { InlineName } from "../InlineName";
 import { ChevronDownLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../icons";
+import { ProblemLine } from "../ProblemLine";
 import { iconButtonClass } from "../ui";
 import { renameItemVersion } from "./useVersions";
 import {
@@ -42,6 +44,8 @@ export function VersionListPopover({
   anchor,
   target,
   list,
+  problem,
+  onRetry,
   activeVersionId,
   onSelect,
   onClose,
@@ -49,6 +53,8 @@ export function VersionListPopover({
   anchor: Element;
   target: VersionTarget;
   list: ItemVersionList;
+  problem?: unknown | null;
+  onRetry?(): void;
   /** The version currently shown in the tab, or null when viewing current. */
   activeVersionId: string | null;
   onSelect(version: ItemVersion): void;
@@ -124,13 +130,14 @@ export function VersionListPopover({
           <div className="version-rename-wrap">
             <InlineName
               value={version.name ?? ""}
+              draftKey={`version:${target.kind}:${target.id}:${version.id}`}
               label={t("versions.name.label")}
               placeholder={t("versions.name.add")}
               clearable
               testId="version-rename-input"
               onCommit={(name) => {
                 setRenamingId(null);
-                void renameItemVersion(target, version.id, name || null);
+                return renameItemVersion(target, version.id, name || null);
               }}
               onCancel={() => setRenamingId(null)}
             />
@@ -221,6 +228,15 @@ export function VersionListPopover({
         onKeyDown={handleKeyDown}
         className="version-popover"
       >
+        {problem != null && (
+          <ProblemLine
+            testId="version-list-problem"
+            className="version-footer"
+            action={onRetry ? { label: t("answer.error.retry"), onClick: onRetry } : undefined}
+          >
+            {errorMessage(problem, t)}
+          </ProblemLine>
+        )}
         {groups.length === 0 ? (
           <p className="version-footer">{t("versions.list.empty")}</p>
         ) : (

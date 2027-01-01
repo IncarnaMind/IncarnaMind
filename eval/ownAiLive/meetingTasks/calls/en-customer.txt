@@ -1,0 +1,373 @@
+# Fernway sells a booking system to Brookmead Vets: a customer call, the User on one side, two people on the other.
+Me: Hello, Grace, hi. Can you hear me all right?
+Grace: Hi, Tom. Yes, perfectly. I've got Daniel with me, he looks after all our computers.
+Daniel: Hello. We're in the staff room, so if you hear a dog, it's a dog.
+Me: That's quite all right. Nice to meet you properly, Daniel, I think we've only written to each other.
+Daniel: We have. Mostly about printers.
+Grace: Tom, before I forget, could you send me the uptime report for last month today? Our owner likes to see it before the weekend. {t1}
+Me: Of course. You'll have it today. {t1b}
+Grace: Lovely, thank you. He doesn't read it, but he likes to have it.
+Me: I've got a few of those. So how is everybody? How was your week?
+Grace: Busy. It's rabbits this week, for some reason. We've had eleven rabbits since Monday.
+Daniel: Twelve. There's one in the kitchen.
+Me: Why is there one in the kitchen?
+Daniel: It doesn't like the cats.
+Me: That makes sense. Okay. I had three things on my list for today. How the first two branches are getting on, then the Ashby branch, because that's the next one, and then anything that's bothering you. Is there something you'd like to add?
+Grace: The reminders. The text messages. I'd like to talk about those.
+Me: Good, reminders. Daniel, anything from you?
+Daniel: The old records, at some point. And printers, sorry.
+Me: Never apologise for printers. All right, let's start with how it's going. Grace, you're at the main branch most of the time. What's it like?
+Grace: Honestly, it's much better than I'd feared. The first week was hard, because everybody kept looking for the button that used to be on the left. And now it's on the right. And by about the second Wednesday nobody mentioned it any more.
+Me: That's about normal. It's usually eight or nine days.
+Grace: The thing that people really like is that they can see all the vets next to each other. Before, you had to click on each one, so the receptionist would say "I'll just have a look", and then there'd be a very long silence.
+Daniel: With the hold music.
+Grace: With the hold music, which is a man playing the pan pipes.
+Me: I've heard it. It's very memorable.
+Grace: So that's good. And at the Millbrook branch they're a bit slower, but they've got two new people, and I think they're learning everything at the same time. The computer, the animals, where the tea is.
+Me: Is there anything they're doing on paper still?
+Grace: They write the walk-ins on paper first and put them in afterwards. I've stopped fighting that. It takes them a minute.
+Me: That's fine. I wouldn't fight it either. What about the people who've left? When I looked at your account I saw thirty-one users, and I think you told me you've got twenty-six people.
+Daniel: Ah. Yes. That'll be the ones that left in the summer. And there's one called Test.
+Me: There's always one called Test. So, Daniel, could you send me the list of everyone who's left by Thursday, and I can see that you don't pay for them? {t2}
+Daniel: By Thursday, yes, that's easy. I've got it in the starters and leavers sheet. {t2b}
+Grace: Are we paying for Test?
+Me: You've been paying for Test since May, I'm afraid.
+Grace: I hope he's working hard.
+Daniel: He's never been late.
+Me: Ha. And how are the screens? The last time we spoke, there was one that went black in the afternoons.
+Daniel: That was the sun. No, really. It's by the window, it got too hot. We turned it round.
+Me: That's the best bug I've had all year.
+Grace: And the bill. We had that mix-up with the address on the invoices.
+Me: Yes. I've already moved all your invoices over to the new address. I did that last week, and the December one came out right. {n1}
+Grace: Oh, it did, I saw it. Good. That's one less thing.
+Me: That's one less thing. Okay. So shall we do Ashby?
+Grace: Yes, please. Ashby's the one I lie awake about.
+Me: Tell me why.
+Grace: Because it's the oldest one, and because of Margaret. Margaret has been on the front desk for twenty-two years and she has a system. It's a paper diary, with four colours of pen, and nobody else can read it. And it works. That's the terrible thing, it does work.
+Me: What are the four colours?
+Grace: Blue is a normal visit, red's an operation, green is that they haven't paid, and purple, we think, means the owner's difficult.
+Daniel: Purple's for the ones that bite.
+Grace: The owners or the animals?
+Daniel: I never asked.
+Me: I'd love to meet Margaret. We do have colours, you know. She could have her purple.
+Grace: Honestly, if you show her that, that's half of it done.
+Me: Then she'll like the training. Let's talk about that, then, the training day at Ashby. I thought the twenty-first would work, in the morning. I'd drive over and do it there with everyone at the front desk. {c1}
+Grace: The twenty-first. Let me see. Yes, that looks all right to me. {c1b}
+Me: Good. I'll be there on the twenty-first then. It's about three hours, and the last hour is usually people asking me about their phones.
+Daniel: They will do that.
+Me: I don't mind. Who should be in the room? I don't need everybody. It works best if there are two people who then become the ones that everybody else asks.
+Grace: So not all six.
+Me: Not all six. Two who are patient. It doesn't matter if they're good with computers, it matters that they don't sigh.
+Grace: That rules out a few. Okay, I'll choose the two people from the front desk for the training, and I'll let you know who they are by Tuesday. {t11}
+Me: By Tuesday is perfect. {t11b}
+Daniel: Not Kevin.
+Grace: Not Kevin. Kevin sighs.
+Me: And then going live. We've got a choice there. Some people like to go on a Monday, because it's a clean week, and some people like a quiet day.
+Grace: Mondays are awful. Everybody's pet gets ill on a Sunday.
+Daniel: It's when they eat things. The barbecue, and so on.
+Me: In January?
+Daniel: You'd be surprised.
+Me: So what's your quietest day?
+Grace: Wednesday. Wednesday afternoon it's practically only nail clipping.
+Me: Then let's not do a Monday. What about Wednesday the fourth of February? That's two weeks after the training, so it's still fresh, and it gives us time if there's a surprise.
+Grace: Two weeks after. Yes. And we've no holidays that week. Daniel?
+Daniel: The fourth's fine with me. I'll be there anyway.
+Grace: Then let's fix it. Ashby goes live on the fourth of February. {t8}
+Me: The fourth of February. Good. It's a decision. {t8b}
+Grace: I feel better already. It's when it's floating about that I can't sleep.
+Me: It's always better with a date on it.
+~6
+Daniel: Somebody ought to tell them, though. At Ashby. They know it's coming, but they don't know it's the fourth. And they'd rather hear it from us than read it on the noticeboard. {t3}
+Grace: I'll do it. I'm over there on Friday anyway, so I'll tell them then. {t3b}
+Daniel: Take biscuits.
+Grace: I always take biscuits.
+Me: What kind?
+Grace: The ones with the jam in. Margaret likes the ones with the jam in.
+Me: See, that's proper change management. People write books about that.
+Grace: They should just write "biscuits".
+Me: Right. One more thing on Ashby. The equipment. What have they got on the front desk?
+Daniel: They've got one computer from about the time of the Olympics.
+Me: Which Olympics?
+Daniel: I'd rather not say. It runs. It'll run a web page, and that's all you need.
+Me: It is all we need. And in the consulting rooms?
+Daniel: Two of the three have got something. The third one's got a very nice shelf.
+Me: Because it's quite handy if the vet can see the next patient without coming out. We've got a few tablets here that we lend out. I could organise a loan tablet for you for that third room. {c3}
+Grace: Oh, that would be good, yes. {c3b}
+Me: Okay, I'll sort that out, then.
+Daniel: Has it got a cover? Things get licked.
+Me: It's got a cover. It's got a very thick rubber cover, actually, because it was at a nursery before.
+Grace: Same thing, really.
+Me: Same thing. Now, the reminders. Grace, that was you.
+Grace: Yes. So at the moment the text goes out the day before, twenty-four hours. And people do read it. But then they ring us at five in the afternoon to cancel for nine the next morning, and I can't fill that.
+Me: No.
+Grace: I had seven gaps last week. Seven. That's a morning.
+Me: And how many people do you have on the waiting list, normally?
+Grace: For the main branch about fifteen. They'd come if I could give them a day's notice. That's what gets me. The people are there.
+Me: So some of our customers send it earlier. Two days, usually. Some of them send two, one at two days, one on the morning itself, but honestly I think that annoys people.
+Daniel: I get about four from my dentist. I've started to dislike him.
+Grace: I don't want to be the dentist.
+Me: Nobody wants to be the dentist. We looked at it across everybody last year. If you go from one day to two days, you get about the same number of people cancelling, but you get them earlier, so roughly six in ten of the gaps can be filled again.
+Grace: Six in ten. So of my seven I'd get four back.
+Me: About four, yes.
+Daniel: What about people who forget again in between?
+Me: It goes up a tiny bit. It's about one in a hundred.
+Grace: I can live with one in a hundred. Okay, yes. Let's do that. The reminders go out forty-eight hours before, not twenty-four, at all the branches. {t9}
+Me: Forty-eight hours, all branches. Agreed. And I've just changed it while we're talking, so that's on now. {t9b}
+Grace: Just like that?
+Me: It's a little box with a number in it.
+Daniel: I like it when it's a little box with a number in it.
+Grace: How many of those do we actually send, by the way? Can you look that up for me? I've always wondered. {n3}
+Me: The texts? One second, I've got it open. In November it was four thousand one hundred and twelve. {n3b}
+Grace: Four thousand! Goodness. No wonder the phone people love us.
+Me: It's about average for three branches, actually.
+Daniel: Do any of them bounce?
+Me: Eighty or so. It's mostly people who've typed in a landline.
+Daniel: Or people who've given you the number of the vet they used to go to.
+Me: Yes, we do get that as well.
+~5
+Grace: Can I say something about the words, though? In the message. Because at the moment it says "Your appointment is on", and then it's the pet's name with a capital letter in a funny place, and one gentleman thought that he was the one with the appointment.
+Me: Oh no.
+Grace: He came in and he sat down and he said his knee hurt.
+Me: What did you do?
+Grace: We were very kind to him. And we did do the cat.
+Daniel: The cat was fine.
+Me: That's wonderful. All right, so the wording could be a bit clearer. You can change that yourself, there's a page with the texts on it. You've got a hundred and sixty letters.
+Grace: I saw that page. I was scared of it.
+Me: You can't break anything there. The worst that happens is that it sends two messages.
+Grace: And that costs double.
+Me: It costs double, yes. Well, that's three pence.
+Daniel: Times four thousand.
+Me: Okay, fair enough. That's a hundred and twenty pounds. Keep it under a hundred and sixty letters.
+Grace: While we're on writing, there's the note for the pet owners as well. For Ashby. So that they know they can book online from February. I thought a sheet of paper on the counter, and the same thing in an email. I'll write that. {c2}
+Me: Good idea. A short one. {c2b}
+Grace: A very short one. People don't read. They look at the picture of the dog.
+Me: Then put the picture of the dog next to the web address.
+Grace: That's clever.
+Daniel: I'd thought about one of those square codes, on the door. You point your phone at it and you're in the booking page. You could have one on the bin outside as well. {n2}
+Grace: On the bin. {n2b}
+Daniel: Well, people stand there. With the dog. They've got a hand free.
+Grace: They really haven't, Daniel.
+Me: Ha. I've seen it on a door. I've never seen it on a bin.
+Daniel: I'm ahead of my time.
+Me: You are. Okay. Opening hours. This is a small one but it bites people. The system shows the opening hours that were put in at the start, and I noticed that Millbrook says it's open on Christmas Day.
+Grace: It isn't!
+Me: No, I thought not. And Ashby's are still empty, of course. So the easiest way is that every branch checks its own opening hours in the system, holidays and all, by the fifteenth of January. They know them best. {t4}
+Grace: Yes. Each branch does its own. That's fair, I don't know when Millbrook has lunch. {t4b}
+Daniel: Nobody knows when Millbrook has lunch.
+Me: It takes five minutes. It's under settings, and then there's a picture of a clock.
+Grace: And if somebody does come on Christmas Day?
+Me: Then there's a person with a dog and a very long face outside your door.
+Grace: We had that once. It was New Year's Day. He'd driven an hour. Our vet lives round the corner, so she came down in her slippers.
+Me: That's dedication.
+Grace: She was wonderful. She said the slippers were ruined.
+~8
+Me: Let me ask you about numbers a bit, because you've had it for two months now at the main branch. Are you seeing any difference? In the number of visits, I mean.
+Grace: So I looked at this for our owner. In November we had nine hundred and forty visits at the main branch, and the year before it was eight hundred and eighty. So it's up, but I can't say that's the system. We've also got a new vet, and she's quick.
+Me: What about the phone?
+Grace: The phone is the big one. We used to get around a hundred and twenty calls a day and now it's about eighty. And it's the short ones that have gone. The "can I come on Thursday" ones.
+Me: So the ones that are left are longer.
+Grace: They're longer and they're sadder. But that's what we're there for.
+Me: And how many people book online?
+Daniel: Thirty-eight per cent, last month. I've got a graph. I've got a lot of graphs.
+Grace: He really has.
+Me: Thirty-eight's good for the second month. We normally see about thirty.
+Daniel: It's Sunday evenings, mainly. There's a big bump at nine o'clock on a Sunday.
+Me: Everybody has that bump. We call it the Sunday bump.
+Grace: That's when they look at the dog and think, hm.
+Me: Exactly. One of our other customers had an awful time with that, by the way. A practice up in the north. Their old system went down on a Saturday, and their manager had to type in every single appointment again by hand before Monday morning. Six hundred of them. {n4}
+Grace: By hand? On her own?
+Me: On her own, with a printout and a pot of coffee. She told me that she still dreams in half-hour slots.
+Grace: Poor woman. I'd have gone home.
+Me: She's got us now, so she sleeps.
+Daniel: That's a good line. You should put that on the website.
+Me: Marketing wouldn't let me.
+Daniel: So can we do the old records now? Because it's sort of the same subject.
+Me: Yes. Go on. What have you got?
+Daniel: So the vaccination records at Ashby. They're in a thing called PetFile, that's from two thousand and three. It does export, but it exports, um, one file per animal. So I've got nine thousand little files.
+Me: Nine thousand. What's in one of them?
+Daniel: It's text. A name, a date, what they were given, and then some sort of code that nobody can explain. And sometimes just the word "see card".
+Me: See card?
+Daniel: There's a card. In a drawer. I've seen the drawer.
+Me: How big is the drawer?
+Daniel: It's more of a cupboard.
+Me: Okay. Well, I'm not frightened of nine thousand files. I'm a bit frightened of the cupboard. How many say "see card"?
+Daniel: I haven't counted. It's not a lot. I'd say one in fifty.
+Me: Then let me think about that for a moment, and we'll come back to it, because I'd like to ask you about the dates in there. Are you all right for time, both of you?
+Grace: I'm all right until quarter to.
+Daniel: Same.
+Me: Good. Then let's do money quickly, while I've got Grace, and then go back to the cupboard.
+Grace: Money. Yes. Two things. Because we'll need two more licences, for the new people at Millbrook, and also our contract runs out at the end of March.
+Me: Right, so those are two separate things. For the two extra licences, I'll send you a quote by Wednesday. {t5}
+Grace: By Wednesday, good.
+Me: And then the renewal's a different document, it's got the three branches in it. I'll get you a draft of the new contract by the twentieth of January, so you've got time to show it to your owner. {t6}
+Grace: The twentieth. Yes. He'll want at least a month to not read it. {t6b}
+Me: Is there anything he'll ask about?
+Grace: The price. And then whether it's more than last year. And then he'll tell me about when he bought the first computer, and what that cost.
+Me: What did it cost?
+Grace: Three thousand pounds, and it had a turtle on it.
+Daniel: I had that turtle.
+Me: Everybody had that turtle. So, just so you're not surprised, there's an increase. It's three per cent, and it's the same for everybody.
+Grace: Three's all right. The electricity went up by nineteen.
+Me: I'll never complain again.
+Grace: And does the price for Ashby start when we go live, or on the first?
+Me: When you go live. You don't pay for a branch that isn't using it.
+Grace: That's nice. That's not what the pan pipe people do.
+Me: Who are the pan pipe people?
+Grace: The phone company. We've been paying for a fax line since, I think, for ever.
+Daniel: I found it, actually. It's behind the freezer.
+Me: The fax machine?
+Daniel: It's still on.
+Grace: Has anybody sent us a fax?
+Daniel: There were about four hundred pages. It's mostly adverts for toner.
+Me: That's so good.
+~14
+Me: Okay. Sorry. Where were we?
+Grace: You were going back to the cupboard.
+Me: The cupboard, yes. No, hold on, printers first, Daniel, or it'll never happen. What's the matter with the printer?
+Daniel: So the label printer. For the medicine labels. At Ashby it's going to be the same one as at the other two, and at the other two we had that thing where it didn't print until somebody turned the whole thing off and on again.
+Me: Because the firewall was blocking it.
+Daniel: Because the firewall was blocking it. And we found that out after a week of turning things off and on again.
+Me: So let's do it before, this time. If you open the port for the label printer on the Ashby firewall by Monday, I can print a test label from here. {t7}
+Daniel: By Monday, yep. It's the same number as last time, I've got it written on my hand, basically. {t7b}
+Grace: He does write on his hand.
+Daniel: It's a very good system. It's never been hacked.
+Me: And what do the labels say? Is it the same at every branch?
+Grace: They're the same except for the address and the phone number. And at Millbrook they put a little paw on it, because somebody there likes that.
+Me: The paw's fine. It's a picture, we can do a paw.
+Grace: They'll be so pleased. They thought we'd take the paw away.
+Me: I'd never take a paw away.
+Grace: Tom, hang on, sorry. I've just had the other calendar open, and I'm looking at the twenty-first. We've got the inspectors in at Ashby. I'd completely forgotten. The whole morning.
+Me: Oh. Then that's no good for a training.
+Grace: No. Could you do the twenty-second instead? The Thursday? {c1x}
+Me: The twenty-second. Let me look. Yes. Yes, I can do that, the same time. So the training's on the twenty-second, not the twenty-first. {c1y}
+Grace: Thank you. I'm so sorry.
+Me: Not at all. What do they inspect?
+Grace: Everything. The fridge, the locks, whether the fire door opens. Last time they counted our scissors.
+Me: And?
+Grace: We had one too many.
+Daniel: That was my pair.
+Me: Does that still work with going live on the fourth? It's one day less than two weeks.
+Grace: It does for me.
+Daniel: It's fine.
+Me: Good. Then that stays as it is.
+~7
+Me: So. The old records. Daniel, the dates in those files, are they written the same way everywhere?
+Daniel: No. That's the beauty of it. Up to about two thousand and eleven it's day, month, year, and after that it's the other way round, because somebody got a new computer. And there's a stretch in the middle where it's both.
+Me: How do you tell?
+Daniel: If there's a thirteen in it, you know. If there isn't, you pray.
+Me: Okay. That's a nice puzzle. It isn't the first time, though. What we did with another one was, we took the animal's birthday, and nobody gets vaccinated before they're born.
+Daniel: Oh, that's clever.
+Me: It catches about nine out of ten.
+Grace: And the tenth?
+Me: The tenth one has to be looked at by a human being.
+Grace: Margaret.
+Me: Margaret, or the four colours of pen.
+Daniel: How long does an import take, when it's nine thousand?
+Me: The import itself is about twenty minutes. It's the looking at it afterwards. So what I'd do is this. I'll run a test import with the old vaccination records on the fourteenth of January, into a copy, not into the real thing, and then we can all see what comes out. {t10}
+Daniel: Into a copy. Good. I like a copy. {t10b}
+Me: Nobody's cat gets a second rabies jab because of me.
+Daniel: You've got the files already, by the way. They're in that folder we share. I put them there on Tuesday.
+Me: Oh, I hadn't seen that. Perfect. All nine thousand?
+Daniel: All nine thousand and four.
+Grace: What are the four?
+Daniel: I don't know. I'm not opening them.
+Me: And the ones that say "see card"? If it's one in fifty, that's a hundred and eighty animals. How many of those are still alive, do you think?
+Grace: That's a very sad question, Tom.
+Me: Sorry. I meant it as a database question.
+Grace: I know. No, you're right. A lot of those are from fifteen years ago. A hamster doesn't last that long.
+Daniel: The tortoises do.
+Grace: We've got a tortoise from nineteen sixty-one.
+Me: On a card?
+Grace: On a card. In very nice handwriting.
+Me: I'd like to see that one when I'm there.
+Grace: You can meet him. He comes in every March.
+~10
+Grace: Can I ask you about something else? It's the X-rays. When we move everything over, there are the old films as well, the actual films. How long do we have to keep those for? Somebody told me seven years and somebody else told me ten. {n5}
+Me: I honestly don't know. I'd be guessing. {n5b}
+Daniel: I'd heard five.
+Grace: So it's five, or seven, or ten.
+Me: That's one of those where everybody's very sure and they all say something different.
+Grace: Well. They're in the attic. They're not hurting anybody.
+Daniel: They're holding up the roof.
+Grace: They may well be holding up the roof.
+Me: Then leave them up there. Okay, what about the phones? Do people use it on their own phones at all, the vets, I mean?
+Grace: The young ones do. They look at tomorrow's list on the bus. I don't, because I don't want to know.
+Me: Very healthy.
+Grace: Doctor Osei looks at it in bed, his wife told me.
+Me: Did she complain?
+Grace: She did mention it, yes.
+Daniel: There's a thing in there where you can switch it off after seven o'clock.
+Me: There is. It's called quiet hours. Nobody ever finds it.
+Grace: I'm going to tell his wife.
+Me: Ha. She'll send me flowers.
+Daniel: Was that the thing that came with the update? In the autumn?
+Me: It was, yes. The one where the calendar turned slightly more green.
+Grace: I noticed that. I thought it was my eyes.
+Me: Everybody thought it was their eyes. We had, I think, forty emails.
+Daniel: What's in the next one? Can you say?
+Me: I can say a bit. It's mostly under the floor, it gets faster. And there's a thing for repeat visits, so if a dog comes every four weeks for the same injection you don't have to type it every time.
+Grace: Oh, that's lovely. We've got a whole Tuesday of those.
+Me: It comes on by itself, at the end of February. There's nothing for anyone to install.
+Daniel: Good, because last time I stayed late for it and nothing happened.
+Me: That's the idea.
+Daniel: I'd bought a sandwich.
+~6
+Daniel: That reminds me. Tom, that loan tablet, for the third room. I've just remembered that we've got one. We bought it for the reception at Millbrook, and they hated it, so it's in a drawer with its box and everything. {c3x}
+Me: Oh, well, then you don't need ours at all.
+Grace: No, let's use that one. Forget the loan tablet, Tom. {c3y}
+Me: All right, that's off my list. Easy.
+Daniel: It's even got a cover. It isn't rubber, though.
+Me: It'll be licked, then.
+Daniel: It'll be licked.
+Grace: Everything here has been licked, Tom. When you come on the twenty-second, don't wear anything nice.
+Me: I've got a jumper for vets.
+Grace: Do you really?
+Me: I've got a jumper that a parrot was sick on, so now it's the jumper for vets.
+Daniel: Which practice was that?
+Me: I'm not allowed to say. It was a grey one. The parrot. It said "sorry" afterwards.
+Grace: It did not.
+Me: I swear. It said "sorry, sorry", and then it did it again.
+Daniel: That's my favourite thing anybody's said today.
+Grace: Mine's still the man with the knee.
+~9
+Me: Right. Let me look at what we've got left. We did the reminders. We did money. We've done the cupboard. Grace, how are you feeling about Ashby now, on a scale of one to ten?
+Grace: This morning it was a three. I'd say it's a six and a half.
+Me: What would make it an eight?
+Grace: If I had a bit less to do in January. We've got the inspectors, and then stocktaking, and one of my nurses is having her baby. It's all right. It's just that everything's in the same three weeks.
+Me: Then give me something. What about that note for the pet owners, the one for the counter? I've written about thirty of those. {c2x}
+Grace: Would you? Oh, that would be such a relief. Yes. You write the note, and I'll stop thinking about it. {c2y}
+Me: Done. It's mine now.
+Grace: With a dog on it.
+Me: With a big dog on it.
+Daniel: Can it be Biscuit?
+Me: Who's Biscuit?
+Daniel: Biscuit's Margaret's dog. If it's Biscuit on the front, she'll hand it to every single person who comes in. She'll hand it to people in the street.
+Grace: That's a really good idea, actually. That's cleverer than the bin.
+Daniel: Thank you.
+Me: He's on the practice website already, isn't he? The brown one with the ear?
+Grace: That's him. With the ear.
+Me: Then I know exactly who you mean. He's got a good face.
+Grace: He's got a wonderful face. He's a terrible dog, but he's got a wonderful face.
+~5
+Me: How long have you been there, Grace? If you don't mind me asking. I've never asked.
+Grace: Fourteen years. I came for a summer. I was going to be a teacher.
+Me: What happened?
+Grace: A goat happened. I'll tell you when you're here, it needs hand movements.
+Me: I'm looking forward to it. Daniel?
+Daniel: Six years. I came to repair a printer.
+Me: And they never let you out.
+Daniel: The printer still isn't right, to be honest.
+Grace: He's not joking. It's the one upstairs. It only prints on Tuesdays.
+Me: I'm sure that there's a reason.
+Daniel: There is a reason. I just don't want to know it.
+Me: Okay. I think that's everything on my side. Is there anything else on yours? You've got about four minutes before your quarter to.
+Grace: I don't think so. I've got a page full of scribbles.
+Daniel: Oh, there was one thing. On Monday we had two people in the same slot. Same vet, same time, both of them with a cat. It gave a red message, and then it let us do it anyway. I took a picture of the screen.
+Me: That shouldn't happen. What did the message say?
+Daniel: I can't remember. It was red. I'll send you that screenshot of the double booking tonight, it's on my phone at home. {t12}
+Me: Yes please, tonight's great. {t12b}
+Grace: They got on very well, by the way. The cats.
+Me: I'm glad somebody benefited. All right. Thank you both, that was really useful. And I enjoyed the fax machine.
+Grace: Thank you, Tom. See you at Ashby.
+Daniel: Bye, Tom. Mind the parrot.
+Me: Bye. Bye-bye.

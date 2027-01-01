@@ -3,7 +3,6 @@ import type { CommandId } from "../../../shared/commands";
 export function citationCardActions(options: {
   wording: boolean;
   update: boolean;
-  checkAgain: boolean;
   keep: boolean;
   pageChecked: boolean;
   open: boolean;
@@ -18,7 +17,6 @@ export function citationCardActions(options: {
     return true;
   };
   const update = take(options.update);
-  const checkAgain = take(options.checkAgain);
   const keep = take(options.keep);
   const pageChecked = take(options.pageChecked);
   const open = take(options.open && !options.update && !options.keep);
@@ -31,5 +29,5 @@ export function citationCardActions(options: {
   if (open) without.push("citation.open");
   if (remove) without.push("citation.remove");
   if (signOff) without.push(options.signed ? "citation.signOffRemove" : "citation.signOff");
-  return { update, checkAgain, keep, pageChecked, open, remove, signOff, without };
+  return { update, keep, pageChecked, open, remove, signOff, without };
 }

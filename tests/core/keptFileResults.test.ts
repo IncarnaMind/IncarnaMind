@@ -632,6 +632,46 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await check("Plan.docx")).toEqual(["Heron — 250", "Total — 300"]);
   }, 60_000);
 
+  test("rows below unmarked leading rows are asked about again once a leading row changes", async () => {
+    const twoHeadings = (term: string) =>
+      wordFile({
+        body: table([
+          ["Loan", "Principal", "Interest"],
+          ["Facility", term, "Long term"],
+          ["Kestrel", "100", "200"],
+          ["Heron", "200", "300"],
+        ]),
+      });
+    await begin("Plan.docx", twoHeadings("Short term"));
+    expect((await stateOf("Plan.docx"))[0]).toBe("checked");
+    await save("Plan.docx", twoHeadings("Medium term"));
+    expect((await stateOf("Plan.docx"))[0]).toBe("partly");
+    expect(await check("Plan.docx")).toEqual([
+      "Facility — Medium term; Long term",
+      "Kestrel — 100; 200",
+      "Heron — 200; 300",
+    ]);
+
+    const tenorHeadings = (tenor: string) =>
+      wordFile({
+        body: table([
+          ["Tenor", tenor, "12 m"],
+          ["Kestrel", "100", "200"],
+          ["Heron", "200", "300"],
+        ]),
+      });
+    await save("Plan.docx", tenorHeadings("3 m"));
+    await check("Plan.docx");
+    expect((await stateOf("Plan.docx"))[0]).toBe("checked");
+    await save("Plan.docx", tenorHeadings("6 m"));
+    expect((await stateOf("Plan.docx"))[0]).toBe("partly");
+    expect(await check("Plan.docx")).toEqual([
+      "Tenor — 6 m; 12 m",
+      "Kestrel — 100; 200",
+      "Heron — 200; 300",
+    ]);
+  }, 60_000);
+
   /** One row of All: whether the file counts as checked, and how many of its results need a look. */
   const stateOf = async (name: string) => {
     const { id: documentId } = await fileNamed(name);
@@ -863,7 +903,8 @@ describe("results a checked file keeps (#4972)", () => {
       let heard = 0;
       verdictOf = (text) => {
         if (text !== "200") return undefined;
-        return heard++ === 0 ? "contradicted" : "supported";
+        // The quote gives 200 too, so the first is asked again and says the same.
+        return [0, 2].includes(heard++) ? "contradicted" : "supported";
       };
       await begin("Plan.xlsx", sheets({ Plan: before }));
       expect((await resultsOf("Plan.xlsx")).filter((each) => each.startsWith("200"))).toEqual([
@@ -1203,6 +1244,31 @@ describe("results a checked file keeps (#4972)", () => {
     expect([await stateOf("Plan.docx"), await shownIn("Plan.docx")]).toEqual(before);
     expect(storedChecks()).toHaveLength(1);
     expect(await check("Plan.docx")).toEqual([]);
+  }, 60_000);
+
+  // protects=a check whose remaking stopped half-way, the app gone or the disk full, leaves nothing behind at the next start; fails_when=what was made of it stays beside the check it was for (#5198)
+  test("a check being made again as the app stopped", async () => {
+    await begin("Plan.docx", word(["Kestrel", 100], ["Heron", 77]));
+    const before = await shownIn("Plan.docx");
+    await core.close();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run(
+      `INSERT INTO file_checks (id, item_kind, item_id, version, doc, created_at, updated_at)
+       SELECT 'half', item_kind, item_id, version || '@', doc, created_at, updated_at FROM file_checks`,
+    );
+    db.run(
+      `INSERT INTO file_check_updates (id, check_id, data, created_at, updated_at)
+       SELECT 'half-' || id, 'half', data, created_at, updated_at FROM file_check_updates`,
+    );
+    db.close();
+    expect(storedChecks()).toHaveLength(2);
+    ({ core } = await startAgentsCore(
+      checkingModel({}),
+      { ownAi },
+      { modelSetUp: false, dataDir },
+    ));
+    expect(storedChecks()).toHaveLength(1);
+    expect(await shownIn("Plan.docx")).toEqual(before);
   }, 60_000);
 
   // protects=#5047: the ideograph macOS's Songti draws for ⼜ is the same character read better, in a sentence and in the heading above it, and a raised digit isn't; fails_when=every result of a Chinese PDF is asked about again after an update, or 10² keeps the result of 102

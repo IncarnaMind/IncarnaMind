@@ -54,13 +54,15 @@ import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, preloadAgentsToAsk, refreshRunsHere } from "./askYourAi";
 import { loadCanvases } from "./canvases";
-import { documentsAdded, folderLinked, linkedFolderPaused } from "./changes";
+import { documentsAdded, folderLinked, folderUnlinked, linkedFolderPaused } from "./changes";
 import { loadCitedIn, withCitedInSelection } from "./citedIn";
+import { preloadItemVersions } from "./components/versions/useVersions";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
+import { awaitWorkspacePreload, waitForExampleDocuments } from "./firstRunReady";
 import { newestSettings, readSettings } from "./i18nLanguage";
 import {
   activeTabOf,
@@ -105,12 +107,13 @@ import {
   undoMoves,
 } from "./moves";
 import { onReadAgain, reapplyPendingOverlays } from "./mutate";
-import { untitledFolderName } from "./newFolder";
+import { makeUntitledFolder } from "./newFolder";
 import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
 import { saveSpeakers } from "./speakersInNotes";
+import { preloadTabCopy } from "./tabCopies";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -314,13 +317,13 @@ export interface AppState extends LayoutSlice {
    */
   createFolder(items?: MoveItems, name?: string, parentId?: string | null): Promise<string | null>;
   /** Names the Folder just made: part of making it, so one Undo takes both back. */
-  nameNewFolder(folderId: string, name: string): Promise<void>;
+  nameNewFolder(folderId: string, name: string): Promise<boolean>;
   /** Puts a Folder inside another, or at the top level (null), with Undo. */
   moveFolder(folderId: string, parentId: string | null): Promise<void>;
   /** Puts the Folders selected together inside another, or at the top level (null), as one Undo. */
   moveFolders(folderIds: readonly string[], parentId: string | null): Promise<void>;
   /** Renames a Folder, keeping its description. */
-  renameFolder(folderId: string, name: string): Promise<void>;
+  renameFolder(folderId: string, name: string): Promise<boolean>;
   /** Changes a Folder's name, description or evidence choice, with Undo. Throws what the core throws. */
   editFolder(folderId: string, input: LibraryGroupInput): Promise<void>;
   /** Deletes a Folder, with Undo: its Documents and Minds go to Not in a Folder. */
@@ -365,7 +368,7 @@ export interface AppState extends LayoutSlice {
   /** A line about the tabs, in the sidebar foot's one slot: a tab closed, or why a shortcut did nothing. */
   showTabNotice(notice: TabNotice): void;
   /** Renames a Mind, with Undo. */
-  renameMind(id: string, title: string): Promise<void>;
+  renameMind(id: string, title: string): Promise<boolean>;
   /**
    * Copies a Mind, with its Citations and their checks, names the copy "{name} (copy)" and opens
    * it. Undo sends the copy to Recently deleted; the Mind it came from is untouched.
@@ -443,7 +446,7 @@ export interface AppState extends LayoutSlice {
    * "other" when the file was a different one (and became a Document of its own).
    */
   locateDocumentFile(id: string): Promise<"cancelled" | "located" | "other">;
-  renameDocument(id: string, name: string): Promise<void>;
+  renameDocument(id: string, name: string): Promise<boolean>;
   /**
    * Who's who in a Meeting's Transcript (#138), whole: shown at once, then kept, with one Undo
    * whose line `said` words, named `name` in the Edit menu ("Change who speaks" when not given).
@@ -519,7 +522,7 @@ const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
  * line just split) amends instead of adding a step: one Undo takes both back (#138).
  */
 export interface SpeakersStep {
-  amend(speakers: TranscriptSpeakers): Promise<void>;
+  amend(speakers: TranscriptSpeakers): Promise<boolean>;
 }
 
 interface SpeakersExpectation {
@@ -765,6 +768,16 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (other.path === inner.path) other.linkedFolderId = back.id;
       }
     }
+  };
+  /** A paused folder linked again finds its files first: paused, it would bring none of them back. */
+  const pauseOnceRead = (linkedFolderId: string) => {
+    const stop = useAppStore.subscribe(({ linkedFolders }) => {
+      const linked = linkedFolders.find((each) => each.id === linkedFolderId);
+      if (linked?.status === "scanning") return;
+      stop();
+      if (linked?.status !== "watching") return;
+      void attempt(async () => showLinked(await core.setLinkedFolderPaused(linkedFolderId, true)));
+    });
   };
   const withdrawLinkSteps = (linkedFolderId: string) => {
     const gone = [...linkSteps].filter(([, link]) => link.linkedFolderId === linkedFolderId);
@@ -1047,6 +1060,15 @@ export const useAppStore = create<AppState>()((set, get) => {
     return ids;
   };
 
+  const openExamples = async () => {
+    let { examples } = get();
+    if (!examples?.mindId) {
+      examples = await core.createExamples();
+      set({ examples });
+    }
+    if (examples.mindId) get().openMind(examples.mindId);
+  };
+
   return {
     ...createLayoutSlice(set, get, (error) => useNotices.getState().showError(error)),
     status: { kind: "loading" },
@@ -1237,18 +1259,41 @@ export const useAppStore = create<AppState>()((set, get) => {
     async finishSetup(work) {
       if (get().setup?.from !== "work") return;
       try {
+        const workspaceReady = awaitWorkspacePreload();
         const lead = await core.finishFirstRunSetup(work);
+        let openedTabId: string | null = null;
         // First run ends in the example, where the User can ask at once (#3791).
         if (lead?.mindId) {
-          await startGettingStarted();
           showNotesOf(lead.mindId);
-          await get().changeLayout({
+          await Promise.all([
+            startGettingStarted(),
+            preloadAgentsToAsk(lead.mindId, undefined, 600),
+            preloadAgentsToAsk(null, undefined, 600),
+            waitForExampleDocuments(lead.linkedFolderId),
+          ]);
+          const opened = await get().changeLayout({
             type: "open",
             item: { kind: "mind", mindId: lead.mindId },
             where: { in: "place" },
           });
+          openedTabId =
+            opened?.groups
+              .flatMap((group) => group.tabs)
+              .find((tab) => tab.item.kind === "mind" && tab.item.mindId === lead.mindId)?.id ??
+            null;
         } else await get().openHome();
-        const [settings, every] = await Promise.all([readSettings(core), readEveryExample()]);
+        const [settings, every] = await Promise.all([
+          readSettings(core),
+          readEveryExample(),
+          get().refreshLibrary(),
+          workspaceReady,
+          ...(openedTabId && lead?.mindId
+            ? [
+                preloadTabCopy(openedTabId, lead.mindId),
+                preloadItemVersions({ kind: "mind", id: lead.mindId }),
+              ]
+            : []),
+        ]);
         set({ settings, ...examplesBy(every, settings.device.work) });
         void get().updateSettings({ device: { openedBefore: true } });
       } catch (error) {
@@ -1331,17 +1376,19 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (chosen && !hasRowsOfTheirOwn(chosen.documentIds)) {
           throw errorForWindow(new TranslatableError({ key: "error.transcript.withNote" }));
         }
-        const name =
-          named?.trim() ||
-          untitledFolderName(
-            t,
-            (library?.groups ?? []).map((group) => group.name),
-          );
-        const folder = await core.createLibraryGroup({
-          name,
-          description: "",
-          ...(parentId && { parentId }),
-        });
+        const make = async (name: string) => {
+          const input = { name, description: "", ...(parentId && { parentId }) };
+          return { id: (await core.createLibraryGroup(input)).id, name };
+        };
+        const folder = named?.trim()
+          ? await make(named.trim())
+          : await makeUntitledFolder(
+              t,
+              () => (get().library?.groups ?? []).map((group) => group.name),
+              make,
+              get().refreshLibrary,
+            );
+        const { name } = folder;
         await get().refreshLibrary();
         const going =
           chosen && chosen.mindIds.length + chosen.documentIds.length > 0 ? chosen : null;
@@ -1453,19 +1500,11 @@ export const useAppStore = create<AppState>()((set, get) => {
       });
     },
 
-    openExamples: () =>
-      attempt(async () => {
-        let { examples } = get();
-        if (!examples?.mindId) {
-          examples = await core.createExamples();
-          set({ examples });
-        }
-        if (examples.mindId) get().openMind(examples.mindId);
-      }),
+    openExamples: () => attempt(openExamples),
 
     showExamples: () =>
       attempt(async () => {
-        await get().openExamples();
+        await openExamples();
         push({
           said: (t) => t("undo.examplesShown"),
           name: (t) => t("undo.name.showExamples"),
@@ -1520,7 +1559,23 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       // At once, so ticks made together don't undo each other; the core's event confirms it.
       set({ settings: { ...settings, device: { ...settings.device, gettingStarted: next } } });
-      core.updateSettings({ device: { gettingStarted: next } }).catch(get().reportError);
+      core.updateSettings({ device: { gettingStarted: next } }).catch((error: unknown) => {
+        set((state) => {
+          if (!state.settings) return {};
+          const shown = state.settings.device.gettingStarted;
+          const reverted = { ...shown };
+          for (const key of Object.keys(patch) as (keyof GettingStarted)[]) {
+            if (shown[key] === next[key]) Object.assign(reverted, { [key]: current[key] });
+          }
+          return {
+            settings: {
+              ...state.settings,
+              device: { ...state.settings.device, gettingStarted: reverted },
+            },
+          };
+        });
+        get().reportError(error);
+      });
     },
 
     openMind(id, options) {
@@ -1764,16 +1819,20 @@ export const useAppStore = create<AppState>()((set, get) => {
         };
         push(change);
         step = {
-          amend: (next) =>
-            attempt(async () => {
+          amend: async (next) => {
+            let kept = false;
+            await attempt(async () => {
               // Only while it is still the last step: otherwise the choice is a step of its own.
               if (useUndo.getState().done.at(-1) !== change) {
-                await get().setTranscriptSpeakers(documentId, next, said, name);
+                kept = (await get().setTranscriptSpeakers(documentId, next, said, name)) !== null;
                 return;
               }
               await putAgain(next);
               after = next;
-            }),
+              kept = true;
+            });
+            return kept;
+          },
         };
       };
       if (expected) await save();
@@ -1990,8 +2049,35 @@ export const useAppStore = create<AppState>()((set, get) => {
     // The list, its Folders and Documents follow the core's events.
     removeLinkedFolder: (linkedFolderId) =>
       attempt(async () => {
+        const linked = get().linkedFolders.find((each) => each.id === linkedFolderId);
+        const folder = get().library?.groups.find(
+          (each) => linked && each.boundFolderId === linked.folderId,
+        );
         await core.removeLinkedFolder(linkedFolderId);
         withdrawLinkSteps(linkedFolderId);
+        if (!linked) return;
+        let now: string | null = null;
+        push(
+          folderUnlinked(
+            linkedFolderName(linked.path),
+            async () => {
+              const again = await core.addLinkedFolder(
+                linked.path,
+                folder ? { rebind: folder.id } : undefined,
+              );
+              // A folder around it, linked since, has its files: that one isn't this step's to change.
+              if (again.path !== linked.path) return;
+              now = again.id;
+              showLinked(await core.setLinkedFolderLayout(now, linked.layout));
+              useRequests.getState().ask({ showLinked: now });
+              if (linked.status === "paused") pauseOnceRead(now);
+            },
+            async () => {
+              if (now !== null) await core.removeLinkedFolder(now);
+              now = null;
+            },
+          ),
+        );
       }),
 
     // The list follows the core's "skills.changed" event, which arrives before these calls return.

@@ -36,9 +36,10 @@
  * (`locate`) takes its Documents with it.
  */
 import { randomUUID } from "node:crypto";
-import { realpathSync, type Stats } from "node:fs";
+import { type BigIntStats, realpathSync } from "node:fs";
 import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
+import { nameOnOneLine } from "../../shared/documentNames";
 import type {
   DocumentKind,
   LinkedFolder,
@@ -49,9 +50,17 @@ import type {
 } from "../api";
 import { InvalidInputError, NotFoundError } from "../errors";
 import { folderIdFor } from "../folders";
+import { isRefusedWrite } from "../refusedWrites";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import { type BlockedWhy, blockedWhy, createBlockedFiles, openRefusal } from "./blockedFiles";
-import { createFilePlaces, onlyVaultDiffers, type VaultChange } from "./filePlaces";
+import {
+  findClaimTarget,
+  findEditedDocument,
+  findMovedDocument,
+  reserveScanIdentities,
+  stillAtExactPath,
+} from "./caseAlias";
+import { createFilePlaces, onlyVaultDiffers } from "./filePlaces";
 import {
   createIgnore,
   type FileIdentity,
@@ -64,20 +73,19 @@ import {
   isLegacyCopy,
   isOnlineOnly,
   kindOf,
-  nameAt,
+  mtimeMsOf,
   nameFromPath,
   parentOf,
   pathIn,
   relativePath,
   statFile,
+  statFileBig,
   unknownKindReason,
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
-import { createFolderReach, holdsAny } from "./folderReach";
+import { createFolderReach } from "./folderReach";
 import { vaultRootAbove, walk } from "./folderWalk";
 import {
-  closeInSize,
-  emptyRequest,
   entryAt,
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
@@ -93,9 +101,19 @@ import {
   queryDocumentsUnder,
   suggestLayout,
 } from "./libraryHelpers";
-import { FILE_COLUMNS, type FileRow, type LibraryOptions } from "./libraryTypes";
+import {
+  type Changes,
+  FILE_COLUMNS,
+  type FileExchange,
+  type FileRow,
+  type LibraryOptions,
+  noChanges,
+} from "./libraryTypes";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
+import { createLinkedAgain } from "./linkedAgain";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
+import { locateLinkedFolderOnDisk } from "./locateFolder";
+import { createPassQueue } from "./passQueue";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
@@ -322,34 +340,6 @@ export function createLibrary(options: LibraryOptions) {
       ? Promise.resolve()
       : new Promise<void>((resolve) => idleWaiters.push(resolve));
 
-  /** Changes reported but not yet looked at: one pass takes them all. */
-  let pending = emptyRequest();
-  let pendingTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /** Queues a pass over what `change` names, merged with any other queued meanwhile. */
-  function request(change: {
-    all?: boolean;
-    folders?: Iterable<string>;
-    paths?: Iterable<string>;
-  }): void {
-    if (closed) return;
-    if (change.all) pending.all = true;
-    for (const id of change.folders ?? []) pending.folders.add(id);
-    for (const path of change.paths ?? []) pending.paths.add(path);
-    if (pendingTimer) return;
-    begin();
-    // A moment's wait, so paths reported together (a folder renamed) go in one pass.
-    pendingTimer = setTimeout(() => {
-      pendingTimer = undefined;
-      const taken = pending;
-      pending = emptyRequest();
-      exclusive(() => runTracked(taken))
-        .catch((error: unknown) => hooks.reportError(error))
-        .finally(end);
-    }, 20);
-    pendingTimer.unref?.();
-  }
-
   /** Whether a pass is under way: a long one (a big folder linked) shouldn't hold up opening a file. */
   let passRunning = false;
   async function runTracked(taken: PassRequest): Promise<void> {
@@ -362,6 +352,15 @@ export function createLibrary(options: LibraryOptions) {
       looking = new Set();
     }
   }
+
+  const passes = createPassQueue({
+    run: (taken) => exclusive(() => runTracked(taken)),
+    begin,
+    end,
+    reportError: hooks.reportError,
+    retryMs: options.retryMs,
+  });
+  const { request } = passes;
 
   /** A new file that couldn't be read, and one that could after all. */
   const notRead = (path: string, error: unknown) => {
@@ -377,12 +376,21 @@ export function createLibrary(options: LibraryOptions) {
   const foundAt = async (
     path: string,
     kind: DocumentKind,
-    info: Stats,
+    info: BigIntStats,
     owner: LinkedFolderRow | null,
     vaultRoot: string | null = null,
   ): Promise<Found> => {
     const onlineOnly = await isOnlineOnly(options, path, info);
-    return { path, kind, size: info.size, mtimeMs: info.mtimeMs, onlineOnly, owner, vaultRoot };
+    return {
+      path,
+      kind,
+      size: Number(info.size),
+      mtimeMs: mtimeMsOf(info),
+      onlineOnly,
+      identity: fileIdentity(info),
+      owner,
+      vaultRoot,
+    };
   };
 
   // --- Watching -------------------------------------------------------------
@@ -447,16 +455,10 @@ export function createLibrary(options: LibraryOptions) {
     isClosed: () => closed,
   });
 
-  /**
-   * The User removed the Document at this path from this Linked folder: its
-   * file stays out, wherever the folder is.
-   */
-  const removedByUser = (path: string, owner: LinkedFolderRow) =>
-    db.get(
-      `SELECT 1 FROM documents
-       WHERE linked_folder_id = ? AND relative_path = ? AND deleted_at IS NOT NULL`,
-      [owner.id, relativePath(owner.path, path)],
-    ) !== undefined;
+  const linkedAgain = createLinkedAgain({ db, now });
+
+  /** The User removed the Document at this path from this Linked folder: its file stays out, wherever the folder is. */
+  const removedByUser = (path: string, owner: LinkedFolderRow) => linkedAgain.keepsOut(owner, path);
 
   /** The owner may have been removed, paused or relocated since the pass began: then its files are left alone. */
   const ownerStillActive = (owner: LinkedFolderRow | null) => {
@@ -465,30 +467,28 @@ export function createLibrary(options: LibraryOptions) {
     return current !== undefined && !current.paused && current.path === owner.path;
   };
 
-  /** Records what changed about a Document; the pass pushes it once at the end. */
-  interface Changes {
-    announced: Set<string>;
-    moved: Set<string>;
-    folders: Set<string>;
-    vaults: VaultChange[];
-    added?: (documentId: string) => void;
-  }
+  type StoredFile = { id: string; linkedFolderId: string | null };
 
-  const noChanges = (added?: Changes["added"]): Changes => ({
-    announced: new Set(),
-    moved: new Set(),
-    folders: new Set(),
-    vaults: [],
-    ...(added && { added }),
-  });
+  /** Never waited for, in a pass or beside one: the file can be opened though it isn't read yet. */
+  function stillQueued(row: FileRow, changes: Changes, contentHash?: string): void {
+    try {
+      db.background(() => hooks.stillQueued(row.id, contentHash));
+    } catch (error) {
+      if (!changes.notQueued || !isRefusedWrite(error)) throw error;
+      hooks.reportError(error);
+      changes.notQueued(row.path);
+    }
+  }
 
   function setFileStatus(row: FileRow, status: string, changes: Changes): void {
     if (row.file_status === status) return;
-    db.run("UPDATE documents SET file_status = ?, updated_at = ? WHERE id = ?", [
-      status,
-      now(),
-      row.id,
-    ]);
+    changes.write(() =>
+      db.run("UPDATE documents SET file_status = ?, updated_at = ? WHERE id = ?", [
+        status,
+        now(),
+        row.id,
+      ]),
+    );
     changes.announced.add(row.id);
   }
 
@@ -508,7 +508,18 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<boolean> {
     const place = placeOf(row.path, file.owner, file.vaultRoot);
     const placeChanged = placeDiffers(row, place);
-    const unchanged = row.size === file.size && row.file_mtime_ms === file.mtimeMs;
+    const sameDevice =
+      row.file_device !== null &&
+      file.identity?.device != null &&
+      row.file_device === file.identity.device;
+    const identityMoved =
+      !file.onlineOnly &&
+      sameDevice &&
+      row.file_number !== null &&
+      file.identity?.number != null &&
+      row.file_number !== file.identity.number;
+    const unchanged =
+      row.size === file.size && row.file_mtime_ms === file.mtimeMs && !identityMoved;
     const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
     const mustHash = !unchanged || (explicitPath && isRacilyClean(file.mtimeMs, hashedAt));
     const cantRead = (why: BlockedWhy) => {
@@ -526,26 +537,48 @@ export function createLibrary(options: LibraryOptions) {
           : null;
       if (closed) return true;
       if (refused) return cantRead(refused);
-      if (file.onlineOnly && row.size === file.size && (unchanged || row.file_mtime_ms === null)) {
-        blocked.clear(row.path);
+      if (
+        file.onlineOnly &&
+        (file.stub || (row.size === file.size && (unchanged || row.file_mtime_ms === null)))
+      ) {
+        if (!file.stub || !blocked.get(row.path)?.changed) blocked.clear(row.path);
+        else if (blocked.note(row.path, "online-only", true)) changes.announced.add(row.id);
       } else if (file.onlineOnly) cantRead("online-only");
-      else blocked.clear(row.path);
+      else if (blocked.clear(row.path)) changes.announced.add(row.id);
       looking.delete(row.path);
       if (placeChanged && row.file_status === "available" && onlyVaultDiffers(row, place)) {
         changes.vaults.push({ row, vaultRoot: place.vaultRoot });
       } else if (placeChanged || row.file_status !== "available") {
-        writePlace(row, place, () =>
-          db.run(
-            `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
-             WHERE id = ?`,
-            [...placeValues(place), now(), row.id],
+        changes.write(() =>
+          writePlace(row, place, () =>
+            db.run(
+              `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
+               WHERE id = ?`,
+              [...placeValues(place), now(), row.id],
+            ),
           ),
         );
         changes.announced.add(row.id);
       }
       if (placeChanged) noteMoved(row, place, changes);
-      if (row.file_device === null) await noteIdentity(row);
-      if (row.status === "queued") hooks.stillQueued(row.id);
+      const deviceMoved =
+        !file.onlineOnly &&
+        file.identity != null &&
+        row.file_device !== null &&
+        row.file_device !== file.identity.device;
+      if (deviceMoved && file.identity) {
+        const nextIdentity = file.identity;
+        changes.write(() =>
+          db.run(`UPDATE documents SET ${IDENTITY_COLUMNS} WHERE id = ? AND path = ?`, [
+            ...identityValues(nextIdentity),
+            row.id,
+            row.path,
+          ]),
+        );
+      } else if (row.file_device === null) {
+        await noteIdentity(row, changes);
+      }
+      if (row.status === "queued") stillQueued(row, changes);
       return true;
     }
     const hashStartMs = Date.now();
@@ -565,12 +598,12 @@ export function createLibrary(options: LibraryOptions) {
     const current = documentById(row.id);
     if (!current || current.path !== row.path) return true; // removed or moved meanwhile
     const newVersion = hashed.contentHash !== current.content_hash;
-    const recovered = isRecoveredFromFailure(newVersion, current.status, current.failure_reason);
+    const recovered = isRecoveredFromFailure(newVersion, current);
     const seenAnew =
       newVersion || fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity);
     // One write: stopped between noting the file as seen and queueing its reading, the app would
     // never compare it again (#4952).
-    const queue = db.transaction(() => {
+    const seen = () => {
       if (seenAnew) {
         writePlace(current, place, () =>
           db.run(
@@ -597,8 +630,8 @@ export function createLibrary(options: LibraryOptions) {
       }
       // Its text replaces the old one's in search once indexed.
       return newVersion ? hooks.toProcess(row.id, true, hashed.contentHash) : undefined;
-    });
-    queue?.();
+    };
+    if (seenAnew || recovered) changes.write(() => db.transaction(seen))?.();
     looking.delete(row.path);
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
     const shown = placeChanged || recovered || current.file_status !== "available";
@@ -606,20 +639,22 @@ export function createLibrary(options: LibraryOptions) {
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
     if (!newVersion && (current.status === "queued" || current.status === "extracting")) {
-      hooks.stillQueued(row.id, hashed.contentHash);
+      stillQueued(row, changes, hashed.contentHash);
     }
     return true;
   }
 
   /** Records which file a Document's is on this computer's disks, unless it moved meanwhile. */
-  async function noteIdentity(row: FileRow): Promise<void> {
+  async function noteIdentity(row: FileRow, changes: Changes): Promise<void> {
     const identity = await identify(row.path);
     if (!identity || closed) return;
-    db.run(`UPDATE documents SET ${IDENTITY_COLUMNS} WHERE id = ? AND path = ?`, [
-      ...identityValues(identity),
-      row.id,
-      row.path,
-    ]);
+    changes.write(() =>
+      db.run(`UPDATE documents SET ${IDENTITY_COLUMNS} WHERE id = ? AND path = ?`, [
+        ...identityValues(identity),
+        row.id,
+        row.path,
+      ]),
+    );
   }
 
   function noteMoved(
@@ -639,167 +674,60 @@ export function createLibrary(options: LibraryOptions) {
     if (at !== -1) removed.splice(at, 1);
   }
 
+  const ownerPathOf = (row: Pick<FileRow, "linked_folder_id">): string | null =>
+    row.linked_folder_id ? (folderRow(row.linked_folder_id)?.path ?? null) : null;
+
   /** Its file may be gone, though it isn't known to be: moved before its old path was looked at. */
   const maybeGone = (row: FileRow) =>
     row.file_status === "available" || reach.isEmptied(row.linked_folder_id);
 
-  /**
-   * The Document a new file is, moved: one with the same content whose file
-   * went, in this pass (`removed`) or before (missing, or added on its own from
-   * a folder that isn't here, as on another computer), or whose copy in the
-   * data folder the old layout made. With `single`, only a file added on its
-   * own, and not such a copy.
-   */
-  async function movedDocument(
-    contentHash: string,
-    path: string,
-    removed: FileRow[],
-    single = false,
-  ): Promise<FileRow | undefined> {
-    const name = basename(path);
-    const byNameAndAge = (a: FileRow, b: FileRow) =>
-      Number(nameAt(b.path) === name) - Number(nameAt(a.path) === name) ||
-      a.created_at.localeCompare(b.created_at) ||
-      a.id.localeCompare(b.id);
-    const inPass = removed
-      .filter((row) => row.content_hash === contentHash && (!single || !row.linked_folder_id))
-      .sort(byNameAndAge)[0];
-    if (inPass) return inPass;
-    const candidates = db
-      .all<FileRow>(
-        `SELECT ${FILE_COLUMNS} FROM documents
-       WHERE content_hash = ? AND path <> ? AND deleted_at IS NULL
-         ${single ? "AND linked_folder_id IS NULL" : ""}`,
-        [contentHash, path],
-      )
-      .sort(byNameAndAge);
-    for (const row of candidates) {
-      if (single && isLegacyCopy(options.dataDir, row.path)) continue;
-      if (row.file_status === "missing" || isLegacyCopy(options.dataDir, row.path)) return row;
-      if (!maybeGone(row) && (single || row.linked_folder_id !== null)) continue;
-      if (!(await statFile(row.path).catch(() => true))) return row;
-    }
-    return undefined;
-  }
+  const EMPTY_IDENTITIES: ReadonlySet<string> = new Set();
+  const matchCtx = { db, dataDir: options.dataDir, maybeGone, ownerPathOf };
 
-  /**
-   * The Document a new file is, moved and edited where IncarnaMind didn't see
-   * it (#389), once its content matched none: the one whose file went that was
-   * this file on its disk. Or one whose file went in this pass or was found
-   * missing in the last, with the file's name: on the same disk, saved by an
-   * editor that replaces the file (#604), the one with its creation time, or
-   * else one with an older modified time; from another disk, which gives the
-   * file a new number, one with an older modified time and a size close to
-   * its. Those without the creation time only if no other new file in the
-   * pass has that name (`twins`). Never one of two that fit. With `single`,
-   * only a file added on its own.
-   */
-  async function editedDocument(
+  /** Matches and relocates or restores an existing Document for a newly appeared file. */
+  async function claimExisting(
     file: Found,
+    hashed: { contentHash: string; size: number },
     identity: FileIdentity | null,
     removed: FileRow[],
     twins: ReadonlySet<string>,
-    single = false,
-  ): Promise<FileRow | undefined> {
-    if (!identity) return undefined;
-    const fits = (row: FileRow) =>
-      row.kind === file.kind &&
-      !isLegacyCopy(options.dataDir, row.path) &&
-      (!single || !row.linked_folder_id);
-    let candidates = (await sameFileGone(file.path, identity, removed)).filter(fits);
-    const named = candidates.length === 0 ? goneWithName(file, removed).filter(fits) : [];
-    if (named.length > 0) candidates = savedAgain(file, identity, named, twins);
-    const [match] = candidates;
-    if (!match || candidates.length > 1) return undefined;
-    return match;
-  }
-
-  /** The Documents whose file went that had this identity: the same device, file number and creation time. */
-  async function sameFileGone(
-    path: string,
-    identity: FileIdentity,
-    removed: readonly FileRow[],
-  ): Promise<FileRow[]> {
-    const { device, number, createdNs } = identity;
-    if (number === null || createdNs === null) return [];
-    const found = new Map<string, FileRow>();
-    for (const row of removed) {
-      if (
-        row.file_device === device &&
-        row.file_number === number &&
-        row.file_created_ns === createdNs
-      ) {
-        found.set(row.id, row);
-      }
-    }
-    for (const row of db.all<FileRow>(
-      `SELECT ${FILE_COLUMNS} FROM documents
-       WHERE file_number = ? AND file_device = ? AND file_created_ns = ? AND path <> ?
-         AND deleted_at IS NULL`,
-      [number, device, createdNs, path],
-    )) {
-      if (found.has(row.id)) continue;
-      // Gone, though no event has said so yet; one still there is a second link to the file.
-      if (
-        row.file_status === "missing" ||
-        (maybeGone(row) && !(await statFile(row.path).catch(() => true)))
-      ) {
-        found.set(row.id, row);
-      }
-    }
-    return [...found.values()];
-  }
-
-  /**
-   * The ones of `named` (`goneWithName`) a file could be, its content and
-   * number new. On its disk: the ones that had its creation time, which Word
-   * keeps when it saves by replacing the file; else, as Pages saves, those
-   * with an older modified time, whatever their size, since an editor's save
-   * can make a file several times larger. From another disk: those with an
-   * older modified time and a size close to its. Only the creation time
-   * holds when another new file has the name.
-   */
-  function savedAgain(
-    file: Found,
-    identity: FileIdentity,
-    named: readonly FileRow[],
-    twins: ReadonlySet<string>,
-  ): FileRow[] {
-    const sameDisk = named.filter((row) => row.file_device === identity.device);
-    const created = sameDisk.filter(
-      (row) => identity.createdNs !== null && row.file_created_ns === identity.createdNs,
+    changes: Changes,
+    explicit: boolean,
+    reserved: ReadonlySet<string> = EMPTY_IDENTITIES,
+  ): Promise<{ id: string; restored: boolean } | undefined> {
+    const target = await findClaimTarget(
+      matchCtx,
+      file,
+      hashed,
+      identity,
+      removed,
+      missingBefore,
+      twins,
+      reserved,
+      {
+        handedCopy: () => (file.owner ? handedCopyAt(file.path) : undefined),
+        inPlace: () => (file.owner ? linkedAgain.inPlace(file.owner, file) : undefined),
+        byContent: () =>
+          file.owner
+            ? linkedAgain.byContent(file.owner, hashed.contentHash, identity, reserved)
+            : Promise.resolve(undefined),
+      },
     );
-    if (created.length > 0 || twins.has(basename(file.path))) return created;
-    const older = (row: FileRow) => row.file_mtime_ms !== null && file.mtimeMs > row.file_mtime_ms;
-    return named.filter(
-      (row) =>
-        older(row) && (row.file_device === identity.device || closeInSize(row.size, file.size)),
-    );
-  }
-
-  /**
-   * The Documents whose file went in this pass or was found missing in the
-   * last, with the file's name, whose disk was known.
-   */
-  function goneWithName(file: Found, removed: readonly FileRow[]): FileRow[] {
-    const recent = new Map<string, FileRow>();
-    for (const row of removed) {
-      if (row.file_status === "available" || missingBefore.has(row.id)) recent.set(row.id, row);
+    if (!target) return undefined;
+    if (target.kind === "waiting") {
+      const id = await restoreBack(target.row, file, hashed, identity, changes);
+      return id ? { id, restored: true } : undefined;
     }
-    if (missingBefore.size > 0) {
-      for (const row of db.all<FileRow>(
-        `SELECT ${FILE_COLUMNS} FROM documents
-         WHERE id IN (SELECT value FROM json_each(?)) AND file_status = 'missing'
-           AND deleted_at IS NULL`,
-        [JSON.stringify([...missingBefore])],
-      )) {
-        if (!recent.has(row.id)) recent.set(row.id, row);
-      }
-    }
-    const name = basename(file.path);
-    return [...recent.values()].filter(
-      (row) => row.file_device !== null && basename(row.path) === name,
-    );
+    if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
+    const seen = {
+      size: hashed.size,
+      identity,
+      newVersion: target.row.content_hash !== hashed.contentHash,
+    };
+    if (!(await relocate(target.row, file, seen, changes, target.kind === "copy")))
+      return undefined;
+    consumeMatchedSource(target.row, removed);
+    return { id: target.row.id, restored: false };
   }
 
   /**
@@ -814,15 +742,19 @@ export function createLibrary(options: LibraryOptions) {
     seen: { size: number; identity: FileIdentity | null; newVersion: boolean },
     changes: Changes,
     handedCopy = false,
+    exchange?: FileExchange,
   ): Promise<boolean> {
     const current = documentById(row.id);
     const there = documentAt(file.path);
-    if (!current || current.path !== row.path || (there && there.id !== row.id)) return false;
+    if (!current || current.path !== row.path) return false;
+    if (there && there.id !== row.id && there.id !== exchange?.replacing) return false;
     const place = placeOf(file.path, file.owner, file.vaultRoot);
     // A name that was the file's name follows the file; one the User chose stays.
-    const name = row.name === nameFromPath(row.path) ? nameFromPath(file.path) : row.name;
+    const chosen = nameOnOneLine(row.name) !== nameFromPath(row.path);
+    const name = chosen ? row.name : nameFromPath(file.path);
     // One write, as in `checkKnown` (#4952).
-    const queue = writePlace(current, place, () => {
+    const write = () => {
+      exchange?.before?.();
       db.run(
         `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
            size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
@@ -841,15 +773,41 @@ export function createLibrary(options: LibraryOptions) {
       changes.announced.add(row.id);
       noteMoved(row, place, changes);
       if (name !== row.name) hooks.renamed(row.id);
-      return seen.newVersion || current.status === "queued" ? hooks.toProcess(row.id) : undefined;
-    });
-    queue?.();
+      exchange?.after?.();
+      return seen.newVersion || current.status === "queued"
+        ? hooks.toProcess(row.id, seen.newVersion)
+        : undefined;
+    };
+    changes.write(() => writePlace(current, place, write))?.();
     // A copy in the data folder isn't needed once the original is linked: the old layout's, or a
     // handed file's, whose versions keep what was handed over (#3499).
     if (isLegacyCopy(options.dataDir, row.path) || handedCopy) {
       await rm(row.path, { force: true }).catch((error: unknown) => hooks.reportError(error));
     }
     return true;
+  }
+
+  /** Restores a Document that left when its Linked folder was unlinked: it is back, as it was. */
+  async function restoreBack(
+    row: FileRow,
+    file: Found,
+    hashed: { contentHash: string; size: number },
+    identity: FileIdentity | null,
+    changes: Changes,
+  ): Promise<string | undefined> {
+    if (closed || !ownerStillActive(file.owner) || documentAt(file.path)) return undefined;
+    changes.write(() => db.transaction(() => hooks.restore([row.id])));
+    const newVersion = row.content_hash !== hashed.contentHash;
+    await relocate(row, file, { size: hashed.size, identity, newVersion }, changes);
+    (changes.added ?? hooks.added)(row.id);
+    changes.back.push(row.id);
+    return row.id;
+  }
+
+  function announceBack(changes: Changes): void {
+    if (changes.back.length === 0) return;
+    changes.write(() => hooks.restored(changes.back));
+    changes.back = [];
   }
 
   /**
@@ -876,55 +834,50 @@ export function createLibrary(options: LibraryOptions) {
     // A paused (or removed) Linked folder's files are left alone, unless the User adds one.
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
     const identity = await identify(file.path);
-    // Known by its path alone: whatever the file holds now is that Document's newest version.
-    const copy = file.owner ? handedCopyAt(file.path) : undefined;
-    const moved =
-      copy ??
-      (await movedDocument(hashed.contentHash, file.path, removed)) ??
-      (await editedDocument(file, identity, removed, twins));
+    const claimed = await claimExisting(file, hashed, identity, removed, twins, changes, explicit);
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
-    const seen = {
-      size: hashed.size,
-      identity,
-      newVersion: moved?.content_hash !== hashed.contentHash,
-    };
-    if (moved && (await relocate(moved, file, seen, changes, moved === copy))) {
-      hashedAtMs.set(moved.id, hashStartMs);
-      consumeMatchedSource(moved, removed);
-      return moved.id;
+    if (claimed) {
+      hashedAtMs.set(claimed.id, hashStartMs);
+      if (claimed.restored) announceBack(changes);
+      return claimed.id;
+    }
+    if (!explicit && file.owner) {
+      if (await linkedAgain.keepsOutAlias(file.owner, file.path, hashed.contentHash, identity))
+        return undefined;
     }
     // Checked just before writing, with nothing awaited in between: another task may have added it.
     const there = documentAt(file.path);
     if (there) return there.id;
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
-    const place = placeOf(file.path, file.owner, file.vaultRoot);
-    const id = randomUUID();
-    const at = now();
-    db.transaction(() =>
-      insertDocumentRow(db, {
-        id,
-        contentHash: hashed.contentHash,
-        name: nameFromPath(file.path),
-        kind: file.kind,
-        size: hashed.size,
-        path: file.path,
-        place: placeValues(place),
-        mtimeMs: file.mtimeMs,
-        identity: identityValues(identity),
-        at,
-      }),
+    const made = changes.write(() =>
+      db.transaction(() => insertFound(file, hashed, identity, hashStartMs, changes)),
     );
-    hashedAtMs.set(id, hashStartMs);
-    stored(id, place.linkedFolderId, changes);
-    return id;
+    stored(made, changes);
+    return made.id;
   }
 
-  function stored(id: string, linkedFolderId: string | null, changes: Changes): void {
-    // Filed before it is announced: the window hears of its Folder first, so a Document added into
-    // one never shows under Not in a Folder on the way (#1741).
+  /**
+   * Stores a new file's Document, in the caller's transaction. Filed in the same write, so a stop
+   * can't leave it outside its Folder (#5195), and before it is announced: the window hears of its
+   * Folder first, so a Document added into one never shows under Not in a Folder on the way (#1741).
+   */
+  function insertFound(
+    file: Found,
+    hashed: { contentHash: string; size: number },
+    identity: FileIdentity | null,
+    hashStartMs: number,
+    changes: Changes,
+  ): StoredFile {
+    const place = placeOf(file.path, file.owner, file.vaultRoot);
+    const id = insertDocumentRow(db, file, hashed, identity, place, now());
+    hashedAtMs.set(id, hashStartMs);
     (changes.added ?? hooks.added)(id);
+    return { id, linkedFolderId: place.linkedFolderId };
+  }
+
+  function stored({ id, linkedFolderId }: StoredFile, changes: Changes): void {
     hooks.announce(id);
-    hooks.toProcess(id)();
+    changes.write(() => hooks.toProcess(id))();
     if (linkedFolderId) changes.folders.add(linkedFolderId);
   }
 
@@ -939,6 +892,7 @@ export function createLibrary(options: LibraryOptions) {
     removed: FileRow[],
     changes: Changes,
     twins: ReadonlySet<string>,
+    reserved: ReadonlySet<string> = EMPTY_IDENTITIES,
   ): Promise<void> {
     // Read only if a file added on its own, of this size, can have its content.
     const sameSize = (row: Pick<FileRow, "size" | "linked_folder_id">) =>
@@ -962,8 +916,17 @@ export function createLibrary(options: LibraryOptions) {
     const identity = await identify(file.path);
     if (closed || documentAt(file.path)) return;
     const moved =
-      (hashed && (await movedDocument(hashed.contentHash, file.path, removed, true))) ??
-      (await editedDocument(file, identity, removed, twins, true));
+      (hashed &&
+        (await findMovedDocument(
+          matchCtx,
+          hashed.contentHash,
+          file.path,
+          identity,
+          removed,
+          reserved,
+          true,
+        ))) ??
+      (await findEditedDocument(matchCtx, file, identity, removed, missingBefore, twins, true));
     if (!moved || closed) return;
     const seen = {
       size: hashed?.size ?? file.size,
@@ -1010,8 +973,8 @@ export function createLibrary(options: LibraryOptions) {
 
   /** The Folders, events and statuses at the end of a pass. */
   function finish(changes: Changes, scanned: Set<string>): void {
-    let foldersChanged = false;
-    for (const id of changes.folders) if (syncFolders(id)) foldersChanged = true;
+    announceBack(changes);
+    for (const id of changes.folders) if (syncFolders(id)) changes.refolded = true;
     for (const id of scanned) {
       const row = folderRow(id);
       if (!row) continue;
@@ -1043,18 +1006,22 @@ export function createLibrary(options: LibraryOptions) {
       }
     }
     watchSingles();
-    if (foldersChanged) hooks.foldersChanged();
+    if (changes.refolded) hooks.foldersChanged();
     for (const id of changes.announced) hooks.announce(id);
     if (changes.moved.size > 0) hooks.moved([...changes.moved]);
     announceFolders();
   }
+
+  /** What passes that were refused had stored and not told of: the next one tells of it. */
+  let untold: Changes | null = null;
 
   async function runPass(request: PassRequest): Promise<void> {
     if (closed) return;
     readAppsFolders();
     missingBefore = missingNow;
     missingNow = new Set();
-    const changes = noChanges();
+    const changes = untold ?? { ...noChanges(), write: (run) => db.background(run) };
+    untold = changes;
     const linked = liveFolders();
     /** Documents looked at, by path, and files found there, by path. */
     const known = new Map<string, FileRow>();
@@ -1087,43 +1054,53 @@ export function createLibrary(options: LibraryOptions) {
       if (whole) {
         statuses.set(row.id, "scanning");
         announceFolders();
-      } else if (statuses.get(row.id) === "unavailable") {
-        // Back after being out of reach: look at all of it.
+      } else if (statuses.get(row.id) === "unavailable" || reach.allMissing(row.id)) {
+        // Back after being out of reach or confirmed empty: look at all of it.
         request.folders.add(row.id);
         parts.splice(0, parts.length, row.path);
         statuses.set(row.id, "scanning");
       }
-      startWatcher(row.id); // before reading, so nothing that changes meanwhile is missed
-      changes.folders.add(row.id);
-      if (parts[0] === row.path) scanned.add(row.id);
-      const ignore = ignoreOf(row);
-      const placeholders = onlineOnly.get(row.id) ?? new Map<string, number>();
-      onlineOnly.set(row.id, placeholders);
-      const notRead = unsupported.get(row.id) ?? new Set<string>();
-      unsupported.set(row.id, notRead);
-      const skip = inAppsFolder(row.path) ? undefined : inAppsFolder;
-      await walkLinkedFolderParts(row, parts, {
-        ignore,
-        ...(skip && { skip }),
-        onlineOnly: options,
-        downloading: downloading.has(row.id),
-        isClosed: () => closed,
-        documentsUnder,
-        known,
-        found,
-        placeholders,
-        wasPlaceholder,
-        notRead,
-        scanned,
-        onUnreadable: unreadableLog.log,
-        onReadable: unreadableLog.clear,
-        onRootUnreachable: (code) => {
-          access.root(row.id, code);
-          unreachable(row, changes);
-        },
-        onWalked: (part, unreadable) => access.walked(row.id, part, unreadable),
-        settling: (path) => folderWatchers.settling(row.id, path),
-      });
+      const willWalkWhole = parts[0] === row.path;
+      let seeded = false;
+      startWatcher(row.id, willWalkWhole); // before reading, so nothing that changes meanwhile is missed
+      try {
+        changes.folders.add(row.id);
+        if (willWalkWhole) scanned.add(row.id);
+        const ignore = ignoreOf(row);
+        const placeholders = onlineOnly.get(row.id) ?? new Map<string, number>();
+        onlineOnly.set(row.id, placeholders);
+        const notRead = unsupported.get(row.id) ?? new Set<string>();
+        unsupported.set(row.id, notRead);
+        const skip = inAppsFolder(row.path) ? undefined : inAppsFolder;
+        await walkLinkedFolderParts(row, parts, {
+          ignore,
+          ...(skip && { skip }),
+          onlineOnly: options,
+          downloading: downloading.has(row.id),
+          isClosed: () => closed,
+          documentsUnder,
+          known,
+          found,
+          placeholders,
+          wasPlaceholder,
+          notRead,
+          scanned,
+          onUnreadable: unreadableLog.log,
+          onReadable: unreadableLog.clear,
+          onRootUnreachable: (code) => {
+            access.root(row.id, code);
+            unreachable(row, changes);
+          },
+          onWalked: (part, unreadable) => access.walked(row.id, part, unreadable),
+          settling: (path) => folderWatchers.settling(row.id, path),
+          onSnapshot: (snapshot, unreadableDirs, skippedPaths) => {
+            seeded = true;
+            folderWatchers.seedSnapshot(row.id, snapshot, unreadableDirs, skippedPaths);
+          },
+        });
+      } finally {
+        if (willWalkWhole && !seeded && !closed) folderWatchers.seedSnapshot(row.id, null);
+      }
       if (closed) return;
     }
 
@@ -1142,7 +1119,7 @@ export function createLibrary(options: LibraryOptions) {
     for (const path of request.all ? [] : request.paths) {
       const kind = kindOf(path);
       if (!kind || ownerOf(path, linked) || singlePaths.has(path) || documentAt(path)) continue;
-      const info = await statFile(path).catch(() => undefined);
+      const info = await statFileBig(path).catch(() => undefined);
       if (info) came.push(foundAt(path, kind, info, null));
     }
     const arrivals = (await Promise.all(came)).filter((file) => !file.onlineOnly);
@@ -1150,9 +1127,9 @@ export function createLibrary(options: LibraryOptions) {
     for (const row of singles) {
       if (known.has(row.path) || ownerOf(row.path, linked)) continue;
       known.set(row.path, row);
-      let info: Awaited<ReturnType<typeof statFile>>;
+      let info: Awaited<ReturnType<typeof statFileBig>>;
       try {
-        info = await statFile(row.path);
+        info = await statFileBig(row.path);
       } catch {
         if (closed) return;
         known.delete(row.path);
@@ -1166,6 +1143,12 @@ export function createLibrary(options: LibraryOptions) {
     }
     for (const file of await Promise.all(there)) found.set(file.path, file);
     if (closed) return;
+
+    for (const file of found.values()) {
+      if (known.has(file.path)) continue;
+      const existing = documentAt(file.path);
+      if (existing) known.set(existing.path, existing);
+    }
 
     // Known files first: what is gone is known before new files are matched against it.
     const removed: FileRow[] = [];
@@ -1188,11 +1171,23 @@ export function createLibrary(options: LibraryOptions) {
       if (file.owner) pendingNew.set(file.owner.id, (pendingNew.get(file.owner.id) ?? 0) + 1);
     }
     const twins = repeatedNames([...fresh, ...arrivals].map((file) => file.path));
+    const scanIdentities = await reserveScanIdentities(
+      db,
+      [
+        ...fresh.filter((file) => !file.owner || !removedByUser(file.path, file.owner)),
+        ...arrivals,
+      ],
+      removed.length > 0,
+      identify,
+      () => closed,
+    );
+    if (closed) return;
     announceFolders();
     const batchHashStartMs = new Map<string, number>();
+    const isKeptOutAlias = linkedAgain.keptOutChecker();
     try {
       await processFreshInBatches(fresh, {
-        db,
+        write: (insert) => changes.write(() => db.transaction(insert)),
         isClosed: () => closed,
         shouldSkip: (file) => Boolean(file.owner && removedByUser(file.path, file.owner)),
         hashFile: (path) => {
@@ -1203,46 +1198,37 @@ export function createLibrary(options: LibraryOptions) {
         markUnreadable: notRead,
         clearUnreadable: nowRead,
         tryRelocate: async (file, hashed, identity) => {
-          if (!ownerStillActive(file.owner)) return "skip";
-          const copy = file.owner ? handedCopyAt(file.path) : undefined;
-          const moved =
-            copy ??
-            (await movedDocument(hashed.contentHash, file.path, removed)) ??
-            (await editedDocument(file, identity, removed, twins));
-          if (closed || !ownerStillActive(file.owner)) return "skip";
-          const seen = {
-            size: hashed.size,
+          if (!ownerStillActive(file.owner) || documentAt(file.path)) return "skip";
+          const claimed = await claimExisting(
+            file,
+            hashed,
             identity,
-            newVersion: moved?.content_hash !== hashed.contentHash,
-          };
-          if (moved && (await relocate(moved, file, seen, changes, moved === copy))) {
-            hashedAtMs.set(moved.id, batchHashStartMs.get(file.path) ?? Date.now());
-            consumeMatchedSource(moved, removed);
+            removed,
+            twins,
+            changes,
+            false,
+            scanIdentities,
+          );
+          if (closed || !ownerStillActive(file.owner)) return "skip";
+          if (claimed) {
+            hashedAtMs.set(claimed.id, batchHashStartMs.get(file.path) ?? Date.now());
             return "relocated";
           }
+          if (
+            file.owner &&
+            (await isKeptOutAlias(file.owner, file.path, hashed.contentHash, identity))
+          )
+            return "skip";
           return "insert";
         },
         insertInTransaction: (file, hashed, identity) => {
           if (!ownerStillActive(file.owner) || documentAt(file.path)) return null;
-          const place = placeOf(file.path, file.owner, file.vaultRoot);
-          const id = randomUUID();
-          insertDocumentRow(db, {
-            id,
-            contentHash: hashed.contentHash,
-            name: nameFromPath(file.path),
-            kind: file.kind,
-            size: hashed.size,
-            path: file.path,
-            place: placeValues(place),
-            mtimeMs: file.mtimeMs,
-            identity: identityValues(identity),
-            at: now(),
-          });
-          hashedAtMs.set(id, batchHashStartMs.get(file.path) ?? Date.now());
-          return { id, linkedFolderId: place.linkedFolderId };
+          const hashStartMs = batchHashStartMs.get(file.path) ?? Date.now();
+          return insertFound(file, hashed, identity, hashStartMs, changes);
         },
-        onCommitted: ({ id, linkedFolderId }) => stored(id, linkedFolderId, changes),
+        onCommitted: (made) => stored(made, changes),
         onBatchDone: (batch) => {
+          announceBack(changes);
           const owners = new Set<string>();
           for (const file of batch) {
             if (!file.owner) continue;
@@ -1267,7 +1253,7 @@ export function createLibrary(options: LibraryOptions) {
     // A file added on its own, moved or renamed, perhaps.
     for (const file of arrivals) {
       if (closed) return;
-      await arrived(file, removed, changes, twins);
+      await arrived(file, removed, changes, twins, scanIdentities);
     }
 
     // What is still unmatched has gone.
@@ -1276,9 +1262,10 @@ export function createLibrary(options: LibraryOptions) {
       const owner = row.linked_folder_id ? (ownerOf(row.path, linked) ?? null) : null;
       await gone(row, owner, changes);
     }
-    await writeVaults(changes.vaults);
+    await writeVaults(changes);
     if (closed) return;
-    finish(changes, scanned);
+    changes.write(() => finish(changes, scanned));
+    untold = null;
   }
 
   // --- Trying again -----------------------------------------------------------
@@ -1438,12 +1425,13 @@ export function createLibrary(options: LibraryOptions) {
       const path = await resolveFolder(input);
       const linked = liveFolders();
       const outer = ownerOf(path, linked);
-      const { files } = await walk(path, {
+      const walked = await walk(path, {
         root: path,
         ignore: createIgnore(),
         skip: inAppsFolder,
         onlineOnly: options,
       });
+      const files = walked.files.filter((file) => !file.besidePage);
       const local = files.filter((file) => !file.onlineOnly);
       const placeholders = files.filter((file) => file.onlineOnly);
       const seconds = options.readingSeconds(local);
@@ -1478,27 +1466,34 @@ export function createLibrary(options: LibraryOptions) {
      * one around others takes their place. The Documents already inside it,
      * theirs and files added on their own, are its at once, keeping their ids. `appsOwn`: a folder
      * the app made in the data folder and links itself (the examples'), which the User can't link.
+     * `written` runs in the same transaction, for what must be there with the link or not at all,
+     * as the Folder bound to it (#5195).
      */
-    async add(input: unknown, appsOwn = false): Promise<LinkedFolder> {
+    async add(
+      input: unknown,
+      appsOwn = false,
+      written?: (linked: LinkedFolder) => void,
+    ): Promise<LinkedFolder> {
       const path = await resolveFolder(input, appsOwn);
       const linked = liveFolders();
       const outer = ownerOf(path, linked);
       if (outer) return toLinkedFolder(outer);
       const at = now();
-      const id = randomUUID();
+      const unlinked = linkedAgain.folderAt(path);
+      const id = unlinked ?? randomUUID();
+      const isIts = (at: string) => appsOwn || !inAppsFolder(at);
+      const merged = linked.filter((row) => isInside(path, row.path) && isIts(row.path));
       const taken: string[] = [];
+      let foldersChanged = false;
       db.transaction(() => {
-        db.run(
-          `INSERT INTO linked_folders (id, path, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-          [id, path, at, at],
-        );
-        for (const inner of linked.filter(
-          (row) => isInside(path, row.path) && (appsOwn || !inAppsFolder(row.path)),
-        )) {
-          stopWatcher(inner.id);
-          statuses.delete(inner.id);
-          onlineOnly.delete(inner.id);
-          unsupported.delete(inner.id);
+        if (unlinked) linkedAgain.link(unlinked, at);
+        else {
+          db.run(
+            `INSERT INTO linked_folders (id, path, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+            [id, path, at, at],
+          );
+        }
+        for (const inner of merged) {
           db.run("UPDATE linked_folders SET deleted_at = ?, updated_at = ? WHERE id = ?", [
             at,
             at,
@@ -1510,12 +1505,24 @@ export function createLibrary(options: LibraryOptions) {
         if (!owner) return;
         // Taken now rather than at its first scan, so unlinking it straight away takes them too.
         for (const document of documentsUnder(path)) {
-          if (!appsOwn && inAppsFolder(document.path)) continue;
+          if (!isIts(document.path)) continue;
           movePlace(document, owner, at);
           taken.push(document.id);
         }
+        linkedAgain.claim(owner, {
+          mergedIds: new Set(merged.map((each) => each.id)),
+          isIts,
+          at,
+        });
+        foldersChanged = taken.length > 0 && syncFolders(id);
+        written?.(toLinkedFolder(owner));
       });
-      const foldersChanged = taken.length > 0 && syncFolders(id);
+      for (const inner of merged) {
+        stopWatcher(inner.id);
+        statuses.delete(inner.id);
+        onlineOnly.delete(inner.id);
+        unsupported.delete(inner.id);
+      }
       if (taken.length > 0) hooks.moved(taken);
       if (foldersChanged) hooks.foldersChanged();
       statuses.set(id, "scanning");
@@ -1529,15 +1536,14 @@ export function createLibrary(options: LibraryOptions) {
     /**
      * Unlinks a folder: its Documents and Folders leave the index, but for
      * the text their Citations quote, and for the Documents in `keep`, which
-     * stay as files added on their own. Nothing on disk changes.
+     * stay as files added on their own. Nothing on disk changes. `written` as in `add`.
      */
-    remove(idInput: unknown, keepInput: unknown = []): void {
+    remove(idInput: unknown, keepInput: unknown = [], written?: () => void): void {
       const row = getRow(idInput);
       if (!Array.isArray(keepInput) || !keepInput.every((id) => typeof id === "string")) {
         throw new InvalidInputError({ key: "error.linkedFolder.keep" });
       }
       const keep = new Set<string>(keepInput);
-      stopWatcher(row.id);
       const at = now();
       const live = db.all<Pick<FileRow, "id" | "path" | "vault_root">>(
         "SELECT id, path, vault_root FROM documents WHERE linked_folder_id = ? AND deleted_at IS NULL",
@@ -1557,14 +1563,13 @@ export function createLibrary(options: LibraryOptions) {
           movePlace(document, null, at);
         }
         foldersChanged = folders.removeAll(row.id, at);
+        written?.();
       });
+      stopWatcher(row.id);
       if (kept.length > 0) hooks.moved(kept.map((each) => each.id));
-      statuses.delete(row.id);
+      for (const known of [statuses, onlineOnly, unsupported, downloading]) known.delete(row.id);
       access.forget(row.id);
       reach.forget(row.id);
-      onlineOnly.delete(row.id);
-      unsupported.delete(row.id);
-      downloading.delete(row.id);
       for (const path of unreadable) if (ownsPath(row, path)) unreadable.delete(path);
       watchSingles(); // a file added on its own inside it is watched by itself now
       if (foldersChanged) hooks.foldersChanged();
@@ -1611,54 +1616,12 @@ export function createLibrary(options: LibraryOptions) {
      * or holds one of them already added on its own.
      */
     async locate(idInput: unknown, input: unknown): Promise<LinkedFolder> {
-      const row = getRow(idInput);
-      const path = await resolveFolder(input);
-      const name = nameAt(row.path);
-      if (path !== row.path) {
-        const others = liveFolders().filter(
-          (each) => each.id !== row.id && (inAppsFolder(row.path) || !inAppsFolder(each.path)),
-        );
-        if (others.some((each) => isInside(each.path, path) || isInside(path, each.path))) {
-          throw new InvalidInputError({ key: "error.linkedFolder.overlaps", values: { name } });
-        }
-        const placed = db.all<{
-          id: string;
-          relative_path: string;
-          live: number;
-          file_status: string;
-        }>(
-          `SELECT id, relative_path, deleted_at IS NULL AS live, file_status FROM documents
-           WHERE linked_folder_id = ? AND relative_path IS NOT NULL`,
-          [row.id],
-        );
-        const live = placed.filter((each) => each.live === 1);
-        if (live.length > 0 && !(await holdsAny(path, live))) {
-          throw new InvalidInputError({ key: "error.linkedFolder.notThis", values: { name } });
-        }
-        const taken = live
-          .map((each) => documentAt(pathIn(path, each.relative_path)))
-          .find((other) => other !== undefined && other.linked_folder_id !== row.id);
-        if (taken) {
-          throw new InvalidInputError({
-            key: "error.linkedFolder.taken",
-            values: { file: basename(taken.path) },
-          });
-        }
-        db.transaction(() => {
-          db.run("UPDATE linked_folders SET path = ? WHERE id = ?", [path, row.id]);
-          // Each path is unique: set aside first, as one Document's new path may be another's old one.
-          db.run(
-            `UPDATE documents SET path = 'locating:' || id, ${FORGET_FILE_IDENTITY}
-             WHERE linked_folder_id = ? AND relative_path IS NOT NULL`,
-            [row.id],
-          );
-          for (const each of placed) {
-            db.run("UPDATE documents SET path = ? WHERE id = ?", [
-              pathIn(path, each.relative_path),
-              each.id,
-            ]);
-          }
-        });
+      const { row, moved } = await locateLinkedFolderOnDisk(
+        { db, getRow, resolveFolder, liveFolders, inAppsFolder, documentAt },
+        idInput,
+        input,
+      );
+      if (moved) {
         stopWatcher(row.id);
         access.forget(row.id);
         reach.forget(row.id);
@@ -1677,6 +1640,8 @@ export function createLibrary(options: LibraryOptions) {
     reallyEmpty(idInput: unknown): LinkedFolder {
       const row = getRow(idInput);
       for (const id of reach.reallyEmpty(row.id)) hooks.announce(id);
+      statuses.set(row.id, "scanning");
+      announceFolders();
       request({ folders: [row.id] });
       return toLinkedFolder(row);
     },
@@ -1784,10 +1749,10 @@ export function createLibrary(options: LibraryOptions) {
             continue;
           }
           let real: string;
-          let info: Awaited<ReturnType<typeof statFile>>;
+          let info: Awaited<ReturnType<typeof statFileBig>>;
           try {
             real = await realpath(path);
-            info = await statFile(real);
+            info = await statFileBig(real);
           } catch {
             info = undefined;
             real = path;
@@ -1803,9 +1768,10 @@ export function createLibrary(options: LibraryOptions) {
           const file: Found = {
             path: real,
             kind,
-            size: info.size,
-            mtimeMs: info.mtimeMs,
+            size: Number(info.size),
+            mtimeMs: mtimeMsOf(info),
             onlineOnly: false,
+            identity: fileIdentity(info),
             owner,
             vaultRoot:
               owner && kind === "markdown" ? await vaultRootAbove(owner.path, dirname(real)) : null,
@@ -1826,7 +1792,7 @@ export function createLibrary(options: LibraryOptions) {
             },
           );
         }
-        await writeVaults(changes.vaults);
+        await writeVaults(changes);
         finish(changes, new Set());
         return results;
       })().finally(end);
@@ -1834,20 +1800,28 @@ export function createLibrary(options: LibraryOptions) {
 
     /**
      * Compares one Document's file with what was read of it, beside any pass under way: a changed
-     * one is queued to be read. One gone, or in a paused Linked folder, is left to a pass.
+     * one is queued to be read. One gone, or in a paused Linked folder, is left to a pass. With
+     * `inBackground`, for work the User doesn't wait for, its writes are such ones too.
      */
-    async lookAgain(documentId: string): Promise<void> {
+    async lookAgain(documentId: string, inBackground = false): Promise<void> {
       const row = documentById(documentId);
       if (!row) return;
       const owner = ownerOf(row.path) ?? null;
-      const info = await statFile(row.path).catch(() => undefined);
-      if (!info || owner?.paused) return this.check([row.path]);
+      const info = await statFileBig(row.path).catch(() => undefined);
+      const exact =
+        info !== undefined &&
+        (await stillAtExactPath(row.path, owner?.path ?? null).catch(() => false));
+      if (!info || !exact || owner?.paused) return this.check([row.path]);
       begin();
       try {
-        const changes = noChanges();
+        const changes: Changes = {
+          ...noChanges(),
+          ...(inBackground && { write: (run) => db.background(run) }),
+          notQueued: (path) => request({ paths: [path] }),
+        };
         const file = await foundAt(row.path, row.kind as DocumentKind, info, owner, row.vault_root);
         if (!(await checkKnown(row, file, changes, true))) await gone(row, owner, changes);
-        await writeVaults(changes.vaults);
+        await writeVaults(changes);
         if (!closed) finish(changes, new Set());
       } finally {
         end();
@@ -1869,7 +1843,7 @@ export function createLibrary(options: LibraryOptions) {
     savedAgain(): string[] {
       const paths = new Set([
         ...folderWatchers.settlingPaths().filter((path) => !options.readsTimedByWriter(path)),
-        ...pending.paths,
+        ...passes.paths(),
         ...looking,
         ...blocked.changed().map(({ path }) => path),
       ]);
@@ -1883,7 +1857,7 @@ export function createLibrary(options: LibraryOptions) {
      * Document is gone or in a Linked folder, or the file is another Document, in a
      * Linked folder, of another kind, or unreadable.
      */
-    newVersionFrom(documentId: string, path: string): Promise<boolean> {
+    newVersionFrom(documentId: string, path: string, exchange?: FileExchange): Promise<boolean> {
       begin();
       return (async () => {
         const row = documentById(documentId);
@@ -1897,7 +1871,10 @@ export function createLibrary(options: LibraryOptions) {
         } catch {
           return false;
         }
-        if (closed || !info || documentAt(real) || ownerOf(real)) return false;
+        const there = documentAt(real);
+        if (closed || !info || (there && there.id !== exchange?.replacing) || ownerOf(real)) {
+          return false;
+        }
         let hashed: Awaited<ReturnType<typeof hashFile>>;
         try {
           hashed = await hashFile(real);
@@ -1920,9 +1897,8 @@ export function createLibrary(options: LibraryOptions) {
           newVersion: hashed.contentHash !== row.content_hash,
         };
         if (closed) return false;
-        const moved = await relocate(row, file, seen, changes);
-        if (closed) return false;
-        finish(changes, new Set());
+        const moved = await relocate(row, file, seen, changes, false, exchange);
+        if (!closed) finish(changes, new Set());
         return moved;
       })().finally(end);
     },
@@ -1937,11 +1913,7 @@ export function createLibrary(options: LibraryOptions) {
       closed = true;
       clearInterval(retryTimer);
       blocked.close();
-      if (pendingTimer) {
-        clearTimeout(pendingTimer);
-        pendingTimer = undefined;
-        end();
-      }
+      passes.close();
       progress.cancel();
       folderWatchers.closeAll();
     },

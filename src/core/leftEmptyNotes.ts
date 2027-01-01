@@ -2,7 +2,7 @@ import type * as Y from "yjs";
 import { holdsNothingAtAll } from "../shared/madeMind";
 import { isRecord } from "../shared/record";
 import { CONTENT_SCHEMA_VERSION_KEY, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "./api";
-import { parseWindowId } from "./layout";
+import { parseWindowId } from "./layoutInput";
 import { parseIds } from "./minds";
 import { noteUsedInStore } from "./noteUsedInStore";
 import type { Database } from "./storage";

@@ -1,6 +1,8 @@
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { unzip } from "../tests/helpers/docx";
 import {
   commented,
@@ -17,6 +19,7 @@ import {
 } from "../tests/helpers/word";
 import { documentInAll, openAll } from "./all";
 import {
+  capture,
   closeSettings,
   coreOf,
   createDataFolder,
@@ -27,6 +30,7 @@ import {
   frontMindName,
   importWordFromMenu,
   interceptOpenDialog,
+  interceptShowItemInFolder,
   launchApp,
   motionSettled,
   openDocumentMenu,
@@ -34,6 +38,7 @@ import {
   openPageMenu,
   openSettings,
   pageMenuButton,
+  pathsShown,
   pointAndClick,
   removeDataFolder,
   savedLine,
@@ -397,6 +402,14 @@ test("a file that can't be imported says why, and no Mind is made", async () => 
   );
   await expect(dialog.getByTestId("word-import-confirm")).toHaveCount(0);
   await screenshot(dialog, "word-import-refused");
+  // Another file from the same dialog is read in its place.
+  const other = join(files, "New minutes.docx");
+  await writeFile(other, wordFile({ body: paragraph("The minutes, saved again.") }));
+  await interceptOpenDialog(app, other);
+  await pointAndClick(window, dialog.getByTestId("word-import-choose-another"));
+  await expect(dialog.getByTestId("word-import-refusal")).toHaveCount(0);
+  await expect(dialog.getByTestId("word-import-confirm")).toBeEnabled();
+  await expect(dialog).toContainText("New minutes");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   expect(await minds()).toBe(before);
@@ -729,12 +742,14 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await expect(panel.getByTestId("info-imported-as")).toContainText("Imported as a note");
   await expect(panel.getByTestId("info-open-mind")).toHaveText("Supply agreement");
   await screenshot(panel, "word-original-info");
-  await window.keyboard.press("Escape");
+  await pointAndClick(window, panel.getByTestId("info-open-mind"));
+  await expect(frontMindName(window)).toHaveText("Supply agreement");
   await expect(panel).toBeHidden();
   const mindTab = window.getByTestId("mind-tab").filter({ hasText: "Supply agreement" });
   await mindTab.hover();
   await mindTab.locator("..").getByTestId("tab-close").click();
   await expect(window.getByTestId("mind-pane")).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(row);
   const menu = row.getByTestId("document-file-actions");
   await expect(menu.getByTestId("document.openMind")).toHaveText("Open its note");
@@ -853,10 +868,72 @@ test("From {file} in the page's ⋯ menu opens the original beside the Mind at t
   await setLanguage(window, "zh-CN");
   await openPageMenu(window);
   await expect(items.getByTestId("page-from")).toHaveText("来自“Supply agreement.docx”");
-  await expect(items.getByTestId("page-show-original")).toHaveText(/^在(访达|文件夹)中显示$/);
-  await window.keyboard.press("Escape");
+  const showOriginal = items.getByTestId("page-show-original");
+  await expect(showOriginal).toHaveText(/^在(访达|文件夹)中显示$/);
+  await interceptShowItemInFolder(app);
+  await pointAndClick(window, showOriginal);
+  await expect.poll(() => pathsShown(app)).toEqual([await realpath(path)]);
   await app.close();
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a newer draft of a Word file joins the earlier one as its version while ticked, and is a Document of its own once unticked; fails_when=the tick does nothing, or an earlier draft's Document is replaced or lost.
+  test(`a newer draft of an imported Word file is kept as a version, or apart when unticked (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir, { home });
+    await dismissChatSetup(window);
+    await setLanguage(window, language);
+    await setWindowSize(app, window, 1024, 700);
+    const drafts: string[] = [];
+    for (const [number, days] of [30, 45, 60].entries()) {
+      const folder = join(files, `Draft ${number + 1}`);
+      await mkdir(folder);
+      const path = join(folder, "Supply agreement.docx");
+      await writeFile(
+        path,
+        wordFile({ body: paragraph(`The Buyer pays each invoice within ${days} days.`) }),
+      );
+      drafts.push(path);
+    }
+    const versions = () =>
+      window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const documents = await core.listDocuments();
+        return Promise.all(
+          documents.map(
+            async ({ id }) => (await core.listVersions({ kind: "document", id })).versions.length,
+          ),
+        );
+      });
+    const [first = "", second = "", third = ""] = drafts;
+
+    await interceptOpenDialog(app, first);
+    let dialog = await importWordFromMenu(window);
+    await dialog.getByTestId("word-import-confirm").click();
+    await expect(dialog).toBeHidden();
+    await expectReadyDocuments(window, 1);
+
+    await interceptOpenDialog(app, second);
+    dialog = await importWordFromMenu(window);
+    const asVersion = dialog.getByTestId("word-import-new-version");
+    await expect(asVersion).toBeChecked();
+    await expect(asVersion.locator("xpath=..")).toHaveText(
+      translate(language, "wordImport.newerDraft", { name: "Supply agreement" }),
+    );
+    await capture(window, `newer-draft-${language}`);
+    await dialog.getByTestId("word-import-confirm").click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(versions).toEqual([2]);
+
+    await interceptOpenDialog(app, third);
+    dialog = await importWordFromMenu(window);
+    await pointAndClick(window, asVersion);
+    await expect(asVersion).not.toBeChecked();
+    await dialog.getByTestId("word-import-confirm").click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(async () => (await versions()).sort()).toEqual([1, 2]);
+    await app.close();
+  });
+}
 
 test("unticked, the Word file is imported as a Mind alone", async () => {
   const path = join(files, "Supply agreement.docx");

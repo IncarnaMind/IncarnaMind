@@ -8,13 +8,22 @@
  * (`usersBlocks`) must read as they do now, or nothing is merged.
  */
 import * as Y from "yjs";
-import { hasMarkIn } from "../../shared/markKeys";
-import { INLINE_NODES, NODE_CHARACTER, readProposalAttribute } from "../../shared/proposals";
+import { hasMarkIn, markValueOf } from "../../shared/markKeys";
+import {
+  addOnlyTargets,
+  INLINE_NODES,
+  NODE_CHARACTER,
+  readProposalAttribute,
+  readProposalRef,
+} from "../../shared/proposals";
+import { holdsAiWords, keepsTypedWords } from "../../shared/typedWords";
 import {
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
 } from "../api";
 
 interface Run {
@@ -31,23 +40,50 @@ export function docOf(state: Uint8Array): Y.Doc {
 
 type Child = Y.XmlElement | Y.XmlText | Y.XmlHook;
 
+const ADD_ONLY = addOnlyTargets();
+
+/** Matches `resolveProposalText`: unmarked runs inside `proposalInsert` are User words kept on reject. */
+function isProposedInsertRun(attributes: Record<string, unknown> | undefined): boolean {
+  if (!hasMarkIn(PROPOSAL_INSERT_MARK, attributes)) return false;
+  if (attributes?.[GENERATED_MARK] != null) return true;
+  return (
+    readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, attributes))?.id.startsWith(
+      WORD_CHANGE_ID,
+    ) === true
+  );
+}
+
 /** The User's text of these nodes, side by side. */
-function readingOf(nodes: readonly Child[]): string {
+function readingOf(nodes: readonly Child[], inInsert = false): string {
   let text = "";
   for (const child of nodes) {
     if (child instanceof Y.XmlText) {
       for (const run of child.toDelta() as Run[]) {
-        if (hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)) continue;
+        if (
+          inInsert
+            ? run.attributes?.[GENERATED_MARK] != null || isProposedInsertRun(run.attributes)
+            : isProposedInsertRun(run.attributes)
+        )
+          continue;
         text += typeof run.insert === "string" ? run.insert : NODE_CHARACTER;
       }
     } else if (child instanceof Y.XmlElement) {
-      if (readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert")
-        continue;
-      if (INLINE_NODES.has(child.nodeName)) {
-        text += NODE_CHARACTER;
+      const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+      if (proposal?.kind === "insert") {
+        if (
+          INLINE_NODES.has(child.nodeName) ||
+          !keepsTypedWords(proposal, ADD_ONLY, () => holdsAiWords(child))
+        )
+          continue;
+        const inside = readingOf(child.toArray(), true);
+        if (inside !== "") text += `<${child.nodeName}>${inside}</${child.nodeName}>`;
         continue;
       }
-      const inside = readingOf(child.toArray());
+      if (INLINE_NODES.has(child.nodeName)) {
+        if (!inInsert) text += NODE_CHARACTER;
+        continue;
+      }
+      const inside = readingOf(child.toArray(), inInsert);
       if (inside !== "") text += `<${child.nodeName}>${inside}</${child.nodeName}>`;
     }
   }
@@ -55,16 +91,21 @@ function readingOf(nodes: readonly Child[]): string {
 }
 
 /**
- * The User's text of every top-level Block but a Proposal's insert, with the Block's id: without
- * what Proposals add, which isn't in the Note yet, and with what they remove, an inline node as one
- * character. Accepted text is theirs, whoever wrote it. A Block with no text counts too, a picture
- * or a chart (#2814): only an empty line holds none of their words for a change to take.
+ * The User's text of every top-level Block, with the Block's id: without what Proposals add,
+ * which isn't in the Note yet (except words the User typed inside an AI-added Block that Reject
+ * keeps), and with what they remove, an inline node as one character. Accepted text is theirs,
+ * whoever wrote it. A Block with no text counts too, a picture or a chart (#2814): only an empty
+ * line holds none of their words for a change to take.
  */
 export function usersBlocks(blocks: Y.XmlFragment): { id: string | null; text: string }[] {
   return blocks.toArray().flatMap((child) => {
     if (child instanceof Y.XmlElement) {
-      if (readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert") {
-        return [];
+      const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+      if (proposal?.kind === "insert") {
+        const text = readingOf([child]);
+        if (text === "") return [];
+        const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+        return [{ id: typeof id === "string" ? id : null, text }];
       }
       const text = readingOf([child]);
       if (text === "" && child.nodeName === "paragraph") return [];

@@ -22,6 +22,7 @@ import {
   type Translator,
   translatorFor,
 } from "./labels";
+import { type ResultCount, resultCounts, sentenceCounts } from "./linesNotChecked";
 import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
 import { shapeOf, shapeOfItem } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
@@ -98,14 +99,8 @@ export function renderRecordHtml(record: CheckRecord, userName: string | null = 
   const number = new Intl.NumberFormat(language === "zh-CN" ? "zh-CN" : "en").format;
   const none = t("checkRecord.summary.none");
 
-  const count = (items: readonly RecordItem[]) => {
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      const label = resultText(item, t);
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    return [...counts].map(([label, total]) => `${label} ${number(total)}`).join(" · ") || none;
-  };
+  const count = (results: readonly ResultCount[]) =>
+    results.map(([label, total]) => `${label} ${number(total)}`).join(" · ") || none;
   const recordCiteCount = (items: readonly RecordCiteItem[]) => {
     const counts = new Map<string, number>();
     for (const item of items) {
@@ -125,8 +120,8 @@ export function renderRecordHtml(record: CheckRecord, userName: string | null = 
     ],
     [t("checkRecord.summary.models"), lines(record.models)],
     ...unreadRows(record, t),
-    [t("checkRecord.summary.sentences"), [count(record.sentences)]],
-    [t("checkRecord.summary.citations"), [count(record.citations)]],
+    [t("checkRecord.summary.sentences"), [count(sentenceCounts(record, t))]],
+    [t("checkRecord.summary.citations"), [count(resultCounts(record.citations, t))]],
     ...(record.recordCites.length === 0
       ? []
       : [
@@ -186,6 +181,7 @@ const FIGURE_SHAPES: Readonly<Record<string, RecordItem["result"]>> = {
   "needs-recheck": "needsRecheck",
   contradicted: "contradicted",
   "own-view": "ownView",
+  "works-out": "worksOut",
 };
 
 /** The Figure schedule's rows, as its workbook has them (#1932), already wall-gated in `build`. */
@@ -210,7 +206,10 @@ function renderFigures(
       const reasonText = hideSource ? "" : figureReason(row, language);
       return `<tr>${[
         `<td>${row.number}</td>`,
-        cell(`${row.calculated ? "= " : ""}${row.reading.chars}`, figurePlaceText(row, language)),
+        cell(
+          row.withheldChart ?? `${row.calculated ? "= " : ""}${row.reading.chars}`,
+          row.withheldChart ? "" : figurePlaceText(row, language),
+        ),
         cell(hideSource ? "" : (sourceValueText(row) ?? "")),
         cell(
           withheld ? (row.withheldDocument ?? "") : (citation?.documentName ?? ""),

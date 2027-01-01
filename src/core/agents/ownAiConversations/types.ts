@@ -64,6 +64,11 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   askable(mindId: string | null): AgentPairing[];
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  sentenceGateFor?(
+    pairingId: string,
+    mindId: string,
+    sentences: readonly AskedSentence[],
+  ): AskedSentence[];
   fixQuoteVerifiable?(mindId: string, sentence: AskedSentence): boolean;
   /** Whether a Document's quote may be sent to `pairingId` for `mindId` under walls and reach (#822). */
   allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
@@ -79,6 +84,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   conversationFiles?: convFiles.ConversationFilesTurnHooks;
   /** Clearing-only hooks wired so mirrored files are removed on delete, revoke, Local mode, or stop (#4392). */
   conversationFilesClear?: convFiles.ConversationFilesCleaner;
+  walledCitationForCheck?(mindId: string, documentId: string): boolean;
   /** Read-only hydration of stored Citations on older Note replies (#3889, #4392). */
   citationsOf?(
     pairingId: string,

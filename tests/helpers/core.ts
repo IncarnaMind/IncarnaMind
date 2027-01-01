@@ -78,7 +78,12 @@ function migratedDatabase(): string {
       db.close();
     }
     // Built aside and moved into place: a test file that starts meanwhile finds it whole or not at all.
-    renameSync(building, file);
+    try {
+      renameSync(building, file);
+    } catch (error) {
+      // Windows doesn't replace one that another test file made first and has open.
+      if (!existsSync(file)) throw error;
+    }
     rmSync(folder, { recursive: true, force: true });
   }
   migrated = file;

@@ -44,6 +44,24 @@ const ONE_NAMED_COLUMN: CsvCase = {
 const CSV_CASES: readonly CsvCase[] = [
   ONE_NAMED_COLUMN,
   {
+    label: "a quoted note over lines that hold another delimiter",
+    name: "quoted-lines.csv",
+    query: "泊位",
+    contents: 'Item,Note,Amount\n泊位,"open; daily\nshut; Sunday\nfree; May",120\nBerth,none,180\n',
+    columns: ["Item", "Note", "Amount"],
+    rowCount: 2,
+    total: 300,
+  },
+  {
+    label: "years in a row after a blank line",
+    name: "years-below.csv",
+    query: "North",
+    contents: "Item,Left,Right\nNorth,2025,2026\n\nSouth,2027,2028\nOther,10,20\n",
+    columns: ["Item", "Left", "Right"],
+    rowCount: 3,
+    total: 4074,
+  },
+  {
     label: "first row has every name",
     name: "all-named.csv",
     query: "Harbour",

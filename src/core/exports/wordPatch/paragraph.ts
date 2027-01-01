@@ -34,6 +34,7 @@ import {
   samePendings,
 } from "../../mindText";
 import { diffSteps } from "../../proposals/diff";
+import { surroundingChars } from "../footnoteCitations";
 import {
   closeTag,
   endOf,
@@ -278,28 +279,6 @@ export function currentTokens(
   return tokens;
 }
 
-/**
- * Tokens with someone's change to their whole paragraph from the file
- * (#108): kept as it was there, or resolved, word by word like the others.
- */
-export function withWordChanges(tokens: Token[], pending: Pendings): Token[] {
-  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
-  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
-  if (!inserted && !deleted) return tokens;
-  return tokens.map((token) =>
-    token.kind === "special"
-      ? token
-      : {
-          ...token,
-          pending: {
-            ...(inserted && { inserted }),
-            ...(deleted && { deleted }),
-            ...token.pending,
-          },
-        },
-  );
-}
-
 /** Someone's changes from the file on a token, as one key. */
 const wordChangesOf = (pending: Pendings) =>
   `${isWordChange(pending.inserted) ? pending.inserted.id : ""}\u0000${isWordChange(pending.deleted) ? pending.deleted.id : ""}`;
@@ -322,12 +301,16 @@ export type Aligned =
  * (#108) was in it, and is compared; what one the User resolved since took
  * away (`resolvedAway`) is removed without being compared.
  */
-export function alignTokens(base: readonly Token[], current: readonly Token[]): Aligned[] {
+export function alignTokens(
+  base: readonly Token[],
+  current: readonly Token[],
+  stillWaiting?: ReadonlySet<string>,
+): Aligned[] {
   const accepted = current.flatMap((token, index) =>
     token.pending.inserted && !isWordChange(token.pending.inserted) ? [] : [index],
   );
   const now = accepted.map((index) => current[index] as Token);
-  const gone = resolvedAway(base, now);
+  const gone = resolvedAway(base, now, stillWaiting);
   const compared = base.flatMap((_, index) => (gone.has(index) ? [] : [index]));
   const steps = diffTokens(
     compared.map((index) => base[index] as Token),
@@ -380,24 +363,38 @@ interface Resolved {
  * the ways that give it exactly, if any do (`exactly`), else the ways that
  * leave it nearest: all one way, then change by change.
  */
-function resolvedAway(base: readonly Token[], now: readonly Token[]): Set<number> {
+function resolvedAway(
+  base: readonly Token[],
+  now: readonly Token[],
+  stillWaiting?: ReadonlySet<string>,
+): Set<number> {
   const waiting = new Set<string>();
   for (const token of now) {
     for (const each of [token.pending.inserted, token.pending.deleted])
       if (isWordChange(each)) waiting.add(each.id);
   }
-  const changeOf = base.map((token): Resolved | null => {
+  // A change still waiting elsewhere in the Note (moved out by splitting the paragraph, say) was
+  // never resolved here: its base tokens are gone from this paragraph, not accepted.
+  const moved = new Set<number>();
+  const changeOf = base.map((token, index): Resolved | null => {
     const { inserted, deleted } = token.pending;
-    if (isWordChange(inserted) && !waiting.has(inserted.id)) return { id: inserted.id, adds: true };
-    if (isWordChange(deleted) && !waiting.has(deleted.id)) return { id: deleted.id, adds: false };
+    const one = isWordChange(inserted)
+      ? { id: inserted.id, adds: true }
+      : isWordChange(deleted)
+        ? { id: deleted.id, adds: false }
+        : null;
+    if (!one || waiting.has(one.id)) return null;
+    if (!stillWaiting?.has(one.id)) return one;
+    moved.add(index);
     return null;
   });
   const ids = new Set(changeOf.flatMap((change) => (change ? [change.id] : [])));
-  if (ids.size === 0) return new Set();
+  if (ids.size === 0) return moved;
   const keysNow = now.map((token) => token.key);
-  const exact = exactly(base, changeOf, keysNow);
+  const exact = exactly(base, changeOf, keysNow, moved);
   const acceptedIds = exact ?? new Map<string, boolean>();
   const kept = (index: number) => {
+    if (moved.has(index)) return false;
     const change = changeOf[index];
     return !change || change.adds === (acceptedIds.get(change.id) ?? true);
   };
@@ -434,6 +431,7 @@ function exactly(
   base: readonly Token[],
   changeOf: readonly (Resolved | null)[],
   now: readonly string[],
+  moved: ReadonlySet<number>,
 ): Map<string, boolean> | null {
   /** The base in stretches: text no resolved change has, and each change's own. */
   const stretches: { id: string | null; from: number; to: number }[] = [];
@@ -446,6 +444,7 @@ function exactly(
   const matches = (from: number, to: number, accepted: boolean | null, at: number) => {
     let y = at;
     for (let x = from; x < to; x++) {
+      if (moved.has(x)) continue;
       if (accepted !== null && changeOf[x]?.adds !== accepted) continue;
       if (now[y] !== (base[x] as Token).key) return -1;
       y++;
@@ -488,7 +487,7 @@ export interface ParagraphContext {
   parents: ReadonlyMap<XmlElement, XmlElement>;
   places: Places;
   /** A special's XML, from the native writer. */
-  special(inline: Inline): string;
+  special(inline: Inline, around?: { before: string; after: string }): string;
   /** Where an original hyperlink leads, as the import reads it. */
   hrefOf(hyperlink: XmlElement): string | null;
   /** A new hyperlink's start tag. */
@@ -506,6 +505,8 @@ export interface ParagraphContext {
   mathOrigin?(latex: string): XmlElement | null;
   /** As `DocumentPatchInput.lookCurrent`: if not, text keeps the file's colour, font, size and raise where the Mind has none. */
   lookCurrent: boolean;
+  /** Someone's tracked changes from the file still waiting anywhere in the Note. */
+  waitingWordChanges?: ReadonlySet<string>;
 }
 
 export interface ParagraphInput {
@@ -530,6 +531,8 @@ export interface ParagraphInput {
    * a change still waiting adds, whose words are IncarnaMind's.
    */
   track: boolean;
+  /** What the User's words go in, in a paragraph a change still waiting adds that isn't all its own. */
+  typed?: Tracking;
 }
 
 /** A child of the paragraph, or several a field spans, written as one. */
@@ -622,7 +625,7 @@ export function writeParagraph(
   };
 
   // What changed, word by word, as Proposals compare text.
-  const aligned = alignTokens(baseList, current);
+  const aligned = alignTokens(baseList, current, context.waitingWordChanges);
   /** For each current token, the base token it is (equal), or -1 (new). */
   const baseOf = new Array<number>(current.length).fill(-1);
   /** Each new token's child: that of the base token before it in the comparison, else after. */
@@ -787,11 +790,12 @@ export function writeParagraph(
         pendingOf(resolved, kept),
         reformatted ? userInsert : null,
         kept ? "kept" : "own",
+        token.inline && !token.run ? surroundingChars(current, index) : undefined,
       );
     } else {
       // Text that is still part of someone's insertion is theirs, wherever the comparison puts it.
-      const own =
-        each.step === "insert" && userInsert && !token.pending.inserted ? [userInsert] : [];
+      const users = userInsert ?? (token.kind === "char" && !token.ai && input.typed);
+      const own = each.step === "insert" && users && !token.pending.inserted ? [users] : [];
       const origin =
         token.inline?.kind === "math" && !token.run
           ? (carriedMath[index] ?? context.mathOrigin?.(token.inline.latex) ?? null)
@@ -803,6 +807,7 @@ export function writeParagraph(
         [...own, ...pendingOf(resolved, false)],
         null,
         "borrowed",
+        token.inline && !token.run ? surroundingChars(current, index) : undefined,
       );
     }
   }
@@ -969,6 +974,7 @@ class RunWriter {
     changes: Tracking[],
     formatBy: Tracking | null,
     use: RunUse,
+    around?: { before: string; after: string },
   ): void {
     const { review, ids } = this.context;
     const before = review.before(token);
@@ -996,7 +1002,7 @@ class RunWriter {
     } else if (token.inline) {
       this.enter([]);
       this.endRun();
-      let xml = this.context.special(token.inline);
+      let xml = this.context.special(token.inline, around);
       for (const tracking of [...changes].reverse()) xml = trackInline(xml, tracking, ids);
       this.out += xml;
     }

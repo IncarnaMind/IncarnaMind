@@ -25,7 +25,10 @@ export interface CheckMarks {
 }
 
 export interface CheckItemsOptions {
-  fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content" | "used">;
+  fileChecks: Pick<
+    FileChecks,
+    "find" | "ofDocuments" | "ofTarget" | "state" | "create" | "content" | "used"
+  >;
   document(documentId: string): Document;
   /**
    * Reads the file again, where the agent that handed it over keeps it too: a change is its next
@@ -52,6 +55,8 @@ export interface CheckItemsOptions {
   askAgainForAdded(targetId: string, added: boolean): void;
   /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
   noModelSetUp(): Promise<boolean>;
+  /** Takes the User's own view back from the sentences of these figures of a Note. */
+  takeViewsBack(mindId: string, figureIds: readonly string[]): void;
   cancel(requestId: string): void;
   runningBuiltIn(): RunningNoteCheck[];
   ownAi: {
@@ -73,6 +78,8 @@ export interface CheckItemsOptions {
   fixedSince(documentId: string, contentHash: string): FixedSince | null;
   /** The Note a version an agent handed over was checked in, before checks were kept with files. */
   noteOfVersion(documentId: string, contentHash: string): string | null;
+  /** Any legacy check Notes of these Documents, usable after the Documents are deleted. */
+  noteTargetsOfDocuments?(documentIds: readonly string[]): readonly string[];
   /** A Note's whole document, as one update. */
   noteState(mindId: string): Uint8Array;
   /** Whether a Note holds a file's check, made before checks were kept with files. */

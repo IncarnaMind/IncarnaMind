@@ -188,6 +188,74 @@ describe("a table in a picture", { timeout: 90_000 }, () => {
     },
   );
 
+  // protects=a check made before a picture was read is offered again once it was, where the picture holds words of its sentence, and finds them (#5038); fails_when=nothing says so, another sentence's check is offered too, or it stays offered once made again; no_claim=how the card draws it.
+  test.each<{
+    of: string;
+    rows: readonly (readonly [string, string])[];
+    right: string;
+    absent: string;
+    quote: string;
+  }>([
+    { of: "English", rows: ROWS, right: RIGHT, absent: ABSENT, quote: "Quarterly storage $1,240" },
+    {
+      of: "Chinese",
+      rows: [
+        ["费用", "金额"],
+        ["季度仓储费", "1,240 元"],
+        ["吊装费", "315 元"],
+      ],
+      right: "季度仓储费为 1,240 元。",
+      absent: "企鹅在港口上方的悬崖筑巢。",
+      quote: "季度仓储费 1,240 元",
+    },
+  ])("read after a check offers that check again ($of)", async ({ rows, right, absent, quote }) => {
+    let read = () => {};
+    const until = new Promise<void>((resolve) => {
+      read = resolve;
+    });
+    const plans: Record<string, Plan> = {
+      [right]: { verdict: "unsupported" },
+      [absent]: { verdict: "unsupported" },
+    };
+    const { adapters } = pictureReader(tableLines(rows), { held: () => until });
+    const { core } = await startAgentsCore(checkingModel(plans), adapters);
+    const files = await createSourceFolder();
+    const [draft, fees] = await addAndProcess(core, [
+      await writeSourceFile(files, "Draft.md", `${right}\n\n${absent}\n`),
+      await writeSourceFile(files, "Fees.pptx", picturedFile("pptx", OWN)),
+    ]);
+    if (!draft || !fees) throw new Error("not added");
+    const item = { kind: "file", documentId: draft.id } as const;
+    const checked = async () => {
+      const checkDoc = await core.readCheckDoc(item);
+      if (!checkDoc) throw new Error("No check.");
+      const { evaluation } = evaluateFileCheck(checkDoc, {
+        documents: await core.listDocuments(),
+        keptCitationTexts: [],
+        folderId: null,
+      });
+      const claim = evaluation.claims.find(({ sentence }) => sentence.text.includes(right));
+      const since = await core.documentsAddedSinceChecks(checkDoc.targetId);
+      return { check: claim?.check, since };
+    };
+    await core.checkItem({ item });
+    const before = await checked();
+    expect(before).toMatchObject({ check: { state: "unsupported" }, since: [] });
+
+    read();
+    await vi.waitFor(
+      async () => expect((await core.readScannedText(fees.id)).pages).toHaveLength(1),
+      15_000,
+    );
+    expect((await checked()).since).toEqual([
+      { checkId: before.check?.id, documentIds: [], pictures: [fees.id] },
+    ]);
+
+    plans[right] = { verdict: "supported", quote, says: "The table says so." };
+    await core.checkItem({ item, added: true });
+    expect(await checked()).toMatchObject({ check: { state: "supported" }, since: [] });
+  });
+
   test("waits while a check runs, and is read after it", async () => {
     let finish = () => {};
     let started = () => {};

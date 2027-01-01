@@ -62,3 +62,17 @@ export function paragraphsOf(text: string): string[][] {
   end();
   return paragraphs;
 }
+
+/** Which of a text's lines sign it: those under a closing such as "Best regards," and its own line. */
+export function signingLines(lines: readonly string[]): ReadonlySet<number> {
+  const signing = new Set<number>();
+  for (const [from, line] of lines.entries()) {
+    if (signing.has(from) || !CLOSING.test(line.trim())) continue;
+    for (let at = from; at < lines.length && at <= from + MOST_LINES; at++) {
+      const said = lines[at]?.trim() ?? "";
+      if (said !== "" && !mayBelong(said)) break;
+      signing.add(at);
+    }
+  }
+  return signing;
+}

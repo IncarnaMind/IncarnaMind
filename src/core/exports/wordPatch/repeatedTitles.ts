@@ -67,13 +67,31 @@ export async function rewordRepeatedTitles(
   }
 }
 
+const hasMark = (node: NodeJSON, type: string): boolean =>
+  node.marks?.some((mark) => mark.type === type) === true;
+
+const blockProposalKind = (node: NodeJSON): "insert" | "delete" | null => {
+  const kind = (node.attrs?.proposal as { kind?: unknown } | undefined)?.kind;
+  return kind === "insert" || kind === "delete" ? kind : null;
+};
+
 /** A paragraph's words, and those it holds in turn left out: a line break is a space. */
-const wordsOf = (node: NodeJSON): string =>
-  plainWords(
+const wordsOf = (node: NodeJSON, drop?: "proposalInsert" | "proposalDelete"): string => {
+  const kind = blockProposalKind(node);
+  if (
+    (drop === "proposalInsert" && kind === "insert") ||
+    (drop === "proposalDelete" && kind === "delete")
+  )
+    return "";
+  return plainWords(
     (node.content ?? [])
-      .map((each) => (each.type === "hardBreak" ? " " : (each.text ?? "")))
+      .map((each) => {
+        if (drop && hasMark(each, drop)) return "";
+        return each.type === "hardBreak" ? " " : (each.text ?? "");
+      })
       .join(""),
   );
+};
 
 export function* paragraphsIn(nodes: readonly NodeJSON[]): Generator<NodeJSON> {
   for (const node of nodes) {
@@ -91,12 +109,18 @@ export function rewordedParagraphs(
   const now = new Map<string, string>();
   const standing = new Set<string>();
   for (const node of paragraphsIn(current)) {
-    const words = wordsOf(node);
+    const accepted = wordsOf(node, "proposalDelete");
+    const rejected = wordsOf(node, "proposalInsert");
+    if (accepted) standing.add(accepted);
+    if (rejected) standing.add(rejected);
     const place = placeOf(node);
-    standing.add(words);
-    if (place !== null) now.set(place, words);
+    if (place !== null) now.set(place, accepted);
   }
   const then = new Map<string, string | null>();
-  for (const [place, node] of imported) addReworded(then, wordsOf(node), now.get(place) ?? "");
+  for (const [place, node] of imported) {
+    const replacement = now.get(place) ?? "";
+    const forms = new Set([wordsOf(node, "proposalInsert"), wordsOf(node, "proposalDelete")]);
+    for (const before of forms) if (before) addReworded(then, before, replacement);
+  }
   return (words) => (standing.has(words) ? null : (then.get(words) ?? null));
 }

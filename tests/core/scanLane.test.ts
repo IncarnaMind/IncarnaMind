@@ -1,10 +1,7 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { Core, Document, TextRecognizer } from "../../src/core";
+import type { Core, Document } from "../../src/core";
 import { type ReadingChannel, runJob } from "../../src/core/documents/processing";
 import { scansAtOnce } from "../../src/core/documents/processor";
-import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
 import {
   createSourceFolder,
@@ -13,38 +10,8 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { buildPdf } from "../helpers/pdf";
+import { picture, scanPdf, slowRecognizer } from "../helpers/slowScans";
 
-const SCANS = join(import.meta.dirname, "../fixtures/scans");
-const picture = readFileSync(join(SCANS, "en-clean.jpg"));
-const set = JSON.parse(readFileSync(join(SCANS, "set.json"), "utf8")) as {
-  pages: { id: string; lines: string[] }[];
-};
-const lines = set.pages.find((page) => page.id === "en-clean")?.lines ?? [];
-
-/** The model, slowed: no page is read until `release`. It counts the pages it was asked for. */
-function slowRecognizer() {
-  const fake = createFakeTextRecognizer({
-    script: { pages: { 1: { lines }, 2: { lines } } },
-  });
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const asked = { pages: 0 };
-  const recognizer: TextRecognizer = {
-    load: (files) => fake.load(files),
-    async read(page, number) {
-      asked.pages++;
-      await released;
-      return fake.read(page, number);
-    },
-    readFile: (file, number) => fake.readFile(file, number),
-    close: () => fake.close(),
-  };
-  return { recognizer, release, asked };
-}
-
-const scanPdf = () => buildPdf([{ scan: picture }, { scan: picture }]);
 const textPdf = (pages: number) =>
   buildPdf(
     Array.from({ length: pages }, (_, index) => ({

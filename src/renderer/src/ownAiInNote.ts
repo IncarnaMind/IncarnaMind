@@ -41,7 +41,7 @@ import {
   useOwnAiRunsHere,
 } from "./askYourAi";
 import { clientId } from "./clientId";
-import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk/turnAgent";
+import * as ta from "./components/noteAsk/turnAgent";
 import { core } from "./core";
 import { keepCardRoomOnSend } from "./editor/cardRoom";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
@@ -90,8 +90,10 @@ import {
   isUnsentRowProblem,
   linkFallbackForAsked,
   type NoteAsked,
+  type RestoredDraft,
   type StoredTurnAsk,
   turnRestoreInput,
+  unsentDraftToRemember,
 } from "./ownAiTurnRestore";
 import { useAppStore } from "./store";
 import { UndoRefused, useUndo } from "./undo";
@@ -163,6 +165,8 @@ export interface NoteAsk {
   asked: NoteAsked;
   /** Program id when known from the pairing or stored turn. */
   client?: string;
+  /** True when the turn failed before reaching the AI (an `unsent` row in the conversation). */
+  unsent?: true;
   /** Stop was pressed and the run or editor hand-over is settling (#4392). */
   stopping?: true;
 }
@@ -187,8 +191,8 @@ export const useNoteAsks = create<{
   endedByTurn: Readonly<Record<string, EndedNoteTurn>>;
   /** Finished turns the User has not yet seen, hydrated from the core. */
   unseenTurns: readonly NoteUnseenTurn[];
-  /** Unmodified draft auto-restored from a failed limit turn, replaceable by explicit Edit actions. */
-  restoredDraftByMind: Readonly<Record<string, { turnId: string; words: string }>>;
+  /** Unmodified draft auto-restored from a failed or unsent turn, replaceable by Edit or Enter. */
+  restoredDraftByMind: Readonly<Record<string, RestoredDraft>>;
 }>(() => ({
   byConversation: {},
   pendingByPairing: {},
@@ -454,7 +458,7 @@ export const useNoteAgentName = (mindId: string): string =>
   missingProgram.shownAgentName(
     useBackgroundAgent(mindId),
     missingProgram.useMissingProgramFor(mindId),
-    nameIn,
+    ta.pairingRunnerName,
   );
 
 /**
@@ -566,6 +570,11 @@ export function openOtherNoteNotice(notice: NoteUnseenTurn): void {
   openColumnAt(notice.turnId);
 }
 
+export const rememberRestoredDraft = (mindId: string, entry: RestoredDraft): void =>
+  useNoteAsks.setState((s) => ({
+    restoredDraftByMind: { ...s.restoredDraftByMind, [mindId]: entry },
+  }));
+
 export function clearRestoredDraft(mindId: string): void {
   if (!(mindId in useNoteAsks.getState().restoredDraftByMind)) return;
   useNoteAsks.setState((state) => {
@@ -643,7 +652,7 @@ const putPending = (key: string, ask: NoteAsk | null) =>
 
 const nameOf = (mindId: string, pairingId: string) => {
   const pairing = noteAgentsNow(mindId).find((each) => each.id === pairingId);
-  if (pairing) return nameIn(pairing);
+  if (pairing) return ta.pairingRunnerName(pairing);
   return (
     useNoteConversations.getState().list.find((each) => each.pairingId === pairingId)?.agent ??
     "Claude Code"
@@ -727,13 +736,14 @@ function heard(event: NoteTurnEvent): void {
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
     ...(event.reading !== undefined && { reading: event.reading }),
+    ...(was?.turnId === event.turnId && was.unsent && { unsent: true as const }),
     ...(stopState.shouldKeepStopping(was, event, startedBy) && { stopping: true as const }),
     asked: keptAsked,
   };
   putConversation(event.conversationId, nextAsk);
   if (adopted) {
     selectConversation(event.pairingId, event.conversationId);
-    if (nextAsk.stopping) void core.stopInNote(event.conversationId);
+    if (nextAsk.stopping) void stopInNote(event.conversationId);
     if (startedBy?.turnId === null && startedBy.mindId === event.mindId) {
       putPending(event.pairingId, null);
     }
@@ -755,12 +765,7 @@ function heard(event: NoteTurnEvent): void {
     (useNoteColumns.getState().draftByMind[event.mindId] ?? "").trim() === ""
   ) {
     setNoteDraft(event.mindId, keptAsked.words);
-    useNoteAsks.setState((state) => ({
-      restoredDraftByMind: {
-        ...state.restoredDraftByMind,
-        [event.mindId]: { turnId: event.turnId, words: keptAsked.words },
-      },
-    }));
+    rememberRestoredDraft(event.mindId, { turnId: event.turnId, words: keptAsked.words });
   }
   // A second window that opened with zero conversations adopts the first one started elsewhere (#3937).
   const cols = useNoteColumns.getState();
@@ -947,12 +952,13 @@ export async function askInNote(
     if (start.kind === "busy") {
       useNotices
         .getState()
-        .confirm("noteAsk.busy", { agent: nameIn(start.pairing) }, { look: true });
+        .confirm("noteAsk.busy", { agent: ta.pairingRunnerName(start.pairing) }, { look: true });
     }
     return start.kind;
   }
   if (start.kind === "sent") {
     missingProgram.clearAfterSend(mindId);
+    clearRestoredDraft(mindId);
     if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId, mindId);
@@ -979,12 +985,13 @@ export async function askInNote(
     mindId,
     turnId: start.kind === "started" ? start.turnId : (start.turnId ?? null),
     pairingId: start.pairing.id,
-    agent: nameIn(start.pairing),
+    agent: ta.pairingRunnerName(start.pairing),
     ...(start.pairing.client && { client: start.pairing.client }),
     state: start.kind === "started" ? "working" : "failed",
     doing: null,
-    startedAt: start.kind === "started" ? (sending?.startedAt ?? new Date().toISOString()) : null,
+    startedAt: sending?.startedAt ?? new Date().toISOString(),
     problem: start.kind === "problem" ? start.problem : null,
+    ...(start.kind === "problem" && { unsent: true as const }),
     versions: start.kind === "problem" ? (start.versions ?? null) : null,
     reply: "",
     citations: [],
@@ -1019,15 +1026,16 @@ export async function askInNote(
       if (alreadyEnded && sending && current === sending) putConversation(conversationId, null);
     } else if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
-      if (pendingStopping) void core.stopInNote(conversationId);
+      if (pendingStopping) void stopInNote(conversationId);
     } else {
       const stopping = pendingStopping && current.state === "working";
       putConversation(conversationId, {
         ...current,
         ...(stopping && { stopping }),
+        ...(base.unsent && { unsent: true as const }),
         asked: recordedAsked,
       });
-      if (stopping) void core.stopInNote(conversationId);
+      if (stopping) void stopInNote(conversationId);
     }
     if (waiting()) putPending(pendingKey, null);
   } else putPending(pendingKey, base);
@@ -1045,6 +1053,13 @@ export async function askInNote(
     const hasQueuedOrTyped =
       start.hadQueued === true ||
       (useNoteColumns.getState().draftByMind[mindId] ?? "").trim() !== "";
+    const remembered = unsentDraftToRemember(
+      start,
+      conversationId,
+      recordedAsked,
+      hasQueuedOrTyped,
+    );
+    if (remembered) rememberRestoredDraft(mindId, remembered);
     return hasQueuedOrTyped ? "kept-unsent" : "problem";
   }
   missingProgram.clearAfterSend(mindId);
@@ -1082,7 +1097,7 @@ export async function askInNote(
 
 export const stopInNote = (key: string, target?: stopState.StoppingTarget): Promise<void> => {
   useNoteAsks.setState((state) => stopState.markStoppingAsks(state, key, target));
-  return core.stopInNote(key);
+  return core.stopInNote(key).catch(useAppStore.getState().reportError);
 };
 
 /** The held messages whose editor is open in this window, which ⌘↵ in the input leaves alone. */
@@ -1285,7 +1300,7 @@ export async function sendUnsent(
 
 /** Answers what the User's own AI asks in the conversation (#3653). */
 export const answerInNote = (conversationId: string, questionId: string, answer: NoteAnswer) =>
-  core.answerInNote(conversationId, questionId, answer).catch(useAppStore.getState().reportError);
+  core.answerInNote(conversationId, questionId, answer);
 
 /**
  * A window opened while a request runs hears of it, and of what its AI asks, from the core: a
@@ -1310,9 +1325,10 @@ export function askFromStoredTurn(
     mindId: turn.mindId,
     turnId: turn.id,
     pairingId: turn.pairingId ?? fallbackPairingId,
-    agent: turnAgentName(turn, fallbackAgent),
+    agent: ta.turnAgentName(turn, fallbackAgent),
     ...(turn.client && { client: turn.client }),
-    state: turn.outcome === "stopped" ? "stopped" : "failed",
+    state: turn.outcome === "landed" ? "landed" : turn.outcome === "stopped" ? "stopped" : "failed",
+    ...(turn.outcome === "unsent" && { unsent: true as const }),
     doing: null,
     startedAt: turn.at,
     problem: turn.problem,
@@ -1322,8 +1338,8 @@ export function askFromStoredTurn(
     citations: turn.citations,
     checkDoc: turn.checkDoc,
     changed: turn.changedCount,
-    waiting: [],
-    made: [],
+    waiting: ta.waitingNotesOf(turn.noteChanges),
+    made: ta.madeNotesOf(turn.noteChanges),
     quiet: false,
     documentsFound: 0,
     questions: [],

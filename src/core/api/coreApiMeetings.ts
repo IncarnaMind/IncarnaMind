@@ -302,7 +302,7 @@ export interface MeetingsCoreApi {
   /** The calls a paired agent made, newest first: the most recent 500. */
   listAgentActivity(pairingId: string): Promise<AgentActivity[]>;
   /** The agents IncarnaMind can be set up in, those on this computer first. */
-  listAgentClients(): Promise<AgentClient[]>;
+  listAgentClients(options?: { refresh?: boolean }): Promise<AgentClient[]>;
   /** Whether one-press Claude Code installation is offered on this computer (#3638). */
   getClaudeCodeInstallAvailability(): Promise<ClaudeCodeInstallAvailability>;
   /** Current state of the one-press Claude Code installation and browser sign-in flow (#3638). */

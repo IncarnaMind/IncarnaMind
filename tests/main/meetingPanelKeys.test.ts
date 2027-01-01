@@ -72,6 +72,7 @@ async function serve(mac: boolean, meetingHelpKeys: HelpKeys = {}, linux = false
     rendererUrl: undefined,
     appWindows: () => [],
     trusted: () => true,
+    quitting: () => false,
     mac,
     linux,
     log: recordingLog().log,
@@ -194,5 +195,77 @@ describe("The shortcuts held over the meeting app while a meeting records", () =
     expect(await keysFree("Ctrl+Alt+F10")).toBe(true);
     expect(held()).toEqual(["Ctrl+Alt+F9"]);
     expect(await keysFree("Ctrl+Alt+F9")).toBe(true);
+  });
+
+  test("pressing Pause my mic via a held key never gets stuck across slow capture, focus loss, call end or capture failure (#1741)", async () => {
+    const capture = createFakeCapture({ microphone: "waiting" });
+    const core = startCore(await createTempDataFolder(), {
+      audioCapture: capture,
+      now: manualClock().now,
+    });
+    await core.updateSettings({
+      device: {
+        meetingNoticeAccepted: true,
+        meetingPanel: false,
+        meetingHelpKeys: { mic: "Ctrl+Shift+9" },
+      },
+    });
+    serveMeetingPanel(core, {
+      rendererUrl: undefined,
+      appWindows: () => [],
+      trusted: () => true,
+      quitting: () => false,
+      mac: false,
+      log: recordingLog().log,
+      testHooks: true,
+    });
+    const { id } = await core.createMeeting();
+    await core.startMeeting({ meetingId: id });
+    windowBinds(false, "Ctrl+Shift+9");
+    await vi.waitFor(() => expect(held()).toEqual(["Ctrl+Shift+9"]));
+
+    const current = async () => (await core.listMeetings()).find((each) => each.id === id);
+    const pressMic = () => electron.registered.get("Ctrl+Shift+9")?.();
+
+    // 1. Key toggled twice before the capture has answered its permission prompt.
+    pressMic();
+    await vi.waitFor(async () => expect((await current())?.microphonePausedAtMs).not.toBeNull());
+    pressMic();
+    await vi.waitFor(async () => expect((await current())?.microphonePausedAtMs).toBeNull());
+    capture.answerPermission(true);
+    expect(capture.microphoneOn).toBe(true);
+    expect((await current())?.microphonePausedAtMs).toBeNull();
+
+    // 2. Main window gains focus right as the window-conflicting key fires, releasing the hold.
+    pressMic();
+    mainInFront(true);
+    expect(held()).toEqual([]);
+    await vi.waitFor(async () => expect((await current())?.microphonePausedAtMs).not.toBeNull());
+    expect(capture.microphoneOn).toBe(false);
+    mainInFront(false);
+    expect(held()).toEqual(["Ctrl+Shift+9"]);
+    pressMic();
+    await vi.waitFor(async () => expect((await current())?.microphonePausedAtMs).toBeNull());
+    expect(capture.microphoneOn).toBe(true);
+
+    // 3. Capture fails (ended, then denied): toggling still moves cleanly between paused and live.
+    capture.report("microphone", "ended");
+    pressMic();
+    await vi.waitFor(async () => expect((await current())?.microphonePausedAtMs).not.toBeNull());
+    capture.report("microphone", "denied");
+    pressMic();
+    await vi.waitFor(async () => expect((await current())?.microphonePausedAtMs).toBeNull());
+
+    // 4. Call ends while paused: pause clears, keys are released, and a stale press is ignored.
+    const staleCallback = electron.registered.get("Ctrl+Shift+9");
+    pressMic();
+    await vi.waitFor(async () => expect((await current())?.microphonePausedAtMs).not.toBeNull());
+    await core.stopMeeting(id);
+    await vi.waitFor(() => expect(held()).toEqual([]));
+    expect((await current())?.microphonePausedAtMs).toBeNull();
+    staleCallback?.();
+    await core.resumeMeeting(id);
+    await vi.waitFor(async () => expect((await current())?.status).toBe("recording"));
+    expect((await current())?.microphonePausedAtMs).toBeNull();
   });
 });

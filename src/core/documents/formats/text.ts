@@ -14,6 +14,8 @@
 import { LITERAL_HEADING } from "../../../shared/markdownParse";
 import type { Anchor, TextUnit } from "../../../shared/units";
 import { MAX_SECTION_CHARS } from "./docx";
+import { pipeTables } from "./markdownTables";
+import { type TextTable, tablesOnLines } from "./unitTables";
 
 export { LITERAL_HEADING };
 
@@ -142,12 +144,17 @@ function sliceUnit(
  * Markdown's sections, in order. `literal`: a converted RTF or HTML file's text, where only the
  * reader's own headings (# and a tab) are structure and every other line is the file's words
  * (#762), so a line that starts with "# ", "- " or "```" is a paragraph, not a heading or a fence.
+ * `tables`: those the reader of such a file found; a Markdown file's are found here.
  */
-export function markdownUnits(source: string, options: { literal?: boolean } = {}): SourceUnit[] {
+export function markdownUnits(
+  source: string,
+  options: { literal?: boolean; tables?: readonly TextTable[] } = {},
+): SourceUnit[] {
   const lines = splitLines(source);
   const units: SourceUnit[] = [];
   const path: string[] = [];
   let fence: string | null = null;
+  const fenced = new Set<number>();
 
   // Sections as runs of lines, each starting at a heading (or at the top).
   const sections: { first: number; last: number; path: string[] }[] = [];
@@ -155,6 +162,7 @@ export function markdownUnits(source: string, options: { literal?: boolean } = {
   lines.forEach((line, index) => {
     const marker = options.literal === true ? null : FENCE.exec(line.text);
     if (fence !== null) {
+      fenced.add(index);
       if (marker && line.text.trim().startsWith(fence) && /^[`~]+$/.test(line.text.trim())) {
         fence = null;
       }
@@ -176,6 +184,13 @@ export function markdownUnits(source: string, options: { literal?: boolean } = {
   const headed = sections.length > 1;
   const paragraphs = headed ? [] : paragraphLines(lines, options.literal === true);
 
+  const tablesOn = tablesOnLines(
+    options.tables ??
+      (options.literal === true
+        ? []
+        : pipeTables(lines.map((line, index) => (fenced.has(index) ? "" : line.text)))),
+  );
+
   for (const section of sections) {
     // Split a long section at blank lines (or, without any, at a line) into parts.
     let first = section.first;
@@ -193,6 +208,7 @@ export function markdownUnits(source: string, options: { literal?: boolean } = {
       }
       if (last < section.last && lastBlank > first) last = lastBlank;
       const slice = sliceUnit(source, lines, first, last);
+      const tables = tablesOn(first, last);
       if (slice) {
         units.push({
           page: units.length + 1,
@@ -201,6 +217,7 @@ export function markdownUnits(source: string, options: { literal?: boolean } = {
             path: section.path,
             ...(part > 1 ? { part } : {}),
             ...(headed && section.path.length === 0 ? { beforeHeading: true } : {}),
+            ...(tables.length > 0 ? { tables } : {}),
           },
           text: source.slice(slice.start, slice.end),
           anchors: paragraphAnchors(lines, paragraphs, slice.start, slice.end),

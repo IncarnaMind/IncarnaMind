@@ -33,6 +33,7 @@ import {
 } from "./conversationFilesSync";
 import { unitsUnlessDeleted } from "./conversationFilesTakenAway";
 import type { FilesWork } from "./conversationFilesWork";
+import { noteTitles } from "./noteTitles";
 
 /** Builds the `ConversationFilesTurnHooks` wired from `core.ts` into `createOwnAiConversations` (#4392). */
 export function createCoreConversationFilesHooks(
@@ -144,12 +145,18 @@ export function createCoreConversationFilesHooks(
         },
         folders: () => deps.library.folders(),
         folderByDocument,
-        documents: () =>
-          readConversationSourceDocs(
+        documents: () => {
+          const { gatedAutoTitle } = deps;
+          const minds = gatedAutoTitle && deps.minds.list();
+          return readConversationSourceDocs(
             deps.db,
             deps.documents.rows(),
             deps.documents.unreadPartial?.(),
-          ),
+            gatedAutoTitle &&
+              minds &&
+              noteTitles({ minds: () => minds, gatedAutoTitle }).titleForAi,
+          );
+        },
         ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),
         minds: () => deps.minds.list(),
         ...(deps.gatedAutoTitle && { gatedAutoTitle: deps.gatedAutoTitle }),

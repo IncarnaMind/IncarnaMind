@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { noteHolding } from "../editor/noteKeymap";
-import { applyLink, requestLinkEdit } from "../editor/selectionCommands";
+import { requestLinkEdit } from "../editor/selectionCommands";
 import type { Command, CommandContext } from "./registry";
 
 /** The note's keymap gives a command the Block at the cursor as its focus. */
@@ -9,14 +9,6 @@ function noteOf(ctx: CommandContext): Editor | null {
   const editor = ctx.focus?.kind === "block" ? noteHolding(ctx.focus.id) : null;
   return editor && !editor.isDestroyed && editor.isEditable ? editor : null;
 }
-
-const hasLink = (editor: Editor) => {
-  const { from, to, empty } = editor.state.selection;
-  const link = editor.schema.marks.link;
-  return empty
-    ? editor.isActive("link")
-    : link !== undefined && editor.state.doc.rangeHasMark(from, to, link);
-};
 
 /**
  * Links, as in Notion and Google Docs: ⌘K (Ctrl+K) on selected text adds a
@@ -45,21 +37,6 @@ export const linkCommands: readonly Command[] = [
     run(ctx) {
       const editor = noteOf(ctx);
       if (editor) requestLinkEdit(editor);
-    },
-  },
-  {
-    id: "link.remove",
-    label: "command.link.remove",
-    group: "main",
-    appliesTo: ["block"],
-    reversible: true,
-    when(ctx) {
-      const editor = noteOf(ctx);
-      return editor !== null && hasLink(editor);
-    },
-    run(ctx) {
-      const editor = noteOf(ctx);
-      if (editor) applyLink(editor, "");
     },
   },
 ];

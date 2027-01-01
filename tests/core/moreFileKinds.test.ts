@@ -9,7 +9,8 @@ import { dirname, join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { describe, expect, test } from "vitest";
 import type { OfficeConverter, TextRecognizer } from "../../src/core/adapters";
-import { htmlMarkdown, htmlTextToMarkdown, htmlTitle } from "../../src/core/documents/formats/html";
+import { htmlMarkdown, htmlTextToMarkdown } from "../../src/core/documents/formats/html";
+import { htmlTitle } from "../../src/core/documents/formats/htmlTitle";
 import { rtfMarkdown } from "../../src/core/documents/formats/rtf";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
@@ -403,7 +404,7 @@ describe("RTF and HTML are read as text with their headings (#762)", () => {
     expect(all).toContain("Berthing & mooring: 42");
     expect(all).toContain("Port | Leith");
     expect(all).toContain("Cost *estimate* only, and a [link] that is words.");
-    expect(all).toContain("Fee\nnote | 42");
+    expect(all).toContain("Fee note | 42");
     expect(all).toContain("Net income—€5 m “quoted” ©");
     for (const line of ["# not a heading.", "> not a quote.", "1. not a list.", "~~~ not code."]) {
       expect(all).toContain(line);

@@ -20,7 +20,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 
@@ -240,8 +240,8 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
     const { markdown } = structured<{ markdown: string }>(
       await agent.callTool({ name: "read_mind", arguments: { mindId: written.mindId } }),
     );
-    expect(markdown).toContain("![Orchard map](shown in the Note; its data is left out here)");
-    expect(markdown).toContain("![Drawn](shown in the Note; its data is left out here)");
+    expect(markdown).toContain("![Orchard map](picture-in-note)");
+    expect(markdown).toContain("![Drawn](picture-in-note)");
     expect(markdown).not.toContain("data:");
     expect(markdown).toMatch(
       /\| Pears \| 610 \[cite:[a-z0-9]+\]\[\^\d+\] \|\n\n```chart\n\{"kind":"bar","title":"Tonnes picked, 2026"\}\n```\n/,
@@ -458,7 +458,7 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
       await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId, named: true } }),
     );
     expect(markdown).toContain(
-      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n¶3 (table, 3 rows)\n| ¶4 Fruit | ¶5 2026 (tonnes) |\n| --- | --- |\n",
+      "\n\n¶2 ![Map](picture-in-note)\n\n¶3 (table, 3 rows)\n| ¶4 Fruit | ¶5 2026 (tonnes) |\n| --- | --- |\n",
     );
     expect(markdown).toContain("| ¶8 Pears | ¶9 610 [cite:");
     expect(markdown).toMatch(
@@ -648,9 +648,7 @@ describe("an agent replaces or removes a picture or chart by its name (#3429)", 
     const read = structured<{ version: string; markdown: string }>(
       await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId, named: true } }),
     );
-    expect(read.markdown).toContain(
-      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n",
-    );
+    expect(read.markdown).toContain("\n\n¶2 ![Map](picture-in-note)\n\n");
     const cell = /(¶\d+) 710 (\[cite:[^\]]+\])/.exec(read.markdown);
     const chart = /(¶\d+) ```chart\n/.exec(read.markdown)?.[1];
     expect(chart).toBe("¶10");
@@ -759,9 +757,9 @@ describe("an agent replaces or removes a picture or chart by its name (#3429)", 
     expect(read.markdown.split("\n\n")).toEqual([
       "¶0 # Field notes",
       "¶1 The old map of the orchard.",
-      "¶2 ![Old map](shown in the Note; its data is left out here)",
+      "¶2 ![Old map](picture-in-note)",
       "¶3 The packhouse.",
-      "¶4 ![Packhouse](shown in the Note; its data is left out here)",
+      "¶4 ![Packhouse](picture-in-note)",
     ]);
     const proposed = structured<{ status: string; waiting: number; markdown: string }>(
       await agent.callTool({
@@ -937,14 +935,14 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
 
     const whole = await read();
     expect(whole).toContain(
-      "![Orchard map](shown in the Note; its data is left out here)\n\n| Fruit | Picked in 2026 (tonnes) |",
+      "![Orchard map](picture-in-note)\n\n| Fruit | Picked in 2026 (tonnes) |",
     );
     expect(whole).toMatch(/\| Pears \| 610 \[cite:[a-z0-9]+\]\[\^\d+\] \|\n\n```chart\n/);
     expect(whole).toContain(`${FENCE}\n`);
     expect(whole.match(/\| Apples \|/g)).toHaveLength(1);
     expect(whole).not.toContain("data:");
     const named = await read(true);
-    expect(named).toContain("¶2 ![Orchard map](shown in the Note; its data is left out here)\n\n");
+    expect(named).toContain("¶2 ![Orchard map](picture-in-note)\n\n");
     expect(named).toMatch(/¶\d+ ```chart\n\{"kind":"bar","title":"Tonnes picked, 2026"\}\n```/);
 
     // With its table gone, the chart's values are nowhere else in the Note: they come with it.
@@ -964,6 +962,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const { core, agent, files } = await paired();
     const { apples, pears } = await tokens(agent);
     const made = structured<Written>(await create(agent, written(files, apples, pears)));
+    await removeCreatedTitle(core, made.mindId, "Harvest report");
     const task = async () =>
       structured<CheckTask>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
@@ -984,26 +983,18 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const given = await task();
     // A header cell names its column: the check gives none, and the Note counts none (#2378).
     const texts = given.sentences.map((each) => each.text);
-    expect(texts.slice(0, 5)).toEqual([
-      "Apples led the harvest .",
-      "Apples",
-      "1,840",
-      "Pears",
-      "610",
-    ]);
-    expect(texts).toHaveLength(6);
-    expect(texts[5]).toMatch(/^\{"kind":"bar","title":"Tonnes picked, 2026"/);
+    expect(texts.slice(0, 3)).toEqual(["Apples led the harvest .", "1,840", "610"]);
+    expect(texts).toHaveLength(4);
+    expect(texts[3]).toMatch(/^\{"kind":"bar","title":"Tonnes picked, 2026"/);
     expect(await pageRows(core, made.mindId)).toMatchObject({ toCheck: 4 });
 
     // As a real agent judged them: the row labels and the chart nothing to check, and a figure too.
     const byText = (text: string) => given.sentences.find((each) => each.text === text)?.n;
     const first = await report(given.task, [
       { n: byText("Apples led the harvest ."), verdict: "supported", cites: [apples] },
-      { n: byText("Apples"), verdict: "nothing to check" },
       { n: byText("1,840"), verdict: "supported", cites: [apples] },
-      { n: byText("Pears"), verdict: "nothing to check" },
       { n: byText("610"), verdict: "nothing to check" },
-      { n: 6, verdict: "nothing to check" },
+      { n: 4, verdict: "nothing to check" },
     ]);
     // A value cell's figure is checked whatever a check calls it: it is given again at once.
     expect(first).toMatchObject({ marked: 2, unconfirmed: [byText("610")] });
@@ -1039,6 +1030,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const { core, agent, files } = await paired();
     const { apples, pears } = await tokens(agent);
     const made = structured<Written>(await create(agent, written(files, apples, pears)));
+    await removeCreatedTitle(core, made.mindId, "Harvest report");
     const given = structured<CheckTask>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
     );
@@ -1069,6 +1061,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const { apples, pears } = await tokens(agent);
     const counted = async (cites: string[]) => {
       const made = structured<Written>(await create(agent, written(files, apples, pears)));
+      await removeCreatedTitle(core, made.mindId, "Harvest report");
       const given = structured<CheckTask>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );
@@ -1116,5 +1109,96 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     expect(refusal(await read("[cite:zzzzzzzz]"))).toBe(
       "No such passage, Document, note or Citation in the Folders shared with this agent.",
     );
+  });
+
+  // protects=a chart requested right after a table that holds a left-out cell is refused so no left-out value is drawn into a chart; fails_when=propose_changes draws a chart node reading a left-out cell from the table above
+  it("refuses to draw a chart from a table that holds a left-out cell", async () => {
+    const { core, agent, orchard } = await paired();
+    const mind = await core.createMind({ title: "Withheld Table", folderId: orchard.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      heading(1, "Withheld Table"),
+      {
+        type: "table",
+        attrs: { id: "tbl-left-out" },
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableHeader",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Fruit" }] }],
+              },
+              {
+                type: "tableHeader",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Tonnes" }] }],
+              },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Apples" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "1,840" }] }],
+              },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                attrs: { includeInContext: false },
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { includeInContext: false },
+                    content: [{ type: "text", text: "SecretFruit" }],
+                  },
+                ],
+              },
+              {
+                type: "tableCell",
+                attrs: { includeInContext: false },
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { includeInContext: false },
+                    content: [{ type: "text", text: "999" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const read = structured<{ version: string; markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+    );
+    expect(read.markdown).not.toContain("SecretFruit");
+    expect(read.markdown).not.toContain("999");
+
+    const proposed = structured<Written>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: read.version,
+          changes: [{ paragraph: "¶1+", text: '```chart\n{"kind":"bar","title":"Harvest"}\n```' }],
+        },
+      }),
+    );
+    expect(proposed.refused).toHaveLength(1);
+    const blocks = await blocksOf(core, mind.id);
+    expect(blocks.some((block) => block.kind === CHART_NODE)).toBe(false);
+    expect(JSON.stringify(blocks)).not.toContain('"label":"SecretFruit"');
   });
 });

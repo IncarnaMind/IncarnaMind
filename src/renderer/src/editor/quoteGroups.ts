@@ -18,12 +18,14 @@ export interface QuoteGroup<T> {
 /**
  * A card's quotes in groups (#3715): those that say otherwise first, then those that say so, as
  * the check named them. Where it named none, a contradicted sentence's one quote is what
- * contradicts it, and any other's quotes stay together with no label.
+ * contradicts it, and any other's quotes stay together with no label. Where a figure was worked out
+ * and contradicts the sentence, the quotes it was worked out from don't say so.
  */
 export function quoteGroups(
   check: Pick<ClaimCheckAttributes, "otherwise">,
   state: string,
   quotes: readonly CitationAttributes[],
+  workedOut = false,
 ): QuoteGroup<CitationAttributes>[] {
   if (quotes.length === 0) return [];
   if (state === "supported") return [{ role: null, quotes: [...quotes] }];
@@ -42,7 +44,10 @@ export function quoteGroups(
   const otherwise = quotes.filter((quote) => rank(quote) >= 0).sort((a, b) => rank(a) - rank(b));
   return [
     { role: "otherwise" as const, quotes: otherwise },
-    { role: "so" as const, quotes: quotes.filter((quote) => rank(quote) < 0) },
+    {
+      role: workedOut && state === "contradicted" ? null : ("so" as const),
+      quotes: quotes.filter((quote) => rank(quote) < 0),
+    },
   ].filter((group) => group.quotes.length > 0);
 }
 

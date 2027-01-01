@@ -301,9 +301,16 @@ export interface MindUpdate {
 /**
  * What kind of Block a paragraph of a selection is, as the model reads it and
  * writes it back: a heading of a level ("heading:2"), a bullet, a numbered
- * item, a quote, or a plain paragraph.
+ * item, an item of a checklist, a quote, or a plain paragraph.
  */
-export type BlockKind = "paragraph" | "bullet" | "numbered" | "quote" | `heading:${number}`;
+export type BlockKind =
+  | "paragraph"
+  | "bullet"
+  | "numbered"
+  | "task"
+  | "task:done"
+  | "quote"
+  | `heading:${number}`;
 
 /** Part of the selection an edit's new text left out, kept (#880): `from`..`to` of a Block's text. */
 export interface LeftOutPart {

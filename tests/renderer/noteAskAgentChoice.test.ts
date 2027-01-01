@@ -678,8 +678,12 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     const shownName = shownBtn.textContent ?? "";
     expect(shownId).not.toBe("");
 
-    // Disconnect the shown program without refreshing the renderer's cached list first.
+    // Simulate a blank send racing ahead of `agents.changed`: disconnect on the core while the
+    // renderer still holds the pre-disconnect cached list.
+    const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
+    const beforeDisconnect = useAskable.getState();
     await host.core.disconnectAgent(shownId);
+    useAskable.setState(beforeDisconnect, true);
 
     const { translate } = await import("../../src/shared/i18n");
     const { useNotices } = await import("../../src/renderer/src/notices");

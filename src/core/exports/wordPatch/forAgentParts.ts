@@ -8,6 +8,7 @@
  * fields that read another file, program or the file's properties (their result stays), a chart's
  * tie to its workbook (its cached values stay) and whatever points at a relationship that goes.
  */
+import { legacyBoxIn } from "../../documents/formats/docxControls";
 import { elements, textOf, walk, type XmlElement } from "../../documents/formats/xml";
 import { endOf, parentsOf, type Splice, startOf } from "../packagePatch/text";
 import { escapeXml } from "../wordml";
@@ -320,17 +321,6 @@ function shownChoice(list: XmlElement, parents: Map<XmlElement, XmlElement>): st
   return `<${list.name}>${item}</${list.name}>`;
 }
 
-/** What a legacy check box shows: ☒ when ticked, ☐ when not. */
-function checkBox(begin: XmlElement): string {
-  const box = [...walk(begin)].find((each) => each.name === "w:checkBox");
-  const state = (name: string) => {
-    const element = box && elements(box).find((each) => each.name === name);
-    if (!element) return undefined;
-    return !/^(?:0|false|off)$/i.test(element.attrs["w:val"] ?? "true");
-  };
-  return (state("w:checked") ?? state("w:default") ?? false) ? "☒" : "☐";
-}
-
 /**
  * What a watermark or WordArt in VML is in: the run that holds it, else its shape. When it is the
  * older program's copy of a drawing, only that copy goes and the drawing stays.
@@ -456,7 +446,7 @@ export function partSplices(
             // What the box shows takes its begin mark's place: a run of its own, or in the mark's run.
             const place = unit(top.begin);
             gone.delete(place);
-            const shown = `<w:t>${checkBox(top.begin)}</w:t>`;
+            const shown = `<w:t>${legacyBoxIn(top.begin) ?? "☐"}</w:t>`;
             const look = elements(place).find((each) => each.name === "w:rPr");
             const rPr = look ? text.slice(startOf(look), endOf(look)) : "";
             replaced.set(

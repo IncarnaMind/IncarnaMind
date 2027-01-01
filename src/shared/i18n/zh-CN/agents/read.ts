@@ -71,14 +71,16 @@ export const messages = {
   "agents.read.since.relist": "请再次调用 list_minds，然后读取它统计的每一部分。",
   "agents.read.state.end": "已读到文档末尾。",
   "agents.read.state.endAfter": "已读到文档末尾；前面的内容在{parts}。",
+  "agents.read.state.endAfterBeyond":
+    "已读到文档末尾；前面的内容在{parts}。如果有部分没读，请在回答中说明。",
   "agents.read.state.later":
     "这不是整篇文档：其余内容在 plan {plan} 的{parts}，请先读取，再写关于它的内容。",
   "agents.read.state.laterBeyond":
-    "这不是整篇文档：其余内容在 plan {plan} 的{parts}。如果没有读这些部分就回答，请在回答中说明哪些部分没有读。",
+    "这不是整篇文档：后面的内容在 plan {plan} 的{parts}。如果有部分没读，请在回答中说明。",
   "agents.read.state.nextLater":
     "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}，请都读完，再写关于它的内容。",
   "agents.read.state.nextLaterBeyond":
-    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}。如果没有读这些就回答，请在回答中说明哪些内容没有读。",
+    "这不是整篇文档：从 next 接着读还有 {count} 个段落，后面的内容在 plan {plan} 的{parts}。如果有部分没读，请在回答中说明。",
   "agents.read.state.whole": "这是文档的全部内容。",
   "agents.read.unchecked":
     "这篇笔记中有 {count} 句还没有核对结果：要告诉用户这些句子对不对，先用 check_mind_yourself 核对，它会给出这些句子。",

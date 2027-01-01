@@ -380,7 +380,8 @@ def _traced(data, what):
         raise ValueError(
             f"{what} needs rows that still carry their row number from one input, the index named "
             "'row'. Filter or select the input's rows and columns for it, before a merge, a "
-            "group-by, a concat or reset_index()."
+            "group-by, a concat or reset_index(). A result() of several inputs names them: "
+            "of=['jan', 'feb']."
         )
     rows = data.index.tolist()
     known = _read[name]["rows"]
@@ -389,6 +390,23 @@ def _traced(data, what):
     if not rows:
         raise ValueError(f"{what} has no rows.")
     return name, sorted(rows)
+
+
+def _inputs_of(of):
+    """The names of the inputs `of` lists, each by its name or by rows read from it."""
+    names = []
+    for each in of.values() if isinstance(of, Mapping) else of:
+        name = each if isinstance(each, str) else getattr(each, "attrs", {}).get(INPUT_ATTRIBUTE)
+        if name not in _read:
+            raise ValueError(
+                "result()'s of= takes rows of one input, or the names of the inputs the figure was "
+                f"worked out from, such as of=['jan', 'feb']. The inputs are: {', '.join(map(repr, _read))}."
+            )
+        if name not in names:
+            names.append(name)
+    if not names:
+        raise ValueError("result()'s of= names no input.")
+    return names
 
 
 def _runs(rows, what):
@@ -423,22 +441,29 @@ def result(name, value, label=None, unit=None, of=None):
 
     For a percent figure, unit="%" takes a fraction: 0.081 shows as 8.1%.
     `of` names the rows of an input a figure was worked out from, such as those a
-    model was fitted on: a DataFrame or column taken from inputs[...].
+    model was fitted on: a DataFrame or column taken from inputs[...]. For a figure
+    of several inputs, it is the list of their names.
     """
     name = _name_of(name, "result()")
     limits = _run.limits
     shown = _shown(name, label, unit)
+    named = isinstance(of, (str, list, tuple, set, Mapping))
     if isinstance(value, (pd.DataFrame, pd.Series)):
-        if of is not None:
+        if of is not None and not named:
             raise TypeError("result()'s of= names the rows of a figure; a table shows its own rows.")
         _give("tables", {"kind": "table", **shown, "table": _table(value, limits, limits["rows"])})
     elif _is_number(value):
         item = {"kind": "figure", **shown, "value": _number_for(name, value, "result()")}
-        if of is not None:
+        if named:
+            item["inputs"] = _inputs_of([of] if isinstance(of, str) else of)
+        elif of is not None:
             source, rows = _traced(of, "result()'s of=")
             columns = list(of.columns) if isinstance(of, pd.DataFrame) else [of.name]
             item["of"] = _rows_of(source, rows, columns, None, "result()'s of=")
         _give("figures", item)
+    elif isinstance(value, str):
+        # A name such as the best month: what the other results give isn't lost for it.
+        print(f"{shown['label']}: {value}")
     else:
         raise TypeError(
             f"result() takes a number or a table (a DataFrame or Series), not {type(value).__name__}."

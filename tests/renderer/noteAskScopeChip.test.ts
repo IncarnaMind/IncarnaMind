@@ -716,6 +716,7 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
       modelButton?: boolean;
       mode: number;
       working?: boolean;
+      quote?: boolean;
     }) {
       const setRect = (el: HTMLElement, width: number, scrollWidth = width) => {
         Object.defineProperty(el, "getBoundingClientRect", {
@@ -733,7 +734,11 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
         ? "note-ask-input-about note-ask-input-about--working"
         : "note-ask-input-about";
       const note = document.createElement(opts.working ? "button" : "span");
-      note.dataset.testid = opts.working ? "note-ask-working-note" : "note-ask-note-chip";
+      note.dataset.testid = opts.working
+        ? "note-ask-working-note"
+        : opts.quote
+          ? "note-ask-quote"
+          : "note-ask-note-chip";
       const noteText = document.createElement("span");
       noteText.className = "truncate";
       noteText.textContent = opts.noteText;
@@ -1031,6 +1036,32 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     );
     expect(tightRow2Only.rows).toBe(2);
     expect(tightRow2Only.r2).toBe("cut-model");
+
+    // Narrow split pane with a selection quote (cannot collapse to icon) and a single Document
+    // scope whose floor exceeds the remaining width: cut-scope trims the scope instead of pinning
+    // its floor past the box's right edge (#5175, seed 860).
+    const narrowQuoteScope = computeNoteAskUnderFit(
+      mockRow({
+        avail: 215,
+        quote: true,
+        noteText: "Aldermoor renewal",
+        noteWidth: 160,
+        scopeText: "转写稿 · Aldermoor ",
+        scopeTail: "or renewal",
+        scopeWidth: 230,
+        scopeNameWidth: 110,
+        agentName: 80,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modelButton: true,
+        mode: 82,
+      }),
+    );
+    expect(narrowQuoteScope).toMatchObject({
+      rows: 2,
+      r1: "cut-scope",
+      r1Trim: "scope",
+    });
 
     // Exhaustive width sweep from 320 px to 900 px in steps of 1 px across EN and zh-CN with
     // realistic fractional pixel widths (subpixel text, chrome, noun, and mode widths): gives
@@ -2143,6 +2174,25 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
           // Row 2 has agent (110) + model (104 + 2 + 16 = 122) + mode (88) + gaps (8) = 328 > 312
           // -> must step agent down to mark instead of overflowing row 2 onto a third row.
           const res = computeNoteAskUnderFit(row);
+          expect(res.rows).toBe(2);
+          expect(res.r2).toBe("agent-mark");
+        },
+      },
+      {
+        name: "agent-chevron-left-out-of-the-row-keeps-its-16px",
+        run: () => {
+          const { row, agent } = makeBaseRow(326);
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          svg.setAttribute("class", "note-ask-agent-chevron");
+          svg.style.display = "none";
+          svg.style.width = "16px";
+          agent.appendChild(svg);
+          const stubbed = globalThis.getComputedStyle;
+          Object.assign(globalThis, { getComputedStyle: (el: HTMLElement) => el.style });
+          // Row 2 in full: agent (14 + 2 + 80 + 2 + 16 = 114) + model (118) + mode (88) + gaps (8)
+          // = 328 > 326; counted with 12px it would seem to fit and take a third line.
+          const res = computeNoteAskUnderFit(row);
+          Object.assign(globalThis, { getComputedStyle: stubbed });
           expect(res.rows).toBe(2);
           expect(res.r2).toBe("agent-mark");
         },

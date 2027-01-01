@@ -9,6 +9,7 @@ import { create } from "zustand";
 import type { NoteConversationSummary, NoteTurn, NoteTurnEvent } from "../../core/api";
 import { core } from "./core";
 import { clearMissingProgramProblem } from "./noteAskMissing";
+import { useNotices } from "./notices";
 
 /** Display title of a conversation: user-chosen title, else its first request's words. */
 export const noteConversationTitle = (
@@ -84,6 +85,8 @@ export const useNoteColumns = create<{
   draftByMind: Readonly<Record<string, string>>;
   /** The reply turnId the conversation opens scrolled to, from clicking the foot line. */
   at: string | null;
+  /** Counts the openings at a turn: opened at the same one again, it scrolls there again. */
+  openings: number;
   place: "upward" | "column";
   /** Counts each change to the conversation no request's state tells: it is read again on it. */
   changed: number;
@@ -99,6 +102,7 @@ export const useNoteColumns = create<{
   adoptFirstByPairing: {},
   draftByMind: {},
   at: null,
+  openings: 0,
   place: savedPlace(),
   changed: 0,
   turnsCache: null,
@@ -120,7 +124,7 @@ export function setNoteDraft(mindId: string, draft: string): void {
 
 /** Opens the conversation at a reply, as pressing the line does. */
 export const openColumnAt = (turnId: string | null) =>
-  useNoteColumns.setState({ open: true, at: turnId });
+  useNoteColumns.setState(({ openings }) => ({ open: true, at: turnId, openings: openings + 1 }));
 
 export const setColumnOpen = (open: boolean) => useNoteColumns.setState({ open });
 
@@ -158,7 +162,7 @@ function setActiveConversation(
   });
   if (persist) {
     void core.selectNoteConversation(pairingId, conversationId).catch((error: unknown) => {
-      console.warn("The active Note conversation couldn't be saved:", error);
+      useNotices.getState().showError(error);
     });
   }
 }

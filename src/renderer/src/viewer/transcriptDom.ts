@@ -11,7 +11,8 @@ import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { shownSpeaker, type TranscriptLine } from "../../../shared/speakers";
 import { writeClipboardText } from "../clipboard";
 import type { ViewerTarget } from "../store";
-import { loadDocumentBytes, MissingDocumentError } from "./documentBytes";
+import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
+import { MOST_CUES } from "./drawLimits";
 import type { LoadedFile } from "./useDocumentFile";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -28,9 +29,16 @@ export const GAP_REASONS: Record<Exclude<GapReason, "muted">, MessageKey> = {
   permission: "transcript.gap.permission",
   stalled: "transcript.gap.stalled",
   cloud: "transcript.gap.cloud",
+  unread: "transcript.gap.unread",
 };
 
-const read = (bytes: Uint8Array): Transcript => readVtt(new TextDecoder().decode(bytes));
+function read(bytes: Uint8Array): Transcript {
+  const transcript = readVtt(new TextDecoder().decode(bytes));
+  if (transcript.cues.length > MOST_CUES) {
+    throw new TooLargeDocumentError(`Not drawn: ${transcript.cues.length} lines.`);
+  }
+  return transcript;
+}
 
 export const NO_LINES: Transcript = { cues: [], gaps: [] };
 
@@ -42,31 +50,45 @@ export const NO_LINES: Transcript = { cues: [], gaps: [] };
 export function useTranscriptFile(
   documentId: string | null,
   version: string,
-): { loaded: LoadedFile<Transcript>; reload(): void } {
-  const [loaded, setLoaded] = useState<LoadedFile<Transcript>>(
-    documentId ? { kind: "loading" } : { kind: "ready", value: NO_LINES },
-  );
+): { loaded: LoadedFile<Transcript>; loadedVersion: string; reload(): void } {
+  const [state, setState] = useState<{ loaded: LoadedFile<Transcript>; version: string }>(() => ({
+    loaded: documentId ? { kind: "loading" } : { kind: "ready", value: NO_LINES },
+    version,
+  }));
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` says when to read again
   useEffect(() => {
-    if (!documentId) return;
+    if (!documentId) {
+      setState({ loaded: { kind: "ready", value: NO_LINES }, version });
+      return;
+    }
     const controller = new AbortController();
     loadDocumentBytes(documentId, controller.signal)
       .then((bytes) => {
-        if (!controller.signal.aborted) setLoaded({ kind: "ready", value: read(bytes) });
+        if (!controller.signal.aborted) {
+          setState({ loaded: { kind: "ready", value: read(bytes) }, version });
+        }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        if (error instanceof MissingDocumentError) setLoaded({ kind: "missing" });
-        else
-          setLoaded({
-            kind: "failed",
-            message: error instanceof Error ? error.message : String(error),
-          });
+        const failed: LoadedFile<Transcript> =
+          error instanceof MissingDocumentError
+            ? { kind: "missing" }
+            : error instanceof TooLargeDocumentError
+              ? { kind: "too-large" }
+              : {
+                  kind: "failed",
+                  message: error instanceof Error ? error.message : String(error),
+                };
+        setState({ loaded: failed, version });
       });
     return () => controller.abort();
   }, [documentId, version, attempt]);
-  return { loaded, reload: () => setAttempt((count) => count + 1) };
+  return {
+    loaded: state.loaded,
+    loadedVersion: state.version,
+    reload: () => setAttempt((count) => count + 1),
+  };
 }
 
 /** The word before or after the caret, or the line's first or last when it has none. */
@@ -172,10 +194,12 @@ export function useSheetTranscriptActions({
 /** Tracks whether the inline mic-paused gap row is currently visible in the Transcript scroller. */
 export function useMicPausedVisible(
   scroller: RefObject<HTMLDivElement | null>,
-  list: RefObject<HTMLOListElement | null>,
+  list: RefObject<HTMLElement | null>,
   active: boolean,
   onVisible?: (visible: boolean) => void,
+  rowGroup = -1,
 ): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rebind if a late turn shifts the row to another group
   useEffect(() => {
     if (!onVisible) return;
     if (!active) {
@@ -201,5 +225,5 @@ export function useMicPausedVisible(
       observer.disconnect();
       onVisible(false);
     };
-  }, [scroller, list, active, onVisible]);
+  }, [scroller, list, active, onVisible, rowGroup]);
 }

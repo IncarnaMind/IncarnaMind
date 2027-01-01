@@ -25,7 +25,6 @@ import {
   type CitedVersions,
 } from "../answers/citedVersions";
 import { storedCells } from "../answers/quoteCells";
-import { usualWait } from "../answers/usualWait";
 import type {
   AnswerAnalysis,
   AnswerCoverage,
@@ -976,29 +975,6 @@ export function createConversations(db: Database, now: () => string) {
     content(conversationId: unknown): ConversationContent {
       const conversation = get(conversationId);
       return { conversation, messages: messagesOf(messageRows(conversation.id)) };
-    },
-
-    usualWait(answerId: unknown): number | null {
-      if (typeof answerId !== "string") return null;
-      const asked = db.get<{ provider_id: string | null; model_id: string | null }>(
-        `SELECT provider_id, model_id FROM conversation_messages
-         WHERE id = ? AND kind = 'answer' AND deleted_at IS NULL`,
-        [answerId],
-      );
-      if (!asked?.provider_id || !asked.model_id) return null;
-      const rows = db.all<{ steps: string }>(
-        `SELECT steps FROM conversation_messages
-         WHERE kind = 'answer' AND status = 'done' AND provider_id = ? AND model_id = ?
-           AND steps IS NOT NULL AND id != ? AND deleted_at IS NULL
-         ORDER BY created_at DESC LIMIT ?`,
-        [asked.provider_id, asked.model_id, answerId, 50],
-      );
-      return usualWait(
-        rows.flatMap((row) => {
-          const steps = storedSteps(row.steps);
-          return steps?.firstWordMs !== undefined ? [steps.firstWordMs] : [];
-        }),
-      );
     },
 
     /**

@@ -11,6 +11,7 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder } from "../helpers/documents";
+import { exportMind, linkWithExports } from "../helpers/evidence";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -323,6 +324,57 @@ test("an outside-agent check of a Word-imported Note names its source file as ch
     expect(unrelated?.check.state).toBe("unsupported");
     expect(unrelated?.check.excluded).toEqual([]);
     expect(models.specs).toHaveLength(0);
+  } finally {
+    await agent.close();
+  }
+}, 60_000);
+
+// protects=an outside-agent check says which sentence only a file IncarnaMind wrote holds, so its card can offer Count it (#332); fails_when=the sentence reads as not found with no word on the file, or an unrelated sentence names it
+test("an outside-agent check names the exported Note's file that says an unsupported sentence", async () => {
+  const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
+  const exportedClaim = "Harbours publish the times of high water every week.";
+  const unrelatedClaim = "Volcanic ash closed the northern runway in October.";
+  await linkWithExports(core, [
+    { name: "Seabirds.txt", contents: "Penguins nest on the harbour cliffs every spring.\n" },
+  ]);
+  const exported = await exportMind(core, "Harbour times", exportedClaim);
+  const draft = await core.createMind({ title: "Harbour memo" });
+  const client = await connectToMind(core, draft.id);
+  writeMind(client, [note(exportedClaim), note(unrelatedClaim)]);
+  await client.settled();
+
+  await core.setAgentsEnabled(true);
+  const { pairing, launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  try {
+    await core.askAgent({ pairingId: pairing.id, mindId: draft.id, ask: { kind: "check" } });
+    const task = await callJson<Task>(agent, "check_mind_yourself", {
+      mindId: draft.id,
+      from: 0,
+      count: 10,
+    });
+    await callJson(agent, "report_check", {
+      mindId: draft.id,
+      task: task.task,
+      results: task.sentences.map(({ n }) => ({
+        n,
+        verdict: "not found",
+        explanation: "Not stated in any Document.",
+      })),
+    });
+    await client.settled();
+    const excludedOf = (claim: string) =>
+      claimSpans(readMind(client), null).find((each) => each.check.text.includes(claim))?.check
+        .excluded;
+    expect(excludedOf(exportedClaim)).toEqual([
+      { documentId: exported.id, documentName: exported.name, reason: "own-file" },
+    ]);
+    expect(excludedOf(unrelatedClaim)).toEqual([]);
   } finally {
     await agent.close();
   }

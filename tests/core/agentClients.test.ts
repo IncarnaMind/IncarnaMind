@@ -456,23 +456,14 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(isCommandLineProgram("codex")).toBe(false);
     expect(isCommandLineProgram("other")).toBe(false);
 
-    expect(asksOutsideNote("claude-code")).toBe(false);
-    expect(asksOutsideNote("codex")).toBe(false);
-    expect(asksOutsideNote("opencode")).toBe(false);
-    expect(asksOutsideNote("qwen-code")).toBe(false);
-    expect(asksOutsideNote("kimi-code")).toBe(false);
-    expect(asksOutsideNote("antigravity")).toBe(false);
-    expect(asksOutsideNote("gemini-cli")).toBe(false);
-    expect(asksOutsideNote("goose")).toBe(false);
-    expect(asksOutsideNote("custom-acp")).toBe(false);
-    expect(asksOutsideNote("claude-desktop")).toBe(false);
-    expect(asksOutsideNote("workbuddy")).toBe(false);
+    for (const def of AGENT_CLIENT_DEFINITIONS) {
+      expect(asksOutsideNote(def.id), def.id).toBe(!def.noteConversation && !def.chat);
+    }
     expect(asksOutsideNote("other")).toBe(true);
     expect(asksOutsideNote("aider")).toBe(true);
+    expect(asksOutsideNote("retired-client")).toBe(true);
     expect(asksOutsideNote(null)).toBe(true);
     expect(asksOutsideNote(undefined)).toBe(false);
-    expect(asksOutsideNote("cursor")).toBe(true);
-    expect(asksOutsideNote("cline")).toBe(true);
   });
 
   it("keeps docs/privacy.md ai_connected program list in exact sync with AI_PROGRAMS", async () => {

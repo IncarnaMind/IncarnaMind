@@ -4,6 +4,7 @@ export const messages = {
   // The application menu (src/main/menu.ts).
   "menu.about": "关于 IncarnaMind",
   "menu.actualSize": "实际大小",
+  "menu.addToDictionary": "添加到词典",
   "menu.clipboardFailed": "IncarnaMind 未能把所选内容放到剪贴板。文字没有改动，请重试。",
   "menu.closeAll": "关闭全部",
   "menu.closeTab": "关闭标签页",
@@ -47,6 +48,7 @@ export const messages = {
   "menu.undo.named": "撤销“{action}”",
   "menu.view": "显示",
   "menu.view.other": "查看",
+  "menu.spelling": "“{word}”的拼写更正",
   "menu.window": "窗口",
   "menu.zoom": "缩放",
   "menu.zoomIn": "放大",

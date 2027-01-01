@@ -459,6 +459,8 @@ test("deleted names stay readable beside metadata and actions in English and Chi
       await core.deleteDocument(document.id);
       for (const title of titles.slice(1)) {
         const mind = await core.createMind({ title });
+        // Deleted in the same millisecond as the one before, its place in the list isn't set (#1741).
+        await new Promise((done) => setTimeout(done, 5));
         await core.deleteMind(mind.id);
       }
     },

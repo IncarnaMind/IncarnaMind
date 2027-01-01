@@ -1,6 +1,8 @@
 import type { JSONContent } from "@tiptap/core";
 import { expect } from "vitest";
+import type { AnalysisRuntime } from "../../src/core/adapters";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { mindCheckOf } from "../../src/shared/mindCheck";
 import { startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "./documents";
@@ -12,11 +14,12 @@ export type Judge = (agent: Agent, given: Given) => Promise<Record<string, unkno
 
 /** One sentence checked on the User's own AI against `files`; `judge` answers each page and may read first. */
 export async function checkOnOwnAi(
-  sentence: string | JSONContent,
+  sentence: string | JSONContent | readonly JSONContent[],
   judge: Judge,
   files: Record<string, string | Uint8Array>,
   /** How many pages each run answers before it stops. */
   pagesARun = 10,
+  analysisRuntime?: AnalysisRuntime,
 ) {
   const pages: Given[] = [];
   const how: string[] = [];
@@ -35,7 +38,11 @@ export async function checkOnOwnAi(
     }
     return { kind: "finished", reply: "" };
   });
-  const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+  const { core } = await startAgentsCore(
+    checkingModel({}, []),
+    { ownAi, ...(analysisRuntime && { analysisRuntime }) },
+    { modelSetUp: false },
+  );
   const sources = await createSourceFolder();
   const paths: string[] = [];
   for (const [name, words] of Object.entries(files))
@@ -52,7 +59,14 @@ export async function checkOnOwnAi(
   });
   const mind = await core.createMind({ title: "Rollout notes", folderId: folder.id });
   const client = await connectToMind(core, mind.id);
-  writeMind(client, [typeof sentence === "string" ? note(sentence) : sentence]);
+  writeMind(
+    client,
+    typeof sentence === "string"
+      ? [note(sentence)]
+      : Array.isArray(sentence)
+        ? [...sentence]
+        : [sentence as JSONContent],
+  );
   await client.settled();
   const ends: unknown[] = [];
   core.on("agents.ownCheck", (end) => ends.push(end));
@@ -61,10 +75,13 @@ export async function checkOnOwnAi(
   await client.settled();
   const claims = claimSpans(readMind(client), null);
   return {
+    core,
+    mindId: mind.id,
     pages,
     how,
     claims,
     note: readMind(client),
+    skipped: mindCheckOf(client.doc)?.skipped ?? [],
     folderId: folder.id,
     states: claims.map(({ check }) => check.state),
   };

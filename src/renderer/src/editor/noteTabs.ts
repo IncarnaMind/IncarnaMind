@@ -37,6 +37,7 @@ import {
 import { readProposalAttribute } from "../../../shared/proposals";
 import type { WordsInLine } from "../lineNames";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
+import { atEmptyTabTop, MOVING_KEYS } from "./noteTabKeys";
 
 export interface NoteTab {
   /** Its tab Block's id; null for the Blocks before the first tab Block, which have none. */
@@ -197,21 +198,6 @@ const sameTabs = (a: readonly NoteTab[], b: readonly NoteTab[]) =>
 /** Set while a key that moves the cursor or joins lines is handled: what it does stays in the tab. */
 let keying = false;
 
-/** The keys ProseMirror, the lists, the tables and the gap cursor move the cursor or join lines with. */
-const MOVING_KEYS = new Set([
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-  "Backspace",
-  "Delete",
-  "Tab",
-]);
-
 /** Where `tab`'s Blocks are once a transaction's steps are done; null if one reached out of them. */
 function tabAfter(tr: Transaction, tab: NoteTab): { from: number; to: number } | null {
   let from = tab.from;
@@ -350,6 +336,7 @@ export const NoteTabs = Extension.create<NoteTabsOptions>({
               return selectTab(view, mine.tabs[mine.open]);
             }
             if (!MOVING_KEYS.has(event.key)) return false;
+            if (event.key === "Backspace" && atEmptyTabTop(view.state)) return true;
             keying = true;
             queueMicrotask(() => {
               keying = false;

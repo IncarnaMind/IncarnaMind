@@ -5,6 +5,7 @@ import type {
   AgentCheckSentence,
   AgentPassage,
 } from "./access";
+import { type PeriodMonths, withMonthFiles } from "./monthFiles";
 import { sameFirstWorkbookRow } from "./workbookPageSize";
 
 export interface CitedSentencePassages {
@@ -19,6 +20,8 @@ export interface SentencePassages {
   cites: { token: string; passage: AgentPassage }[];
   /** Those of `passages` a page goes without before it goes without any: its last ones (#5038). */
   ifRoom?: ReadonlySet<AgentPassage>;
+  /** The workbooks that hold, month by month, the longer period the sentence is about. */
+  months?: PeriodMonths;
 }
 
 export interface CitedPassageResolver<P> {
@@ -227,7 +230,12 @@ export function tryAttachOfferPassages(params: {
   ) => object;
   resultFits: (value: object) => boolean;
 }): { sentences: AgentCheckSentence[]; passages: AgentCheckPassage[]; how: string } | null {
-  const { how, commit } = params.givenHow();
+  const { how: rules, commit } = params.givenHow();
+  const how = withMonthFiles(
+    rules,
+    params.entries,
+    params.entries.map(({ sentence }) => sentence),
+  );
   const fits = ({ sentences, passages }: ReturnType<typeof packOfferPassages>) =>
     params.resultFits(params.buildCandidate(sentences, passages, how));
   let packed = packOfferPassages(params.entries);

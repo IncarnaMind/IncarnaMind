@@ -1,16 +1,23 @@
 // Sealed Check handler (--restricted) for e2e/stress/noteOwnAiDriver.mjs (#4256).
 // Drives IncarnaMind's real MCP server (check_mind_yourself, search, report_check) with
 // deterministic judgment matching the repo's scripted check rules, plus optional scenario
-// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth, wrongTotals).
+// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth, wrongTotals, figuresMeant).
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { judgeWorkbookCell } from "../../eval/ownAiLive/workbookDryRunJudge.mjs";
+import { plainHeading } from "../fixtures/plainHeading.mjs";
 
 const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
 const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe|recommend)\b|我们认为|我认为|建议/i;
 const ABOUT_THE_NOTE = /^This note\b|^这份笔记/;
 const SAYS_MORE_THAN_ITS_LINE = /\bscaling constraint\b/;
+
+/** Every figure of a line that others in its table work out, said to be meant as what it comes to. */
+const figuresMeant = ({ sums = [], workings = [] }) => ({
+  doesntAddUp: [...sums, ...workings.filter((each) => !each.agrees)].map(({ id }) => id),
+  worksOut: workings.filter((each) => each.agrees).map(({ id }) => id),
+});
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -270,7 +277,10 @@ function judgeWithEntries(
   if (
     !forceJudge &&
     !sentence.cell &&
-    (/[?？]$|thank|谢/i.test(text) || ABOUT_THE_NOTE.test(text) || statesNothing(text))
+    (/[?？]$|thank|谢/i.test(text) ||
+      ABOUT_THE_NOTE.test(text) ||
+      statesNothing(text) ||
+      plainHeading(text))
   ) {
     return { n: sentence.n, verdict: "nothing to check" };
   }
@@ -477,6 +487,14 @@ function endRefused(say) {
   });
 }
 
+const readsRows = () => process.env.INCARNAMIND_DRY_RUN_READS_ROWS === "1";
+
+/** What a table's cell is about: its table's heading, its row and its column. */
+const rowText = ({ frame, row, column }, frames) =>
+  row || column
+    ? [frames?.find(({ id }) => id === frame)?.heading, row, column].filter(Boolean).join(" ")
+    : "";
+
 /** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
 export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
   const mindId =
@@ -641,8 +659,11 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         continue;
       }
       const text = String(sentence.text ?? "");
-      const frameText =
-        typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
+      const frameText = readsRows()
+        ? rowText(sentence, batch.frames)
+        : typeof sentence.frame === "number"
+          ? String(framesById.get(sentence.frame) ?? "")
+          : "";
       const rule = ruleFor(truth, text);
       const includeReplacedInCites = sentences.length > 1;
       let entries = linesWithHandles(batch.passages, sentence.passages);
@@ -667,7 +688,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         }
       }
       const result = judgeWithEntries(
-        sentence,
+        frameText && readsRows() ? { ...sentence, cell: text } : sentence,
         entries,
         rule,
         forceJudge,
@@ -699,6 +720,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       results.push({
         ...reportResult,
         ...(gaps.length > 0 && { doesntAddUp: gaps.map((gap) => gap.id) }),
+        ...(cfg.figuresMeant && figuresMeant(sentence)),
       });
     }
 

@@ -298,6 +298,55 @@ function twoParts(tides: Document): JSONContent {
 }
 
 describe("All together from the check's result line", { timeout: 30_000 }, () => {
+  test.each([SENTENCE, SENTENCE_ZH])(
+    "Add all leaves a supported heading alone: %s",
+    async (sentence) => {
+      const { editor } = await checked(
+        () => [
+          {
+            type: "heading",
+            attrs: { id: "heading", level: 2 },
+            content: [{ type: "text", text: sentence }],
+          },
+          { type: "paragraph", attrs: { id: "body" }, content: [{ type: "text", text: sentence }] },
+        ],
+        ["heading", "body"],
+      );
+      expect(foundCitationInserts(editor.state).flatMap((each) => each.citations)).toHaveLength(1);
+      expect(addFoundCitations(editor)).toBe(1);
+      expect(editor.state.doc.child(0).textContent).toBe(sentence);
+      expect(editor.state.doc.child(0).childCount).toBe(1);
+      const heading = shownClaims(editor.state).find((claim) => claim.place?.blockId === "heading");
+      if (!heading) throw new Error("The heading has no check.");
+      expect(addAsCitation(editor, heading)).toBe(true);
+      expect(editor.state.doc.child(0).type.name).toBe("heading");
+      expect(editor.state.doc.child(0).attrs.level).toBe(2);
+    },
+  );
+
+  test("Add all keeps a heading's own Citation where it was", async () => {
+    const { editor } = await checked(
+      (tides) => [
+        {
+          ...cited("heading", SENTENCE, citationOf(tides, OTHER)),
+          type: "heading",
+          attrs: { id: "heading", level: 2 },
+        },
+        { type: "paragraph", attrs: { id: "body" }, content: [{ type: "text", text: SENTENCE }] },
+      ],
+      ["heading", "body"],
+    );
+    const headingWords = () => {
+      const parts: string[] = [];
+      editor.state.doc.child(0).forEach((node) => {
+        parts.push(node.isText ? (node.text ?? "") : `[${String(node.attrs.quote)}]`);
+      });
+      return parts;
+    };
+    const before = headingWords();
+    expect(addFoundCitations(editor)).toBe(1);
+    expect(headingWords()).toEqual(before);
+  });
   // protects=Add all adds every Passage the Note's checks found that its sentences don't cite, two for a sentence of two parts included, each after its own part's words, as one step: one Undo takes all of them back; a sentence edited since its check is left as it is, and one deleted since adds nothing (#3019); fails_when=Undo takes back only some, an edited sentence gets a Citation at the old words' place, a deleted one breaks the rest, or a request is sent; no_claim=the line's words.
   test("one Undo takes all of them back", async () => {
     const { client, calls, editor } = await checked(

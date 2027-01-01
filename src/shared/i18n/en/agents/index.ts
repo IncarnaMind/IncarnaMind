@@ -15,6 +15,7 @@ import { messages as connectAllMessages } from "./connectAll";
 import { messages as createMessages } from "./create";
 import { messages as deckMessages } from "./deck";
 import { messages as doneMessages } from "./done";
+import { messages as figureAsksMessages } from "./figureAsks";
 import { messages as findMessages } from "./find";
 import { messages as foldersMessages } from "./folders";
 import { messages as handOverMessages } from "./handOver";
@@ -34,6 +35,7 @@ import { messages as readMessages } from "./read";
 import { messages as reasonMessages } from "./reason";
 import { messages as requestMessages } from "./request";
 import { messages as resultMessages } from "./result";
+import { messages as scaleSlipMessages } from "./scaleSlip";
 import { messages as searchMessages } from "./search";
 import { messages as sentenceMessages } from "./sentence";
 import { messages as settingsMessages } from "./settings";
@@ -80,6 +82,8 @@ export const messages = {
   ...reasonMessages,
   ...requestMessages,
   ...resultMessages,
+  ...figureAsksMessages,
+  ...scaleSlipMessages,
   ...searchMessages,
   ...sentenceMessages,
   ...settingsMessages,

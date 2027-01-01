@@ -6,7 +6,9 @@ import {
   eachOwnAiReplyCitation,
 } from "../agents/ownAiConversations";
 import { createAnnotations } from "../annotations";
+import { restateAnnotations } from "../annotations/restate";
 import { citeSelection } from "../answers/citations";
+import { citedQuotes } from "../answers/citedQuotes";
 import {
   addCitedUnits,
   addCitedVersions,
@@ -15,6 +17,7 @@ import {
   eachCitation,
   isCited,
 } from "../answers/citedVersions";
+import { reanchorSelections } from "../answers/reanchorSelection";
 import { createBackgroundQueue } from "../backgroundQueue";
 import { type CitedPages, createCitedPages } from "../citedPages";
 import { createDocuments } from "../documents";
@@ -23,6 +26,7 @@ import { READING_SPEED } from "../documents/readingSpeed";
 import { fsWatchFolder } from "../documents/watcher";
 import { createWebPages } from "../documents/web";
 import { createPublicFetch } from "../documents/web/fetcher";
+import { removeUnfinished } from "../fileNames";
 import { documentCitedPages } from "../library/pageImages";
 import { createSkills } from "../skills";
 import type { Stage3 } from "./setupModels";
@@ -71,6 +75,7 @@ export function setupDocuments(ctx: Stage3) {
   bind({
     readsTimedByWriter: (_path: string): boolean => false,
     checkRunning: (): boolean => false,
+    stopFileChecks: undefined,
   });
   try {
     documents = createdDocuments = createDocuments({
@@ -88,7 +93,7 @@ export function setupDocuments(ctx: Stage3) {
       pdfPassword: (id) => pdfPasswords.of(id),
       readingSpeed: {
         read: () => settings.readDeviceValue(READING_SPEED),
-        write: (speed) => settings.writeDeviceValue(READING_SPEED, speed),
+        write: (speed) => db.background(() => settings.writeDeviceValue(READING_SPEED, speed)),
       },
       folders,
       emitStatus: (document, unchanged = false) => {
@@ -105,6 +110,7 @@ export function setupDocuments(ctx: Stage3) {
       },
       emitVaultsChanged: (notes) => events.emit("documents.moved", notes),
       emitRemoved: (ids) => {
+        late.stopFileChecks?.(ids);
         events.emit("documents.removed", ids);
         batches.changed(ids);
         forgetPasswords(ids).catch((error: unknown) =>
@@ -123,7 +129,8 @@ export function setupDocuments(ctx: Stage3) {
       },
       onFound: (documentId) => {
         batches.found(documentId);
-        late.fileInBoundFolder(documentId);
+        // One back with a folder linked again has the filing it had: windows hear of it here (#5129).
+        if (!late.fileInBoundFolder(documentId)) late.library.moved([documentId]);
       },
       onNotCitedChoice: (documentId, at) => handedFiles.settleNotCited(documentId, at),
       handedCopyAt: (path) =>
@@ -145,6 +152,11 @@ export function setupDocuments(ctx: Stage3) {
         addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
         retention.addRetainedUnits(wanted, cited);
         return cited;
+      },
+      citedQuotes: (documentId) => citedQuotes(db, documentId),
+      quotesRestated: (version, pages, restated) => {
+        if (restateAnnotations(db, version, pages, restated, now()))
+          events.emit("annotations.changed", { documentId: version.documentId });
       },
       // iCloud Drive before macOS 14 downloads a stub's file when asked by its command-line tool.
       ...(platform === "darwin" && {
@@ -172,10 +184,13 @@ export function setupDocuments(ctx: Stage3) {
       retention,
       background,
       document: (id) => documents.getMany([id])[0] ?? null,
-      filePath: (id) => documents.filePath(id),
+      filePath: (id) => documents.filePath(id, true),
+      openings: documents.openings,
       drawPdf: async (documentId, file, contentHash, pages, signal) =>
         documentCitedPages(file, contentHash, pages, signal, await pdfPasswords.of(documentId)),
       capturePage: adapters.capturePage,
+      onSaved: (saved) => events.emit("citedPage.saved", saved),
+      onFileHeld: (path) => documents.checkFile(path),
       log: adapters.log ?? silentLogger,
     });
     // Old versions' text, the text kept of unlinked Documents, and the cited pages, that no
@@ -239,6 +254,8 @@ export function setupDocuments(ctx: Stage3) {
         unit: anchor.unit ?? null,
         ...(anchor.around && { around: anchor.around }),
       }),
+    reanchor: (documentId, contentHash, items) =>
+      reanchorSelections(documents, documentId, contentHash, items),
   });
   const annotationsChanged = (documentId: string) =>
     events.emit("annotations.changed", { documentId });
@@ -261,11 +278,13 @@ export function setupDocuments(ctx: Stage3) {
     reportError: (error) => console.error("A web page's picture or look couldn't be kept:", error),
     ...adapters.webPages,
   });
-  ctx.startupWork.track(webPages.dropPurged().catch((error: unknown) => console.error(error)));
+  ctx.startupWork.track(removeUnfinished(dataDir));
   // A Citation was made, in an Answer (in a Mind or a conversation) or with a suggestion the
   // User accepted: its page is saved in the background.
   events.on("answer.finished", (finished) => citedPages.citationsMade(finished.citations));
   events.on("suggestion.accepted", (accepted) => citedPages.citationsMade([accepted.citation]));
+  events.on("document.status", ({ id }) => citedPages.documentChanged(id));
+  documents.openings.restAll();
   citedPages.start();
   let skills: ReturnType<typeof createSkills>;
   try {

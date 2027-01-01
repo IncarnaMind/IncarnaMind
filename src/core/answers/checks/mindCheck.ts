@@ -3,7 +3,7 @@
  * checked in one run, as Verify checks someone else's PDF (#97).
  *
  * 1. The Mind's sentences are read, as for note health: those in paragraphs,
- *    lists, quotes and Answers, not headings or Questions, nor those the User
+ *    lists, quotes, headings and Answers, not Questions, nor those the User
  *    keeps as their own view (#1111).
  * 2. The model names the claims among them, leaving out questions and the
  *    User's own opinions (./findClaims), before the run is asked for, so its
@@ -29,13 +29,13 @@ import { checkedSentence } from "../../../shared/claimChecks";
 import { partsToCheck } from "../../../shared/claimParts";
 import { ANALYSIS_REASONS } from "../../../shared/figureChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { lineKeys, readMindCheck, recordMindCheck, sentenceKey } from "../../../shared/mindCheck";
+import { lineKeys, readMindCheck, sentenceKey } from "../../../shared/mindCheck";
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../../shared/opinions";
 import { readRecordCiteChoices } from "../../../shared/recordCiteChoices";
-import { isClaim } from "../../../shared/sentences";
+import { hasWords } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import type { ResolvedWorkbookBasis } from "../../../shared/workbookTable";
@@ -59,8 +59,8 @@ import type {
   TextStretch,
 } from "../../api";
 import { CHART_NODE } from "../../api";
-import { parseModel } from "../../edits";
 import { InvalidInputError, isRecord } from "../../errors";
+import { isLeftOut } from "../../leftOut";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { parseMindId } from "../../minds";
@@ -70,6 +70,13 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
+import { recordFinishedMindCheck, settleBuiltInSelection, settledByWall } from "./builtInWall";
+import { parseBlockIds, parseCheckMind, parseFigureIds, parseMode } from "./mindCheckParse";
+import { onlyHeadingLines } from "./wholeCheckable";
+
+export { parseFigureIds } from "./mindCheckParse";
+
+import { wallCheckText } from "./builtInWallText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import {
   admitOutsideCheckDocuments,
@@ -79,12 +86,19 @@ import {
 import type { CheckedCitation } from "./claimCheck";
 import type { DecisionReader } from "./decisionFirst";
 import { sortedByDecision } from "./decisionSort";
-import type { SinceCheck } from "./documentsSince";
-import { cellHeadings, inValueCell, type TableLayout } from "./figureOccurrences";
+import type { DocumentsSince } from "./documentsSince";
+import { cellHeadings, givenLayouts, inValueCell, type TableLayouts } from "./figureOccurrences";
 import { type ClaimsFound, claimsAmong } from "./findClaims";
 import type { Searched } from "./judgedOutside";
+import { liveSortGate } from "./liveSortGate";
 import { withoutMailThread } from "./mailThread";
 import { recordOpinions, type SortedSentence } from "./opinions";
+import {
+  type OutsideWallGate,
+  type OutsideWallOmit,
+  outsideWallOmit,
+  walledLinesToSettle,
+} from "./outsideWall";
 import { rowCoveredFor } from "./rowResults";
 import { checkRunOf } from "./runCheck";
 import {
@@ -125,6 +139,7 @@ import {
   resolveWorkbookBasisFromBlocks,
   sheetSaidOf,
 } from "./standing";
+import { unitsCacheFor, unitsGiven } from "./unitLinesAbove";
 import type { MindCheckScope, VerifyOptions } from "./verify";
 import { createTableCache, type TableCache, tableClaim } from "./verifyTables";
 import { widerRun } from "./widerRun";
@@ -158,6 +173,7 @@ export type OutsideCheck =
 
 export interface MindCheckOptions extends RunChecksOptions {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  wallGateFor?(mindId: string): OutsideWallGate | null;
   /** The Mind's own title; empty when it has none. */
   mindTitle?(mindId: string): string;
   modelInUse(own: ChatModelChoice | null): ChatModelChoice | null;
@@ -186,7 +202,7 @@ export interface MindCheckOptions extends RunChecksOptions {
   libraryLists?(mindId: string | null): LibraryLists;
   searched: Searched;
   /** The checks Documents added or changed since could change. */
-  documentsSince(mindId: string): ReadonlyMap<string, SinceCheck>;
+  documentsSince: DocumentsSince;
   settleStopped(mindId: string, request: string): void;
   track(
     requestId: string,
@@ -217,57 +233,6 @@ export interface MindCheckOptions extends RunChecksOptions {
   onCheckRun?(run: MindCheckUsage): void;
 }
 
-const MODES: readonly CheckMindMode[] = ["all", "changed", "added"];
-
-/** The figures a run checks: a non-empty list of distinct ids, or null for the whole Note. */
-function parseFigureIds(value: unknown): string[] | null {
-  if (value === undefined) return null;
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    !value.every((id): id is string => typeof id === "string" && id !== "") ||
-    new Set(value).size !== value.length
-  )
-    throw new InvalidInputError({ key: "error.mindCheck.request" });
-  return value;
-}
-
-/** The Blocks a run checks the sentences of, a write's: a non-empty list of distinct ids, or null for the whole Note. */
-function parseBlockIds(value: unknown): string[] | null {
-  if (value === undefined) return null;
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    !value.every((id): id is string => typeof id === "string" && id !== "") ||
-    new Set(value).size !== value.length
-  )
-    throw new InvalidInputError({ key: "error.mindCheck.request" });
-  return value;
-}
-
-function parseCheckMind(input: unknown) {
-  if (!isRecord(input)) throw new InvalidInputError({ key: "error.mindCheck.request" });
-  const { requestId } = input;
-  if (typeof requestId !== "string" || requestId === "") {
-    throw new InvalidInputError({ key: "error.mindCheck.request" });
-  }
-  return {
-    requestId,
-    figureIds: parseFigureIds(input.figureIds),
-    blockIds: parseBlockIds(input.blockIds),
-    mindId: parseMindId(input.mindId),
-    mode: parseMode(input.mode),
-    allDocuments: input.allDocuments === true,
-    model: parseModel(input.model),
-  };
-}
-
-function parseMode(mode: unknown): CheckMindMode {
-  const known = MODES.find((each) => each === mode);
-  if (!known) throw new InvalidInputError({ key: "error.mindCheck.request" });
-  return known;
-}
-
 /** What a run sends: sentences to find the claims among, and sentences whose checks are made again. */
 interface Sending {
   fresh: SelectedSentence[];
@@ -284,6 +249,7 @@ interface Sending {
   userOwned: Set<SelectedSentence>;
   /** In "changed" mode, when each check that still holds was made. */
   held: string[];
+  blocked: number;
 }
 
 export function createMindCheck(options: MindCheckOptions) {
@@ -332,7 +298,7 @@ export function createMindCheck(options: MindCheckOptions) {
 
   async function sort(
     mindId: string,
-    fresh: readonly SelectedSentence[],
+    proposedFresh: readonly SelectedSentence[],
     prepared: PreparedChatModel,
     decision: DecisionReader | null,
     signal: AbortSignal,
@@ -341,6 +307,7 @@ export function createMindCheck(options: MindCheckOptions) {
       /** Hears a sentence's parts as the sort names them, before it ends. */
       named(sentence: SelectedSentence, parts: readonly ClaimPartPlan[]): void;
     },
+    attempt = 0,
   ): Promise<
     | {
         kind: "found";
@@ -350,6 +317,8 @@ export function createMindCheck(options: MindCheckOptions) {
       }
     | Exclude<ClaimsFound, { kind: "found" }>
   > {
+    const gate = options.wallGateFor?.(mindId) ?? null;
+    const fresh = gate ? proposedFresh.filter((line) => !settledByWall(line, gate)) : proposedFresh;
     const known = sorted.get(mindId) ?? new Map<string, readonly ClaimPartPlan[]>();
     sorted.set(mindId, known);
     for (const sentence of fresh) {
@@ -357,7 +326,11 @@ export function createMindCheck(options: MindCheckOptions) {
         known.set(sentence.text, [{ kind: "fact", span: { start: 0, end: sentence.text.length } }]);
     }
     const unsorted = fresh.filter((sentence) => !known.has(sentence.text));
-    const grids = new Map<Y.XmlElement, TableLayout>();
+    const omit = content.read(mindId, (blocks) =>
+      outsideWallOmit(blocks, options.wallGateFor?.(mindId) ?? null),
+    );
+    const grids = givenLayouts(omit?.elements);
+    const live = liveSortGate(mindId, content, options.wallGateFor, fresh, omit);
     const partsOf = (sentence: SelectedSentence, said: readonly ClaimPartPlan[]) => {
       const { claim } = checkText(sentence, grids);
       // A sort that names nothing in a value cell would leave its figure out unchecked, so the
@@ -386,8 +359,14 @@ export function createMindCheck(options: MindCheckOptions) {
       };
       // A decision model in use sorts (#3334); where it can't, the AI model does, as with none.
       const found =
-        (decision && (await sortedByDecision(decision, texts, signal, hears?.named))) ??
-        (await claimsAmong(prepared, texts, "own", signal, hears));
+        (decision &&
+          (await sortedByDecision(live.decision(decision), texts, signal, hears?.named))) ??
+        (await claimsAmong(live.model(prepared), texts, "own", signal, hears));
+      if (live.changed()) {
+        return attempt < 2
+          ? sort(mindId, proposedFresh, prepared, decision, signal, along, attempt + 1)
+          : { kind: "cancelled" };
+      }
       if (found.kind !== "found") return found;
       for (const [index, sentence] of unsorted.entries()) {
         if (found.undecided.has(index)) continue;
@@ -473,7 +452,10 @@ export function createMindCheck(options: MindCheckOptions) {
       const row =
         owner?.element.parent instanceof Y.XmlElement ? owner.element.parent.parent : null;
       const routed =
-        owner && row instanceof Y.XmlElement && row.nodeName === "tableRow"
+        owner &&
+        !isLeftOut(sentence.element) &&
+        row instanceof Y.XmlElement &&
+        row.nodeName === "tableRow"
           ? {
               ...owner,
               figures: sentences
@@ -510,6 +492,7 @@ export function createMindCheck(options: MindCheckOptions) {
     outsideLists: LibraryLists | null = null,
   ): Sending {
     const skipped = content.read(mindId, skippedIn);
+    const gate = options.wallGateFor?.(mindId) ?? null;
     const versions = options.documentVersions();
     const userVersions = versionsWithLibrary(
       versions,
@@ -522,7 +505,7 @@ export function createMindCheck(options: MindCheckOptions) {
     const folderId = options.mindFolder(mindId);
     const scope = content.readSettings(mindId, mindScopeIn);
     const title = options.mindTitle?.(mindId) ?? "";
-    const added = mode === "added" ? options.documentsSince(mindId) : null;
+    const added = mode === "added" ? options.documentsSince.now(mindId) : null;
     return content.read(mindId, (blocks) => {
       const theUsers = readingOf(blocks, {
         versions: userVersions,
@@ -540,12 +523,18 @@ export function createMindCheck(options: MindCheckOptions) {
           check,
         );
       // Every sentence is read; the one count decides which have a check to make, whatever makes a claim (#1909).
-      const every = everySentence(blocks);
+      const every = everySentence(blocks, { noteHeadings: true });
       // A write's Check reads only that write's Blocks; the rest of the Note is the Note's own Check's.
       const inWrite = blockIds === null ? null : new Set(blockIds);
-      const sentences = inWrite
+      const inReach = inWrite
         ? every.filter((sentence) => inWrite.has(topLevelBlockId(sentence)))
         : withoutMailThread(blocks, every);
+      const inConsideration = figureIds
+        ? inReach
+        : inReach.filter(({ element }) => !isLeftOut(element));
+      const sentences = gate
+        ? inConsideration.filter((line) => !settledByWall(line, gate))
+        : inConsideration;
       const opinions = blocks.doc ? resolveOpinions(every, readOpinionSentences(blocks.doc)) : [];
       // A run keeps what makes no claim by its words, which a value cell can share with another
       // sentence or hold from a run before #2447: its figure is checked all the same.
@@ -557,11 +546,24 @@ export function createMindCheck(options: MindCheckOptions) {
       const keys = withBlockTextKeys(
         blocks,
         every.flatMap(({ blockId, text, figures }) =>
-          lineKeys(blockId, text, Boolean(figures?.length) || isClaim(text)),
+          lineKeys(blockId, text, Boolean(figures?.length) || hasWords(text)),
         ),
       );
+      const wallCandidates = inConsideration.filter(
+        (line) => !figureIds || line.figures?.some((figure) => figureIds.includes(figure.id)),
+      );
+      const blocked = gate
+        ? walledLinesToSettle(
+            wallCandidates,
+            (line) => !settledByWall(line, gate) || (!figureIds && leftOut(line)),
+            gate,
+            (line, check) => theUsers.ofSentence(line, check).state !== "needs-recheck",
+          ).length
+        : 0;
       const widened = new Set<SelectedSentence>();
       const userOwned = new Set<SelectedSentence>();
+      if (onlyHeadingLines(mindId, figureIds, blockIds, inReach))
+        return { fresh: [], again: [], keys, skipped, widened, userOwned, held: [], blocked: 0 };
       const marks = markedSentences(blocks);
       const markOf = (sentence: SelectedSentence) =>
         marks.find(
@@ -570,7 +572,7 @@ export function createMindCheck(options: MindCheckOptions) {
         );
       if (figureIds !== null) {
         const known = new Set(
-          sentences.flatMap((sentence) => sentence.figures?.map((figure) => figure.id) ?? []),
+          inConsideration.flatMap((sentence) => sentence.figures?.map((figure) => figure.id) ?? []),
         );
         if (figureIds.some((id) => !known.has(id)))
           throw new InvalidInputError({ key: "error.mindCheck.request" });
@@ -582,6 +584,7 @@ export function createMindCheck(options: MindCheckOptions) {
           widened,
           userOwned,
           held: [],
+          blocked,
         };
       }
       if (mode === "all") {
@@ -591,6 +594,7 @@ export function createMindCheck(options: MindCheckOptions) {
           const mark = markOf(sentence);
           const state = checkedSentence({
             text: sentence.text,
+            allLines: true,
             hasFigures: (sentence.figures?.length ?? 0) > 0,
             check: mark ? shownOf(sentence, mark.check) : null,
             skipped: leftOut(sentence),
@@ -600,12 +604,12 @@ export function createMindCheck(options: MindCheckOptions) {
             continue;
           }
           if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
-          if (mark && (askedOf(mark.check, sentence) || !isClaim(sentence.text))) {
+          if (mark && (askedOf(mark.check, sentence) || !hasWords(sentence.text))) {
             again.push(sentence);
             if (mark.check.scope.widened) widened.add(sentence);
           } else fresh.push(sentence);
         }
-        return { fresh, again, keys, skipped, widened, userOwned, held: [] };
+        return { fresh, again, keys, skipped, widened, userOwned, held: [], blocked };
       }
       const fresh: SelectedSentence[] = [];
       const again: SelectedSentence[] = [];
@@ -624,6 +628,7 @@ export function createMindCheck(options: MindCheckOptions) {
         const shown = mark ? shownOf(sentence, mark.check) : null;
         const state = checkedSentence({
           text: sentence.text,
+          allLines: true,
           hasFigures: (sentence.figures?.length ?? 0) > 0,
           check: shown,
           skipped: leftOut(sentence),
@@ -649,7 +654,7 @@ export function createMindCheck(options: MindCheckOptions) {
         }
         if (state.kind === "to-check") {
           if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
-          if (state.fresh || (!askedOf(mark?.check, sentence) && isClaim(sentence.text)))
+          if (state.fresh || (!askedOf(mark?.check, sentence) && hasWords(sentence.text)))
             fresh.push(sentence);
           else {
             again.push(sentence);
@@ -660,7 +665,7 @@ export function createMindCheck(options: MindCheckOptions) {
         if (state.kind !== "covered" || !mark) continue;
         held.push(mark.check.checkedAt);
       }
-      return { fresh, again, keys, skipped, widened, userOwned, held };
+      return { fresh, again, keys, skipped, widened, userOwned, held, blocked };
     });
   }
 
@@ -677,16 +682,16 @@ export function createMindCheck(options: MindCheckOptions) {
     blockIds: readonly string[] | null = null,
   ): MindCheckPlan {
     const sent = sending(mindId, mode, figureIds, blockIds);
-    if (sent.fresh.length + sent.again.length === 0 && sent.held.length > 0) {
+    if (sent.fresh.length + sent.again.length === 0 && sent.blocked === 0 && sent.held.length > 0) {
       return { kind: "unchanged", since: unchangedSince(mindId, sent.held) };
     }
     const { fresh, again } = sent;
-    if (fresh.length + again.length === 0) return { kind: "nothing" };
+    if (fresh.length + again.length + sent.blocked === 0) return { kind: "nothing" };
     const { empty, folderId, reading } = options.scopeOf(mindId, everywhere(allDocuments, sent));
     if (empty) return empty;
     return {
       kind: "ready",
-      sentences: fresh.length + again.length,
+      sentences: fresh.length + again.length + sent.blocked,
       findsClaims: fresh.length > 0,
       inFolder: folderId !== null && sent.widened.size === 0,
       model: modelOf(mindId),
@@ -700,8 +705,12 @@ export function createMindCheck(options: MindCheckOptions) {
   ): Promise<FindMindClaimsResult> {
     const { mindId, mode } = input;
     const sent = sending(mindId, mode, input.figureIds, input.blockIds);
-    const { fresh, again } = sent;
-    if (fresh.length + again.length === 0) return { kind: "nothing" };
+    const { fresh, again, blocked } = sent;
+    if (fresh.length + again.length === 0) {
+      if (blocked === 0) return { kind: "nothing" };
+      const { empty } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
+      return empty ?? { kind: "found", claims: blocked };
+    }
     const { empty } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
     if (empty) return empty;
     const ready = await options.prepare(input.model ?? modelOf(mindId));
@@ -710,7 +719,14 @@ export function createMindCheck(options: MindCheckOptions) {
     const decision = (await options.decision?.(ready.prepared.provider.service)) ?? null;
     const found = await sort(mindId, fresh, ready.prepared, decision, signal);
     if (found.kind !== "found") return found;
-    const claims = found.claims.length + again.length;
+    const currentGate = options.wallGateFor?.(mindId) ?? null;
+    const currentBlocked = currentGate
+      ? sending(mindId, mode, input.figureIds, input.blockIds).blocked
+      : 0;
+    const claims =
+      found.claims.filter((line) => !settledByWall(line, currentGate)).length +
+      again.filter((line) => !settledByWall(line, currentGate)).length +
+      currentBlocked;
     return claims === 0 ? { kind: "nothing" } : { kind: "found", claims };
   }
 
@@ -728,6 +744,7 @@ export function createMindCheck(options: MindCheckOptions) {
     outsideLists?: LibraryLists,
   ): Promise<CheckMindResult> {
     const { mindId, requestId, mode } = input;
+    let settled = settleBuiltInSelection(options, input);
     // An earlier check's mark on a sentence that only names its source goes: none reads it now (#3093).
     if (content.read(mindId, (blocks) => marksASourceName(blocks, sourceNamesIn(blocks))))
       content.edit(mindId, (blocks) => unmarkSourceNames(blocks, sourceNamesIn(blocks)));
@@ -740,7 +757,12 @@ export function createMindCheck(options: MindCheckOptions) {
       outsideLists ?? null,
     );
     const { fresh, again, keys, skipped, widened } = sent;
-    if (fresh.length + again.length === 0) return { kind: "nothing" };
+    if (fresh.length + again.length === 0) {
+      if (settled === 0) return { kind: "nothing" };
+      const unexamined = new Set(content.readSettings(mindId, readMindCheck)?.unexamined ?? []);
+      recordFinishedMindCheck(options, mindId, input, keys, skipped, unexamined, null);
+      return { kind: "checked", sentences: settled, checked: 0, smallModel: false, stop: null };
+    }
     await options.evidenceReady(signal, mindId, everywhere(input.allDocuments, sent));
     if (signal.aborted) return { kind: "cancelled" };
     const { empty, check: found } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
@@ -782,7 +804,7 @@ export function createMindCheck(options: MindCheckOptions) {
       checkRunOf(options, ready.prepared, signal, mindId).record,
     );
     const nowOf = (blocks: Y.XmlFragment) => {
-      const every = everySentence(blocks);
+      const every = everySentence(blocks, { noteHeadings: true });
       const inWrite = input.blockIds === null ? null : new Set(input.blockIds);
       const current = inWrite
         ? every.filter((sentence) => inWrite.has(topLevelBlockId(sentence)))
@@ -794,14 +816,18 @@ export function createMindCheck(options: MindCheckOptions) {
 
     interface PlacementSnapshot {
       fingerprint: string;
+      gate: OutsideWallGate | null;
+      omit?: OutsideWallOmit;
       nowByKey: Map<string, SelectedSentence>;
       marksByElement: Map<Y.XmlElement, MarkedSentence[]>;
       verification: Verification | null;
       tableCache: TableCache;
+      /** The Note's own tables, as a model is given them. */
+      givenTables: TableCache;
       liveSheets: Record<string, string> | undefined;
       framingSheets: Record<string, string> | undefined;
       resolvedBasis: ResolvedWorkbookBasis | undefined;
-      layouts: Map<Y.XmlElement, TableLayout>;
+      layouts: TableLayouts;
       framing(element: Y.XmlElement): string;
     }
 
@@ -812,7 +838,18 @@ export function createMindCheck(options: MindCheckOptions) {
     let cachedPlacement: PlacementSnapshot | null = null;
     const snapshotOf = (blocks: Y.XmlFragment): PlacementSnapshot => {
       const fingerprint = fingerprintOfBlocks(blocks);
-      if (cachedPlacement?.fingerprint === fingerprint) return cachedPlacement;
+      const gate = options.wallGateFor?.(mindId) ?? null;
+      const omit = outsideWallOmit(blocks, gate);
+      const previous = cachedPlacement?.omit?.elements;
+      const current = omit?.elements;
+      if (
+        cachedPlacement?.fingerprint === fingerprint &&
+        (previous?.size ?? 0) === (current?.size ?? 0) &&
+        (!previous || [...previous].every((element) => current?.has(element)))
+      ) {
+        cachedPlacement = { ...cachedPlacement, gate, omit };
+        return cachedPlacement;
+      }
       const nowByKey = new Map<string, SelectedSentence>();
       for (const sentence of nowOf(blocks)) {
         const key = sentenceLookupKey(sentence);
@@ -834,14 +871,17 @@ export function createMindCheck(options: MindCheckOptions) {
           : undefined;
       cachedPlacement = {
         fingerprint,
+        gate,
+        ...(omit && { omit }),
         nowByKey,
         marksByElement,
         verification,
         tableCache,
+        givenTables: createTableCache(true, omit?.elements),
         liveSheets,
         framingSheets,
         resolvedBasis,
-        layouts: new Map<Y.XmlElement, TableLayout>(),
+        layouts: givenLayouts(omit?.elements),
         framing: framingReader(options.mindTitle?.(mindId) ?? ""),
       };
       return cachedPlacement;
@@ -864,7 +904,7 @@ export function createMindCheck(options: MindCheckOptions) {
       unmarked: boolean;
     } | null => {
       const sentence = placement.nowByKey.get(sentenceLookupKey(claim));
-      if (!sentence) return null;
+      if (!sentence || settledByWall(sentence, placement.gate)) return null;
       const owners = (placement.marksByElement.get(sentence.element) ?? []).filter(
         (each) => each.from < sentence.to && each.to > sentence.from,
       );
@@ -886,28 +926,34 @@ export function createMindCheck(options: MindCheckOptions) {
       const {
         verification,
         tableCache,
+        givenTables,
         liveSheets,
         framingSheets,
         resolvedBasis,
         layouts,
         framing,
+        omit,
       } = placement;
       const rowClaim = sentence.figures?.some(
         (figure) =>
           figure.locator.kind === "text" && figure.locator.from.blockId !== sentence.blockId,
       )
-        ? tableClaim(sentence, undefined, tableCache)
+        ? tableClaim(sentence, undefined, givenTables)
         : null;
       const row = rowClaim !== null && rowClaim !== "not-a-claim" ? rowClaim : null;
       // A line of a deck or workbook is judged with its slide or sheet, as the file's check judges it (#3455, #3506).
-      const framed =
-        deckSaidOf(sentence, verification, tableCache) ??
-        sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets);
+      const framed = omit
+        ? null
+        : (deckSaidOf(sentence, verification, tableCache) ??
+          sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets));
+      const own = wallCheckText(sentence, options.mindTitle?.(mindId) ?? "", omit, layouts);
+      const said = framed ?? row ?? own;
       mark.judgedWith = framed
         ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
-        : { framing: framing(sentence.element) };
-      const own = checkText(sentence, layouts);
-      const said = framed ?? row ?? own;
+        : {
+            framing: framing(sentence.element),
+            ...unitsGiven(sentence, said.claim, unitsCacheFor(tableCache)),
+          };
       // A row is asked whole, in words that aren't the sentence's.
       const whole = said.claim !== own.claim;
       return {
@@ -1052,20 +1098,11 @@ export function createMindCheck(options: MindCheckOptions) {
       settleUnfinishedCheck(() => options.settleStopped(mindId, requestId), mindId, runFailure);
     }
     if (signal.aborted) return { kind: "cancelled" };
-    const sentences = content.read(mindId, (blocks) => markedSentences(blocks).length);
-    if (input.figureIds === null && input.blockIds === null)
-      content.editSettings(mindId, (settings) =>
-        recordMindCheck(settings, input.mode !== "added", {
-          at: options.now().toISOString(),
-          sentences,
-          stop: ran.stop,
-          skipped: [...skipped].filter((key) => keys.has(key)),
-          unexamined: [...unexamined].filter((key) => keys.has(key)),
-        }),
-      );
+    settled += settleBuiltInSelection(options, input, true);
+    recordFinishedMindCheck(options, mindId, input, keys, skipped, unexamined, ran.stop);
     return {
       kind: "checked",
-      sentences: ran.sentences,
+      sentences: ran.sentences + settled,
       checked: ran.checked,
       smallModel: judgesUnreliably(ready.prepared),
       stop: ran.stop,
@@ -1129,14 +1166,17 @@ export function createMindCheck(options: MindCheckOptions) {
     },
 
     /** See `CoreApi.documentsAddedSinceChecks`. */
-    documentsAddedSinceChecks(mindId: unknown): DocumentsAddedSince[] {
+    async documentsAddedSinceChecks(mindId: unknown): Promise<DocumentsAddedSince[]> {
       const id = parseMindId(mindId);
       options.requireMind(id);
-      return [...options.documentsSince(id)].map(([checkId, { added, changed }]) => ({
-        checkId,
-        documentIds: added,
-        ...(changed.length > 0 && { changed }),
-      }));
+      return [...(await options.documentsSince.inSlices(id))].map(
+        ([checkId, { added, changed, pictures }]) => ({
+          checkId,
+          documentIds: added,
+          ...(changed.length > 0 && { changed }),
+          ...(pictures.length > 0 && { pictures }),
+        }),
+      );
     },
 
     /** See `CoreApi.holdMindCheck`. */

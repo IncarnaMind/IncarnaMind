@@ -10,6 +10,7 @@ import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   boxBottom,
   boxOf,
+  capture,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
@@ -18,6 +19,7 @@ import {
   forceQuit,
   frontMindName,
   launchApp,
+  markSteps,
   motionSettled,
   openDocumentAt,
   openMeetingDetails,
@@ -85,6 +87,12 @@ function partsOf(meetingId: string, source: "microphone" | "system"): number[] {
     .sort((a, b) => a - b);
 }
 
+/** True while a part's temporary file is still open inside the Meeting's folder. */
+function writingParts(meetingId: string): boolean {
+  const folder = join(dataDir, "meetings", meetingId);
+  return existsSync(folder) && readdirSync(folder).some((name) => name.endsWith(".writing"));
+}
+
 const fakeAudio = (app: ElectronApplication) =>
   app.evaluate(() => {
     const fake = (globalThis as { incarnamindFakeAudio?: FakeCapture }).incarnamindFakeAudio;
@@ -97,6 +105,15 @@ test("a meeting records from the + menu, after one sheet the first time, turning
   await dismissChatSetup(window);
   await assertNoBuiltInChatModel(window);
   await useOutputLocation(window, sources);
+  await markSteps(window, {
+    started: true,
+    hidden: false,
+    seen: false,
+    indexed: false,
+    askedOwn: false,
+    askedReady: false,
+    citationChecked: false,
+  });
   // From the first run: the + menu offers "Record a meeting" at its top level, with nothing to
   // turn on first (#763).
   await window.getByTestId("plus-menu").click();
@@ -119,6 +136,8 @@ test("a meeting records from the + menu, after one sheet the first time, turning
   // The first recording on this device starts from its one sheet, recording both sides, with no
   // start block (#3762, #1252).
   const control = await recordMeeting(window);
+  await expect(window.getByTestId("start-guide")).toHaveCount(0);
+  await capture(window, "meeting-without-start-guide");
   await expect(frontMindName(window)).toHaveText(/^Meeting, \d{1,2} [A-Z][a-z]+$/);
   await expect(window.getByTestId("end-hint")).toHaveText(
     "Write the agenda, or anything you want to cover…",
@@ -545,7 +564,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   const sheet = await openMeetingSheet(window);
   await expect(sheet.getByRole("heading")).toHaveText("转写稿");
   const beside = sheet.getByTestId("meeting-sheet-beside");
-  await expect(beside).toHaveAccessibleName("在右侧一栏中打开转写稿");
+  await expect(beside).toHaveAccessibleName("在左侧一栏中打开转写稿");
   await pointAndClick(window, beside);
   await expect(sheet).toBeHidden();
   await expect(window.getByTestId("transcript-live")).toHaveText("实时");
@@ -983,6 +1002,26 @@ test("killed mid-recording, IncarnaMind recovers the audio up to the last part a
   );
   await expect(folded.getByTestId("meeting-line-resume")).toBeVisible();
   expect(boxBottom(await boxOf(folded))).toBeLessThanOrEqual((await boxOf(control)).y);
+  // In a narrow group the line folds inside it, Resume still in reach (#5175).
+  await setWindowSize(app, window, 1440, 860);
+  const groups = window.getByTestId("tab-group");
+  for (const count of [2, 3]) {
+    await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+    await expect(groups).toHaveCount(count);
+  }
+  const narrow = groups.nth(2);
+  const [group, said, resume] = await Promise.all([
+    boxOf(narrow),
+    boxOf(narrow.getByTestId("meeting-line-interrupted")),
+    boxOf(narrow.getByTestId("meeting-line-resume")),
+  ]);
+  expect(said.x).toBeGreaterThanOrEqual(group.x);
+  expect(resume.x + resume.width).toBeLessThanOrEqual(group.x + group.width);
+  await shot(window, "meeting-interrupted-narrow-en");
+  for (const count of [2, 1]) {
+    await window.keyboard.press("ControlOrMeta+w");
+    await expect(groups).toHaveCount(count);
+  }
   const sheet = await openMeetingSheet(window);
   await expect(window.getByTestId("meeting-line-interrupted")).toHaveCount(1);
   const interrupted = sheet.getByTestId("meeting-line-interrupted");
@@ -1056,8 +1095,17 @@ test("recording details: a slow engine, a fallback and a part that can't be save
   await expect(details).toContainText("No audio was lost");
   await shot(window, "meeting-details-slow-fallback-en");
 
-  // Once the first part is saved, a file stands where the meeting's folder was: the next can't be.
-  await expect.poll(() => partsOf(meetingId, "microphone").length, { timeout: 30_000 }).toBe(1);
+  // Once both sources' first parts are saved and closed, a file stands where the meeting's folder
+  // was: on Windows, renaming while the other source still writes hits EPERM (#1741).
+  await expect
+    .poll(
+      () =>
+        partsOf(meetingId, "microphone").length === 1 &&
+        partsOf(meetingId, "system").length === 1 &&
+        !writingParts(meetingId),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   const folder = join(dataDir, "meetings", meetingId);
   await rename(folder, `${folder}-aside`);
   await writeFile(folder, "");
@@ -1152,8 +1200,17 @@ test("with the sheet folded, audio that can't be saved is said over the control,
   const [meeting] = await bridge(window);
   const meetingId = meeting?.id ?? "";
 
-  // Once the first part is saved, a file stands where the meeting's folder was: the next can't be.
-  await expect.poll(() => partsOf(meetingId, "microphone").length, { timeout: 30_000 }).toBe(1);
+  // Once both sources' first parts are saved and closed, a file stands where the meeting's folder
+  // was: on Windows, renaming while the other source still writes hits EPERM (#1741).
+  await expect
+    .poll(
+      () =>
+        partsOf(meetingId, "microphone").length === 1 &&
+        partsOf(meetingId, "system").length === 1 &&
+        !writingParts(meetingId),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   const folder = join(dataDir, "meetings", meetingId);
   await rename(folder, `${folder}-aside`);
   await writeFile(folder, "");

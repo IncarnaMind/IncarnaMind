@@ -1,10 +1,12 @@
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   CHECKPOINT_IDLE_MS,
   type ComparisonRow,
   type Core,
+  DATABASE_FILE,
   GENERATED_MARK,
   InvalidInputError,
   MIND_ORIGINS_FIELD,
@@ -245,6 +247,29 @@ describe("Saving a Checkpoint", () => {
     await again.close();
     const third = startCore(dataDir);
     expect(await third.listCheckpoints(mind.id)).toEqual(after);
+  });
+
+  // protects=a version refused as another program holds the database is saved once it lets go, with the app hardly held; fails_when=the pause's version is lost, or saving it holds the app for five seconds
+  test("a version another program refused is saved after the next pause", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { mind, client } = await mindWith(core, ["Neap tides"]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    writeMind(client, [note("Neap tides come at the quarter moons.")]);
+    await client.settled();
+    const other = new DatabaseSync(join(dataDir, DATABASE_FILE));
+    other.exec("BEGIN IMMEDIATE");
+    const began = performance.now();
+    vi.advanceTimersByTime(CHECKPOINT_IDLE_MS);
+    expect(performance.now() - began).toBeLessThan(4_000);
+    other.close();
+    expect((await core.listCheckpoints(mind.id)).checkpoints).toEqual([]);
+    expect(logged).toHaveBeenCalled();
+    vi.advanceTimersByTime(CHECKPOINT_IDLE_MS);
+    const { checkpoints, current } = await core.listCheckpoints(mind.id);
+    expect(checkpoints.map((each) => each.reason)).toEqual(["idle"]);
+    expect(current).toBe(checkpoints[0]?.id);
   });
 
   // protects=saving versions never holds up quitting: it stops after a second, the Note edited last saved first, and a write that fails is logged (#5078); fails_when=quitting waits for every Note, or a failure stops it.

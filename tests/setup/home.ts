@@ -4,7 +4,7 @@
  * before the test file imports anything, and fails a test that writes under
  * the real home folder all the same.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +33,8 @@ const chosen = [
 const guard = createHomeGuard(realHome, [
   fileURLToPath(new URL("../..", import.meta.url)),
   tmpdir(),
+  // GitHub's Windows machines name it by its short path (RUNNER~1).
+  realpathSync.native(tmpdir()),
   ...chosen,
 ]);
 installHomeGuard(guard);

@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, ReactNode, WheelEvent } from "react";
 import {
   useCallback,
   useContext,
@@ -11,20 +11,19 @@ import {
 } from "react";
 import type { Document, Meeting } from "../../../core/api";
 import { type Transcript, transcriptUnits } from "../../../core/documents/formats/vtt";
-import { clockTime } from "../../../shared/clock";
 import type { MessageKey } from "../../../shared/i18n";
-import { partsOf, speakerName, type TranscriptLine, withLineSplit } from "../../../shared/speakers";
+import { partsOf, type TranscriptLine, withLineSplit } from "../../../shared/speakers";
 import { TURN_PAUSE_MS } from "../../../shared/transcriptTurns";
 import { timeAt } from "../../../shared/wordTimes";
 import { transcriptHandle, useHandle, useViewerHandle } from "../commands/handles";
-import { MicOffLineIcon, SearchLineIcon } from "../components/icons";
+import { SearchLineIcon } from "../components/icons";
 import { ProblemLine } from "../components/ProblemLine";
 import { Popover } from "../editor/Popover";
 import { useDismissOnEscape } from "../escapeDismiss";
 import { useLanguage, useT } from "../i18n";
 import { openSpeakerReview } from "../meetingSpeakerReview";
 import { isLive, useMeetings } from "../meetings";
-import { durationLabel } from "../meetingTime";
+import { createScrollFollow, observeFollowEnd } from "../scrollFollow";
 import { type SpeakersStep, useAppStore, type ViewerTarget } from "../store";
 import { addTranscriptAction } from "../transcriptActions";
 import { addLineToNote } from "../transcriptNotes";
@@ -33,20 +32,18 @@ import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, citedPlaceGoneLine } from "./citedPlace";
 import { markQuote, textNodes, unmarkQuote } from "./domQuote";
 import { FileStates } from "./FileStates";
-import { useLineAnchor, useLineAnchors } from "./lineAnchors";
-import { MicrophonePausedRow } from "./MicrophonePausedRow";
+import { scrollTranscriptTo, useLineAnchor, useLineAnchors } from "./lineAnchors";
 import { NotesUnnamedLine } from "./NotesUnnamedLine";
 import { PdfFindBar } from "./PdfFindBar";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
 import { CURRENT_QUOTE, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
 import { TranscriptHeadLine } from "./TranscriptHeadLine";
 import { TranscriptPlayerBar } from "./TranscriptPlayerBar";
+import { TranscriptRowGroup } from "./TranscriptRowGroup";
 import { TranscriptSpeakerReview } from "./TranscriptSpeakerReview";
-import { TranscriptTurn } from "./TranscriptTurn";
 import { markTranscriptExcerpt, useTranscriptActionSelection } from "./transcriptActionSelection";
 import {
   EMPTY_LINES,
-  GAP_REASONS,
   lineBeside,
   NO_LINES,
   NOT_SAID,
@@ -61,9 +58,10 @@ import {
 import { useTranscriptFind } from "./transcriptFind";
 import {
   fileLineOf,
+  groupHasLine,
   lineId,
   type PartRow,
-  turnHasLine,
+  type TranscriptRow,
   useTranscriptRows,
 } from "./transcriptTurnRows";
 import { ViewerFrameContext, ViewerHeader } from "./ViewerHeader";
@@ -83,10 +81,8 @@ export function TranscriptView({ document, target }: { document: Document; targe
   const meeting = useMeetings((state) =>
     state.meetings.find((each) => each.transcript?.documentId === document.id),
   );
-  const { loaded, reload } = useTranscriptFile(
-    document.id,
-    `${document.contentHash}:${meeting?.transcript?.lines ?? 0}:${meeting?.transcript?.state ?? ""}:${meeting?.microphonePausedAtMs ?? ""}`,
-  );
+  const version = `${document.contentHash}:${meeting?.transcript?.lines ?? 0}:${meeting?.transcript?.state ?? ""}:${meeting?.microphonePausedAtMs ?? ""}`;
+  const { loaded, loadedVersion, reload } = useTranscriptFile(document.id, version);
   return (
     <FileStates
       document={document}
@@ -99,6 +95,7 @@ export function TranscriptView({ document, target }: { document: Document; targe
           transcript={transcript}
           target={target}
           meetingId={meeting?.id ?? null}
+          catchingUp={loadedVersion !== version}
         />
       )}
     />
@@ -139,9 +136,10 @@ export function MeetingTranscriptView({
 }) {
   const t = useT();
   const documentId = meeting.transcript?.documentId ?? null;
-  const { loaded, reload } = useTranscriptFile(
+  const version = `${document?.contentHash ?? ""}:${meeting.transcript?.lines ?? 0}:${meeting.transcript?.state ?? ""}:${meeting.microphonePausedAtMs ?? ""}`;
+  const { loaded, loadedVersion, reload } = useTranscriptFile(
     document ? document.id : null,
-    `${document?.contentHash ?? ""}:${meeting.transcript?.lines ?? 0}:${meeting.transcript?.state ?? ""}:${meeting.microphonePausedAtMs ?? ""}`,
+    version,
   );
   const content = (transcript: Transcript) => (
     <TranscriptContent
@@ -149,6 +147,7 @@ export function MeetingTranscriptView({
       transcript={transcript}
       target={target}
       meetingId={meeting.id}
+      catchingUp={document !== null && loadedVersion !== version}
       aside={aside}
       bare={bare}
       onAdded={onAdded}
@@ -188,11 +187,22 @@ export interface SpeakerReviewOpener {
   open(): void;
 }
 
+function groupKeyOf(group: readonly TranscriptRow[]): string {
+  const first = group[0];
+  if (!first) return "partials";
+  return first.kind === "turn"
+    ? `t${first.turn.id}`
+    : first.kind === "gap"
+      ? `g${first.gap.fromMs}-${first.gap.toMs}`
+      : "microphone-paused";
+}
+
 function TranscriptContent({
   document,
   transcript,
   target,
   meetingId,
+  catchingUp = false,
   aside,
   bare = false,
   onAdded,
@@ -204,6 +214,7 @@ function TranscriptContent({
   transcript: Transcript;
   target: ViewerTarget;
   meetingId: string | null;
+  catchingUp?: boolean;
   aside?: ReactNode;
   bare?: boolean;
   onAdded?: (said: MessageKey | null) => void;
@@ -217,12 +228,16 @@ function TranscriptContent({
   const live = meeting?.status === "recording";
   const inProgress = isLive(meeting);
   const state = meeting?.transcript?.state;
-  const partials = (live && state === "live" && meeting?.transcript?.partials) || NOT_SAID;
+  const livePartials = (live && state === "live" && meeting?.transcript?.partials) || NOT_SAID;
+  // Hold the previous partials while a newer VTT reload is in flight so a newly started partial
+  // doesn't paint above incoming final turns and shift downward when the file finishes loading (#5269).
+  const heldPartials = useRef(livePartials);
+  if (!live || !catchingUp) heldPartials.current = livePartials;
+  const partials = live && catchingUp ? heldPartials.current : livePartials;
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const list = useRef<HTMLOListElement>(null);
-  const anchors = useLineAnchors(list, inProgress ? "text" : "words");
-  const following = useRef(true);
+  const list = useRef<HTMLDivElement>(null);
+  const follow = useRef(createScrollFollow(FOLLOW_PX));
   const [atEnd, setAtEnd] = useState(true);
   const [highlighted, setHighlighted] = useState(0);
   const [markTop, setMarkTop] = useState<number | null>(null);
@@ -246,29 +261,45 @@ function TranscriptContent({
   const frame = useContext(ViewerFrameContext);
 
   const microphonePausedAtMs = meeting?.microphonePausedAtMs ?? null;
-  const resumeMicrophone = () => {
+  const resumeMicrophone = useCallback(() => {
     if (meetingId) void useMeetings.getState().setMicrophonePaused(meetingId, false);
-  };
+  }, [meetingId]);
   const speakers = document?.speakers ?? null;
-  const { parts, turns, rows } = useTranscriptRows(
+  const { parts, turns, rows, groups } = useTranscriptRows(
     transcript,
     speakers,
     language,
     microphonePausedAtMs,
     rest?.line ?? null,
   );
+  // Track shifts of existing group boundaries (speaker splits, late pre-pause insertions) without
+  // firing on normal live appends, so Citation marks and Find ranges survive a group remount.
+  const groupKeys = groups.map(groupKeyOf);
+  const prevGroupKeys = useRef(groupKeys);
+  const boundaryEpoch = useRef(0);
+  if (
+    prevGroupKeys.current.some((key, index) => index < groupKeys.length && groupKeys[index] !== key)
+  ) {
+    boundaryEpoch.current++;
+  }
+  prevGroupKeys.current = groupKeys;
+  const anchors = useLineAnchors(list, `${inProgress ? "text" : "words"}:${boundaryEpoch.current}`);
   const partsRef = useRef(parts);
   partsRef.current = parts;
-  // Words being said join the last turn when it is their Speaker's and goes on: else they show
-  // as a turn of their own after it.
+  // Words being said join the last turn when only one side is speaking and it goes on: with two
+  // sides speaking at once, keeping both in their own rows prevents the upper turn's wrap from
+  // shifting the other side's partial below it (#5269).
   const lastTurn = rows.at(-1)?.kind === "turn" ? turns.at(-1) : undefined;
   const lastEnd = lastTurn?.paragraphs.at(-1)?.at(-1)?.part.endMs ?? 0;
-  const goesOn = partials.find(
-    (partial) =>
-      lastTurn !== undefined &&
-      partial.speaker === lastTurn.speaker &&
-      partial.startMs - lastEnd < TURN_PAUSE_MS,
-  );
+  const goesOn =
+    partials.length === 1
+      ? partials.find(
+          (partial) =>
+            lastTurn !== undefined &&
+            partial.speaker === lastTurn.speaker &&
+            partial.startMs - lastEnd < TURN_PAUSE_MS,
+        )
+      : undefined;
   const ownTurns = partials.filter((partial) => partial !== goesOn);
   const units = useMemo(() => transcriptUnits(transcript), [transcript]);
   const documents = useAppStore((state) =>
@@ -563,7 +594,9 @@ function TranscriptContent({
     void addActionRef.current(row);
   }, []);
   const pauseFollowing = useCallback(() => {
-    following.current = false;
+    const container = scroller.current;
+    if (container) follow.current.sync(container, false);
+    else follow.current.sync({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 }, false);
     setAtEnd(false);
   }, []);
   const find = useTranscriptFind({
@@ -584,7 +617,14 @@ function TranscriptContent({
     onCopied,
     onSheetActions,
   });
-  useMicPausedVisible(scroller, list, microphonePausedAtMs !== null, onMicPausedVisible);
+  const micRowGroup = groups.findIndex((group) => group.some((row) => row.kind === "microphone"));
+  useMicPausedVisible(
+    scroller,
+    list,
+    microphonePausedAtMs !== null,
+    onMicPausedVisible,
+    micRowGroup,
+  );
   const splitAtRef = useRef(splitAt);
   splitAtRef.current = splitAt;
   const onFocusRow = useCallback((row: PartRow) => {
@@ -706,12 +746,8 @@ function TranscriptContent({
     const placed = markCited(body);
     setHighlighted((count) => (placed?.marks?.length ? count + 1 : 0));
     if (placed?.anchor) {
-      following.current = false;
-      const top =
-        placed.anchor.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop;
-      container.scrollTop = Math.max(0, top - container.clientHeight / 3);
+      scrollTranscriptTo(container, placed.anchor, placed.anchor);
+      follow.current.sync(container, false);
     }
   }, [
     units,
@@ -736,8 +772,19 @@ function TranscriptContent({
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed again for each line
   useLayoutEffect(() => {
     const container = scroller.current;
-    if (container && following.current) container.scrollTop = container.scrollHeight;
+    if (container && follow.current.following) {
+      container.scrollTop = container.scrollHeight;
+      follow.current.sync(container, true);
+    }
   }, [parts.length, partials]);
+
+  useEffect(
+    () =>
+      scroller.current
+        ? observeFollowEnd(scroller.current, follow.current, column.current)
+        : undefined,
+    [],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed again beside the quote each step goes to
   useLayoutEffect(() => {
@@ -757,20 +804,24 @@ function TranscriptContent({
     return () => observer.disconnect();
   }, [mark, highlighted, step]);
 
+  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+    const container = scroller.current;
+    if (!container) return;
+    setAtEnd(follow.current.onWheel(event.deltaY, container));
+  };
+
   const onScroll = () => {
     const container = scroller.current;
     if (!container) return;
-    const end = container.scrollHeight - container.scrollTop - container.clientHeight <= FOLLOW_PX;
-    following.current = end;
-    setAtEnd(end);
+    setAtEnd(follow.current.onScroll(container));
   };
 
   const toEnd = () => {
     const container = scroller.current;
     if (!container) return;
-    following.current = true;
-    setAtEnd(true);
     container.scrollTop = container.scrollHeight;
+    follow.current.sync(container, true);
+    setAtEnd(true);
   };
 
   return (
@@ -878,11 +929,13 @@ function TranscriptContent({
           ref={scroller}
           data-testid="viewer-transcript"
           data-quote-tone={quoteTone(target.citation)}
+          onWheel={onWheel}
           onScroll={onScroll}
           className="viewer-backdrop viewer-text-backdrop transcript-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
         >
           <article
             data-player={playerOpen || undefined}
+            data-mark={mark && markTop !== null ? "" : undefined}
             className="viewer-page viewer-text-page transcript-page"
           >
             <div ref={column} className="relative">
@@ -902,94 +955,52 @@ function TranscriptContent({
                   {t(nameable ? "transcript.line.hintSplit" : "transcript.line.hint")}
                 </p>
               )}
-              <ol
+              <div
                 ref={list}
                 data-testid="transcript-lines"
                 data-area-unit=""
                 data-hours={(transcript.cues.at(-1)?.startMs ?? 0) >= 3_600_000 ? "" : undefined}
                 className="transcript-lines"
               >
-                {rows.map((row) =>
-                  row.kind === "turn" ? (
-                    <TranscriptTurn
-                      key={`t${row.turn.id}`}
-                      turn={row.turn}
-                      meetingId={meetingId}
-                      focused={
-                        turnHasLine(row.turn, active ?? firstId) ? (active ?? firstId) : undefined
-                      }
-                      hintId={hintId}
-                      nameable={nameable}
-                      lines={nameable ? lines : EMPTY_LINES}
-                      speakers={speakers}
-                      playable={playableRow}
-                      caret={caret && turnHasLine(row.turn, caret.line) ? caret : null}
-                      rest={rest?.line === row.turn.id ? rest : null}
-                      saying={row.turn === lastTurn && goesOn ? goesOn : null}
-                      plainText={inProgress}
-                      onFocus={onFocusRow}
-                      onKeyDown={onLineKey}
-                      onWord={onWord}
-                      onAdd={onAddRow}
-                      onAddAction={canAddAction ? onAddActionRow : undefined}
-                      focusLine={focusLine}
-                    />
-                  ) : row.kind === "microphone" ? (
-                    <MicrophonePausedRow
-                      key="microphone-paused"
-                      fromMs={row.fromMs}
-                      onResume={resumeMicrophone}
-                    />
-                  ) : (
-                    <li
-                      key={`g${row.gap.fromMs}-${row.gap.toMs}`}
-                      data-testid="transcript-gap"
-                      data-reason={row.gap.reason}
-                      data-quote-skip=""
-                      className="transcript-gap"
-                    >
-                      <span className="transcript-time">{clockTime(row.gap.fromMs)}</span>
-                      <span>
-                        {row.gap.reason === "muted" ? (
-                          <>
-                            <MicOffLineIcon className="mr-1.5 inline align-[-2px]" />
-                            {t("meetings.mic.pausedSpan", {
-                              from: clockTime(row.gap.fromMs),
-                              to: clockTime(row.gap.toMs),
-                            })}
-                          </>
-                        ) : row.gap.toMs > row.gap.fromMs ? (
-                          t("transcript.gap", {
-                            duration: durationLabel(row.gap.toMs - row.gap.fromMs, t),
-                            reason: t(GAP_REASONS[row.gap.reason]),
-                          })
-                        ) : (
-                          t(GAP_REASONS[row.gap.reason])
-                        )}
-                      </span>
-                    </li>
-                  ),
+                {(groups.length > 0 ? groups : ownTurns.length > 0 ? [[]] : []).map(
+                  (group, index, all) => {
+                    const isLast = index === all.length - 1;
+                    const focusedLineId = active ?? firstId;
+                    const groupKey = groupKeyOf(group);
+                    return (
+                      <TranscriptRowGroup
+                        key={groupKey}
+                        rows={group}
+                        meetingId={meetingId}
+                        focused={groupHasLine(group, focusedLineId) ? focusedLineId : undefined}
+                        hintId={hintId}
+                        nameable={nameable}
+                        lines={nameable ? lines : EMPTY_LINES}
+                        speakers={speakers}
+                        playable={playableRow}
+                        caret={caret && groupHasLine(group, caret.line) ? caret : null}
+                        rest={
+                          rest &&
+                          group.some((row) => row.kind === "turn" && row.turn.id === rest.line)
+                            ? rest
+                            : null
+                        }
+                        lastTurn={isLast && goesOn ? lastTurn : undefined}
+                        goesOn={isLast && goesOn ? goesOn : null}
+                        ownTurns={isLast && ownTurns.length > 0 ? ownTurns : undefined}
+                        plainText={inProgress}
+                        onFocus={onFocusRow}
+                        onKeyDown={onLineKey}
+                        onWord={onWord}
+                        onAdd={onAddRow}
+                        onAddAction={canAddAction ? onAddActionRow : undefined}
+                        focusLine={focusLine}
+                        onResumeMicrophone={resumeMicrophone}
+                      />
+                    );
+                  },
                 )}
-                {ownTurns.map((partial) => (
-                  <li
-                    key={`p${partial.startMs}:${partial.speaker ?? ""}`}
-                    data-testid="transcript-partial"
-                    data-quote-skip=""
-                    aria-live="polite"
-                    className="transcript-turn transcript-turn--partial"
-                  >
-                    <span className="transcript-time">{clockTime(partial.startMs)}</span>
-                    <div className="min-w-0">
-                      {partial.speaker && (
-                        <p data-testid="transcript-speaker" className="transcript-speaker">
-                          {speakerName(partial.speaker, t)}
-                        </p>
-                      )}
-                      <p className="transcript-text">{partial.text}</p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
+              </div>
               {mark && markTop !== null && (
                 <CitationMark
                   mark={mark}

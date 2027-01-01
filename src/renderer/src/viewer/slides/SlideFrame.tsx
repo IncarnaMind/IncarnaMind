@@ -10,7 +10,7 @@ import { CURRENT_QUOTE, type QuoteRange, QuoteStepContext } from "../quoteSteps"
 import type { ScannedRun } from "../scannedText";
 import type { SelectedDeckShape } from "./DeckAskBox";
 import type { DeckEditing } from "./deckEditing";
-import { PictureLines } from "./PictureLines";
+import { PictureLines, PictureWords } from "./PictureLines";
 import { notesKey } from "./pieces";
 import { SlideCanvas } from "./SlideCanvas";
 import { SlideEditor } from "./SlideEditor";
@@ -179,6 +179,9 @@ export function SlideFrame({
             />
           )}
         </div>
+        {pictureRuns && (
+          <PictureWords runs={pictureRuns} width={width * scale} height={height * scale} />
+        )}
         {pictureRuns && found?.where === "slide" && (
           <PictureLines runs={pictureRuns} ranges={found.ranges} />
         )}

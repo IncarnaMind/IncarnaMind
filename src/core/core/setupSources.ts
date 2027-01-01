@@ -5,12 +5,14 @@ import type { AnswerSearchOptions } from "../answers/engine";
 import type { TurnPlace } from "../api";
 import { readQuestionPlace } from "../conversations/questionPlace";
 import { createOwnFiles } from "../documents/ownFiles";
+import { documentDataStamp } from "../documents/searchCatalog";
 import type { Reranker } from "../documents/searchTool";
 import { tunedSearch } from "../documents/searchTuning";
 import { InvalidInputError, isRecord } from "../errors";
 import { KeyCharacterError, storedApiKey } from "../providers/apiKey";
 import { BUILT_IN_RERANKING_MODEL } from "../reranking";
 import { createSources, FIND_SOURCES_SENDS } from "../sources";
+import { createAddressPdfs } from "../sources/addressPdfs";
 import { createSourceHttp, SourceError } from "../sources/http";
 import { createSourceProviders, sourceKeySecret } from "../sources/providers";
 import { createWorkWall } from "../workWall";
@@ -44,6 +46,30 @@ export function setupSources(ctx: Stage5) {
   } = ctx;
   // Find sources (#296): searches Source providers with consent, never in local mode, and adds
   // what the User chooses to the Library, as Documents (open copies) or reference records.
+  const folder = join(dataDir, "Sources");
+  const addFile = async (
+    path: string,
+    folderId: string | null,
+    added: (documentId: string) => void,
+  ) => {
+    const batchId = batches.begin(folderId);
+    try {
+      const result = await documents.add([path], (documentId) => {
+        batches.added(batchId, documentId);
+        added(documentId);
+      });
+      return result.documents[0] ?? null;
+    } finally {
+      batches.done(batchId);
+    }
+  };
+  const addressPdfs = createAddressPdfs({
+    db,
+    now,
+    folder,
+    addFile,
+    document: (id) => documents.get(id),
+  });
   const sources = createSources({
     db,
     now,
@@ -61,22 +87,11 @@ export function setupSources(ctx: Stage5) {
       }
     }),
     http: createSourceHttp(pace, paceTimers),
-    folder: join(dataDir, "Sources"),
+    folder,
     checkFolder: (folderId) => {
       late.library.target({ groupId: folderId });
     },
-    async addFile(path, folderId, added) {
-      const batchId = batches.begin(folderId);
-      try {
-        const result = await documents.add([path], (documentId) => {
-          batches.added(batchId, documentId);
-          added(documentId);
-        });
-        return result.documents[0] ?? null;
-      } finally {
-        batches.done(batchId);
-      }
-    },
+    addFile,
     async savePage(address, folderId, added) {
       // A found source's copy is the text the User asked for, not how its page looks.
       let made = false;
@@ -109,7 +124,6 @@ export function setupSources(ctx: Stage5) {
     sendsTo: (serviceId) => sources.sendsTo(serviceId),
     services: async () => [],
   });
-  ctx.startupWork.track(sources.dropPurged().catch((error: unknown) => console.error(error)));
   /** The User's Documents searched as an Answer searches them: the search Tool, reranked as the User chose unless `rerank` is false. */
   const timedRerank = (reranker: Reranker | undefined): Reranker | undefined =>
     reranker &&
@@ -189,6 +203,7 @@ export function setupSources(ctx: Stage5) {
     documents,
     linkedFolders: folders,
     ownFiles,
+    wallVersion: () => documentDataStamp(db),
     folderOfNote,
     folderOfTurn: ({ mindId, conversationId }) => {
       if (mindId !== null) return minds.get(mindId).folderId;
@@ -199,6 +214,7 @@ export function setupSources(ctx: Stage5) {
     askedQuestion: (questionId) => readQuestionPlace(db, questionId),
   });
   return {
+    addressPdfs,
     folderOfNote,
     ownFiles,
     parseTurnPlace,

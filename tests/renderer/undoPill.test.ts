@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   bandsUnderPill,
   fitsLeftOfText,
+  pillClearance,
   showsUndoPill,
   undoBandFor,
   undoBandHeight,
@@ -53,6 +54,17 @@ describe("where the pill keeps clear of the page's text", () => {
     expect(undoBandFor({ a: 40 }, "b")).toBe(0);
     expect(undoBandFor({}, "a")).toBe(0);
     expect(undoBandFor({ a: 40 }, undefined)).toBe(0);
+  });
+});
+
+describe("a message at the foot of the page", () => {
+  const pill = { left: 8, right: 320, top: 34 };
+
+  // protects=an export's message and the undo line are never drawn over each other (#5175); fails_when=a message whose sides reach over the pill keeps to the page's foot
+  test("stands above the pill where they would meet, and stays at the foot beside it", () => {
+    expect(pillClearance(pill, { left: 134, right: 848 })).toBe(34);
+    expect(pillClearance(pill, { left: 320, right: 1034 })).toBe(0);
+    expect(pillClearance(null, { left: 134, right: 848 })).toBe(0);
   });
 });
 

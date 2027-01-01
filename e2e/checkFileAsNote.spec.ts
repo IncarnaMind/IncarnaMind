@@ -16,6 +16,7 @@ import {
   noteCheck,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -121,7 +122,7 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await turns()).toHaveLength(1);
 
       await press("Harbour report");
-      await pointAndClick(window, card.getByTestId("file-check-as-note"));
+      await runCommandNamed(window, "check.asNote", "checks.file.checkAsNote");
       await expect(frontMind(window).getByTestId("mind-editor")).toContainText(FERRY);
       await expect(noteCheck(window)).toHaveAttribute("data-state", "checked");
       expect(await made()).toHaveLength(1);

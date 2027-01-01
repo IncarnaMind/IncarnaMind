@@ -188,3 +188,66 @@ describe("A web page's snapshot", () => {
     );
   });
 });
+
+const TABLES = {
+  en: {
+    title: "Who takes the ferry",
+    paragraphs: [
+      "The council counted passengers at both piers through 2025, and publishes the figures here for residents, for visitors and for the press, who often ask for them.",
+      "Cyclists make up 18% of passengers, and walkers 61%; the rest come by car or by bus from the villages inland.",
+      "The figures come from the gates. Staff read the counters each evening and enter them in a register that is checked monthly.",
+    ],
+    rows: [
+      ["Year", "Passengers"],
+      ["2024", "212,400"],
+      ["2025", "231,900"],
+    ],
+  },
+  "zh-CN": {
+    title: "谁在乘坐渡轮",
+    paragraphs: [
+      "市政府2025年全年在两个码头统计乘客人数，并在此向市民和媒体公布，供大家查阅和引用。",
+      "骑自行车的乘客占18%，步行的占61%，其余乘客乘坐汽车或从内陆村庄乘巴士前来。",
+      "数据来自闸口。工作人员每晚读取计数器并登记，登记簿每月核对一次，保存三年。",
+    ],
+    rows: [
+      ["年份", "乘客人数"],
+      ["2024年", "212,400"],
+      ["2025年", "231,900"],
+    ],
+  },
+} as const;
+const tableOf = (rows: readonly (readonly string[])[]) =>
+  `<table>${rows.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("")}</table>`;
+
+// protects=a figure the page gives in a table beside its article is there to check against, and a list of the site's cookies or links doesn't bring its menus in; fails_when=the table is lost without a word, or any table makes the page be read whole
+test.each(["en", "zh-CN"] as const)(
+  "a table of data beside the article is kept with the whole page (%s)",
+  (language) => {
+    const { title, paragraphs, rows } = TABLES[language];
+    const read = (beside: string) =>
+      readWebPage(
+        snapshotOf(
+          `<html lang="${language}"><head><title>${title}</title></head><body><div class="related">RELATED</div><article><h1>${title}</h1>${paragraphs.map((each) => `<p>${each}</p>`).join("")}</article>${beside}</body></html>`,
+          ADDRESS,
+          ADDRESS,
+        ).xhtml,
+      )
+        .blocks.map((block) => block.text)
+        .join("\n");
+    const whole = read(
+      `<div class="sidebar">${tableOf(rows)}</div><p hidden>UNSEEN</p><p style="display: none">UNSEEN</p>`,
+    );
+    expect(whole).not.toContain("UNSEEN");
+    expect(whole).toContain("212,400");
+    for (const each of paragraphs) expect(whole).toContain(each);
+    for (const other of [
+      `<div id="CookieDetails">${tableOf(rows)}</div>`,
+      `<footer>${tableOf(rows)}</footer>`,
+      `<div class="sidebar">${tableOf(rows.map((row) => row.map((cell) => `<a href="/x">${cell}</a>`)))}</div>`,
+    ]) {
+      expect(read(other)).not.toContain("212,400");
+      expect(read(other)).not.toContain("RELATED");
+    }
+  },
+);

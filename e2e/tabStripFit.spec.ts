@@ -423,6 +423,49 @@ const STEPS = ["none", "cut"] as const;
 const compress = (walk: readonly string[]) =>
   walk.filter((step, index) => index === 0 || walk[index - 1] !== step);
 
+/** The tab partly in view at one end of the strip, under the fade: its name and visible part. */
+async function tabAtEdge(window: Page, list: Locator, side: "left" | "right") {
+  const found = await list.evaluate((element, end) => {
+    const view = element.getBoundingClientRect();
+    const tab = Array.from(element.querySelectorAll<HTMLElement>('[role="tab"]')).find((each) => {
+      const box = each.getBoundingClientRect();
+      return end === "left"
+        ? box.left < view.left - 1 && box.right > view.left + 1
+        : box.right > view.right + 1 && box.left < view.right - 1;
+    });
+    if (!tab) return null;
+    const box = tab.getBoundingClientRect();
+    const left = Math.max(box.left, view.left);
+    const right = Math.min(box.right, view.right);
+    return {
+      name: tab.getAttribute("aria-label") ?? "",
+      left,
+      right,
+      y: box.y + box.height / 2,
+    };
+  }, side);
+  if (!found) throw new Error(`No tab is partly in view at the strip's ${side} end.`);
+  const tab = window.getByRole("tab", { name: found.name, exact: true });
+  const centre = { x: (found.left + found.right) / 2, y: found.y };
+  // A person points at a tab before its ✕ shows.
+  await window.mouse.move(centre.x + (side === "left" ? 30 : -30), centre.y, { steps: 6 });
+  await window.mouse.move(centre.x, centre.y, { steps: 4 });
+  return { ...found, tab, centre };
+}
+
+/** Scrolls the strip a little and waits for the scroll's end: how far the strip then moved by itself. */
+const settledBy = (list: Locator) =>
+  list.evaluate(async (element) => {
+    const ended = new Promise((resolve) =>
+      element.addEventListener("scrollend", resolve, { once: true }),
+    );
+    element.scrollLeft -= 6;
+    const at = element.scrollLeft;
+    await ended;
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+    return element.scrollLeft - at;
+  });
+
 for (const language of LANGUAGES) {
   test(`the strip makes room in three steps, each only while the one before isn't enough, and gives them back as the room returns (${language}) (#2244)`, async () => {
     test.setTimeout(300_000);
@@ -1349,37 +1392,7 @@ for (const language of LANGUAGES) {
     const tabsLeft = (count: number) => expect(window.getByTestId("mind-tab")).toHaveCount(count);
     await expectResting(window, "eight Minds");
 
-    /** The tab partly in view at one end of the strip, under the fade: its name and visible part. */
-    const atEdge = async (side: "left" | "right") => {
-      const found = await list.evaluate((element, end) => {
-        const view = element.getBoundingClientRect();
-        const tab = Array.from(element.querySelectorAll<HTMLElement>('[role="tab"]')).find(
-          (each) => {
-            const box = each.getBoundingClientRect();
-            return end === "left"
-              ? box.left < view.left - 1 && box.right > view.left + 1
-              : box.right > view.right + 1 && box.left < view.right - 1;
-          },
-        );
-        if (!tab) return null;
-        const box = tab.getBoundingClientRect();
-        const left = Math.max(box.left, view.left);
-        const right = Math.min(box.right, view.right);
-        return {
-          name: tab.getAttribute("aria-label") ?? "",
-          left,
-          right,
-          y: box.y + box.height / 2,
-        };
-      }, side);
-      if (!found) throw new Error(`No tab is partly in view at the strip's ${side} end.`);
-      const tab = window.getByRole("tab", { name: found.name, exact: true });
-      const centre = { x: (found.left + found.right) / 2, y: found.y };
-      // A person points at a tab before its ✕ shows.
-      await window.mouse.move(centre.x + (side === "left" ? 30 : -30), centre.y, { steps: 6 });
-      await window.mouse.move(centre.x, centre.y, { steps: 4 });
-      return { ...found, tab, centre };
-    };
+    const atEdge = (side: "left" | "right") => tabAtEdge(window, list, side);
 
     // ⌘W closes the shown tab, which is at the strip's end, with no fade over it.
     await expect(list).toHaveAttribute("data-hidden-before", "true");
@@ -1450,6 +1463,38 @@ for (const language of LANGUAGES) {
       0,
     );
     await expectResting(window, "⌘W at the start");
+    await app.close();
+  });
+
+  test(`a strip still settling as a tab is pressed waits for the button, so the press shows that tab, and its ✕ closes it (${language}) (#1741)`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    await setWindowSize(app, window, 900, 700);
+    await setLanguage(window, language);
+    for (let index = 0; index < 5; index++) {
+      await addMind(window, groupAt(window, 0), nameOf(language, index));
+    }
+    const list = listAt(window, 0);
+    await expectResting(window, "five Minds");
+
+    const pressed = await tabAtEdge(window, list, "left");
+    await window.mouse.down();
+    expect(await settledBy(list), "the strip under a pressed tab").toBe(0);
+    await window.mouse.up();
+    await expect(shownTab(window)).toHaveAttribute("aria-label", pressed.name);
+    await expectResting(window, "the pressed tab shown");
+
+    const closing = await tabAtEdge(window, list, "left");
+    const close = await closing.tab.locator("..").getByTestId("tab-close").boundingBox();
+    if (!close) throw new Error("The tab's ✕ isn't visible.");
+    await window.mouse.move(close.x + close.width / 2, close.y + close.height / 2);
+    await window.mouse.down();
+    expect(await settledBy(list), "the strip under a pressed ✕").toBe(0);
+    await window.mouse.up();
+    await expect(closing.tab).toHaveCount(0);
+    await expect(window.getByTestId("mind-tab")).toHaveCount(4);
+    await expectResting(window, "closed by its ✕");
     await app.close();
   });
 }

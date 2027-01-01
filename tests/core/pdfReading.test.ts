@@ -47,6 +47,7 @@ const WORDS = {
     money: ["reserves in March.", "Money", "The harbour earned 9,470 pounds from moorings."],
     works: ["Works", "Every freight van used the north ramp."],
     asked: [
+      "Harbour report 2025",
       "Contents",
       "Traffic",
       "The ferry carried 412,000 passengers in 2025.",
@@ -74,6 +75,7 @@ const WORDS = {
     money: ["和验收结果。", "收入情况", "港口的泊位收入为9470万元。"],
     works: ["工程情况", "所有货车都使用北侧坡道。"],
     asked: [
+      "港口年度报告",
       "目录",
       "客运情况",
       "2025年渡轮共运送旅客41.2万人次。",

@@ -733,6 +733,14 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await converse().ended).toEqual({ kind: "failed", reason: "service" });
   });
 
+  // protects=a sign-in that ended reads as that by the 401 Codex's connection errors carry, and its tries at it are never told as a service it can't reach (#5179); fails_when=the User is told to check their connection, or only that it failed
+  it("names a sign-in that ended by the status its connection errors carry", async () => {
+    await mode("conv-unauthorized");
+    const out = converse();
+    expect(await out.ended).toEqual({ kind: "failed", reason: "signed-out" });
+    expect(out.steps.filter(({ kind }) => kind === "unreached")).toEqual([]);
+  });
+
   // protects=a turn Codex ends because the request is past its model's context window is told by Codex's own error kind, as Claude Code's is (#3970); fails_when=it reads as a plain failure with a Try again that fails the same way
   it("names a request past the model's context window", async () => {
     await mode("conv-too-long");
@@ -829,6 +837,12 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     // 200 deltas of 1 KB grow one line to ~400 KB kept across runner and conversation,
     // whereas counting the whole line on each delta would exceed 20 MB.
     expect(await converse({ maxRunBytes: 500_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Said it all.",
+    });
+    // What the runner holds of a message that never came whole is let go at the next one.
+    await mode("conv-cut-words-bytes");
+    expect(await converse({ maxRunBytes: 320_000 }).ended).toEqual({
       kind: "finished",
       reply: "Said it all.",
     });

@@ -381,14 +381,67 @@ describe("the card of a file the User's AI saved or handed over", () => {
     expect(openSaved).toHaveBeenCalledWith(file.path);
     expect(card.openDocument).not.toHaveBeenCalled();
 
+    // While Made by AI hasn't loaded yet, a saved Word file whose Library entry is on the way
+    // never opens Word on card press (its Open button still opens Word).
+    const { useAiOutputsStore } = await import("../../src/renderer/src/aiOutputsStore");
+    await act(async () => {
+      useAiOutputsStore.setState({ items: [], loaded: false, failed: false });
+      card.useAppStore.setState({ status: { kind: "ready" }, documents: [] } as never);
+    });
     openSaved.mockClear();
+    await render({ file, handed: handed(null, "docx") });
+    expect(card.cardButton()?.disabled).toBe(true);
+    await card.pressCard();
+    expect(openSaved).not.toHaveBeenCalled();
+    expect(card.openDocument).not.toHaveBeenCalled();
+    await card.open();
+    expect(openSaved).toHaveBeenCalledWith(file.path);
+
+    // Same when the step already names a Document that hasn't arrived in the Library store yet.
+    openSaved.mockClear();
+    await act(async () => {
+      useAiOutputsStore.setState({ items: [], loaded: true, failed: false });
+    });
+    await render({ file, handed: handed("doc-word", "docx") });
+    expect(card.cardButton()?.disabled).toBe(true);
+    await card.pressCard();
+    expect(openSaved).not.toHaveBeenCalled();
+    expect(card.openDocument).not.toHaveBeenCalled();
+
+    // Once the Library entry arrives, pressing the card opens its tab.
+    await act(async () =>
+      card.useAppStore.setState({ documents: [{ id: "doc-word", name: "Tides" }] as never }),
+    );
+    await card.pressCard();
+    expect(card.openDocument).toHaveBeenLastCalledWith({ documentId: "doc-word" });
+    expect(openSaved).not.toHaveBeenCalled();
+
+    // Truly no Library entry after Made by AI loaded: card falls back to Word on disk.
+    openSaved.mockClear();
+    card.openDocument.mockClear();
+    await act(async () => {
+      useAiOutputsStore.setState({ items: [], loaded: true, failed: false });
+    });
     await render({ file, handed: handed(null, "docx") });
     await card.pressCard();
     expect(openSaved).toHaveBeenCalledWith(file.path);
     expect(card.openDocument).not.toHaveBeenCalled();
 
     // Removed from the Library: a deck has nowhere to go, a Word file is still on disk.
-    card.useAppStore.setState({ documents: [] });
+    await act(async () => {
+      card.useAppStore.setState({ documents: [] });
+      useAiOutputsStore.setState({
+        loaded: true,
+        failed: false,
+        items: [
+          {
+            id: "word:file-docx",
+            deleted: true,
+            versions: [{ version: 1, file: { documentId: "doc-word", mindId: null } }],
+          },
+        ] as never,
+      });
+    });
     await render({ handed: handed("doc-deck", "pptx") });
     expect(card.cardButton()?.disabled).toBe(true);
     openSaved.mockClear();
@@ -396,6 +449,55 @@ describe("the card of a file the User's AI saved or handed over", () => {
     await card.pressCard();
     expect(openSaved).toHaveBeenCalledWith(file.path);
     expect(card.openDocument).not.toHaveBeenCalled();
+    await act(async () => {
+      useAiOutputsStore.setState({ items: [], loaded: false, failed: false });
+    });
+    await card.unmount();
+  });
+
+  // protects=a stale Made by AI cache naming a deleted Document doesn't hide a re-handed file's live Document; fails_when=the card shows deleted instead of opening the live Document
+  test("prefers the live Document over a stale Made by AI entry naming a deleted one", async () => {
+    const card = await mounted(
+      () => Promise.resolve(),
+      () => Promise.resolve(),
+    );
+    const { useAiOutputsStore } = await import("../../src/renderer/src/aiOutputsStore");
+    await act(async () => {
+      card.useAppStore.setState({ documents: [{ id: "doc-live", name: "Tides" }] as never });
+      useAiOutputsStore.setState({
+        loaded: true,
+        failed: false,
+        items: [
+          {
+            id: "file:file-deck",
+            deleted: true,
+            versions: [{ version: 1, file: { documentId: "doc-deleted", mindId: null } }],
+          },
+        ] as never,
+      });
+    });
+    await act(async () =>
+      card.root.render(
+        createElement(card.SavedFileCard, {
+          handed: {
+            fileId: "file-deck",
+            documentId: "doc-live",
+            mindId: null,
+            kind: "pptx",
+            title: "Tides",
+            version: 1,
+            status: "checked",
+            why: null,
+          },
+        }),
+      ),
+    );
+    await card.pressCard();
+    expect(card.openDocument).toHaveBeenCalledWith({ documentId: "doc-live" });
+    expect(card.why()).toBeNull();
+    await act(async () => {
+      useAiOutputsStore.setState({ items: [], loaded: false, failed: false });
+    });
     await card.unmount();
   });
 

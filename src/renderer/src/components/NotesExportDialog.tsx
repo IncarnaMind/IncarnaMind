@@ -142,7 +142,10 @@ function NotesExport({
           <button
             type="button"
             data-testid="notes-export-stop"
-            onClick={() => exporting.current && void core.stopNotesExport(exporting.current)}
+            onClick={() =>
+              exporting.current &&
+              void core.stopNotesExport(exporting.current).catch(useAppStore.getState().reportError)
+            }
             className={buttonClass}
           >
             {t("export.notes.stop")}

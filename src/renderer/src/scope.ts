@@ -10,6 +10,7 @@ import type {
   SearchScope,
   Tag,
 } from "../../core/api";
+import { documentAliases } from "../../shared/documentNames";
 import type { MessageKey } from "../../shared/i18n";
 import {
   folderScope,
@@ -238,6 +239,7 @@ function everything(library: ScopeLibrary): ScopeChoice[] {
       ),
     ...library.documents.flatMap((document): ScopeChoice[] => {
       const name = isListedDocument(document) ? document.name : transcriptName(library, document);
+      const aliases = isListedDocument(document) ? documentAliases(document) : document.aliases;
       return name === null
         ? []
         : [
@@ -245,7 +247,7 @@ function everything(library: ScopeLibrary): ScopeChoice[] {
               kind: "document",
               id: document.id,
               name,
-              aliases: document.aliases,
+              ...(aliases && { aliases }),
               path: [],
               documentKind: document.kind,
               ...(!isListedDocument(document) && { meeting: true }),

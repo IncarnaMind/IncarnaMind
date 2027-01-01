@@ -179,4 +179,15 @@ describe("the line that says what Claude Code needs", () => {
       `${messages["agents.install.failed.network"]}|${next}`,
     );
   });
+
+  it("offers Git for Windows and Try again when missing Git Bash stops sign-in or update", async () => {
+    const { messages: zhInstall } = await import("../../src/shared/i18n/zh-CN/agents/install");
+    await reopenFor("sign-in");
+    expect(await becomes("2026-12-23T10:01:00.000Z", { kind: "failed", reason: "git-bash" })).toBe(
+      `${messages["agents.install.failed.gitBash"]}|${messages["agents.install.failed.retry"]}|${messages["agents.install.failed.gitBashLink"]}`,
+    );
+    expect(zhInstall["agents.install.failed.gitBash"]).toBe(
+      "Claude Code 需要先安装 Git for Windows。安装后再试一次。",
+    );
+  });
 });

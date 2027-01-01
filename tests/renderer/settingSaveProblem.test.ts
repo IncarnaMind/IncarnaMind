@@ -228,7 +228,7 @@ describe("Settings save failures show in place (#2008)", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  test("Your name shows save failures in place in Chinese with the setting name and path, and reverts the unsaved draft", async () => {
+  test("Your name shows save failures in place in Chinese and keeps the unsaved draft", async () => {
     const { AuthorNameSettings } = await import(
       "../../src/renderer/src/components/AuthorNameSettings"
     );
@@ -256,7 +256,7 @@ describe("Settings save failures show in place (#2008)", () => {
 
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toBe(`未能保存“你的名字”：IncarnaMind 没有权限修改 ${DB_PATH}。`);
-    expect(input?.value).toBe("Alex Chen");
+    expect(input?.value).toBe("Lin Wei");
     expect(useNotices.getState().errors).toEqual([]);
   });
 
@@ -399,6 +399,45 @@ describe("Settings save failures show in place (#2008)", () => {
     );
     expect(select?.value).toBe("p1\nm1");
     expect(useNotices.getState().errors).toEqual([]);
+  });
+
+  test("the Answers picker outside Settings restores its choice after a refused save", async () => {
+    const { RoleSelect } = await import("../../src/renderer/src/components/ai/RoleSelect");
+    updateSettings.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+    const provider = { id: "p1", name: "Anthropic", kind: "anthropic", service: null };
+    const { useAppStore, useNotices } = await mount(
+      createElement(RoleSelect, {
+        id: "answers-model",
+        providers: [provider as never],
+        groups: [{ provider, models: ["m1", "m2"], cloud: [], about: {} } as never],
+      }),
+      "en",
+    );
+    const initial = baseSettings("en");
+    initial.user.chatModel = { providerId: "p1", modelId: "m1" };
+    await act(async () => {
+      useAppStore.setState({ settings: initial } as never);
+    });
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="model-default-chatModel"]',
+    );
+    if (!select) throw new Error("Missing model picker");
+    const key = Object.keys(select).find((name) => name.startsWith("__reactProps$"));
+    if (!key) throw new Error("Missing picker props");
+    const props = () =>
+      (select as unknown as Record<string, { value: string; onChange(event: unknown): void }>)[key];
+    await act(async () => {
+      props()?.onChange({ target: { value: "p1\nm2" } });
+      await Promise.resolve();
+    });
+    expect(updateSettings).toHaveBeenCalledWith({
+      user: { chatModel: { providerId: "p1", modelId: "m2" } },
+    });
+    expect(props()?.value).toBe("p1\nm1");
+    expect(useNotices.getState().errors).toHaveLength(0);
+    expect(
+      container.querySelector('[data-testid="model-default-chatModel-problem"]')?.textContent,
+    ).toContain("Checks, edits and meetings");
   });
 
   test("BackgroundSettings and MeetingOfferSettings do not fire closeTip when save fails on a fresh profile (B3)", async () => {

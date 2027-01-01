@@ -291,11 +291,12 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(row(window)).toHaveCount(0);
         await window.getByTestId("mind-tab").filter({ hasText: title }).click();
         const editor = frontMind(window).getByTestId("mind-editor");
+        const beforeTyping = await editor.innerText();
         await editor.click();
         await window.keyboard.press("ControlOrMeta+End");
-        await window.keyboard.type(" The harbour publishes tide times every 6 months.");
+        await window.keyboard.insertText(" The harbour publishes tide times every 6 months.");
         await window.keyboard.press("ControlOrMeta+z");
-        await expect(editor).not.toContainText("every 6 months");
+        await expect(editor).toHaveText(beforeTyping);
         await goHome(window);
         await expect(row(window)).toHaveCount(0);
         await window.getByTestId("mind-tab").filter({ hasText: title }).click();

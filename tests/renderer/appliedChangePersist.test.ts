@@ -792,7 +792,6 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       blockId: "blk-1",
       blocks: { paragraphs: 1, tables: 0 },
       reason: null,
-      kept: null,
     });
     const appliedEl = editor.view.dom.querySelector<HTMLElement>(".applied-line");
     expect(appliedEl?.dataset.appliedKind).toBe("applied");

@@ -252,5 +252,22 @@ export function createSentHanding<E extends SentRequest>(deps: {
       told();
       return recorded;
     },
+    /** Drops every queued request matching `match`, withdrawing any already handed to the AI. */
+    drop(match: (entry: E) => boolean): E[] {
+      const removed: E[] = [];
+      for (let i = deps.sent.length - 1; i >= 0; i -= 1) {
+        const entry = deps.sent[i];
+        if (!entry || !match(entry)) continue;
+        if (handed.has(entry)) {
+          withdraw?.(entry.turnId);
+          handed.delete(entry);
+        }
+        deps.sent.splice(i, 1);
+        entry.closestTurn?.cancel();
+        deps.cancelNote?.(entry.turnId);
+        removed.push(entry);
+      }
+      return removed;
+    },
   };
 }

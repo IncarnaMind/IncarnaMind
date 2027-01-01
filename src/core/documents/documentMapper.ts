@@ -18,6 +18,7 @@ import { tooLargeLimit } from "./formats/errors";
 import { parseStoredAliases } from "./obsidianVault";
 import { readAlikeOf } from "./readAlike";
 import { fileSizeLimit } from "./readFreshness";
+import { restatedQuotes } from "./restatedQuotes";
 import { type DocumentSideTables, loadDocumentSides } from "./sideTables";
 import { transcriptVersions } from "./transcriptVersions";
 import { webPageInfo } from "./web/store";
@@ -65,6 +66,7 @@ export interface DocumentMapperRow {
   file_mtime_ms: number | null;
   file_created_ns: string | null;
   file_properties: string | null;
+  saved_from: string | null;
   speakers: string | null;
   text_encoding: string | null;
   vault_root: string | null;
@@ -154,6 +156,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       row.kind === "transcript"
         ? (sides?.transcripts ?? transcriptVersions(db, row.id)).get(row.id)
         : undefined;
+    const restated = (sides?.restated ?? restatedQuotes(db, row.id)).get(row.id);
     const aliases = obsidianVault ? parseStoredAliases(row.aliases) : [];
     return {
       id: row.id,
@@ -162,6 +165,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       contentHash: row.content_hash,
       ...(readAlike.length > 0 && { readAlike }),
       ...(transcript && { transcript }),
+      ...(restated && { restated }),
       path: row.path,
       fileStatus: row.file_status as DocumentFileStatus,
       ...fileBlockedOf(row, deps.blockedAt(row.path)),
@@ -202,6 +206,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       modifiedAt: row.file_mtime_ms === null ? null : new Date(row.file_mtime_ms).toISOString(),
       fileCreatedAt: fileCreatedAt(row.file_created_ns),
       properties: parseFileProperties(row.file_properties),
+      savedFrom: row.saved_from,
       title: row.title,
       web:
         row.kind === "web"

@@ -10,11 +10,11 @@
  * reported after the usual two looks however often they come, so a file appended to with pauses
  * (a log) is read at each pause.
  */
-import type { Stats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { extname } from "node:path";
 import { isHeldToRead } from "../heldFile";
-import { isOnlineOnly, type OnlineOnlyCheck } from "./files";
+import { fileSignatureOf, isOnlineOnly, mtimeMsOf, type OnlineOnlyCheck } from "./files";
 
 export interface Look {
   /** Type, size and modified time, or "gone". */
@@ -113,19 +113,18 @@ async function tailOf(path: string, size: number, length: number): Promise<Buffe
  */
 async function finished(
   path: string,
-  info: Stats,
+  info: BigIntStats,
   onlineOnly: OnlineOnlyCheck,
 ): Promise<Omit<Look, "signature">> {
   const mac = process.platform === "darwin";
-  if (mac && info.birthtimeMs === FINDER_BUSY_BIRTH_MS) return { finished: false };
+  if (mac && Number(info.birthtimeMs) === FINDER_BUSY_BIRTH_MS) return { finished: false };
   const kind = extname(path).toLowerCase();
+  const size = Number(info.size);
   try {
     if (kind === ".pdf" || ZIP_FILES.has(kind)) {
       if (await isOnlineOnly(onlineOnly, path, info)) return { finished: true };
       const ends =
-        kind === ".pdf"
-          ? await pdfEnds(path, info.size)
-          : zipEnds(await tailOf(path, info.size, ZIP_TAIL));
+        kind === ".pdf" ? await pdfEnds(path, size) : zipEnds(await tailOf(path, size, ZIP_TAIL));
       return { finished: ends, ends };
     }
     if (process.platform === "win32") await (await open(path, "r")).close();
@@ -142,8 +141,10 @@ export async function lookAt(
   onlineOnly: OnlineOnlyCheck = { detectDataless: process.platform === "darwin" },
 ): Promise<Look> {
   try {
-    const info = await lstat(path);
-    const signature = `${info.isDirectory() ? "d" : "f"}:${info.size}:${info.mtimeMs}`;
+    const info = await lstat(path, { bigint: true });
+    const signature = info.isDirectory()
+      ? `d:${info.size}:${mtimeMsOf(info)}`
+      : fileSignatureOf(info);
     if (!info.isFile()) return { signature, finished: true };
     return { signature, ...(await finished(path, info, onlineOnly)) };
   } catch {

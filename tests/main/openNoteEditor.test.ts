@@ -38,12 +38,15 @@ interface FakeWindow {
 
 function fakeWindow(
   handler: (request: OpenNoteWriteRequest) => OpenNoteWriteReply | null,
-): FakeWindow & { close(): void } {
+  options: { loading?: boolean } = {},
+): FakeWindow & { close(): void; setLoading(next: boolean): void } {
   const requests: OpenNoteWriteRequest[] = [];
   let destroyed = false;
+  let loading = options.loading ?? false;
   const closedListeners = new Set<() => void>();
   const webContents = {
     isDestroyed: () => destroyed,
+    isLoadingMainFrame: () => loading,
     once: () => undefined,
     off: () => undefined,
     send(_channel: string, request: OpenNoteWriteRequest) {
@@ -77,6 +80,9 @@ function fakeWindow(
         closedListeners.delete(listener);
         listener();
       }
+    },
+    setLoading(next: boolean) {
+      loading = next;
     },
   };
 }
@@ -548,4 +554,83 @@ describe("createOpenNoteEditor multi-window guard and timeout handling (#3839)",
       );
     },
   );
+
+  // protects=a newly opened window whose renderer page is still loading cannot hold an open Note or answer openNoteWriteRequest IPC yet, so prepareWrite and acceptInEditor skip it instead of timing out for 5 seconds as busy; fails_when=a loading window receives prepare IPC and causes openNoteEditor.timeout
+  it("skips a second window whose main frame is still loading instead of timing out as busy", async () => {
+    const { createOpenNoteEditor } = await import("../../src/main/openNoteEditor");
+    const win1 = fakeWindow((req) => {
+      if (req.kind === "prepare")
+        return { kind: "prepare", callId: req.callId, open: true, busy: false, token: "tok-1" };
+      if (req.kind === "accept") return { kind: "accept", callId: req.callId, result: "applied" };
+      return null;
+    });
+    const loadingWin = fakeWindow(() => null, { loading: true });
+    focusedWindow = win1.window;
+    const editor = createOpenNoteEditor({
+      windows: () => [win1.window, loadingWin.window],
+      trusted: () => true,
+      log,
+      prepareTimeoutMs: 40,
+    });
+
+    const prep = await editor.prepareWrite("mind-loading");
+    expect(prep).toEqual({ open: true, busy: false, token: "tok-1" });
+    expect(loadingWin.requests).toEqual([]);
+
+    const outcome = await editor.acceptInEditor({
+      mindId: "mind-loading",
+      request: "req-loading",
+      token: "tok-1",
+      stateVector: new Uint8Array([0]),
+      changed: 1,
+      added: 0,
+      tables: 0,
+    });
+    expect(outcome).toBe("applied");
+    expect(loadingWin.requests).toEqual([]);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  // protects=a secondary window that already held a prepared token and began reloading before acceptInEditor stays in the verification pass and refuses acceptance instead of being skipped; fails_when=a reloading prepared window is dropped from verification
+  it("still verifies a prepared secondary window that starts reloading before accept", async () => {
+    const { createOpenNoteEditor } = await import("../../src/main/openNoteEditor");
+    const win1 = fakeWindow((req) => {
+      if (req.kind === "prepare")
+        return { kind: "prepare", callId: req.callId, open: true, busy: false, token: "tok-1" };
+      if (req.kind === "accept") return { kind: "accept", callId: req.callId, result: "applied" };
+      return null;
+    });
+    const win2 = fakeWindow((req) => {
+      if (req.kind === "prepare")
+        return { kind: "prepare", callId: req.callId, open: true, busy: false, token: "tok-2" };
+      // Reloading window never answers verify.
+      return null;
+    });
+    focusedWindow = win1.window;
+    const editor = createOpenNoteEditor({
+      windows: () => [win1.window, win2.window],
+      trusted: () => true,
+      log,
+      prepareTimeoutMs: 40,
+    });
+
+    expect(await editor.prepareWrite("mind-reload")).toEqual({
+      open: true,
+      busy: false,
+      token: "tok-1",
+    });
+    win2.setLoading(true);
+    const outcome = await editor.acceptInEditor({
+      mindId: "mind-reload",
+      request: "req-reload",
+      token: "tok-1",
+      stateVector: new Uint8Array([0]),
+      changed: 1,
+      added: 0,
+      tables: 0,
+    });
+    expect(outcome).toBe("changed");
+    expect(win2.requests.some((req) => req.kind === "verify" && req.token === "tok-2")).toBe(true);
+    expect(win1.requests.some((req) => req.kind === "accept")).toBe(false);
+  });
 });

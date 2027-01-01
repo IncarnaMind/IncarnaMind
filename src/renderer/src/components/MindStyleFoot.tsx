@@ -1,15 +1,51 @@
+import { useEffect } from "react";
 import { sameStyle } from "../../../shared/mindStyle";
 import { toggleCitationNumbers } from "../commands/page";
+import { errorMessage } from "../errors";
 import { useT } from "../i18n";
-import { makeDefaultForNewMinds, useMindStyle, useNewMindStyle } from "../mindStyles";
+import {
+  clearMindStyleProblem,
+  makeDefaultForNewMinds,
+  registerStyleMenu,
+  useMindStyle,
+  useMindStyleProblem,
+  useNewMindStyle,
+} from "../mindStyles";
 import { useAppStore } from "../store";
 import { CheckLineIcon } from "./icons";
+import { ProblemLine } from "./ProblemLine";
 import { menuItemClass, menuItemUnavailableClass, menuRuleClass } from "./ui";
 
 /** Style's foot: what reaches beyond this Note's own look. */
-export function MindStyleFoot({ mindId, close }: { mindId: string; close(): void }) {
+export function MindStyleFoot({
+  mindId,
+  open = true,
+  close,
+}: {
+  mindId: string;
+  open?: boolean;
+  close(): void;
+}) {
+  const t = useT();
+  const problem = useMindStyleProblem(mindId);
+  useEffect(() => {
+    if (!open) return;
+    const unregister = registerStyleMenu(mindId);
+    return () => {
+      unregister();
+      clearMindStyleProblem(mindId);
+    };
+  }, [mindId, open]);
   return (
     <>
+      {problem !== null && (
+        <ProblemLine
+          testId="mind-style-problem"
+          className="mx-2 mb-1.5 text-small leading-[18px] text-ink-meta"
+        >
+          {errorMessage(problem, t)}
+        </ProblemLine>
+      )}
       <MakeDefault mindId={mindId} close={close} />
       <div className={menuRuleClass} />
       <CitationNumbersChoice />

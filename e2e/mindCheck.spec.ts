@@ -542,6 +542,14 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(pricing).toHaveText(language === "en" ? "Pricing ↗" : "价格 ↗");
     await setWindowSize(app, window, 900, 900);
 
+    // Not now asks nothing of the model: the question goes, and Check asks it again.
+    const sent = await modelRequests(window);
+    await pointAndClick(window, ask.getByTestId("mind-check-cancel"));
+    await expect(ask).toHaveCount(0);
+    await expect(marks(window)).toHaveCount(0);
+    expect(await modelRequests(window)).toBe(sent);
+    await checkNote(window);
+
     await pointAndClick(window, confirm);
     await mindCheckFinished(window, 15);
     // The verdicts need more room than the body holds, so it scrolls: the card's fixed foot, with
@@ -580,6 +588,17 @@ for (const language of ["en", "zh-CN"] as const) {
     await setWindowSize(app, window, 1440, 900);
     expect(await inside(fix, health)).toBe(true);
     await expect.poll(fading).toBe(true);
+
+    // Fix the sentence rewrites the one its Document contradicts, and says how it went.
+    const editor = window.getByTestId("mind-editor");
+    const written = await editor.innerText();
+    await pointAndClick(window, fix);
+    await expect(health).toBeHidden();
+    await expect.poll(() => editor.innerText(), { timeout: 30_000 }).not.toBe(written);
+    await expect(
+      window.getByText(translate(language, "claim.fix.doneMany", { fixed: 1, needsLook: 0 })),
+    ).toBeVisible({ timeout: 30_000 });
+    await screenshotOf(window.locator("body"), `fixed-from-badge-${language}`);
     await app.close();
   });
 }
@@ -1025,7 +1044,11 @@ test("the line that says nothing changed goes when a Document is edited or delet
   await connectLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Tides.pdf"), join(sources, "Garden.pdf")]);
-  await harbourNotes(window);
+  // One sentence backed by a quote from Tides.pdf and one Unsupported sentence without a quote:
+  // the two behave differently when a cited Document or the Note leaves the Folder (#2313).
+  await mindWrittenBefore(window, "Harbour notes", [{ note: `${CLAIMS[0]} ${CLAIMS[5]}` }]);
+  await openFromAll(window, "Harbour notes", false);
+  await expect(window.getByTestId("mind-editor")).toContainText(CLAIMS[0] ?? "");
   const inFolder = (documents: string[], mind: boolean, folder: "Harbours" | null) =>
     window.evaluate(
       async ([names, withMind, name]) => {
@@ -1075,12 +1098,20 @@ test("the line that says nothing changed goes when a Document is edited or delet
     await holdModel(app, "hold", false);
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
     // A finished check never says "nothing changed": only a press on what that left can say it,
-    // so press again, waiting each check out.
-    await expect(async () => {
-      await check();
-      await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
-      await expect(unchanged).toBeVisible({ timeout: 5_000 });
-    }).toPass({ timeout: 60_000 });
+    // so press again, waiting for whichever comes first: a running check or that line.
+    const stop = window.getByTestId("note-check-stop");
+    for (let tries = 0; tries < 5; tries++) {
+      await holdModel(app, "hold", true);
+      try {
+        await check();
+        await expect(unchanged.or(stop)).toBeVisible({ timeout: 15_000 });
+        if (await unchanged.isVisible()) break;
+      } finally {
+        await holdModel(app, "hold", false);
+      }
+      await expect(stop).toHaveCount(0, { timeout: 30_000 });
+    }
+    await expect(unchanged).toBeVisible();
   };
   await check();
   await expect(unchanged).toBeVisible();

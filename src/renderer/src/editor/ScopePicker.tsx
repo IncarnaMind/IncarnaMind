@@ -19,6 +19,7 @@ import {
   LockLineIcon,
   MindLineIcon,
 } from "../components/icons";
+import { foldersAmongAlike } from "../documentPlaces";
 import { folderWallOf } from "../folders";
 import { useT } from "../i18n";
 import { useTextSearch } from "../libraryTextSearch";
@@ -34,6 +35,7 @@ import { useAppStore } from "../store";
 import { resolveDocPos } from "./docPos";
 import { inNoteText, listenForDocumentPickerKeys, takeTypedTrigger } from "./documentPicker";
 import { asOneStep } from "./editorUndo";
+import { mindIdOf } from "./openEditors";
 import { suggestionMenu } from "./suggestionMenu";
 
 const DOCUMENTS_ONLY: readonly ChoiceKind[] = ["document"];
@@ -162,10 +164,15 @@ function ChoiceIcon({ choice }: { choice: ScopeChoice }) {
   return <DocumentLineIcon kind={choice.documentKind ?? "text"} className={className} />;
 }
 
-function ScopePickerList({ query, command, ref }: ScopePickerListProps) {
+function ScopePickerList({ editor, query, command, ref }: ScopePickerListProps) {
+  const mindId = mindIdOf(editor);
+  const folderId = useAppStore(
+    (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
+  );
   return (
     <ScopeChoiceList
       scope={NO_SCOPE}
+      ownFolderId={folderId}
       kinds={DOCUMENTS_ONLY}
       query={query}
       onChoose={command}
@@ -183,7 +190,6 @@ function ScopePickerList({ query, command, ref }: ScopePickerListProps) {
 export function ScopeChoiceList({
   scope,
   ownFolderId = null,
-  onOpenNote,
   query,
   onChoose,
   id,
@@ -194,8 +200,6 @@ export function ScopeChoiceList({
   scope: SearchScope;
   /** The current Note's Folder, used to tell an inside wall from an outside one. */
   ownFolderId?: string | null;
-  /** Opens a Note in a walled Folder without adding it to this scope. */
-  onOpenNote?(folderId: string): void;
   /** Only these kinds, e.g. Documents for a chip in a Note; all by default. */
   kinds?: readonly ChoiceKind[];
   query: string;
@@ -216,6 +220,7 @@ export function ScopeChoiceList({
       : null;
   const tags = useAppStore((state) => state.tags);
   const documents = useAppStore((state) => state.documents);
+  const alike = useAppStore((state) => foldersAmongAlike(state.documents, state.linkedFolders));
   const assignments = useAppStore((state) => state.library?.assignments);
   const documentWalls = useAppStore((state) => state.library?.documentWalls);
   const minds = useAppStore((state) => state.minds);
@@ -273,7 +278,6 @@ export function ScopeChoiceList({
       if (event.key === "Enter" || event.key === "Tab") {
         const item = listed[selected];
         if (item && !isBlocked(item)) onChoose(item);
-        else if (item?.kind === "folder" && onOpenNote) onOpenNote(item.id);
         return true;
       }
       return false;
@@ -320,8 +324,7 @@ export function ScopeChoiceList({
                   role="option"
                   tabIndex={-1}
                   aria-selected={index === selected}
-                  // A locked Folder can't join the scope, but it opens a Note there.
-                  aria-disabled={item.kind === "folder" && onOpenNote ? undefined : "true"}
+                  aria-disabled="true"
                   data-testid="scope-choice"
                   data-kind={item.kind}
                   data-id={item.id}
@@ -336,22 +339,10 @@ export function ScopeChoiceList({
                   <span className="truncate" aria-disabled="true">
                     {item.name}
                   </span>
-                  {item.kind === "folder" && index === selected && onOpenNote ? (
-                    <button
-                      type="button"
-                      data-testid="scope-open-note"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => onOpenNote(item.id)}
-                      className="scope-picker-path underline"
-                    >
-                      {t("scope.openNote")}
-                    </button>
-                  ) : (
-                    item.count !== undefined && (
-                      <span data-testid="scope-choice-count" className="scope-picker-path">
-                        {item.count === 0 ? t("scope.picker.empty.hint") : item.count}
-                      </span>
-                    )
+                  {item.count !== undefined && (
+                    <span data-testid="scope-choice-count" className="scope-picker-path">
+                      {item.count === 0 ? t("scope.picker.empty.hint") : item.count}
+                    </span>
                   )}
                 </div>
               );
@@ -380,6 +371,9 @@ export function ScopeChoiceList({
                   <ChoiceIcon choice={item} />
                 </span>
                 <span className="truncate">{item.name}</span>
+                {alike.has(item.id) && (
+                  <span className="scope-picker-path">{alike.get(item.id)}</span>
+                )}
                 {item.count !== undefined && (
                   <span data-testid="scope-choice-count" className="scope-picker-path">
                     {item.count === 0 ? t("scope.picker.empty.hint") : item.count}

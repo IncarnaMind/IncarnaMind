@@ -33,12 +33,19 @@ export const roomForNewest = (element: HTMLElement) => {
   element.style.setProperty("--newest-room", `${room}px`);
 };
 
+/** Where `element` is scrolled to with `turn` starting 8px under its top. */
+export const scrollToTurn = (element: HTMLElement, turn: HTMLElement): number => {
+  // `offsetTop` counts from the positioned panel or column around both, with its top row (#5129).
+  const above = turn.offsetParent === element ? 0 : element.offsetTop;
+  return Math.max(0, turn.offsetTop - above - 8);
+};
+
 export function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number {
   const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
   const running = pinnedTurnId
     ? element.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(pinnedTurnId)}"]`)
     : null;
-  if (running) return Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8));
+  if (running) return Math.min(bottom, Math.max(element.scrollTop, scrollToTurn(element, running)));
   // A question's card taller than the turns' view is reached from its top, past what the AI would
   // do before its answers (#3942).
   const card = element

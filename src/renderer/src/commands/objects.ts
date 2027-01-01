@@ -15,7 +15,6 @@ import { folderName } from "../linkedFolders";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
 import { documentFileCommands } from "./documentFiles";
-import { citationHandle } from "./handles";
 import { type Command, type CommandContext, needsHere } from "./registry";
 import { documentsOf, everyDocument, idsOf, liveObjectMindId, onlyOne } from "./targets";
 
@@ -201,7 +200,8 @@ export const documentCommands: readonly Command[] = [
   },
   {
     id: "document.openBeside",
-    label: "command.openBeside",
+    // A Document opens to the left of what is in front (../../../core/layout).
+    label: "command.openBesideLeft",
     group: "open",
     appliesTo: ["document"],
     when: (ctx) => besideFront(ctx, "document"),
@@ -666,24 +666,6 @@ export const answerCommands: readonly Command[] = [
     appliesTo: ["answer"],
     reversible: true,
     ...needsHere("answer.copy"),
-  },
-  {
-    id: "answer.regenerate",
-    label: (ctx, t) =>
-      t(
-        ctx.focus?.kind === "citation" || (ctx.surface === "palette" && citationHandle.current)
-          ? "citation.regenerate"
-          : "answer.regenerate",
-      ),
-    group: "main",
-    reversible: true,
-    when: (ctx) =>
-      !!ctx.here?.["answer.regenerate"] ||
-      (ctx.surface === "palette" && !!citationHandle.current?.here()?.["answer.regenerate"]),
-    run: (ctx) =>
-      (
-        ctx.here?.["answer.regenerate"] ?? citationHandle.current?.here()?.["answer.regenerate"]
-      )?.(),
   },
 ];
 

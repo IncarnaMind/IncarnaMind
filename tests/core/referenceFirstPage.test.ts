@@ -206,6 +206,19 @@ describe("reading a first page leaves out what it doesn't plainly print", () => 
     expect(read.institution).toBeUndefined();
   });
 
+  test("a name whose first letters spell a small word is an author (Inés)", () => {
+    const read = readFirstPage([
+      line("Smart plugs and the evening peak", 17),
+      line("Inés Duarte and Tomás Ortega", 11),
+      line("Abstract", 12),
+      line("Plugs in 412 homes shifted a tenth of the evening load to the night."),
+    ]);
+    expect(read.authors).toEqual([
+      { family: "Duarte", given: "Inés" },
+      { family: "Ortega", given: "Tomás" },
+    ]);
+  });
+
   test("a page set in one size has no title to read, and a received date is no year", () => {
     expect(
       readFirstPage([
@@ -272,6 +285,22 @@ describe("reading a first page leaves out what it doesn't plainly print", () => 
     expect(read.institution).toBeUndefined();
     expect(read.issued).toBe("2026");
     expect(read.type).toBe("article-journal");
+  });
+
+  // protects=the year beside the volume in a journal's running header is the article's, for two papers of one author to be told apart by it (#5143); fails_when=the header's year is missed, or a page number, a range or another date is taken for it
+  test.each([
+    ["Everyday Energy 14(4), 2021", "2021"],
+    ["Everyday Energy, Vol. 14, No. 2, 2021", "2021"],
+    ["Energy Policy 61 (2013) 200–209", "2013"],
+    ["日常能源 2021，45（3）：1—9", "2021"],
+    ["Physical Letters 114(4), 2021–2035 (2015)", "2015"],
+    ["Everyday Energy 14(4), 2021–2035", undefined],
+    ["Household feedback trials 2019–2024", undefined],
+    ["arXiv:2104.01234 14(4), 2021", undefined],
+  ])("the year in a running header: %s", (header, year) => {
+    const title = line("Displays in the kitchen", 17, 0.2);
+    expect(readFirstPage([line(header, 8, 0.04), title]).issued).toBe(year);
+    expect(readFirstPage([title, line(header, 9, 0.6)]).issued).toBeUndefined();
   });
 
   test("a heading under the title (文献综述) is no author, and a title about theses is no thesis", () => {

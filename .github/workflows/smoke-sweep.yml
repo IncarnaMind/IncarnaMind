@@ -1,0 +1,48 @@
+name: Smoke sweep
+
+# Every smoke spec once on Windows or macOS, before a release (docs/agents/checks.md). Nightly runs
+# only a small set on Windows and none on macOS: the whole suite is about 8 hours of tests on one
+# machine.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Machine to run on
+        type: choice
+        options: [windows, macos]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-sweep-${{ inputs.os }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Split the specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      batches: ${{ steps.plan.outputs.batches }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        run: node scripts/smoke-shard.mjs batches 20 >> "$GITHUB_OUTPUT"
+
+  specs:
+    name: Batch ${{ matrix.batch.number }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      # The plan has 20 jobs at once for everyone, 5 of them on macOS: this leaves most of them to
+      # pull requests and the Nightly.
+      max-parallel: ${{ inputs.os == 'macos' && 3 || 6 }}
+      matrix:
+        batch: ${{ fromJSON(needs.plan.outputs.batches) }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: ${{ inputs.os }}
+      batch: -sweep-${{ matrix.batch.number }}
+      specs: ${{ matrix.batch.specs }}

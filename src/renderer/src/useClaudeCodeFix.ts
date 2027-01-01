@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GIT_FOR_WINDOWS_URL } from "../../shared/claudeCodeGitBash";
 import type { Translate } from "../../shared/locations";
 import {
   cancelClaudeCodeInstall,
@@ -112,13 +113,25 @@ function stepOf(
   }
   if (since && state.kind === "failed") {
     const { reason } = state;
+    const gitWindows: ProblemAction = {
+      label: t("agents.install.failed.gitBashLink"),
+      testId: `${testId}-git-windows`,
+      onClick: () => window.open(GIT_FOR_WINDOWS_URL, "_blank", "noreferrer"),
+    };
     return {
       words: t(installFailureKey(reason)),
       action:
         need === "sign-in" || reason === "sign-in-failed"
-          ? signIn(t("agents.install.signIn.reopen"))
+          ? signIn(
+              t(
+                reason === "git-bash"
+                  ? "agents.install.failed.retry"
+                  : "agents.install.signIn.reopen",
+              ),
+            )
           : update(t("agents.install.failed.retry")),
       ...(reason === "network" && { instead: useAnother }),
+      ...(reason === "git-bash" && { instead: gitWindows }),
     };
   }
   return {

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { describe, expect, test } from "vitest";
 import type { Workbook } from "../../src/core/documents/formats/grid";
-import { formatNumber } from "../../src/core/documents/formats/numbers";
+import { formatNumber } from "../../src/core/documents/formats/numberText";
 import { readChartWithFallback } from "../../src/core/documents/formats/officeChart";
 import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
 import { extractXlsx, readWorkbook } from "../../src/core/documents/formats/xlsx";

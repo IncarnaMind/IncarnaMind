@@ -1,16 +1,32 @@
 import type * as Y from "yjs";
+import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
+import { numbersOfBlock } from "./citedNumbers";
+import { type SectionOpening, sectionOpeningOf } from "./contextFlow";
+import { notesForLine, type SectionMarkerIndex, tableNoteUnder } from "./contextNotes";
 import {
+  givenLayouts,
+  outsideTable,
   type SentenceContext,
   sectionsRead,
   sentenceContext,
-  type TableLayout,
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
+import { questionBeside } from "./formLines";
+import { type LinkedDocument, linkedDocuments, type SavedFrom } from "./linkedDocuments";
 import { clausesOfBlock } from "./namedClauses";
+import type { OutsideWallGate, OutsideWallOmit } from "./outsideWall";
 import { textOf } from "./readText";
+import type { SelectedSentence } from "./sentences";
+import { slideLineContext } from "./slideFrames";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { type LineSums, lineSumsReader } from "./tableTotals";
+import {
+  hasFigure,
+  ownSectionUnitLines,
+  type UnitLinesCache,
+  unitLinesCache,
+} from "./unitLinesAbove";
 import { type TableCache, wholeRowOf, workbookCellHeadings } from "./verifyTables";
 
 export interface LineContext extends SentenceContext {
@@ -19,30 +35,141 @@ export interface LineContext extends SentenceContext {
   sums?: LineSums;
   /** What stands at the clauses its Block names, for a report on them to be told from an older one (#5090). */
   clauses?: string[];
+  /** What the numbers its Block cites stand for, for the same (#5143). */
+  numbers?: string[];
+  /** The only values its cell can be given, where it has a list (#5137). */
+  takesOnly?: readonly string[];
+  /** The Documents saved from the pages it links to (#5152). */
+  links?: LinkedDocument[];
+  /** Opening paragraph of this line's section, attached to the frame only when the section spans lists. */
+  sectionOpening?: SectionOpening;
 }
+
+interface ExtrasCache {
+  tableNotes: Map<Y.XmlElement, string>;
+  sectionOpenings: Map<Y.XmlElement | null, SectionOpening | null>;
+  headings: Map<Y.XmlElement, Y.XmlElement | null>;
+  markerNotes: Map<Y.XmlElement | null, SectionMarkerIndex>;
+}
+
+const newExtrasCache = (): ExtrasCache => ({
+  tableNotes: new Map(),
+  sectionOpenings: new Map(),
+  headings: new Map(),
+  markerNotes: new Map(),
+});
+
+const figuresByTable = new WeakMap<TableCache, Map<string, boolean>>();
+const unitsByTable = new WeakMap<TableCache, UnitLinesCache>();
+const extrasByTable = new WeakMap<TableCache, ExtrasCache>();
 
 export function contextReader(
   verification: Verification | null,
   tableCache: TableCache,
   title: string,
-): (element: Y.XmlElement) => LineContext {
+  savedFrom?: SavedFrom,
+  omit?: OutsideWallOmit,
+  gate?: OutsideWallGate | null,
+): (line: Pick<SelectedSentence, "element" | "from" | "to" | "text">) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification);
-  const grids = new Map<Y.XmlElement, TableLayout>();
-  const read = sectionsRead();
+  const grids = givenLayouts(omit?.elements);
+  const read = sectionsRead(true, omit?.elements);
+  const shareable = !omit && (!gate || gate.seesAllDocuments);
+  const extras = shareable ? (extrasByTable.get(tableCache) ?? newExtrasCache()) : newExtrasCache();
+  if (shareable) extrasByTable.set(tableCache, extras);
+  const units = omit ? unitLinesCache() : (unitsByTable.get(tableCache) ?? unitLinesCache());
+  if (!omit) unitsByTable.set(tableCache, units);
+  const lineCache = new Map<object, LineContext>();
+  const figures = figuresByTable.get(tableCache) ?? new Map<string, boolean>();
+  figuresByTable.set(tableCache, figures);
+  const hasFigures = (text: string): boolean => {
+    const known = figures.get(text);
+    if (known !== undefined) return known;
+    const found = hasFigure(text);
+    figures.set(text, found);
+    return found;
+  };
   const sumsOf = lineSumsReader(verification);
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
       ? workbookCellHeadings(element, workbookCells, tableCache)
       : verification === null
         ? sentenceContext(element, grids, true, title, read)
-        : !verification.sheets
-          ? fileLineContext(element, grids, title, read, tableCache)
-          : {};
-  return (element) => {
-    const sums = sumsOf(element);
+        : verification.slides
+          ? slideLineContext(element, verification, grids, title, read, tableCache)
+          : !verification.sheets
+            ? fileLineContext(element, grids, title, read, tableCache)
+            : {};
+  return (line) => {
+    const cached = lineCache.get(line);
+    if (cached !== undefined) return cached;
+    const { element } = line;
+    const sums = sumsOf(line);
     const row =
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
-    return { ...framed(element), ...(sums && { sums }), ...clausesOfBlock(element, row) };
+    const context = framed(element);
+    const { above = "" } = context.frame ?? {};
+    const aboveLines = above === "" ? [] : above.split("\n");
+    const extraUnits =
+      !perCellWorkbook && !verification?.slides && hasFigures(row || line.text)
+        ? ownSectionUnitLines(line, true, units, omit).filter((unit) => !aboveLines.includes(unit))
+        : [];
+    const withUnits = [above, ...extraUnits].filter(Boolean).join("\n");
+    const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row), omit?.elements);
+    const nextAbove = !withUnits.endsWith(question)
+      ? [withUnits, question].filter(Boolean).join("\n")
+      : withUnits;
+    const outer = outsideTable(element);
+    const tableNote =
+      !perCellWorkbook && !verification?.sheets && outer.nodeName === "table"
+        ? tableNoteUnder(outer, verification, extras.tableNotes, omit, gate) || undefined
+        : undefined;
+    const notes =
+      !perCellWorkbook && !verification?.sheets
+        ? notesForLine(
+            line,
+            row || null,
+            tableNote,
+            verification,
+            extras.headings,
+            extras.markerNotes,
+            omit,
+            gate,
+          )
+        : undefined;
+    const sectionOpening =
+      !perCellWorkbook && !verification?.sheets
+        ? (sectionOpeningOf(
+            element,
+            verification,
+            title,
+            extras.sectionOpenings,
+            extras.headings,
+            omit,
+            gate,
+          ) ?? undefined)
+        : undefined;
+    const mergedFrame =
+      nextAbove !== above || tableNote !== undefined || notes !== undefined
+        ? {
+            ...context.frame,
+            ...(nextAbove !== above && { above: nextAbove }),
+            ...(tableNote !== undefined && { tableNote }),
+            ...(notes !== undefined && { notes }),
+          }
+        : context.frame;
+    const result: LineContext = {
+      ...context,
+      ...(mergedFrame !== undefined && { frame: mergedFrame }),
+      ...(sectionOpening !== undefined && { sectionOpening }),
+      ...(sums && { sums }),
+      ...clausesOfBlock(element, row),
+      ...numbersOfBlock(element, row),
+      ...takesOnlyAt(verification?.workbook?.lists, context.cell),
+      ...(!perCellWorkbook && linkedDocuments(line, row || null, savedFrom)),
+    };
+    lineCache.set(line, result);
+    return result;
   };
 }

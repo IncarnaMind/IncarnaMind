@@ -35,7 +35,7 @@ export function footnotePlaces(
         check: claim?.shown ?? null,
         skipped: left || keptOn(input.omitted ?? [], { from, to, text }),
         kept: keptOn(input.kept ?? [], { from, to, text }),
-        allLines: input.headings === true,
+        allLines: true,
       });
       places.push({
         from,
@@ -45,6 +45,7 @@ export function footnotePlaces(
         citations: cited.map((each) => ({ ...each, pos: pos + each.pos })),
         blockId,
         inTable,
+        hasFigures,
         state,
         ...(inUncheckedBlock(pos, node) && { inUncheckedBlock: true }),
         ...(left && { skippedByCheck: true }),

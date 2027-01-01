@@ -75,6 +75,11 @@ export interface UnsavedChanges {
   detail: string;
 }
 
+/** The Library's database is damaged: a restart can put back the copy made at `copyMadeAt`, if any. */
+export interface LibraryDamage {
+  copyMadeAt: string | null;
+}
+
 /** The changes that still wait as the system ends the session (#2309): how many, and in which Minds. */
 export interface UnsavedAtEnd {
   count: number;
@@ -111,6 +116,8 @@ export interface CoreEvents {
   "edits.ask": EditAsk;
   /** Changes storage refused wait in memory, or (null) all of them are stored now (#1119). */
   "minds.unsaved": UnsavedChanges | null;
+  /** Making the Library's daily copy found its database damaged: once while the app runs. */
+  "library.damaged": LibraryDamage;
   /** A deck's waiting AI Proposals changed (#149 part 2). */
   "deck.proposals": { documentId: string; proposals: DeckProposal[] };
   /** A Mind's Checkpoints changed: one was saved, kept for good, or thinned out. Read `listCheckpoints` again. */
@@ -170,6 +177,8 @@ export interface CoreEvents {
   "documents.removed": string[];
   /** A Document's highlights and notes changed (#327): read `listAnnotations` again. */
   "annotations.changed": { documentId: string };
+  /** A cited page's picture finished saving (#133): read `citedPageImage` again. */
+  "citedPage.saved": { documentId: string; contentHash: string; pageFrom: number; pageTo: number };
   /** A Document renamed, by the User or the assistant (#1110), whole as it is named now. */
   "documents.renamed": Document[];
   /** Who's who in a Transcript changed (#138): the Document whole, as it is now. */

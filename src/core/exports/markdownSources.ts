@@ -5,9 +5,15 @@ import type { Footnote, Inline } from "../mindText";
 import { chartSourcesCaption } from "./chartCaption";
 import type { ExportLabels } from "./labels";
 
-/** A link or image destination: spaces and parentheses would end it early. */
+/** Whether each parenthesis of an address is closed, as Markdown takes them in a link. */
+const PAIRED = /^[^()]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[^()]*)*$/;
+
+/** A link or image destination: spaces, and parentheses that aren't in pairs, would end it early. */
 export const destination = (url: string) =>
-  url.replace(/[ ()<>]/g, (char) => encodeURIComponent(char));
+  url.replace(
+    PAIRED.test(url) ? /[ <>]/g : /[ ()<>]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
+  );
 
 /**
  * Text a citation style formatted: italics, bold and links as Markdown has them, raised and

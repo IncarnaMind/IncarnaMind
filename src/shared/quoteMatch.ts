@@ -100,8 +100,8 @@ import { asReadBefore } from "./drawnRadicals";
 import { FOOTNOTE_MARK_CHAR, isFootnoteAfterFigure, numberFormatting } from "./figures";
 import { SIMPLIFIED } from "./hanVariants";
 import { listNumberSpans } from "./listNumbers";
-import { type Inspect, type MatchUnit, matchAt, matches, type Units } from "./quoteMatchAt";
-import { type NormalisedUnit, normaliseWithOffsets } from "./text";
+import { type Inspect, joined, type MatchUnit, matchAt, matches, type Units } from "./quoteMatchAt";
+import { type NormalisedUnit, normaliseWithOffsets, withoutLineSoftHyphen } from "./text";
 
 /** A span of the original text, in UTF-16 offsets; `end` is exclusive. */
 export interface TextRange {
@@ -143,10 +143,6 @@ const FOLDED: Readonly<Record<string, string>> = {
  * apostrophes isn't the page's words (#2504).
  */
 const BACKTICK = "`";
-
-/** A soft hyphen at the end of a line: read as a hyphen, so rule 5 of the normaliser joins the word. */
-const SOFT_HYPHEN_AT_LINE_END =
-  /\u00ad(?=[^\S\n\r\v\f\u0085\u2028\u2029]*[\n\r\v\f\u0085\u2028\u2029])/gu;
 
 /** An ellipsis in a normalised quote (NFKC has turned "…" into "..."), with the space around it. */
 export const ELLIPSIS = / ?\.{3,} ?/;
@@ -266,7 +262,7 @@ function normaliseNumbers(units: NormalisedUnit[], text: string, spaces: GroupSp
  */
 export function matchUnits(text: string, numbers?: GroupSpaces): MatchUnit[] {
   // Same length, so the offsets of the units still point into `text`.
-  const original = text.replace(SOFT_HYPHEN_AT_LINE_END, "-");
+  const original = withoutLineSoftHyphen(text);
   const { units } = normaliseWithOffsets(cellBreaksAsSpaces(original));
   const folded: MatchUnit[] = units.map((unit) => ({
     ...unit,
@@ -435,12 +431,11 @@ export function findNeedle(
 ): TextRange[] | "ambiguous" | null {
   if (!needle) return null;
   // With numbers, a match takes in the formatting around its figures: "£", ")" and ".00".
-  const widen = accept !== undefined;
   const range = ({ first, last }: { first: number; last: number }): TextRange => {
     let from = first;
     let to = last;
-    while (widen && from > 0 && units[from - 1]?.removed && !units[from - 1]?.optional) from--;
-    while (widen && units[to + 1]?.removed && !units[to + 1]?.optional) to++;
+    while (accept && joined(units, from - 1, from)) from--;
+    while (accept && joined(units, to + 1, to)) to++;
     return {
       start: (units[from] as Readonly<NormalisedUnit>).start,
       end: (units[to] as Readonly<NormalisedUnit>).end,

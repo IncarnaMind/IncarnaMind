@@ -15,21 +15,23 @@ import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
-import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
+import { askNoteByLink, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
 import { readMindHandle } from "../../commands/handles";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
 import { core } from "../../core";
 import { redoInNote, undoInNote } from "../../editor/noteUndoKeys";
+import { logCaught } from "../../errorLog";
 import { useT } from "../../i18n";
 import { meetingNoteViewFor } from "../../meetingViews";
+import * as sendErrorState from "../../noteAskMissing";
 import { isNoteAskOverLimit } from "../../noteAskSelection";
 import {
-  askFromStoredTurn,
   askInNote,
   caretOf,
   clearNoteAsk,
   consumeRestoredDraft,
+  discardInNote,
   firstWordsOf,
   focusNoteAsk,
   isGoing,
@@ -56,24 +58,27 @@ import {
   useOtherNoteNotices,
   withGivenBack,
 } from "../../ownAiInNote";
-import { storedPreflightTurnOf } from "../../ownAiTurnRestore";
 import { useAppStore } from "../../store";
 import { useNoteScopeControl } from "../AskScopeChips";
 import { ChevronRightLineIcon } from "../icons";
 import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
-import { useLineBackOnRedo } from "./lineBackOnRedo";
+import { useLineBackOnRedo, useLineGoneOnUndo } from "./lineBackOnRedo";
+import { useLiveTurnWaiting } from "./liveWaiting";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
-import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
+import { NoteAskPill, NoteAskSendProblem, unaskingModeOf } from "./NoteAskPill";
 import { NoteAskStarters } from "./NoteAskStarters";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import {
   cachedTurnsForFoot,
   findThisNoteRunningAsk,
+  matchingUnsentDraft,
   resolveNoteAskFootState,
+  resolveNoteAskLine,
   selectFootConversationIfNeeded,
+  useRestorePreflightDraft,
 } from "./noteAskStop";
 import { NoteAskOtherNotes, NoteAskQueuedStub } from "./OtherNoteRunningLine";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
@@ -126,6 +131,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const pairingId = pairing?.id ?? "";
   const runsOn = useNoteAgentName(mindId);
   const words = useNoteColumns((state) => state.draftByMind[mindId] ?? "");
+  const sendError = sendErrorState.useNoteAskSendError(mindId);
   const carry = useRef<InputCarry | null>(null);
   const open = useConversationOpen();
   const columnOpenWindow = useColumnOpen();
@@ -141,9 +147,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   useEffect(() => {
     if (!pairingId) return;
     if (!seeded) {
-      seedConversationFor(mindId, pairingId).catch((error: unknown) =>
-        console.warn("The Note's conversation couldn't be read:", error),
-      );
+      seedConversationFor(mindId, pairingId).catch(logCaught);
     } else {
       void refreshNoteConversations().catch(useAppStore.getState().reportError);
     }
@@ -152,9 +156,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // A window opened while a request runs hears of it, and of what its AI asks, from the record.
   useEffect(() => {
     if (!conversationId) return;
-    seedRunning(conversationId).catch((error: unknown) =>
-      console.warn("The request running in this conversation couldn't be read:", error),
-    );
+    seedRunning(conversationId).catch(logCaught);
   }, [conversationId]);
 
   // While the conversation column is open (including its narrow upward fallback), Stop and the
@@ -228,7 +230,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           setPersistedUnread(null);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        logCaught(error);
         if (alive) setPersistedUnread(null);
       });
     return () => {
@@ -315,7 +318,14 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     // the input shows no quote meanwhile (#3765). While the working chip names another Note, keep
     // sending to that originating Note even if the run finishes moments before the core hears this.
     const targetMindId = going && footAsk?.mindId ? footAsk.mindId : mindId;
+    const replaced = matchingUnsentDraft(
+      mindId,
+      typed,
+      inputConversationId,
+      going || selected !== null,
+    );
     setNoteDraft(mindId, "");
+    sendErrorState.clearNoteAskSendError(mindId);
     // The quote goes with the words, as they leave the input.
     setWhole(true);
     // A request that didn't go keeps what the User typed in this Note's input, unless they have
@@ -340,20 +350,21 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           ...(pairingId !== "" && { pairingId }),
           ...(going && { intoRunning: true }),
           ...(now && { now: true }),
+          ...(replaced && { replacingTurnId: replaced.turnId }),
         },
       );
       if (went === "problem" || went === "busy") giveBack();
-      if (
-        went === "link" &&
-        (await askFirstAgent(targetMindId, { kind: "question", text: typed })) !== "asked"
-      )
-        giveBack();
+      const linkSent = went === "link" && (await askNoteByLink(targetMindId, typed)) === "asked";
+      if (went === "link" && !linkSent) giveBack();
+      if (replaced && (went === "started" || went === "sent" || linkSent)) {
+        await discardInNote(replaced.conversationId, replaced.turnId);
+      }
       // It shows in the conversation as sent, waiting for the AI to take it; if the User
       // sent from an open conversation and folded it before the core answered, keep it folded.
       if (went === "sent" && !wasOpen) setColumnOpen(true);
     } catch (error) {
       giveBack();
-      useAppStore.getState().reportError(error);
+      sendErrorState.recordNoteAskSendError(mindId, error);
     }
     return true;
   };
@@ -403,7 +414,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     }
     if (event.key === "Escape") {
       if (event.nativeEvent.isComposing) return;
-      if (canStop && stopKey !== null) void stopInNote(stopKey, footAsk);
+      if (sendError !== null) sendErrorState.clearNoteAskSendError(mindId);
+      else if (canStop && stopKey !== null) void stopInNote(stopKey, footAsk);
       else if (open) setColumnOpen(false);
       else if (meetingNoteViewFor(tabId, mindId) !== "transcript")
         readMindHandle.current?.returnToNote();
@@ -483,61 +495,42 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
 
   // With no request running, as after a restart, the agent the Note's input runs on.
   const agent = footAsk?.agent || runsOn || "Claude Code";
-  const storedRanAt =
-    cachedTurns
-      ?.map(
-        (each) =>
-          each.outcome !== "held" && each.outcome !== "waiting" && each.outcome !== "unsent",
-      )
-      .lastIndexOf(true) ?? -1;
-  const storedPreflightTurn = !going
-    ? storedPreflightTurnOf(cachedTurns, storedRanAt, shownOpen)
-    : undefined;
-  const storedPreflightFailure = storedPreflightTurn
-    ? {
-        ...askFromStoredTurn(storedPreflightTurn, conversationId, agent, pairingId),
-        turnId: null,
-      }
-    : undefined;
-  const lastRanTurn = storedRanAt >= 0 ? cachedTurns?.[storedRanAt] : undefined;
-  const storedFoldedTurn =
-    !shownOpen &&
-    !going &&
-    !footAsk &&
-    lastRanTurn?.mindId === mindId &&
-    (lastRanTurn.outcome === "failed" ||
-      (lastRanTurn.outcome === "stopped" &&
-        lastRanTurn.problem === "app-closed" &&
-        lastRanTurn.changedCount === 0))
-      ? lastRanTurn
-      : undefined;
-  const storedFoldedFailure = storedFoldedTurn
-    ? askFromStoredTurn(storedFoldedTurn, conversationId, agent, pairingId)
-    : undefined;
-  const effectiveAsk = footAsk ?? storedPreflightFailure ?? storedFoldedFailure;
-  const isPreflightFailure =
-    storedPreflightFailure !== undefined && !going && (!footAsk || footAsk.state === "failed");
-  const lineAsk = isPreflightFailure ? storedPreflightFailure : effectiveAsk;
-  const line = lineAsk ? (
-    <NoteAskPill
-      ask={lineAsk}
-      mindId={mindId}
-      editor={editor}
-      turn={cachedTurns?.find((each) => each.id === lineAsk.turnId)}
-      onOpen={() => {
-        // The pressed line goes as the conversation opens: the keyboard goes to the input.
-        focusNoteAsk(mindId);
-        if (upward) toggle();
-        else openColumnAt(lineAsk.turnId);
-      }}
-    />
-  ) : null;
-  const shownLine =
+  const { storedPreflightTurn, effectiveAsk, isPreflightFailure, lineAsk } = resolveNoteAskLine({
+    cachedTurns,
+    footAsk,
+    going,
+    shownOpen,
+    mindId,
+    conversationId,
+    agent,
+    pairingId,
+  });
+  useRestorePreflightDraft(mindId, storedPreflightTurn, conversationId);
+  const lineTurn = cachedTurns?.find((each) => each.id === lineAsk?.turnId);
+  const liveWaiting = useLiveTurnWaiting(lineAsk, mindId, editor, lineTurn);
+  const lineGone = useLineGoneOnUndo(mindId, lineAsk, footAsk);
+  const line =
+    lineAsk && !lineGone && !liveWaiting.allDecided ? (
+      <NoteAskPill
+        ask={lineAsk}
+        mindId={mindId}
+        editor={editor}
+        turn={lineTurn}
+        liveWaiting={liveWaiting}
+        onOpen={() => {
+          // The pressed line goes as the conversation opens: the keyboard goes to the input.
+          focusNoteAsk(mindId);
+          if (upward) toggle();
+          else openColumnAt(lineAsk.turnId);
+        }}
+      />
+    ) : null;
+  const sendProblem = sendError !== null ? <NoteAskSendProblem mindId={mindId} /> : null;
+  const hideOpenLine =
     shownOpen &&
     !isPreflightFailure &&
-    !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null)
-      ? null
-      : line;
+    !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null);
+  const shownLine = sendProblem ?? (hideOpenLine ? null : line);
   const input = (
     <NoteAskInput
       mindId={mindId}
@@ -551,6 +544,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       words={words}
       onWords={(next) => {
         typed(next);
+        sendErrorState.clearNoteAskSendError(mindId);
         clearNoteAsk(footConversationId, mindId, pairingId);
       }}
       quote={activeQuote}
@@ -581,8 +575,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           shownLine
         ) : kept || effectiveAsk ? (
           <ConversationHandle
-            line={otherNoteNews ? null : line}
-            unread={otherNoteNews ? null : persistedUnread}
+            line={sendProblem ?? (otherNoteNews ? null : line)}
+            unread={sendProblem || otherNoteNews ? null : persistedUnread}
             onOpen={() => {
               if (!otherNoteNews && !line && persistedUnread && !upward) {
                 focusNoteAsk(mindId);
@@ -592,7 +586,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
               }
             }}
           />
-        ) : null
+        ) : (
+          sendProblem
+        )
       }
       queued={
         queuedItems.length > 0 ? (
@@ -717,9 +713,13 @@ function ConversationHandle({
           type="button"
           onMouseDown={(event) => event.preventDefault()}
           onClick={onOpen}
-          className="note-ask-pill note-ask-pill-text"
+          className={
+            unread ? "note-ask-pill note-ask-pill-has-unread" : "note-ask-pill note-ask-pill-text"
+          }
         >
-          <span>{t("noteAsk.showConversation")}</span>
+          <span className={unread ? "note-ask-pill-text" : undefined}>
+            {t("noteAsk.showConversation")}
+          </span>
           {unread && (
             <span data-testid="note-ask-unread-foot" className="note-ask-unread">
               {t("noteAsk.unreadFoot", unread)}

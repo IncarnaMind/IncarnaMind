@@ -22,7 +22,8 @@ import {
   type MindContentSnapshot,
 } from "../../core/api";
 import type { Language } from "../../core/language";
-import { liveVersions, tableShownIn } from "../../shared/analysisTables";
+import { analysisCaptionTitle } from "../../shared/analysisCaption";
+import { tableShownIn } from "../../shared/analysisTables";
 import { appRecordLinesOf } from "../../shared/appRecordLines";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import { formatDateTime } from "../../shared/dates";
@@ -410,9 +411,23 @@ export function noteStateUnreadWords(
 
 let schema: ReturnType<typeof getSchema> | undefined;
 
-const yieldRendererTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+export const yieldRendererTurn = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, 0));
 
 const YIELD_BYTES = 100_000;
+
+const versionsRead = new WeakMap<readonly LiveDocument[], ReadonlyMap<string, string>>();
+
+/** Built once for a list of Documents: Home reads every Note against the same one. */
+function versionsOf(documents: readonly LiveDocument[] | null): ReadonlyMap<string, string> | null {
+  if (documents === null) return null;
+  let versions = versionsRead.get(documents);
+  if (!versions) {
+    versions = versionsNow(documents);
+    versionsRead.set(documents, versions);
+  }
+  return versions;
+}
 
 /**
  * A Note's stored content as its state is read from it (`MindContentSnapshot`), and what each
@@ -473,6 +488,7 @@ function readingFromClaims(
   { documents, keptCitationTexts, keptInside = null }: ReadingLookups,
 ): NoteReading {
   const health = noteHealth(parsed.root, {
+    captionTitle: (attrs) => analysisCaptionTitle(parsed.doc, attrs),
     claims,
     kept,
     skipped: parsed.skipped,
@@ -482,11 +498,11 @@ function readingFromClaims(
     omitted: parsed.omitted,
     citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
     tableShown: (table) =>
-      tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
+      tableShownIn(parsed.doc, table.toJSON(), "en", versionsOf(documents), keptInside),
     tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
     ...countedLinesOf(parsed.doc),
   });
-  const { unread, narrowUnread } = unreadInChecks(parsed.doc, claims);
+  const { unread, narrowUnread } = unreadInChecks(parsed.doc, claims, documents);
   return {
     health,
     state: noteStateOf(health, unread.length, narrowUnread.length, differsOf(parsed.verification)),
@@ -505,7 +521,7 @@ function evaluateParsedNote(
 ): NoteReading {
   const { claims, kept } = claimsOf(parsed.root, {
     footing: parsed.footing,
-    versions: documents === null ? null : versionsNow(documents),
+    versions: versionsOf(documents),
     folderId,
     scope: parsed.scope,
     figurePlaces: parsed.figurePlaces,
@@ -622,7 +638,7 @@ export async function decodeHomeSnapshot(
       const keptInside = (documentId: string) => keptInsideName(library, documentId, folderId);
       const { claims, kept } = claimsOf(parsed.root, {
         footing: parsed.footing,
-        versions: documents === null ? null : versionsNow(documents),
+        versions: versionsOf(documents),
         folderId,
         scope: parsed.scope,
         figurePlaces: parsed.figurePlaces,

@@ -18,7 +18,6 @@ import type { NodeJSON } from "../../../shared/blockJson";
 import { isWorkbookTextFigure } from "../../../shared/calculatedFigures";
 import type { ResolvedCitationStyle } from "../../../shared/citationStyles";
 import type { PrintedMarks } from "../../../shared/exportMarks";
-import { proposalRequestOf } from "../../../shared/proposals";
 import type { SourceContext } from "../../../shared/sources";
 import { wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import { wordLookOf } from "../../../shared/wordLook";
@@ -60,6 +59,7 @@ import {
   readBlocks,
   readInlineNodes,
 } from "../../mindText";
+import { replaceWalledChartsFor } from "../chartWall";
 import { withholdWalledTextFigures } from "../citations";
 import { DocxWriter } from "../docx";
 import { figureWithheldText } from "../figures";
@@ -87,19 +87,15 @@ import {
   watermarkHeader,
 } from "../wordFurniture";
 import { Review, type ReviewChoices, trackInline } from "../wordReview";
-import { AtomPlan, copiedText } from "./atoms";
+import { AtomPlan } from "./atoms";
 import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRoundTrip";
-import { styleWritten, type Written } from "./citations";
+import { hasOtherWordNotes, prepareEditedNotes, styleWritten, type Written } from "./citations";
+import { mendPairs, unmarkedComments } from "./cutPairs";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
-import { leftFiguresOf } from "./leftFigures";
-import {
-  type Counterpart,
-  changesWithin,
-  counterpartsOf,
-  importedChangesWithin,
-  mindJson,
-} from "./mind";
+import { leftFiguresOf, withTotals } from "./leftFigures";
+import { type Counterpart, counterpartsOf, mindJson } from "./mind";
+import { firstReferenceOf, hasNewCitation } from "./noteOrder";
 import { countsFootnotesPlainly, repairOrphanedNoteRefs } from "./noteRefs";
 import { notesSplices } from "./notes";
 import { currentTokens, sourceOf as keptSourceOf, type Token } from "./paragraph";
@@ -121,8 +117,10 @@ import {
   keptFurniture,
   unknownParts,
 } from "./report";
+import { refreshTotals } from "./tableTotals";
 import { takeOutComments } from "./takeOutComments";
 import { prepareWordToc } from "./toc";
+import { changesResolvedOrMade } from "./wholeChanges";
 
 export interface WordPatchInput {
   /** The package kept when the Mind was imported. */
@@ -166,6 +164,7 @@ export interface WordPatchResult {
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
   aiTextMarked: boolean;
+  hasAiText: boolean;
   /** How many of `takeOut` were taken out. */
   takenOut: number;
 }
@@ -203,26 +202,17 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     return fits ? source.n : null;
   };
   const importedByPlace = nodesByPlace(base.structure);
-  /**
-   * Resolving a change on a node within a Block, such as a line break someone removed, leaves
-   * the Block's fingerprint as it was (#858). An import from before changes were read made
-   * none of the file's, so only those it recorded count.
-   */
-  const changesResolvedOrMade = (element: Y.XmlElement, place: string): boolean => {
-    const imported = importedByPlace.get(place);
-    if (!imported) return false;
-    const now = changesWithin(element);
-    const before = [...importedChangesWithin(imported)].filter(
-      ([, request]) => proposalRequestOf(doc, request) !== null,
-    );
-    return before.length !== now.size || before.some(([key]) => !now.has(key));
-  };
-  const { kept: keptCitations, forceRewrite } = annotateKeptCitations(
+  const otherNotes = hasOtherWordNotes(current, base, doc);
+  const annotation = await annotateKeptCitations(
     doc,
     base,
     current,
     yOf,
     input.listed,
+    input.style.form === "note",
+    input.style.form === "note" ? (input.citationMarks?.([]) ?? null) : null,
+    firstReferenceOf(yOf, input.readOptions, input.style.id, input.formatCitations),
+    (element) => (input.readOptions.withheldFootnote?.(element) ?? null) !== null,
   );
   const editedNodes = new Map<NodeJSON, boolean>();
   const edited = (node: NodeJSON) => {
@@ -231,11 +221,11 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     const source = sourceOf(node);
     const element = yOf.get(node);
     const result =
-      forceRewrite.has(node) ||
+      annotation.forceRewrite.has(node) ||
       !source ||
       !element ||
       wordFingerprint(element) !== source.f ||
-      changesResolvedOrMade(element, source.n);
+      changesResolvedOrMade(doc, element, importedByPlace.get(source.n));
     editedNodes.set(node, result);
     return result;
   };
@@ -290,7 +280,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   await reserveIds(writer, target.ids, bookmarks);
   target.reserveBookmarks(bookmarks);
   const citationTracker = input.citationMarks?.(bookmarks) ?? null;
-  if (citationTracker) recordKeptCitationBookmarks(base, keptCitations, plan, citationTracker);
+  if (citationTracker) recordKeptCitationBookmarks(base, annotation.kept, plan, citationTracker);
   const review = new Review(
     input.review,
     target.ids,
@@ -345,12 +335,22 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         if (withheld !== null) return withheld;
       }
     }
-    return plainText(element);
+    return plainText(element, false, { withheldDocumentChip: options.withheldDocumentChip });
   };
   const written = new Map<NodeJSON, Written>();
   /** Every paragraph's text now, read once, so what reads it twice sees the same tokens. */
   const tokens = new Map<NodeJSON, Token[]>();
   const order: Written[] = [];
+  const editedNotes = prepareEditedNotes(doc, yOf, specialOf, textOf, reading);
+  const readPatchBlock = (element: Y.XmlElement | undefined): Block[] =>
+    element
+      ? replaceWalledChartsFor(
+          readBlock(element, options),
+          figureWriting,
+          element.doc,
+          input.blocks,
+        )
+      : [];
   const visit = (counterparts: readonly Counterpart[]) => {
     for (const counterpart of counterparts) {
       if (counterpart.kind === "paragraph") {
@@ -365,9 +365,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
           ),
         };
         tokens.set(counterpart.node, each.tokens ?? []);
-        if (counterpart.key !== null && !edited(counterpart.node)) continue;
-        written.set(counterpart.node, each);
-        order.push(each);
+        const include = counterpart.key === null || edited(counterpart.node);
+        if (include) written.set(counterpart.node, each);
+        editedNotes.addTo(order, each, include);
       } else if (counterpart.kind === "table" && counterpart.key !== null) {
         for (const row of counterpart.node.content ?? []) {
           const cells = (row.content ?? []).flatMap((cell) =>
@@ -378,7 +378,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         }
       } else if (counterpart.kind === "other" || counterpart.kind === "table") {
         const element = yOf.get(counterpart.node);
-        const blocks = element ? readBlock(element, options) : [];
+        const blocks = readPatchBlock(element);
         registerHeadings(counterpart.node, blocks, docxWriter);
         const each: Written = { blocks };
         written.set(counterpart.node, each);
@@ -396,7 +396,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     format: input.formatCitations,
     unverified: input.labels.unverified,
     figures: figureWriting,
+    otherNotes: otherNotes || (input.style.form === "note" && annotation.kept.length > 0),
   });
+  editedNotes.finish();
   for (const each of order) {
     if (each.blocks) {
       each.blocks = await input.withPictures(withholdWalledTextFigures(each.blocks, figureWriting));
@@ -426,7 +428,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       const known = written.get(node)?.blocks;
       if (known) return known;
       const element = yOf.get(node);
-      const blocks = element ? readBlock(element, options) : [];
+      const blocks = readPatchBlock(element);
       registerHeadings(node, blocks, docxWriter);
       return blocks;
     },
@@ -442,7 +444,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     styles,
     relationships: await relationshipsOf(pkg.zip, pkg.part),
     plan,
-    bibliography: await input.withPictures(bibliography),
+    bibliography: await input.withPictures(
+      annotation.expandedReferences && !hasNewCitation(current, doc, yOf) ? [] : bibliography,
+    ),
     reading,
     review,
     ids: target.ids,
@@ -453,7 +457,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   let keptFootnotes = new Set<string>();
   let addedFootnotes = 0;
   try {
-    text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
+    const trackedIds = input.review.trackAs === null ? null : () => target.ids.take("annotation");
+    text = mendPairs(base, docxWriter.finish(patch.write()), trackedIds);
+    text = comments.placeReplies(text, input.comments ?? [], review);
     ({ text, keptFootnotes, addedFootnotes } = repairOrphanedNoteRefs(
       base,
       text,
@@ -483,25 +489,14 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     base,
     current,
     plan,
-    edited: (footnote) => {
-      const id = footnote.attrs?.id;
-      const source = typeof id === "string" ? wordSourceOf(doc, id) : null;
-      const element = yOf.get(footnote);
-      return !source || !element || wordFingerprint(element) !== source.f;
-    },
+    edited: editedNotes.edited,
     withheld: (footnote) => {
       const element = yOf.get(footnote);
       return element ? (options.withheldFootnote?.(element) ?? null) : null;
     },
     // A note kept as is can't be a note inside a note: its text goes in.
-    tokensOf: (content) =>
-      currentTokens(
-        content,
-        (node) => (node.type === WORD_ATOM_NODE ? [] : specialOf(node)),
-        (node) => (node.type === WORD_ATOM_NODE ? copiedText(node) : textOf(node)),
-        reading,
-      ),
-    special: (inline) => docxWriter.inlineXml([inline], { note: true }),
+    tokensOf: editedNotes.tokensOf,
+    special: (inline, around) => docxWriter.inlineXml([inline], { note: true, around }),
     link: (kind, href) =>
       kind === "footnote" || !endnoteLinks
         ? target.link(href, true)
@@ -522,7 +517,15 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   await comments.flush(review.comments);
   await commentsExtended.flush(review.extended);
   await target.flush();
+  let leftTotals: string[] = [];
   if (text !== base.text) {
+    const track =
+      input.review.trackAs === null
+        ? undefined
+        : (xml: string, kind: "insert" | "delete") => {
+            const tracking = review.user(kind);
+            return tracking ? trackInline(xml, tracking, target.ids) : xml;
+          };
     // Read after the lists and styles new Blocks needed are written: the numbers are the file's now.
     const writtenStyles = readStyleTable((await writer.part(styles.name))?.root);
     const refreshed = refreshFields(
@@ -532,21 +535,20 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         numbering: readWordNumbering((await writer.part(numbering.name))?.root, writtenStyles),
         styles: writtenStyles,
       },
-      input.review.trackAs === null
-        ? undefined
-        : (xml, kind) => {
-            const tracking = review.user(kind);
-            return tracking ? trackInline(xml, tracking, target.ids) : xml;
-          },
+      track,
     );
-    if (refreshed !== text) writer.set(pkg.part, refreshed);
-    text = refreshed;
+    const totals = refreshTotals(base.root, refreshed, track, review.isUsers);
+    if (totals.text !== text) writer.set(pkg.part, totals.text);
+    text = totals.text;
+    leftTotals = totals.left;
   }
+  const unmarked = unmarkedComments(base.root, text);
   const takenOut = await takeOutComments(
     writer,
     pkg.part,
     documentRelationships,
     input.takeOut ?? new Set(),
+    unmarked,
   );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
   // With the User's edits tracked, the file still reads the old words until they are accepted.
@@ -557,22 +559,30 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
   await updateProperties(writer, reworded);
   // Tracked or not: accepting the changes leaves a header as it is.
-  const leftFigures =
+  const leftFigures = withTotals(
     text !== base.text &&
-    (await leftFiguresOf(
-      writer,
-      pkg.part,
-      documentRelationships,
-      importedByPlace,
-      current,
-      (node) => sourceOf(node)?.n ?? null,
-    ));
+      (await leftFiguresOf(
+        writer,
+        pkg.part,
+        documentRelationships,
+        importedByPlace,
+        current,
+        (node) => sourceOf(node)?.n ?? null,
+      )),
+    leftTotals,
+  );
 
   const report: WordExportReport = {
     notKept: [
       ...plan.losses,
       ...patch.losses,
-      ...commentLosses(current, input.comments ?? [], input.review.trackAs !== null),
+      ...commentLosses(
+        current,
+        input.comments ?? [],
+        input.review.trackAs !== null,
+        unmarked,
+        review.lostComments,
+      ),
     ],
     unknownParts: await unknownParts(writer),
     keptFurniture: keptFurniture(base.structure.blocks, current),
@@ -598,6 +608,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     checkComments: review.checkComments(),
     footnotes: docxWriter.footnoteCount + addedFootnotes,
     aiTextMarked: review.hasAiTextMarks(),
+    hasAiText: review.hasAiText(),
     takenOut,
   };
 }

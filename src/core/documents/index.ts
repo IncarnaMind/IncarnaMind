@@ -26,22 +26,15 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { LiveDocument } from "../../shared/citations";
 import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
-import { joinUnits, locationOf, quoteInUnits } from "../../shared/locations";
+import { joinUnits, quoteInUnits } from "../../shared/locations";
 import { hasPictureText, ownPart, picturePart } from "../../shared/pictureText";
 import { readableQuote } from "../../shared/readableQuote";
-import {
-  type FileLine,
-  looksLikeLabel,
-  parseTranscriptSpeakers,
-  readStoredSpeakers,
-  splitsHold,
-} from "../../shared/speakers";
+import { parseTranscriptSpeakers, readStoredSpeakers, splitsHold } from "../../shared/speakers";
 import {
   type Anchor,
   anchorsOf,
   cellNumber,
   type TextUnit,
-  transcriptCueLines,
   type UnitKind,
   type UnitLabel,
   type UnitText,
@@ -82,6 +75,7 @@ import type { SearchEmbedder } from "../embedding/active";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Folders } from "../folders";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
+import { isRefusedWrite } from "../refusedWrites";
 import type { Database, SqlValue } from "../storage";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
@@ -120,12 +114,16 @@ import {
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
+import { hiddenWordsIn, hiddenWordsOf } from "./hiddenWords";
 import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
-import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
+import { NOT_STOPPED } from "./libraryHelpers";
+import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
+import { createMetadataFill } from "./metadataFill";
+import { METADATA_VERSION } from "./metadataVersion";
 import {
   notReadLineOfPages,
   notReadLineOfParts,
@@ -135,7 +133,8 @@ import {
 import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
-import { createPassageIndex } from "./passageIndex";
+import { countStops, createOpenings } from "./openings";
+import { createKeywordUpgrader, createPassageIndex } from "./passageIndex";
 import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { createPictureQueue } from "./pictures/queue";
@@ -143,10 +142,9 @@ import { createPictureStore } from "./pictures/store";
 import {
   CURRENT_SINCE,
   HAN_CURRENT_SINCE,
+  KEYWORDS_INDEX_VERSION,
   type KeywordsJob,
-  METADATA_VERSION,
   MISNAMED_CURRENT_SINCE,
-  OWN_INDEX_CURRENT_SINCE,
   PDF_PASSAGES_CURRENT_SINCE,
   PICTURES_CURRENT_SINCE,
   PROCESSING_VERSION,
@@ -167,10 +165,19 @@ import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { createRefusedReads } from "./refusedReads";
+import { createRefusedScans } from "./refusedScans";
+import {
+  forgetRestatedQuotes,
+  type RestatedHooks,
+  restatedQuotesOf,
+  restateQuotes,
+} from "./restatedQuotes";
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
+import { waitingFromAnotherReader } from "./scan/otherReader";
 import { MIN_PAGE_TEXT } from "./scan/pages";
+import { keepScannedPdfs } from "./scannedPdfsKept";
 import {
   bestPassagesOf,
   distinctPassages,
@@ -188,7 +195,6 @@ import {
   phraseDocuments,
   rankedPage,
   type SearchPage,
-  textSearch,
   type WindowedPassage,
   windowedPassagesBySeq,
   wordsHeld,
@@ -201,11 +207,17 @@ import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createStillReading } from "./stillReading";
-import { storeChanges } from "./storeChanges";
+import { recordReadAgain, storeChanges } from "./storeChanges";
 import { createStoredText } from "./storedText";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
+import { textSearch } from "./textSearch";
 import { withTitle } from "./title";
+import {
+  transcriptFileLines,
+  transcriptSaidAt,
+  validateTranscriptSpeakers,
+} from "./transcriptSearch";
 import {
   readUnitsInPages,
   type UnitsInPages,
@@ -230,6 +242,7 @@ const HAS_HAN = "*[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]*";
 
 interface DocumentRow extends DocumentMapperRow {
   indexed_read_hidden_sheets: number;
+  stops: number;
 }
 
 /**
@@ -331,8 +344,8 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   embedding_model, embedding_model_b, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
-  file_created_ns, file_properties, speakers, text_encoding, vault_root, aliases, created_at,
-  updated_at`;
+  file_created_ns, file_properties, saved_from, speakers, text_encoding, vault_root, aliases, created_at,
+  updated_at, stops`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
 const ownFileOf = (row: Pick<DocumentRow, "own_file" | "counted_as_evidence">): OwnFile | null =>
@@ -496,7 +509,7 @@ export interface DocumentImage {
   type: string;
 }
 
-export interface DocumentsOptions {
+export interface DocumentsOptions extends RestatedHooks {
   db: Database;
   dataDir: string;
   /** Folders of IncarnaMind's own outside the data folder (`Paths.ownFolders`). */
@@ -607,7 +620,6 @@ export function createDocuments(options: DocumentsOptions) {
   const { textRecognition } = options;
   /** Where reading each Document's scanned pages is, while its job reads them (#397). */
   const scanProgress = new Map<string, DocumentScanProgress>();
-  const stillReading = createStillReading(db);
 
   /** The scanned pages of a Document's current version that couldn't be read (see "pages-unread"). */
   const unreadPages = (row: Pick<DocumentRow, "id" | "content_hash">): number[] =>
@@ -729,6 +741,23 @@ export function createDocuments(options: DocumentsOptions) {
     db.get<DocumentRow>(`SELECT ${COLUMNS} FROM documents WHERE id = ? AND deleted_at IS NULL`, [
       id,
     ]);
+
+  try {
+    countStops(db, now, (id) => {
+      const row = find(id);
+      if (row?.processing_version === 0) clearStaged(db, now, id);
+      return row ? indexedStatus(row) : null;
+    });
+  } catch (error) {
+    if (!isRefusedWrite(error)) throw error;
+    reportError(error);
+  }
+  const openings = createOpenings(db, reportError);
+  const stillReading = createStillReading(db);
+  openings.addJobs((id) => {
+    const row = find(id);
+    return row !== undefined && (underWay(row) || stillReading.early(row));
+  });
 
   function insertSnapshot(
     id: string,
@@ -936,6 +965,7 @@ export function createDocuments(options: DocumentsOptions) {
   const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
     ...(unasked && row.processing_version > 0 && { unasked: true as const }),
+    ...(unasked && row.stops > 0 && { alone: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -955,6 +985,19 @@ export function createDocuments(options: DocumentsOptions) {
           ? { reader: textRecognition.reader, keep: null }
           : null,
   });
+
+  /**
+   * The app ends in good order: a Document being read goes on at the next start. One still
+   * "extracting" then is one whose reading may have stopped the app (see `unfinished`).
+   */
+  const endReading = () => {
+    openings.putAllOff();
+    db.run(
+      `UPDATE documents SET status = 'queued', updated_at = ?
+       WHERE deleted_at IS NULL AND status = 'extracting'`,
+      [now()],
+    );
+  };
 
   const setStatus = (id: string, status: DocumentStatus) =>
     db.run("UPDATE documents SET status = ?, updated_at = ? WHERE id = ?", [status, now(), id]);
@@ -1008,7 +1051,9 @@ export function createDocuments(options: DocumentsOptions) {
     coordinator.embedWithCurrentModel(true);
   };
 
-  const { index, reindexPassages } = createPassageIndex(db);
+  const { index, reindexPassages, keywordJob } = createPassageIndex(db, (id, hash, a, b) =>
+    pageTexts(id, hash, a, b),
+  );
   const resolveVaultLinks = createVaultLinkResolver(db);
   const indexName = (id: string, name: string, aliases?: string | null) =>
     indexDocumentName(db, id, name, aliases);
@@ -1030,6 +1075,7 @@ export function createDocuments(options: DocumentsOptions) {
     now,
     insertPassages,
     citedUnits: options.citedUnits,
+    openings,
   });
 
   const { samePassages, pageTextChange, passagesFitPages } = createStoredText(db, pictureStore);
@@ -1086,6 +1132,8 @@ export function createDocuments(options: DocumentsOptions) {
     replaced: boolean;
     /** Some of its Passages were replaced, the rest kept (`storeTheRest`). */
     changed?: boolean;
+    /** Speakers changed mid-staging; queue an off-thread keyword upgrade after finalize. */
+    speakersStale?: boolean;
   }
 
   /**
@@ -1097,7 +1145,7 @@ export function createDocuments(options: DocumentsOptions) {
   /** Stored early, its file still there: a moved file's pages aren't being read. */
   const readingOn = (row: DocumentRow) => stillReading.early(row) && row.file_status !== "missing";
 
-  /** The last store of a version stored early (#3289). Run in a transaction. */
+  /** The last store of a version stored early (#3289), or read again (#5198). Run in a transaction. */
   function storeTheRest(
     row: DocumentRow,
     result: Extract<ProcessingResult, { outcome: "ready" }>,
@@ -1119,6 +1167,30 @@ export function createDocuments(options: DocumentsOptions) {
     return { status: changed.status, replaced: false, changed: changed.passages };
   }
 
+  /** Stores what the bytes a Document was read from read as now (#5198). Run in a transaction. */
+  function storeReadAgain(
+    row: DocumentRow,
+    result: Extract<ProcessingResult, { outcome: "ready" }>,
+    readHiddenSheets: boolean,
+    at: string,
+  ): Recorded {
+    const { contentHash, pages } = result;
+    const version = { documentId: row.id, contentHash };
+    const cited = options.citedQuotes?.(row.id) ?? [];
+    const restated = restateQuotes(db, version, pages, cited, at, hiddenWordsIn(result.parts));
+    const recorded = storeTheRest(row, result, at);
+    if (row.keywords_version < KEYWORDS_INDEX_VERSION) {
+      reindexPassages(
+        row.id,
+        new Map(result.passages.map((passage) => [passage.position, passage])),
+      );
+    }
+    recordReadAgain(db, row.id, { ...result, readHiddenSheets });
+    if (row.kind === "markdown") syncVaultAliases(db, row.id);
+    if (restated.length > 0) options.quotesRestated?.(version, pages, restated);
+    return recorded;
+  }
+
   /**
    * Writes a job's result: the version read replaces the Passages of an
    * earlier processing, and its pages replace those of the same version;
@@ -1135,6 +1207,8 @@ export function createDocuments(options: DocumentsOptions) {
     job: ProcessingJob,
     read: ProcessingResult,
     staged = false,
+    stagedSpeakers: string | null = null,
+    speakersChanged = false,
   ): Recorded | undefined {
     if (read.outcome === "stopped") return undefined;
     let taken: ProcessingResult = read;
@@ -1169,13 +1243,13 @@ export function createDocuments(options: DocumentsOptions) {
       // name from an older pipeline; its name match would then count twice (#2042).
       if (
         (result.outcome !== "ready" || keptReading !== null) &&
-        row.keywords_version < OWN_INDEX_CURRENT_SINCE
+        row.keywords_version < KEYWORDS_INDEX_VERSION
       ) {
         reindexPassages(row.id);
         // The rows are this version's now; the Passages they were built from, and so the
         // version the next start reads the file for, are not (#2185).
         db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
-          BigInt(PROCESSING_VERSION),
+          BigInt(KEYWORDS_INDEX_VERSION),
           row.id,
         ]);
       }
@@ -1221,23 +1295,29 @@ export function createDocuments(options: DocumentsOptions) {
       if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
         if (kept !== null) {
-          const textKind =
-            row.kind === "text" ||
-            row.kind === "markdown" ||
-            row.kind === "csv" ||
-            row.kind === "html";
+          const crashed = result.outcome === "crashed";
+          const same = result.outcome === "failed" && result.contentHash === row.content_hash;
           // On an upgrade of the exact same bytes, a ready text Document never fails or drops its
           // Passages due to a binary or misnamed refusal (#4032); advance its version so the
           // upgrade does not repeat.
           const sameBytesTextRefusal =
-            textKind &&
-            result.outcome === "failed" &&
-            (result.reason === "binary" || result.reason === "misnamed") &&
-            result.contentHash === row.content_hash;
-          if (sameBytesTextRefusal) {
+            ["text", "markdown", "csv", "html"].includes(row.kind) &&
+            same &&
+            (result.reason === "binary" || result.reason === "misnamed");
+          // The same bytes read again of the app's own accord keep what they had: nobody asked
+          // (#5198). A crashed reader doesn't say which bytes, so the file is compared once more.
+          const readAgain =
+            job.unasked && row.processing_version < PROCESSING_VERSION && (same || crashed);
+          if (sameBytesTextRefusal || readAgain) {
+            if (!sameBytesTextRefusal)
+              log.warn("documents.readAgainFailed", {
+                documentId: row.id,
+                outcome: result.outcome,
+              });
             db.run(
-              `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
-                 processing_version = ?, updated_at = ?
+              `UPDATE documents SET status = ?, processing_version = ?, updated_at = ?
+                 ${sameBytesTextRefusal ? ", failure_reason = NULL, failure_message = NULL" : ""}
+                 ${crashed ? ", file_mtime_ms = NULL" : ""}
                WHERE id = ?`,
               [kept, BigInt(PROCESSING_VERSION), at, row.id],
             );
@@ -1304,7 +1384,7 @@ export function createDocuments(options: DocumentsOptions) {
       // NAME_INDEX_CURRENT_SINCE, still holds its name in every Passage's row (#2042). Kept
       // windows and joined in place Passages aren't the rebuilt ones, so the words come from
       // the stored text, never from a rebuilt Passage at the same position.
-      if (unchanged && row.keywords_version < OWN_INDEX_CURRENT_SINCE) {
+      if (unchanged && row.keywords_version < KEYWORDS_INDEX_VERSION) {
         if (passagesSame) {
           reindexPassages(
             row.id,
@@ -1314,15 +1394,22 @@ export function createDocuments(options: DocumentsOptions) {
           reindexPassages(row.id);
         }
       }
+      if (!unchanged || staged) reembedding.delete(job.documentId);
+      if (
+        result.outcome === "ready" &&
+        reread &&
+        !unchanged &&
+        !staged &&
+        row.processing_version >= HAN_CURRENT_SINCE
+      ) {
+        return storeReadAgain(row, result, job.readHiddenSheets === true, at);
+      }
       if (!unchanged && !staged) {
-        reembedding.delete(job.documentId);
         db.run(
           `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
            WHERE document_id = ? AND deleted_at IS NULL`,
           [at, at, job.documentId],
         );
-      } else if (staged) {
-        reembedding.delete(job.documentId);
       }
       if (result.outcome === "crashed") {
         db.run(
@@ -1384,6 +1471,12 @@ export function createDocuments(options: DocumentsOptions) {
         : !model.isSwitching?.() && status === "embedding" && activeSlot === 1
           ? model.id
           : null;
+      const speakersStale =
+        result.outcome === "ready" &&
+        !unchanged &&
+        staged &&
+        row.kind === "transcript" &&
+        (speakersChanged || row.speakers !== stagedSpeakers);
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
            unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?,
@@ -1391,7 +1484,8 @@ export function createDocuments(options: DocumentsOptions) {
            embedding_model_b = ?, embedding_dimensions_b = CASE WHEN ? THEN embedding_dimensions_b END,
            version_since = CASE WHEN content_hash = ? OR ? THEN version_since ELSE ? END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
-           title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
+           title = ?, file_properties = ?, saved_from = ?, metadata_version = ?, text_encoding = ?,
+           updated_at = ?
          WHERE id = ?`,
         [
           status,
@@ -1403,7 +1497,7 @@ export function createDocuments(options: DocumentsOptions) {
           parts,
           result.outcome === "ready" && job.readHiddenSheets ? 1 : 0,
           BigInt(PROCESSING_VERSION),
-          BigInt(PROCESSING_VERSION),
+          BigInt(speakersStale ? KEYWORDS_INDEX_VERSION - 1 : KEYWORDS_INDEX_VERSION),
           nextModel0,
           unchanged ? 1 : 0,
           nextModel1,
@@ -1416,6 +1510,7 @@ export function createDocuments(options: DocumentsOptions) {
           result.creationDate,
           result.title,
           storedFileProperties(result.properties),
+          result.savedFrom ?? null,
           BigInt(METADATA_VERSION),
           textEncoding,
           at,
@@ -1425,8 +1520,18 @@ export function createDocuments(options: DocumentsOptions) {
       // What the User edited, or Look up filled, stays; the rest is this version's.
       writeFileReference(db, job.documentId, result.reference, at);
       if (row.kind === "markdown") syncVaultAliases(db, row.id);
-      return { status, replaced: !unchanged };
+      if (
+        result.outcome === "ready" &&
+        !unchanged &&
+        !staged &&
+        row.kind === "transcript" &&
+        row.speakers !== null
+      ) {
+        reindexPassages(job.documentId);
+      }
+      return { status, replaced: !unchanged, ...(speakersStale && { speakersStale: true }) };
     });
+    if (recorded?.speakersStale) upgradeKeywordIndex();
     // After the row names this version, so each quote is cited against the pages it came with.
     if (recorded && taken.outcome === "ready" && taken.fileAnnotations) {
       options.fileAnnotations?.(job.documentId, taken.contentHash, taken.fileAnnotations);
@@ -1437,63 +1542,14 @@ export function createDocuments(options: DocumentsOptions) {
   // Set below, once the library exists: works out whether an unreadable file is gone.
   let checkFile = (_path: string) => {};
 
-  /**
-   * Sends the next stale Document's keyword job; called after each one answers.
-   * Null while none is under way (#2042).
-   */
-  let keywordUpgradeNext: (() => void) | null = null;
-
-  /**
-   * Rewrites the keyword rows of the Documents an older version indexed, one
-   * Document per job and per transaction, after the first window: the worker
-   * segments each Passage's stored text off the core's thread, and the name row,
-   * the rows and the keyword version are written together, so no word of a name
-   * is ever counted twice (#2042). Its Passages, and the version that says which
-   * pipeline read them, are left as the last read left them (#2185).
-   */
-  function upgradeKeywordIndex(): void {
-    if (closed || keywordUpgradeNext) return;
-    const stale = db.all<{ id: string }>(
-      `SELECT id FROM documents d
-       WHERE d.deleted_at IS NULL AND d.keywords_version < ?
-         AND d.status IN ('ready', 'embedding', 'waiting-for-model')
-         AND EXISTS (SELECT 1 FROM passages p
-                     WHERE p.document_id = d.id AND p.deleted_at IS NULL)
-       ORDER BY d.created_at, d.rowid`,
-      [BigInt(OWN_INDEX_CURRENT_SINCE)],
-    );
-    const queue = stale.map((row) => row.id);
-    const next = () => {
-      for (;;) {
-        if (closed) {
-          keywordUpgradeNext = null;
-          return;
-        }
-        const id = queue.shift();
-        if (id === undefined) {
-          keywordUpgradeNext = null;
-          return;
-        }
-        const row = find(id);
-        if (!row || row.keywords_version >= OWN_INDEX_CURRENT_SINCE) continue;
-        const passages = db.all<{ seq: number; text: string }>(
-          `SELECT seq, text FROM passages
-           WHERE document_id = ? AND deleted_at IS NULL ORDER BY position`,
-          [id],
-        );
-        if (passages.length === 0) continue;
-        processor.enqueue({
-          task: "keywords",
-          documentId: id,
-          contentHash: row.content_hash ?? "",
-          passages,
-        });
-        return;
-      }
-    };
-    keywordUpgradeNext = next;
-    next();
-  }
+  const keywordUpgrader = createKeywordUpgrader({
+    db,
+    isClosed: () => closed,
+    find,
+    keywordJob,
+    enqueue: (job) => processor.enqueue(job),
+  });
+  const upgradeKeywordIndex = keywordUpgrader.start;
 
   /** Text jobs under way, each with what takes its Units, or null for a file that can't be read. */
   const textReads = new Map<TextJob, (pages: TextUnit[] | null) => void>();
@@ -1641,7 +1697,7 @@ export function createDocuments(options: DocumentsOptions) {
   function writeKeywordUpgrade(job: KeywordsJob, result: WorkerResult): void {
     if (result.outcome !== "keywords" || result.documentId !== job.documentId) return;
     const row = find(job.documentId);
-    if (!row || row.keywords_version >= OWN_INDEX_CURRENT_SINCE) return;
+    if (!row || row.keywords_version >= KEYWORDS_INDEX_VERSION) return;
     if ((row.content_hash ?? "") !== job.contentHash) return;
     const live = new Set(
       db
@@ -1664,7 +1720,7 @@ export function createDocuments(options: DocumentsOptions) {
       // The rows are this version's; the Passages they were built from are not, and only a
       // read can say they are (#2185).
       db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
-        BigInt(PROCESSING_VERSION),
+        BigInt(KEYWORDS_INDEX_VERSION),
         found.id,
       ]);
     });
@@ -1677,6 +1733,7 @@ export function createDocuments(options: DocumentsOptions) {
 
   const processor = createProcessor({
     scansAtOnce: options.scansAtOnce,
+    background: db.background,
     onStart(job, warm) {
       reading.started(job.documentId, warm);
       const row = find(job.documentId);
@@ -1691,6 +1748,17 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
+    onOpen(job) {
+      if (job.task === "process" || job.task === "metadata") openings.opened(job, job.documentId);
+    },
+    onRefused(job, error) {
+      if (job.task === "process") readRefused(job.documentId, error);
+      else {
+        if (job.task === "metadata") metadata.refused();
+        reportError(error);
+      }
+    },
+    onClosed: openings.closed,
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
       // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.
@@ -1761,8 +1829,12 @@ export function createDocuments(options: DocumentsOptions) {
     onKeywords(job, result) {
       try {
         writeKeywordUpgrade(job, result);
+      } catch (error) {
+        // The others wait for the next start, as each would be refused in its turn.
+        if (isRefusedWrite(error)) keywordUpgrader.stop();
+        throw error;
       } finally {
-        keywordUpgradeNext?.();
+        keywordUpgrader.advance();
       }
     },
     onEarly(job, result) {
@@ -1772,45 +1844,10 @@ export function createDocuments(options: DocumentsOptions) {
       try {
         settle(job, result, false);
       } catch (error) {
-        scanProgress.delete(job.documentId);
-        refusedReads.add(job.documentId, error);
+        readRefused(job.documentId, error);
       }
     },
-    onMetadata(job, result) {
-      metadataQueued = false;
-      if (result.outcome === "read") {
-        // Only for the version read, and unless processing it again read it meanwhile.
-        const written = db.transaction(() => {
-          const at = now();
-          const updated = db.get<{ id: string }>(
-            `UPDATE documents SET creation_date = ?, title = ?, file_properties = ?,
-               metadata_version = ?, updated_at = ?
-             WHERE id = ? AND content_hash = ? AND metadata_version < ? AND deleted_at IS NULL
-             RETURNING id`,
-            [
-              result.creationDate,
-              result.title,
-              storedFileProperties(result.properties),
-              BigInt(METADATA_VERSION),
-              at,
-              job.documentId,
-              job.contentHash,
-              BigInt(METADATA_VERSION),
-            ],
-          );
-          if (updated) writeFileReference(db, job.documentId, result.reference, at);
-          return updated !== undefined;
-        });
-        // Its reference record is new, whatever else was found.
-        const row = written ? find(job.documentId) : undefined;
-        if (row) emitStatus(toDocument(row));
-      } else {
-        // The file changed (processing the new version reads its date), can't
-        // be read now, or stopped the worker: tried again at the next start.
-        metadataSkipped.add(job.documentId);
-      }
-      readNextMetadata();
-    },
+    onMetadata: (job, result) => metadata.read(job, result),
   });
 
   /**
@@ -1845,9 +1882,11 @@ export function createDocuments(options: DocumentsOptions) {
     result: ProcessingResult,
     early: boolean,
     staged: boolean,
+    stagedSpeakers: string | null = null,
+    speakersChanged = false,
   ): void {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
-    const recorded = record(job, result, staged);
+    const recorded = record(job, result, staged, stagedSpeakers, speakersChanged);
     if (recorded === undefined) return; // deleted, or queued again, while processing
     refusedReads.stored(job.documentId);
     pictures?.again(job.documentId);
@@ -1872,6 +1911,7 @@ export function createDocuments(options: DocumentsOptions) {
         process(job.documentId);
         return;
       }
+      if (!result.onlineOnly) refusedScans.add(job.documentId);
       checkFile(job.file);
     }
     if (status === "ready") {
@@ -1906,12 +1946,22 @@ export function createDocuments(options: DocumentsOptions) {
       indexedStatus(row) === null &&
       !hasLivePages(db, row.id)
     ) {
-      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () =>
-        finishSettle(job, result, false, true),
+      chunkedRecorder.start(
+        job,
+        result as Extract<ProcessingResult, { outcome: "ready" }>,
+        (s, changed) => {
+          finishSettle(job, result, false, true, s, changed);
+          openings.rested(job.documentId);
+        },
       );
       return;
     }
     finishSettle(job, result, early, false);
+  }
+
+  function readRefused(documentId: string, error: unknown): void {
+    scanProgress.delete(documentId);
+    refusedReads.add(documentId, error);
   }
 
   const pictures =
@@ -1923,9 +1973,10 @@ export function createDocuments(options: DocumentsOptions) {
       stillReading: () => stillReading.all().map(({ documentId }) => documentId),
       password: async (id) => options.pdfPassword?.(id),
       onlineOnly: onlineOnlyAt,
+      onHeld: (path) => checkFile(path),
       added(id) {
         vectors.restoreDocument(id);
-        embedWithCurrentModel(true, [id]);
+        db.background(() => embedWithCurrentModel(true, [id]));
         announce(id, true);
       },
       log,
@@ -1935,56 +1986,38 @@ export function createDocuments(options: DocumentsOptions) {
   const observedVersions = createObservedVersionTracker({
     stateOf: (id) => processor.stateOf(id),
     prioritize: (id) => processor.prioritize(id),
-    toQueued: (id) => (writeQueued(db, now, id) ? () => announce(id) : () => {}),
+    toQueued: (id) => {
+      openings.forget(id);
+      return writeQueued(db, now, id) ? () => announce(id) : () => {};
+    },
     toProcess,
   });
-  /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
-  const metadataSkipped = new Set<string>();
-  /** Whether a metadata job is queued or under way: there is at most one. */
-  let metadataQueued = false;
   let closed = false;
 
-  /**
-   * The one-time fill of creation dates (#53): queues a metadata job for the
-   * next Document whose metadata this version hasn't read (see
-   * `METADATA_VERSION`; every Document from before migration 24), most
-   * recently added first. Its text isn't extracted again and nothing is
-   * embedded: the job reads the creation date in the file's metadata, and
-   * the year written in the stored first Unit. One job at a time, each
-   * queued when the last is done, so processing jobs queued meanwhile go
-   * first. Documents being processed (which reads their date), in a paused
-   * Linked folder, whose file isn't there, or skipped this session wait for
-   * a later turn: at the next start, or when their folder is resumed.
-   */
-  function readNextMetadata(): void {
-    if (closed || metadataQueued) return;
-    const row = db.get<Pick<DocumentRow, "id" | "kind" | "path" | "content_hash">>(
-      `SELECT d.id, d.kind, d.path, d.content_hash FROM documents d
-       WHERE d.deleted_at IS NULL AND d.metadata_version < ?
-         AND d.status NOT IN ('queued', 'extracting') AND d.file_status = 'available'
-         AND d.id NOT IN (SELECT value FROM json_each(?))
-         AND NOT EXISTS (SELECT 1 FROM linked_folders l
-                         WHERE l.id = d.linked_folder_id AND l.paused = 1 AND l.deleted_at IS NULL)
-       ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
-      [BigInt(METADATA_VERSION), JSON.stringify([...metadataSkipped])],
-    );
-    if (!row) return;
-    const firstUnit = db.get<UnitRow>(
-      `SELECT page, text, kind, label, anchors FROM document_pages
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
-       ORDER BY page LIMIT 1`,
-      [row.id, row.content_hash],
-    );
-    metadataQueued = true;
-    processor.enqueue({
-      task: "metadata",
-      documentId: row.id,
-      kind: row.kind as DocumentKind,
-      file: row.path,
-      contentHash: row.content_hash,
-      firstUnit: firstUnit ? ownPart(toUnitText(firstUnit)).text : null,
-    });
-  }
+  const metadata = createMetadataFill({
+    db,
+    now,
+    isClosed: () => closed,
+    enqueue: processor.enqueue,
+    firstUnit(id, contentHash) {
+      const unit = db.get<UnitRow>(
+        `SELECT page, text, kind, label, anchors FROM document_pages
+         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
+         ORDER BY page LIMIT 1`,
+        [id, contentHash],
+      );
+      return unit ? ownPart(toUnitText(unit)).text : null;
+    },
+    written: (id, again) => {
+      const row = find(id);
+      if (row) emitStatus(toDocument(row));
+      if (row && again && !isPaused(id)) processor.enqueue(jobFor(row, false, true));
+    },
+    reportError,
+  });
+
+  openings.addJobs(metadata.waitsFor);
+  if (textRecognition) openings.addJobs((id) => pictureStore.waitsFor(id, textRecognition.reader));
 
   /**
    * Writes that a Document is to be processed. What it returns queues it, replacing a job not yet
@@ -1998,6 +2031,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (row.processing_version === 0) {
         clearStaged(db, now, id, textCopies.forget, chunkedRecorder.recording(id));
       }
+      openings.forget(id);
       return writeQueued(db, now, id);
     });
     return () => {
@@ -2015,10 +2049,17 @@ export function createDocuments(options: DocumentsOptions) {
     toProcess(id, priority, keepObserved)();
 
   function readInBackground(): void {
-    readNextMetadata();
+    metadata.readNext();
     pictures?.wake();
   }
 
+  function readOn(id: string): void {
+    const row = find(id);
+    if (!row || !stillReading.early(row) || isPaused(id) || processor.has(id)) return;
+    processor.enqueue(jobFor(row, false, true));
+  }
+
+  const refusedScans = createRefusedScans({ readOn, reportError });
   const refusedReads = createRefusedReads({
     db,
     now,
@@ -2098,28 +2139,16 @@ export function createDocuments(options: DocumentsOptions) {
       .map(toUnitText);
   }
 
-  /** A Transcript's lines as its current version's Units hold them: each cue with its label. */
-  function transcriptLines(documentId: string, contentHash: string): FileLine[] {
-    return transcriptCueLines(pageTexts(documentId, contentHash, null, null)).flatMap((line) =>
-      line.label ? [{ ...line, label: line.label }] : [],
-    );
-  }
-
-  /**
-   * When the words a text search found in a Transcript were said (#2528): the start of the line
-   * the words from the first one found are in, else of the first line holding that word.
-   */
-  function saidAt(match: DocumentTextMatch): DocumentTextMatch {
+  const saidAt = (match: DocumentTextMatch, query?: string): DocumentTextMatch => {
     const row = find(match.documentId);
-    const first = match.highlights[0];
-    if (row?.kind !== "transcript" || !first) return match;
-    const units = pageTexts(row.id, row.content_hash, match.pageFrom, match.pageTo);
-    const following = match.excerpt.slice(first.start).replace(/…$/, "");
-    const word = match.excerpt.slice(first.start, first.end);
-    const ranges = quoteInUnits(units, following) ?? quoteInUnits(units, word);
-    const location = ranges ? locationOf(units, ranges) : null;
-    return location?.kind === "time" ? { ...match, atMs: location.from } : match;
-  }
+    if (row?.kind !== "transcript") return match;
+    return transcriptSaidAt(
+      match,
+      pageTexts(row.id, row.content_hash, match.pageFrom, match.pageTo),
+      row.speakers,
+      query,
+    );
+  };
 
   /**
    * The Documents whose text or printed page names may hold a Bates number, from the keyword
@@ -2310,7 +2339,22 @@ export function createDocuments(options: DocumentsOptions) {
         if (contentHash !== undefined) observedVersions.noteInFlight(id, contentHash, false);
         if (find(id)?.status === "queued" && !processor.has(id)) process(id);
       },
-      announce,
+      announce: (id, unchanged) => {
+        const row = find(id);
+        if (
+          row?.file_status === "available" &&
+          row.status !== "queued" &&
+          row.status !== "extracting" &&
+          !library.blocked(row.path)
+        ) {
+          savedAgain.clear(id);
+          if (!isPaused(id)) {
+            pictures?.again(id);
+            pictures?.wake();
+          }
+        }
+        announce(id, unchanged);
+      },
       added: (id) => options.onFound?.(id),
       handedCopyAt: (path) => options.handedCopyAt?.(path) ?? null,
       moved: (ids) => {
@@ -2336,6 +2380,8 @@ export function createDocuments(options: DocumentsOptions) {
       },
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
+      restore,
+      restored: (ids) => restored(ids, true),
       paused: (linkedFolderId, paused) => {
         const rows = db.all<DocumentRow>(
           `SELECT ${COLUMNS} FROM documents
@@ -2392,17 +2438,18 @@ export function createDocuments(options: DocumentsOptions) {
   // name, which this version moved out of each Passage's keyword row (see
   // `NAME_INDEX_CURRENT_SINCE`), and that is rewritten in place below.
   db.transaction(() => {
+    keepScannedPdfs(db, now());
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL
          AND processing_version < coalesce(json_extract(?, '$.' || kind), ?)
-         AND status IN ('ready', 'embedding', 'waiting-for-model')`,
+         AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}`,
       [now(), JSON.stringify(CURRENT_SINCE), BigInt(PROCESSING_VERSION)],
     );
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL AND processing_version < ?
-         AND status IN ('ready', 'embedding', 'waiting-for-model')
+         AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}
          AND (name GLOB ? OR EXISTS (SELECT 1 FROM passages p
                                      WHERE p.document_id = documents.id
                                        AND p.deleted_at IS NULL AND p.text GLOB ?))`,
@@ -2442,7 +2489,7 @@ export function createDocuments(options: DocumentsOptions) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND kind IN ('pdf', 'image') AND processing_version < ?
-           AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text')
+           AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text') AND ${NOT_STOPPED}
            AND (status = 'no-text' OR EXISTS (
              SELECT 1 FROM document_pages dp
              WHERE dp.document_id = documents.id AND dp.content_hash = documents.content_hash
@@ -2453,7 +2500,7 @@ export function createDocuments(options: DocumentsOptions) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND kind = 'web' AND processing_version < ?
-           AND status IN ('ready', 'embedding', 'waiting-for-model')
+           AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}
            AND EXISTS (
              SELECT 1 FROM web_page_pictures wp
              WHERE wp.document_id = documents.id AND wp.content_hash = documents.content_hash
@@ -2478,7 +2525,7 @@ export function createDocuments(options: DocumentsOptions) {
   // for want of it are read (#397).
   textRecognition?.onReady(() => {
     if (closed) return;
-    pictures?.wake();
+    pictures?.awake();
     for (const { id, path } of db.all<{ id: string; path: string }>(
       `SELECT id, path FROM documents
        WHERE deleted_at IS NULL AND file_status = 'available'
@@ -2501,57 +2548,18 @@ export function createDocuments(options: DocumentsOptions) {
      ORDER BY created_at, rowid`,
   );
   // After a better reader came, many scans are read again: their Citations are found at once.
-  const upgraded = textRecognition
-    ? db
-        .all<{ document_id: string }>(
-          `SELECT DISTINCT dp.document_id FROM documents d
-           JOIN document_pages dp ON dp.document_id = d.id AND dp.content_hash = d.content_hash
-           WHERE d.deleted_at IS NULL AND d.kind IN ('pdf', 'image') AND d.status IN ('queued', 'extracting')
-             AND dp.deleted_at IS NULL AND json_extract(dp.label, '$.scan.reader') != ?`,
-          [textRecognition.reader],
-        )
-        .map((each) => each.document_id)
-    : [];
+  const upgraded = textRecognition ? waitingFromAnotherReader(db, textRecognition.reader) : [];
   if (upgraded.length > 0 && options.citedUnits) {
     const byDocument = new Map<string, CitedUnits[]>(upgraded.map((id) => [id, []]));
     for (const units of options.citedUnits(upgraded)) byDocument.get(units.documentId)?.push(units);
     citedAtStart = byDocument;
   }
-  // A Document read well before, being read again for a newer pipeline, isn't what stopped the app.
-  const rereadForNewerPipeline = (row: DocumentRow) =>
-    row.processing_version <
-      (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
-        PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
-    if (row.status === "extracting") {
-      if (!rereadForNewerPipeline(row)) {
-        // Read again by itself, what stopped the app could stop it again, at every start.
-        db.run(
-          `UPDATE documents SET status = ?, failure_reason = 'app-stopped',
-             failure_message = ?, updated_at = ? WHERE id = ?`,
-          [
-            indexedStatus(row) ?? "failed",
-            "The app stopped while it was being read.",
-            now(),
-            row.id,
-          ],
-        );
-        continue;
-      }
-      db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
-        now(),
-        row.id,
-      ]);
-    }
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
-  for (const { documentId } of stillReading.all()) {
-    const row = find(documentId);
-    if (!row || !stillReading.early(row) || isPaused(row.id)) continue;
-    if (!processor.has(row.id)) processor.enqueue(jobFor(row, false, true));
-  }
+  for (const { documentId } of stillReading.all()) readOn(documentId);
   citedAtStart = null;
 
   /**
@@ -2764,12 +2772,12 @@ export function createDocuments(options: DocumentsOptions) {
   const checkHybrid = hybridSearch(checkKeywordSearch);
 
   /** The live Document whose file is to be opened, checked against the disk first. */
-  async function openablePath(idInput: unknown): Promise<DocumentRow> {
+  async function openablePath(idInput: unknown, inBackground = false): Promise<DocumentRow> {
     const id = parseId(idInput);
     const before = find(id);
     if (!before) throw new NotFoundError({ key: "error.document.notFound" });
     // A file is looked at again when it is opened: it may have changed, moved or gone.
-    await library.lookAgain(id);
+    await library.lookAgain(id, inBackground);
     const row = find(id);
     if (!row) throw new NotFoundError({ key: "error.document.notFound" });
     if (row.file_status === "missing")
@@ -2785,16 +2793,121 @@ export function createDocuments(options: DocumentsOptions) {
       ? new NotFoundError({ key: "error.document.fileHeld", values: { name: row.name } })
       : null;
 
+  /**
+   * Brings back Documents the User deleted (the caller checks they may), with the
+   * Passages, text, Tags and web page versions deleted with them, without reading their files. Run in the
+   * caller's transaction, then `restored`.
+   */
+  function restore(ids: readonly string[]): void {
+    const at = now();
+    const rows = db.all<DocumentRow & { deleted_at: string }>(
+      `SELECT ${COLUMNS}, deleted_at FROM documents
+       WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NOT NULL`,
+      [JSON.stringify(ids)],
+    );
+    if (rows.length === 0) return;
+    const list = JSON.stringify(rows.map((row) => row.id));
+    // What went with each Document, by its own delete time: read from its row, so its parts go
+    // back before it does. One statement a table, however many there are (#1349).
+    const deletedWith = (table: string) =>
+      `(SELECT d.deleted_at FROM documents d WHERE d.id = ${table}.document_id)`;
+    db.run(
+      `UPDATE passages SET deleted_at = NULL, updated_at = ?
+       WHERE document_id IN (SELECT value FROM json_each(?))
+         AND deleted_at = ${deletedWith("passages")}
+         AND content_hash IS (SELECT d.content_hash FROM documents d WHERE d.id = passages.document_id)`,
+      [at, list],
+    );
+    for (const table of ["document_pages", "web_pages", "web_page_pictures"]) {
+      db.run(
+        `UPDATE ${table} SET deleted_at = NULL, updated_at = ?
+         WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at = ${deletedWith(table)}`,
+        [at, list],
+      );
+    }
+    db.run(
+      `UPDATE document_tags SET deleted_at = NULL, updated_at = ?
+       WHERE document_id IN (SELECT value FROM json_each(?))
+         AND deleted_at = ${deletedWith("document_tags")}
+         AND NOT EXISTS (SELECT 1 FROM document_tags live
+                         WHERE live.document_id = document_tags.document_id
+                           AND live.tag_id = document_tags.tag_id AND live.deleted_at IS NULL)`,
+      [at, list],
+    );
+    db.run(
+      `UPDATE documents SET deleted_at = NULL, updated_at = ?
+       WHERE id IN (SELECT value FROM json_each(?))`,
+      [at, list],
+    );
+    for (const row of rows) {
+      reindexPassages(row.id);
+      if (row.status === "extracting") setStatus(row.id, "queued");
+      else if (["ready", "embedding", "waiting-for-model"].includes(row.status)) {
+        const status = indexedStatus(row);
+        if (status !== null && status !== row.status) setStatus(row.id, status);
+      }
+    }
+  }
+
+  /**
+   * Picks up Documents `restore` brought back where they were, and announces them. `looked`: their
+   * files were just looked at.
+   */
+  function restored(ids: readonly string[], looked = false): void {
+    const linkedFolders = new Set<string | null>();
+    for (const id of ids) {
+      const row = find(id);
+      if (!row) continue;
+      linkedFolders.add(row.linked_folder_id);
+      vectors.restoreDocument(id);
+      // Its processing was cut short by the delete: it carries on, from its file.
+      if (row.status === "extracting") setStatus(id, "queued");
+      if (row.status === "queued" || row.status === "extracting") process(id);
+      else if (row.status === "ready") {
+        try {
+          options.onReady?.(id);
+        } catch (error) {
+          reportError(error);
+        }
+      }
+      // Embedded again from here, before `embedWithCurrentModel` marks it below (#1433).
+      if (row.status === "embedding") reembedding.add(id);
+      if (!(row.status === "embedding" && embedding.enqueue(id))) announce(id, true);
+      if (row.status === "waiting-for-model") model.ensure();
+      // Stored while its scanned pages were read: it reads on from the first unread one, as at
+      // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
+      if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
+    }
+    pictures?.wake();
+    // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
+    for (const id of embedWithCurrentModel(true, ids))
+      if (!embedding.isEmbedding(id)) announce(id, true);
+    if (model.isSwitching?.()) coordinator.onRebuildProgress();
+    for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
+    if (looked) return;
+    // Nothing watched its file while it was deleted: edited or gone since, it says so now.
+    const paths = db
+      .all<{ path: string }>(
+        `SELECT path FROM documents
+         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+        [JSON.stringify(ids)],
+      )
+      .map(({ path }) => path);
+    if (paths.length > 0) library.check(paths).catch(reportError);
+  }
+
   return {
     /**
      * Starts watching Linked folders, and reconciles the index with the disk.
      * The creation dates of Documents from before they were read are read
-     * in the background (see `readNextMetadata`).
+     * in the background (see `createMetadataFill`).
      */
     start(): void {
       library.start();
       readInBackground();
     },
+    checkFile: (path: string) => checkFile(path),
+    awake: () => pictures?.awake(),
 
     /**
      * The document-search Tool (see ./searchTool): hybrid search, grouped by
@@ -3067,7 +3180,8 @@ export function createDocuments(options: DocumentsOptions) {
             params,
           );
         },
-        !documentIds ? documentDataStamp(db) : null,
+        documentDataStamp(db),
+        documentIds,
       );
     },
 
@@ -3424,7 +3538,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /** See the library's `newVersionFrom`: a newer draft of a Word file imported before (#720). */
-    newVersionFrom: (documentId: string, path: string) => library.newVersionFrom(documentId, path),
+    newVersionFrom: (documentId: string, path: string, exchange?: FileExchange) =>
+      library.newVersionFrom(documentId, path, exchange),
 
     /**
      * Adds a file IncarnaMind saved in the data folder, a web page's snapshot
@@ -3612,6 +3727,9 @@ export function createDocuments(options: DocumentsOptions) {
     rows,
     names,
     speakersOf,
+    restated: (documentId: string, contentHash: string) =>
+      restatedQuotesOf(db, documentId, contentHash),
+    hiddenWords: (documentId: string) => hiddenWordsOf(db, documentId),
     ids,
     hasDocumentOutside,
     upgradeKeywordIndex,
@@ -3674,7 +3792,7 @@ export function createDocuments(options: DocumentsOptions) {
         const parts = parseUnreadParts(row.unread_parts);
         const unknown = row.unread_parts !== null && parts === null;
         const partly = notReadLineOfParts(parts, unknown);
-        let line = row.status === "no-text" ? withNoText(row.kind, partly) : partly;
+        let line = row.status === "no-text" ? withNoText(row.kind, partly, parts) : partly;
         if (
           line === null &&
           row.kind !== "image" &&
@@ -3880,34 +3998,27 @@ export function createDocuments(options: DocumentsOptions) {
      */
     setSpeakers(idInput: unknown, speakersInput: unknown): Document {
       const id = parseId(idInput);
-      const given =
-        isRecord(speakersInput) && isRecord(speakersInput.labels)
-          ? Object.values(speakersInput.labels)
-          : [];
-      const label = given.find((name) => typeof name === "string" && looksLikeLabel(name));
-      if (typeof label === "string") {
-        throw new InvalidInputError({
-          key: "error.transcript.speakerNameIsLabel",
-          values: { name: label },
-        });
-      }
-      const { speakers, dropped } = parseTranscriptSpeakers(speakersInput);
-      if (dropped > 0) {
-        throw new InvalidInputError({ key: "error.transcript.speakersUnheld" });
-      }
+      const speakers = validateTranscriptSpeakers(speakersInput);
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
       if (row.kind !== "transcript") {
         throw new InvalidInputError({ key: "error.transcript.speakersOfTranscript" });
       }
-      if (speakers?.splits && !splitsHold(speakers, transcriptLines(row.id, row.content_hash))) {
+      if (
+        speakers?.splits &&
+        !splitsHold(speakers, transcriptFileLines(pageTexts(row.id, row.content_hash, null, null)))
+      ) {
         throw new InvalidInputError({ key: "error.transcript.speakersUnheld" });
       }
-      db.run("UPDATE documents SET speakers = ?, updated_at = ? WHERE id = ?", [
-        speakers === null ? null : JSON.stringify(speakers),
-        now(),
-        id,
-      ]);
+      db.transaction(() => {
+        const json = speakers === null ? null : JSON.stringify(speakers);
+        db.run(
+          "UPDATE documents SET speakers = ?, keywords_version = ?, updated_at = ? WHERE id = ?",
+          [json, BigInt(KEYWORDS_INDEX_VERSION), now(), id],
+        );
+        chunkedRecorder.markSpeakersChanged(id);
+        reindexPassages(id);
+      });
       const updated = find(id);
       if (!updated) throw new NotFoundError({ key: "error.document.notFound" });
       return toDocument(updated);
@@ -3933,11 +4044,15 @@ export function createDocuments(options: DocumentsOptions) {
         log.info("speakers.keptTheUsers", { documentId: id });
         return null;
       }
-      db.run("UPDATE documents SET speakers = ?, updated_at = ? WHERE id = ?", [
-        JSON.stringify(speakers),
-        now(),
-        id,
-      ]);
+      db.transaction(() => {
+        db.run("UPDATE documents SET speakers = ?, updated_at = ? WHERE id = ?", [
+          JSON.stringify(speakers),
+          now(),
+          id,
+        ]);
+        chunkedRecorder.markSpeakersChanged(id);
+        if (Object.keys(speakers.labels).length > 0 && find(id)) reindexPassages(id);
+      });
       const live = find(id);
       return live ? toDocument(live) : null;
     },
@@ -4039,104 +4154,8 @@ export function createDocuments(options: DocumentsOptions) {
       return ids;
     },
 
-    /**
-     * Brings back Documents the User deleted (the caller checks they may), with the
-     * Passages, text, Tags and web page versions deleted with them, without reading their files. Run in the
-     * caller's transaction, then `restored`.
-     */
-    restore(ids: readonly string[]): void {
-      const at = now();
-      const rows = db.all<DocumentRow & { deleted_at: string }>(
-        `SELECT ${COLUMNS}, deleted_at FROM documents
-         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NOT NULL`,
-        [JSON.stringify(ids)],
-      );
-      if (rows.length === 0) return;
-      const list = JSON.stringify(rows.map((row) => row.id));
-      // What went with each Document, by its own delete time: read from its row, so its parts go
-      // back before it does. One statement a table, however many there are (#1349).
-      const deletedWith = (table: string) =>
-        `(SELECT d.deleted_at FROM documents d WHERE d.id = ${table}.document_id)`;
-      db.run(
-        `UPDATE passages SET deleted_at = NULL, updated_at = ?
-         WHERE document_id IN (SELECT value FROM json_each(?))
-           AND deleted_at = ${deletedWith("passages")}
-           AND content_hash IS (SELECT d.content_hash FROM documents d WHERE d.id = passages.document_id)`,
-        [at, list],
-      );
-      for (const table of ["document_pages", "web_pages", "web_page_pictures"]) {
-        db.run(
-          `UPDATE ${table} SET deleted_at = NULL, updated_at = ?
-           WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at = ${deletedWith(table)}`,
-          [at, list],
-        );
-      }
-      db.run(
-        `UPDATE document_tags SET deleted_at = NULL, updated_at = ?
-         WHERE document_id IN (SELECT value FROM json_each(?))
-           AND deleted_at = ${deletedWith("document_tags")}
-           AND NOT EXISTS (SELECT 1 FROM document_tags live
-                           WHERE live.document_id = document_tags.document_id
-                             AND live.tag_id = document_tags.tag_id AND live.deleted_at IS NULL)`,
-        [at, list],
-      );
-      db.run(
-        `UPDATE documents SET deleted_at = NULL, updated_at = ?
-         WHERE id IN (SELECT value FROM json_each(?))`,
-        [at, list],
-      );
-      for (const row of rows) {
-        reindexPassages(row.id);
-        if (row.status === "extracting") setStatus(row.id, "queued");
-        else if (["ready", "embedding", "waiting-for-model"].includes(row.status)) {
-          const status = indexedStatus(row);
-          if (status !== null && status !== row.status) setStatus(row.id, status);
-        }
-      }
-    },
-
-    /** Picks up Documents `restore` brought back where they were, and announces them. */
-    restored(ids: readonly string[]): void {
-      const linkedFolders = new Set<string | null>();
-      for (const id of ids) {
-        const row = find(id);
-        if (!row) continue;
-        linkedFolders.add(row.linked_folder_id);
-        vectors.restoreDocument(id);
-        // Its processing was cut short by the delete: it carries on, from its file.
-        if (row.status === "queued") process(id);
-        else if (row.status === "ready") {
-          try {
-            options.onReady?.(id);
-          } catch (error) {
-            reportError(error);
-          }
-        }
-        // Embedded again from here, before `embedWithCurrentModel` marks it below (#1433).
-        if (row.status === "embedding") reembedding.add(id);
-        if (!(row.status === "embedding" && embedding.enqueue(id))) announce(id, true);
-        if (row.status === "waiting-for-model") model.ensure();
-        // Stored while its scanned pages were read: it reads on from the first unread one, as at
-        // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
-        if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
-      }
-      // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
-      for (const id of embedWithCurrentModel(true, ids))
-        if (!embedding.isEmbedding(id)) announce(id, true);
-      if (model.isSwitching?.()) coordinator.onRebuildProgress();
-      for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
-      const copies = db
-        .all<{ path: string; relative_path: string }>(
-          `SELECT path, relative_path FROM documents
-           WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
-             AND source_kind = 'data-folder' AND relative_path IS NOT NULL`,
-          [JSON.stringify(ids)],
-        )
-        .filter((row) => isLegacyCopy(dataDir, pathIn(dataDir, row.relative_path)))
-        .map((row) => row.path);
-      // Builds before #1432 removed the copy at delete: one gone shows missing now, not when opened.
-      if (copies.length > 0) library.check(copies).catch(reportError);
-    },
+    restore,
+    restored,
 
     /**
      * Removes the old layout's copies of Documents deleted permanently, each once no Document
@@ -4283,8 +4302,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /** The path of a live Document's file, checked to be there, to open in another app. */
-    async filePath(idInput: unknown): Promise<string> {
-      return (await openablePath(idInput)).path;
+    async filePath(idInput: unknown, inBackground = false): Promise<string> {
+      return (await openablePath(idInput, inBackground)).path;
     },
 
     /**
@@ -4372,8 +4391,11 @@ export function createDocuments(options: DocumentsOptions) {
         query,
         searchLimit(options?.limit),
         excludedIds(options?.excludeDocumentIds),
-      ).map(saidAt);
+        pageTexts,
+      ).map((match) => saidAt(match, query));
     },
+
+    saidAt,
 
     /** Linked folders (see ./library). */
     linkedFolders: library,
@@ -4411,6 +4433,7 @@ export function createDocuments(options: DocumentsOptions) {
           );
           collected++;
         }
+        forgetRestatedQuotes(db);
       });
       return collected;
     },
@@ -4443,6 +4466,7 @@ export function createDocuments(options: DocumentsOptions) {
           ]);
           textCopies.forgetDocument(id);
         }
+        forgetRestatedQuotes(db);
       });
       options.emitKept?.(keptCitationTexts());
     },
@@ -4496,6 +4520,9 @@ export function createDocuments(options: DocumentsOptions) {
 
     closing: (): Promise<void> | null => library.closing(),
 
+    endReading,
+    openings,
+
     close(): void {
       closed = true;
       chunkedRecorder.cancelAll();
@@ -4512,15 +4539,15 @@ export function createDocuments(options: DocumentsOptions) {
       embedding.close();
       processor.close();
       refusedReads.close();
+      refusedScans.close();
+      metadata.close();
       reading.close();
-      // Closed in good order, a Document being read is read again at the next start; one
-      // still "extracting" then is one whose reading stopped the app (see `unfinished`).
-      cleanupStagedOnClose(db, now, textCopies.forget);
-      db.run(
-        `UPDATE documents SET status = 'queued', updated_at = ?
-         WHERE deleted_at IS NULL AND status = 'extracting'`,
-        [now()],
-      );
+      try {
+        cleanupStagedOnClose(db, now, textCopies.forget);
+        endReading();
+      } catch (error) {
+        reportError(error);
+      }
     },
   };
 }

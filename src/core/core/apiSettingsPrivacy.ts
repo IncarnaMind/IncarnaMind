@@ -51,6 +51,7 @@ export function apiSettingsPrivacy(
     late,
     layouts,
     leftEmptyNotes,
+    libraryCopies,
     modelRuntimeFolder,
     modelSpend,
     now,
@@ -187,7 +188,11 @@ export function apiSettingsPrivacy(
     recordAiUse: async (inputs) => aiUse.record(inputs),
     listAiUse: async (mindId) => aiUse.list(mindId),
     getAiUseStatus: async () => aiUse.status(),
-    clearAiUse: async () => aiUse.clear(),
+    clearAiUse: async () => {
+      const cleared = aiUse.clear();
+      libraryCopies.deletedForGood();
+      return cleared;
+    },
     restoreAiUse: async (clearedAt) => aiUse.restore(clearedAt),
     createAiUseStatement: async (mindId) => aiUseStatement.create(mindId),
   };

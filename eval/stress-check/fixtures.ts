@@ -96,7 +96,7 @@ export function sampleProcessTreeMemory(rootPid: number): ProcessMemorySnapshot 
   }
 }
 
-const PORTS_EN = [
+export const PORTS_EN = [
   "Alderwick",
   "Bramley",
   "Corhaven",
@@ -119,7 +119,7 @@ const PORTS_EN = [
   "Tiverton",
 ] as const;
 
-const PORTS_ZH = [
+export const PORTS_ZH = [
   "青港",
   "白湾",
   "松洲",

@@ -1,3 +1,4 @@
+import type { NoteComposedRequest } from "../agents/noteAskRestoreTypes";
 import type { CitationLocation } from "./citations";
 import type { SearchScope } from "./comparison";
 
@@ -197,6 +198,7 @@ export type ClaudeCodeInstallFailureReason =
   | "network"
   | "checksum"
   | "unsupported"
+  | "git-bash"
   | "local-mode"
   | "root"
   | "sign-in-failed"
@@ -343,7 +345,11 @@ export interface AskedSelection {
 export type AgentAsk =
   | { kind: "meeting"; meetingId: string; templateId?: string | null }
   | { kind: "fix"; sentences: AskedSentence[] }
-  | { kind: "question"; text: string }
+  | {
+      kind: "question";
+      text: string;
+      composed?: Extract<NoteComposedRequest, { kind: "web-search" | "update-citation" }>;
+    }
   | { kind: "note" }
   | { kind: "check" }
   | {

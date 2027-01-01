@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   type ChangeBarBox,
@@ -42,6 +44,15 @@ describe("Where the waiting-changes foot bar goes", () => {
     expect(place.x + Math.min(wideBar.width, place.maxWidth)).toBeLessThanOrEqual(
       narrow.right - GAP_PX,
     );
+    expect(place.fits).toBe(true);
+  });
+
+  test("reports fits=false when an upward-grown Note conversation leaves no room above it without overlapping its header", () => {
+    const shortPage: ChangeBarBox = { left: 480, top: 190, right: 860, bottom: 630 };
+    const grownBox: ChangeBarBox = { left: 500, top: 198, right: 840, bottom: 622 };
+    const twoRowBar = { width: 320, height: 62 };
+    const place = footBarPlace(shortPage, grownBox, grownBox, twoRowBar);
+    expect(place.fits).toBe(false);
   });
 });
 
@@ -194,6 +205,25 @@ describe("Where a narrow-window floating Change Card goes (#3655)", () => {
     test("on a page too short for it, stays at the page's top gap", () => {
       const short: ChangeBarBox = { ...narrowPage, bottom: 200 };
       expect(place(150, short).top).toBe(short.top + GAP_PX);
+    });
+  });
+
+  describe("floating proposal overlay CSS rules", () => {
+    const css = readFileSync(resolve(__dirname, "../../src/renderer/src/styles.css"), "utf8");
+
+    test("changes-foot-bar wraps within max-width instead of overflowing narrow split panes", () => {
+      const match = css.match(/\.changes-foot-bar\s*\{([^}]*)\}/);
+      expect(match?.[1]).toBeTruthy();
+      const body = match?.[1] ?? "";
+      expect(body).toContain("flex-wrap: wrap;");
+      expect(body).toContain("min-height: 32px;");
+      expect(body).not.toMatch(/(?:^|\s)height:\s*32px;/);
+    });
+
+    test("hides floating proposal overlays while the meeting Transcript sheet is open", () => {
+      expect(css).toMatch(
+        /\.mind-tab-sheet\[data-meeting-sheet-open\]\s+:is\(\.changes-foot-bar,\s*\.change-card-narrow\)\s*\{\s*display:\s*none;\s*\}/,
+      );
     });
   });
 });

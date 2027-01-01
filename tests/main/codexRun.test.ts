@@ -23,11 +23,13 @@ import { join, resolve } from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
+import { LAST_REPORT_IN } from "../../src/core/agents/ownRunLeave";
 import {
   createRequestTraceChannel,
   type RequestTraceChannel,
 } from "../../src/core/agents/requestTrace";
-import { sweepCodexRuns } from "../../src/main/codex";
+import * as agentCommand from "../../src/main/agentCommand";
+import { codexStatus, sweepCodexRuns } from "../../src/main/codex";
 import {
   isCustomProviderReady,
   parseProviderAuth,
@@ -84,6 +86,7 @@ let starts: {
   catalog: string | null;
   configToml: string | null;
   configTomlMode: number | null;
+  folderToml: string | null;
 }[];
 
 beforeEach(async () => {
@@ -114,6 +117,9 @@ beforeEach(async () => {
         catalog:
           catalogFile && existsSync(catalogFile) ? await readFile(catalogFile, "utf8") : null,
         configToml: hasCfg ? await readFile(cfgPath, "utf8") : null,
+        folderToml: await readFile(join(options.cwd ?? "", ".codex", "config.toml"), "utf8").catch(
+          () => null,
+        ),
         configTomlMode: hasCfg ? (await stat(cfgPath)).mode & 0o777 : null,
       });
       const child = spawnNode(process.execPath, [FAKE_CODEX, ...args], {
@@ -150,6 +156,7 @@ const run = (
   started?: () => void,
   limits: { runMs?: number; codexStallMs?: number; maxRunBytes?: number } = {},
   trace?: RequestTraceChannel,
+  rules?: Parameters<ReturnType<typeof createOwnAi>["run"]>[0]["rules"],
 ) =>
   createOwnAi({ command: null, codexCommand: "codex", ...limits }).run({
     client: "codex",
@@ -160,6 +167,7 @@ const run = (
     signal,
     ...(trace && { trace }),
     ...(started && { started }),
+    ...(rules && { rules }),
   });
 
 const value = (args: string[], key: string) =>
@@ -168,6 +176,58 @@ const value = (args: string[], key: string) =>
 const execOf = () => starts.find((start) => start.args[0] === "exec");
 
 describe("a check run on the User's own Codex (#3639)", () => {
+  it("says the preflight did not answer, then runs the same check when it answers", async () => {
+    const actual = agentCommand.short;
+    const shortened = vi.spyOn(agentCommand, "short").mockImplementation((command, args, options) =>
+      actual(command, args, {
+        ...options,
+        ...(args[1] === "prompt-input" && { timeoutMs: 500 }),
+      }),
+    );
+    onTestFinished(() => shortened.mockRestore());
+    await mode("slow-preflight");
+    const held = vi.fn();
+    await expect(
+      run(undefined, undefined, {}, undefined, { text: "Rules", held }),
+    ).resolves.toEqual({
+      kind: "failed",
+      reason: "no-answer",
+    });
+    expect(execOf()).toBeUndefined();
+    expect(starts.filter((start) => start.args[1] === "prompt-input")).toHaveLength(1);
+    expect(held).not.toHaveBeenCalled();
+    shortened.mockRestore();
+    await mode("check");
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    expect(execOf()).toBeDefined();
+  });
+
+  it.each(["version", "login"])("says it is unknown when %s gives no answer", async (step) => {
+    const actual = agentCommand.short;
+    const shortened = vi
+      .spyOn(agentCommand, "short")
+      .mockImplementation((command, args, options) =>
+        (step === "version" && args[0] === "--version") || (step === "login" && args[0] === "login")
+          ? Promise.resolve({ kind: "no-answer" })
+          : actual(command, args, options),
+      );
+    onTestFinished(() => shortened.mockRestore());
+    expect(await codexStatus(join(bin, "codex"))).toEqual({ kind: "unknown" });
+  });
+
+  it("says the catalog did not answer instead of calling Codex unsupported", async () => {
+    const actual = agentCommand.short;
+    const shortened = vi
+      .spyOn(agentCommand, "short")
+      .mockImplementation((command, args, options) =>
+        args[1] === "models"
+          ? Promise.resolve({ kind: "no-answer" })
+          : actual(command, args, options),
+      );
+    onTestFinished(() => shortened.mockRestore());
+    expect(await run()).toEqual({ kind: "failed", reason: "no-answer" });
+    expect(execOf()).toBeUndefined();
+  });
   // protects=the run starts `codex exec` in the User's own Codex folder held to IncarnaMind's server and the check's Tools: no saved session, none of the User's config or rules, a read-only sandbox, approvals never, the catalog turning Codex's own tools off, its databases and logs in the run's folder, the grant only in the environment by name, no line break on the command line (Windows' cmd.exe cuts at one); and everything of the run goes with its folder; fails_when=a flag that holds Codex to the Tools is missing, the grant or a line break is on the command line, the User's Codex folder is replaced, or the run's folder is left behind
   it("runs codex exec held to the check's Tools, after a preflight, leaving nothing behind", async () => {
     let told = 0;
@@ -312,6 +372,38 @@ describe("a check run on the User's own Codex (#3639)", () => {
       reason: "plan-limit",
       limit: { kind: "plan", resetsAt: resets.toISOString() },
     });
+  });
+
+  // protects=a whole check's rules go to Codex in its run's folder, with the instructions, once the preflight shows it takes them, so no command line holds them (Windows' ends at about 8,000 characters through a .cmd file); a Codex that leaves them gets its instructions as ever and the check's pages bring the rules; fails_when=the rules are on the command line, are said to be held where Codex left them, or a Codex that leaves them runs no check
+  it.each([
+    ["check", 1],
+    ["rules-unread", 2],
+  ])("gives a check's rules from the run's folder (%s)", async (shown, preflights) => {
+    await mode(shown);
+    const text = `# Rules\n\n${"Judge each sentence (100% of them) by “these” rules & no others.\n".repeat(300)}`;
+    const held = vi.fn();
+    await expect(run(undefined, undefined, {}, undefined, { text, held })).resolves.toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    expect(starts.filter((start) => start.args[1] === "prompt-input")).toHaveLength(preflights);
+    const exec = execOf();
+    if (!exec) throw new Error("codex exec wasn't started.");
+    for (const { args } of starts) {
+      expect(args.join(" ").length).toBeLessThan(7_000);
+      expect(args.filter((arg) => /[\r\n]/.test(arg))).toEqual([]);
+    }
+    if (preflights === 1) {
+      expect(held).toHaveBeenCalledOnce();
+      expect(value(exec.args, "developer_instructions")).toBeUndefined();
+      expect(value(exec.args, "projects")).toContain('trust_level="trusted"');
+      const [, given = ""] = /^developer_instructions = (.*)$/m.exec(exec.folderToml ?? "") ?? [];
+      expect(JSON.parse(given)).toBe(`${INSTRUCTIONS}\n\n${text}`);
+    } else {
+      expect(held).not.toHaveBeenCalled();
+      expect(value(exec.args, "projects")).toBeUndefined();
+      expect(JSON.parse(value(exec.args, "developer_instructions") ?? '""')).toBe(INSTRUCTIONS);
+    }
   });
 
   // protects=a catalog the binary prints that IncarnaMind can't read, and a preflight that exits on a switch this Codex no longer knows (a feature renamed in a later release), each leave the check to the link before exec starts; fails_when=a run starts with a catalog or switches Codex didn't take
@@ -551,6 +643,40 @@ describe("a check run on the User's own Codex (#3639)", () => {
     },
     30_000,
   );
+
+  // protects=a Codex ended at its check's last report leaves no error in the check's record, and no count of requests it never said; fails_when=the end is recorded as an error, or its requests as 0 (#4036)
+  it("records no error, and no number of requests, when it is ended at its last report", async () => {
+    await mode("wait");
+    const events: string[] = [];
+    const info = vi.fn();
+    const trace = createRequestTraceChannel(
+      {
+        log: { info, warn: vi.fn(), error: vi.fn() },
+        store: {
+          open: () => (event) => events.push(event.event),
+          remove: async () => true,
+          removePairing: async () => undefined,
+        },
+        conversationId: "check",
+        mode: "check",
+        program: "codex",
+      },
+      "check",
+      new AbortController().signal,
+    );
+    const lastReport = new AbortController();
+    const job = run(lastReport.signal, undefined, {}, trace);
+    await vi.waitFor(async () => expect(existsSync(join(bin, "pids"))).toBe(true), {
+      timeout: 15_000,
+    });
+    lastReport.abort(LAST_REPORT_IN);
+    await expect(job).rejects.toThrow();
+    trace.close("landed");
+    expect(events).not.toContain("error");
+    expect(info.mock.calls.find(([event]) => event === "request.end")?.[1]).toMatchObject({
+      modelRequests: null,
+    });
+  }, 30_000);
 });
 
 describe("whether Codex can run a check", () => {
