@@ -33,6 +33,7 @@ export const PROPOSAL_CARRIED_META = "proposalCarried";
 interface TextRange {
   from: number;
   to: number;
+  pureInsert?: boolean;
 }
 
 /** The User's own non-composition edit, not a Mind sync update or our carry step. */
@@ -46,11 +47,11 @@ function txInsertedRanges(tr: Transaction): TextRange[] {
   const local: TextRange[] = [];
   tr.mapping.maps.forEach((map, stepIndex) => {
     const afterStep = tr.mapping.slice(stepIndex + 1);
-    map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+    map.forEach((oldStart, oldEnd, newStart, newEnd) => {
       if (newEnd <= newStart) return;
       const from = afterStep.map(newStart, 1);
       const to = afterStep.map(newEnd, -1);
-      if (from < to) local.push({ from, to });
+      if (from < to) local.push({ from, to, pureInsert: oldEnd === oldStart });
     });
   });
   return local;
@@ -125,28 +126,79 @@ function caretOnPage(view: EditorView): TextSelection | null {
   return TextSelection.create(view.state.doc, view.posAtDOM(focusNode, selected.focusOffset));
 }
 
-/** Keeps Proposal marks off what the User types, pastes or composes. */
+function removedMarkedCounts(
+  transactions: readonly Transaction[],
+  types: readonly MarkType[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const tr of transactions) {
+    if (!isLocalEdit(tr)) continue;
+    for (let i = 0; i < tr.steps.length; i++) {
+      const step = tr.steps[i];
+      const beforeDoc = tr.docs[i];
+      if (!step || !beforeDoc) continue;
+      step.getMap().forEach((oldStart, oldEnd, newStart, newEnd) => {
+        // Only pure deletions count as move sources; in-place replacements must never keep marks.
+        if (oldEnd <= oldStart || newEnd !== newStart) return;
+        beforeDoc.nodesBetween(oldStart, oldEnd, (node, pos) => {
+          if (!node.isText || !node.text) return true;
+          const a = Math.max(pos, oldStart);
+          const b = Math.min(pos + node.nodeSize, oldEnd);
+          if (b <= a) return false;
+          const slice = node.text.slice(a - pos, b - pos);
+          for (const mark of node.marks) {
+            if (!types.includes(mark.type)) continue;
+            const key = `${mark.type.name}\0${readProposalRef(mark.attrs)?.id ?? ""}\0${slice}`;
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+          }
+          return false;
+        });
+      });
+    }
+  }
+  return counts;
+}
+
+/** Keeps Proposal marks off what the User types, pastes or composes, while preserving moved Proposals. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
     key: new PluginKey("ownProposalMarks"),
     appendTransaction(transactions, before, state) {
+      const types = proposalMarkTypes(state);
+      if (types.length === 0 || !transactions.some(isLocalEdit)) return null;
       const ranges = insertedRanges(transactions);
       if (ranges.length === 0) return null;
-      const types = proposalMarkTypes(state);
-      if (types.length === 0) return null;
       const marked = ranges.filter(({ from, to }) =>
         types.some((type) => state.doc.rangeHasMark(from, to, type)),
       );
       if (marked.length === 0 || !hasProposalMark(before.doc, types)) return null;
-      let tr: Transaction | null = null;
-      for (const { from, to } of marked) {
-        for (const type of types) {
-          if (!state.doc.rangeHasMark(from, to, type)) continue;
-          tr ??= state.tr;
-          tr.removeMark(from, to, type);
-        }
+      const removed = removedMarkedCounts(transactions, types);
+      const tr = state.tr;
+      let changed = false;
+      for (const { from, to, pureInsert } of marked) {
+        state.doc.nodesBetween(from, to, (node, pos) => {
+          if (!node.isInline) return true;
+          const a = Math.max(pos, from);
+          const b = Math.min(pos + node.nodeSize, to);
+          if (b <= a) return false;
+          const slice = node.isText ? (node.text ?? "").slice(a - pos, b - pos) : null;
+          for (const mark of node.marks) {
+            if (!types.includes(mark.type)) continue;
+            if (pureInsert && slice !== null) {
+              const key = `${mark.type.name}\0${readProposalRef(mark.attrs)?.id ?? ""}\0${slice}`;
+              const left = removed.get(key) ?? 0;
+              if (left > 0) {
+                removed.set(key, left - 1);
+                continue;
+              }
+            }
+            tr.removeMark(a, b, mark.type);
+            changed = true;
+          }
+          return false;
+        });
       }
-      return tr?.docChanged ? tr : null;
+      return changed && tr.docChanged ? tr : null;
     },
     props: {
       handleDOMEvents: {

@@ -601,7 +601,9 @@ export async function runConversationFilesWallAudit(
     let afterToggleLib = "";
     while (Date.now() < toggleDeadline) {
       afterToggleLib = nonManifestOf(await filesUnder(unfiledFolder, unfiledLibDir));
-      if (!afterToggleLib.includes(openDoc.textSecrets[0] ?? "")) break;
+      // The list of files is rewritten last, after every copy is gone.
+      const secrets = world.forbiddenFor(noteUnfiled, { includeFolderName: false });
+      if (secrets.every((secret) => findSecretHit(afterToggleLib, secret) < 0)) break;
       await new Promise((r) => setTimeout(r, 40));
     }
     scanText(
