@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
-import { type CoreBridge, MIND_CONTENT_FIELD } from "../src/core/api";
+import { type CoreBridge, MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../src/core/api";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { openFromAllByKey } from "./all";
 import {
@@ -60,6 +60,72 @@ async function wordNote(
   );
   return opened.id;
 }
+
+test("picture change shortcuts match the buttons for either selected picture", async () => {
+  test.setTimeout(120_000);
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    const proposal = (kind: "insert" | "delete") => ({ id: "change", request: "request", kind });
+    const picture = (id: string, kind: "insert" | "delete") =>
+      mindNode("picture", {
+        id,
+        src: PICTURE,
+        alt: id,
+        width: 240,
+        height: 120,
+        [PROPOSAL_ATTRIBUTE]: proposal(kind),
+      });
+    const id = await makeNote(window, "Picture change", [
+      mindNode("paragraph", { id: "before" }, ["Before."]),
+      picture("old-picture", "delete"),
+      picture("new-picture", "insert"),
+      mindNode("paragraph", { id: "after" }, ["After."]),
+    ]);
+    await openFromAllByKey(window, `mind:${id}`);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    const read = () =>
+      editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON());
+    const before = await read();
+    const select = async (index: number) => {
+      await editor.getByTestId("mind-picture").nth(index).click();
+      await expect
+        .poll(() =>
+          editor.evaluate((dom) => {
+            const selection = (dom as unknown as { editor: Editor }).editor.state.selection;
+            return "node" in selection
+              ? (selection.node as { attrs: { id: string } }).attrs.id
+              : null;
+          }),
+        )
+        .toBe(index === 0 ? "old-picture" : "new-picture");
+    };
+    const undo = async () => {
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(read).toEqual(before);
+    };
+    for (const outcome of ["reject", "accept"] as const) {
+      await select(0);
+      await window.getByTestId(`change-${outcome}`).first().click();
+      await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+      const buttonResult = await read();
+      await undo();
+      for (const index of [0, 1]) {
+        await select(index);
+        await window.keyboard.press(
+          outcome === "reject" ? "ControlOrMeta+Backspace" : "ControlOrMeta+Enter",
+        );
+        await expect.poll(read).toEqual(buttonResult);
+        await undo();
+      }
+    }
+  } finally {
+    await app.close();
+    for (const folder of [data, home]) await removeDataFolder(folder);
+  }
+});
 
 test("a key selects the Block next to a paragraph before removing it", async () => {
   test.setTimeout(180_000);
