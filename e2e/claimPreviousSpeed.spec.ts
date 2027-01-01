@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { openFromAllByKey } from "./all";
 import {
@@ -87,13 +88,37 @@ test("claim-previous stays under 200 ms on a 280-claim Note in folded split pane
     const previous = card.getByTestId("claim-previous");
     await expect(previous).toBeVisible();
 
+    // Count ProseMirror `coordsAtPos` calls so regressions to O(N) layout walks show up directly.
+    await frontMind(window)
+      .getByTestId("mind-editor")
+      .evaluate((dom) => {
+        const w = window as unknown as { __speedMeasures?: number };
+        if (w.__speedMeasures !== undefined) return;
+        w.__speedMeasures = 0;
+        const { view } = (dom as unknown as { editor: Editor }).editor;
+        const proto = Object.getPrototypeOf(view) as typeof view;
+        const orig = proto.coordsAtPos;
+        proto.coordsAtPos = function (this: typeof view, ...args) {
+          w.__speedMeasures = (w.__speedMeasures ?? 0) + 1;
+          return orig.apply(this, args);
+        };
+      });
+
     // Measure click-to-card latency and renderer CPU work after motion settles.
     const measureStep = async (
       expectedAt: string,
-    ): Promise<{ clickMs: number; domMs: number; wallMs: number; workMs: number }> => {
+    ): Promise<{
+      clickMs: number;
+      domMs: number;
+      wallMs: number;
+      workMs: number;
+      measures: number;
+    }> => {
       await motionSettled(window);
       const { value, workMs } = await withRendererWork(window, () =>
         window.evaluate(async (target) => {
+          const w = window as unknown as { __speedMeasures?: number };
+          const beforeMeasures = w.__speedMeasures ?? 0;
           const btn = document.querySelector<HTMLButtonElement>('[data-testid="claim-previous"]');
           if (!btn) throw new Error("Missing claim-previous button.");
           const started = performance.now();
@@ -109,7 +134,12 @@ test("claim-previous stays under 200 ms on a 280-claim Note in folded split pane
           }
           const domMs = Math.round(performance.now() - started);
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          return { clickMs, domMs, wallMs: Math.round(performance.now() - started) };
+          return {
+            clickMs,
+            domMs,
+            wallMs: Math.round(performance.now() - started),
+            measures: (w.__speedMeasures ?? 0) - beforeMeasures,
+          };
         }, expectedAt),
       );
       return { ...value, workMs: Math.round(workMs) };

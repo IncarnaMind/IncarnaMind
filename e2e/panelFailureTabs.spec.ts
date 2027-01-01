@@ -297,6 +297,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("ControlOrMeta+k");
       await expect(window.getByTestId("palette-search")).toBeFocused();
       await window.keyboard.press("Escape");
+      // At 1440 px with the Document open beside the Note, the sidebar is folded and inert.
+      await window.getByTestId("sidebar-toggle").click();
       await window
         .getByTestId("sidebar-footer")
         .getByRole("button", { name: words.settings, exact: true })

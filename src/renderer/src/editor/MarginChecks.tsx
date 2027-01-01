@@ -730,20 +730,7 @@ export function MarginChecks({
       const readLiveBox = (
         claim: ShownClaim,
         span: HTMLElement | null | undefined,
-      ): LiveBoxRead | null =>
-        readClaimLiveBox({
-          editor,
-          folded,
-          inlineGap: INLINE_GAP,
-          rectTop: rect.top,
-          rectLeft: rect.left,
-          to: claim.to,
-          sentenceFrom: claim.sentence.from,
-          sentenceTo: claim.sentence.to,
-          isChart: claim.kind === "chart",
-          hasFootnote: Boolean(claim.footnote),
-          span,
-        });
+      ): LiveBoxRead | null => readClaimLiveBox(editor, folded, INLINE_GAP, rect, claim, span);
 
       const canShift = !inPlace && !all && folded === measuredFolded;
       const shiftClaims = canShift
@@ -1057,10 +1044,14 @@ export function MarginChecks({
       const before = stateNow;
       stateNow = editor.state;
       if (!transaction.docChanged) {
-        const selectionMoved =
+        const moved =
           !(before.selection.empty && stateNow.selection.empty) &&
           !before.selection.eq(stateNow.selection);
-        if (shownClaims(before) !== shownClaims(stateNow) || selectionMoved) {
+        if (
+          shownClaims(before) !== shownClaims(stateNow) ||
+          everyResultShown(before) !== everyResultShown(stateNow) ||
+          moved
+        ) {
           rereading = true;
           schedule();
         }
@@ -1661,7 +1652,6 @@ export function MarginChecks({
       ))}
       {openClaim && activeMarkId && openButton && (
         <OpenClaimPopover
-          key={activeMarkId}
           given={openClaim}
           markKey={activeMarkId}
           editor={editor}

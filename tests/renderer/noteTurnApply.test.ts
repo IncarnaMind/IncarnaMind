@@ -103,7 +103,9 @@ const { AppliedEditLine, appliedLineIn } = await import(
 );
 const { undoStackOf } = await import("../../src/renderer/src/editor/editorUndo");
 const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
-const { useAskedChanges } = await import("../../src/renderer/src/askedChanges");
+const { applyTurn, useAskedChanges } = await import("../../src/renderer/src/askedChanges");
+const { registerTurnApplier } = await import("../../src/renderer/src/ownAiTurnApply");
+registerTurnApplier(applyTurn);
 const { applyArrived, undoAppliedChange } = await import("../../src/renderer/src/appliedEdits");
 
 const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({

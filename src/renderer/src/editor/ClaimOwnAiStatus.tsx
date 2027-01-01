@@ -15,23 +15,43 @@ import { setOwnAiClaimProblem, useOwnAiClaimProblems } from "./followClaimCheck"
  * check grow to its full result (#4265), and tracks whether the quote scroll area overflows, or
  * the card scrolls whole (`data-whole`) for want of room for a quote (#4956).
  */
+/** State that resets cleanly whenever `key` changes without unmounting its parent popover. */
+export function useKeyedState<T>(
+  key: string,
+  initial: () => T,
+): [T, (next: T | ((was: T) => T)) => void] {
+  const [entry, setEntry] = useState<{ key: string; value: T }>(() => ({
+    key,
+    value: initial(),
+  }));
+  const value = entry.key === key ? entry.value : initial();
+  const setValue = (next: T | ((was: T) => T)) =>
+    setEntry((prev) => {
+      const current = prev.key === key ? prev.value : initial();
+      return { key, value: typeof next === "function" ? (next as (was: T) => T)(current) : next };
+    });
+  return [value, setValue];
+}
+
 export function useClaimCardBox(
   rootRef: RefObject<HTMLDivElement | null>,
   state: string,
   partsShown: boolean,
   mindId: string | null | undefined,
+  checkId?: string,
 ) {
-  const [heldHeight, setHeldHeight] = useState<number | null>(null);
+  const [held, setHeld] = useState<{ id: string | undefined; height: number } | null>(null);
+  const heldHeight = held && held.id === checkId ? held.height : null;
   const holdHeight = state === "checking" && partsShown && Boolean(mindId);
   useEffect(() => {
     if (!partsShown) {
-      setHeldHeight(null);
+      setHeld(null);
       return;
     }
     if (!holdHeight || heldHeight !== null) return;
     const height = rootRef.current?.offsetHeight ?? 0;
-    if (height > 0) setHeldHeight(height);
-  }, [holdHeight, heldHeight, partsShown, rootRef]);
+    if (height > 0) setHeld({ id: checkId, height });
+  }, [holdHeight, heldHeight, partsShown, rootRef, checkId]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);

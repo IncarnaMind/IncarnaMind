@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { claimByKey, type ShownClaim } from "./claimChecks";
 import { type Box, lineBoxes } from "./lineBoxes";
 
@@ -40,6 +40,9 @@ export function ClaimOutline({
   layer: HTMLElement;
 }) {
   const [boxes, setBoxes] = useState<readonly Box[]>([]);
+  const targetRef = useRef({ id, rangeOf });
+  targetRef.current = { id, rangeOf };
+  const measureRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     let frame = 0;
@@ -59,14 +62,15 @@ export function ClaimOutline({
     const measure = () => {
       frame = 0;
       if (editor.isDestroyed) return;
-      const sentence = rangeOf
-        ? rangeOf()
-        : id === undefined
+      const { id: currentId, rangeOf: currentRangeOf } = targetRef.current;
+      const sentence = currentRangeOf
+        ? currentRangeOf()
+        : currentId === undefined
           ? null
-          : outlined(claimByKey(editor.state, id));
+          : outlined(claimByKey(editor.state, currentId));
       if (!sentence) {
         lastRange = null;
-        setBoxes([]);
+        setBoxes((shown) => (shown.length === 0 ? shown : []));
         return;
       }
       lastRange = {
@@ -77,7 +81,7 @@ export function ClaimOutline({
       if ("node" in sentence && sentence.node) {
         const element = editor.view.nodeDOM(sentence.from);
         if (!(element instanceof HTMLElement)) {
-          setBoxes([]);
+          setBoxes((shown) => (shown.length === 0 ? shown : []));
           return;
         }
         const rect = element.getBoundingClientRect();
@@ -109,6 +113,7 @@ export function ClaimOutline({
       );
       setBoxes((shown) => (sameBoxes(shown, next) ? shown : next));
     };
+    measureRef.current = measure;
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
     };
@@ -127,7 +132,6 @@ export function ClaimOutline({
       }
       schedule();
     };
-    measure();
     editor.on("transaction", onTransaction);
     const resizes = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width ?? editor.view.dom.clientWidth;
@@ -143,11 +147,17 @@ export function ClaimOutline({
     document.fonts.addEventListener("loadingdone", schedule);
     return () => {
       cancelAnimationFrame(frame);
+      if (measureRef.current === measure) measureRef.current = null;
       editor.off("transaction", onTransaction);
       resizes.disconnect();
       document.fonts.removeEventListener("loadingdone", schedule);
     };
-  }, [editor, id, layer, rangeOf]);
+  }, [editor, layer]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the outlined target changes without tearing down observers.
+  useLayoutEffect(() => {
+    measureRef.current?.();
+  }, [editor, layer, id, rangeOf]);
 
   return boxes.map((box, index) => (
     <div

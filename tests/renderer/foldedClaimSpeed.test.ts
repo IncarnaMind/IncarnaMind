@@ -16,6 +16,7 @@ import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
 import {
   ClaimChecks,
   claimChecksToken,
+  everyResultShown,
   markKeyOf,
   setClaimEveryResult,
   setClaimInline,
@@ -114,7 +115,9 @@ describe("folded-margin check and look-walk performance", () => {
       expect(shownClaims(editor.state)).toBe(beforeClaims);
       expect(claimChecksToken(editor.state)).toBe(beforeToken);
 
+      expect(everyResultShown(editor.state)).toBe(false);
       setClaimEveryResult(editor.view, true);
+      expect(everyResultShown(editor.state)).toBe(true);
       expect(shownClaims(editor.state)).toBe(beforeClaims);
       expect(claimChecksToken(editor.state)).toBe(beforeToken);
     } finally {

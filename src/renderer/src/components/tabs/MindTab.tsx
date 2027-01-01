@@ -2,7 +2,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
-import { useAskedState } from "../../askedChanges";
+import { applyTurn, useAskedState } from "../../askedChanges";
 import { files } from "../../core";
 import { useDropTarget } from "../../dragDrop";
 import { PageSlotsContext, type ReviewShown, WordPageContext } from "../../editor/mindContext";
@@ -18,6 +18,7 @@ import {
   useNoteAskShown,
   useNoteColumns,
 } from "../../ownAiInNote";
+import { registerTurnApplier } from "../../ownAiTurnApply";
 import { useReviewPanes, useRoomBeside } from "../../reviewPane";
 import { useAppStore } from "../../store";
 import { undoBandFor, useUndoPillBands } from "../../undoPill";
@@ -44,6 +45,8 @@ import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
 import { publishScrollbarRoom, WindowColumnContext } from "./windowColumn";
+
+registerTurnApplier(applyTurn);
 
 /**
  * A Mind's tab: its page, which holds only its text (#908), with the ⋯

@@ -130,6 +130,16 @@ export function Popover({
     const element = ref.current;
     if (!element) return;
     element.showPopover();
+    registerNativePopover(element);
+    return () => {
+      unregisterNativePopover(element);
+      if (element.matches(":popover-open")) element.hidePopover();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
     let shown = entered.current;
     const place = () => {
       const defaultPadding = placing.current ? null : noteCardPadding(anchor);
@@ -158,6 +168,7 @@ export function Popover({
           fromBottom && placedAt !== undefined
             ? `${document.documentElement.clientHeight - (y + placedAt)}px`
             : "";
+        const wasHidden = element.style.visibility === "hidden";
         const visibility = away ? "hidden" : "visible";
         if (element.style.left !== left) element.style.left = left;
         if (element.style.top !== top) element.style.top = top;
@@ -173,6 +184,8 @@ export function Popover({
               height: element.offsetHeight,
             });
           }
+          focusFirst.current?.current?.focus();
+        } else if (wasHidden && !away) {
           focusFirst.current?.current?.focus();
         }
         shown = true;
@@ -204,7 +217,6 @@ export function Popover({
     const resized = followed || askBox ? new ResizeObserver(schedulePlace) : null;
     if (followed) resized?.observe(followed);
     if (askBox && askBox !== followed) resized?.observe(askBox);
-    registerNativePopover(element);
     const openedLater = () => openPopovers.slice(openPopovers.indexOf(element) + 1);
     /**
      * Whether an event happened in a popover opened after this one, such as
@@ -246,12 +258,10 @@ export function Popover({
     document.addEventListener("keydown", dismissOnEscape, true);
     return () => {
       cancelAnimationFrame(frame);
-      unregisterNativePopover(element);
       stopFollowing();
       resized?.disconnect();
       document.removeEventListener("pointerdown", dismissOnPressOutside, true);
       document.removeEventListener("keydown", dismissOnEscape, true);
-      if (element.matches(":popover-open")) element.hidePopover();
     };
   }, [anchor, placement, still, fromBottom, isMenu]);
 

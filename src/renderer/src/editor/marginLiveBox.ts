@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import type { ShownClaim } from "./claimChecks";
 import { endOfSentence, type SentenceBox, startOfSentence } from "./marginMarks";
 
 function drawnBox(top: number, bottom: number, at: number): SentenceBox | null {
@@ -31,35 +32,29 @@ export function spanEndBox(span: HTMLElement): SentenceBox | null {
 }
 
 /** Reads a single claim's live line box relative to the margin layer, for shift verification. */
-export function readClaimLiveBox(args: {
-  editor: Editor;
-  folded: boolean;
-  inlineGap: number;
-  rectTop: number;
-  rectLeft: number;
-  to: number;
-  sentenceFrom: number;
-  sentenceTo: number;
-  isChart: boolean;
-  hasFootnote: boolean;
-  span: HTMLElement | null | undefined;
-}): { box: { top: number; bottom: number; at: number }; spanEl: HTMLElement | null } | null {
+export function readClaimLiveBox(
+  editor: Editor,
+  folded: boolean,
+  inlineGap: number,
+  rect: { top: number; left: number },
+  claim: ShownClaim,
+  span: HTMLElement | null | undefined,
+): { box: { top: number; bottom: number; at: number }; spanEl: HTMLElement | null } | null {
   try {
-    const { editor, folded, inlineGap, rectTop, rectLeft, span } = args;
     if (folded) {
       const box =
         (span?.isConnected &&
-          !args.isChart &&
-          !args.hasFootnote &&
-          args.to === args.sentenceTo &&
+          claim.kind !== "chart" &&
+          !claim.footnote &&
+          claim.to === claim.sentence.to &&
           spanEndBox(span)) ||
-        endOfSentence(editor, args.sentenceTo);
+        endOfSentence(editor, claim.sentence.to);
       return box
         ? {
             box: {
-              top: box.top - rectTop,
-              bottom: box.bottom - rectTop,
-              at: Math.round(box.at - rectLeft + inlineGap),
+              top: box.top - rect.top,
+              bottom: box.bottom - rect.top,
+              at: Math.round(box.at - rect.left + inlineGap),
             },
             spanEl: span?.isConnected ? span : null,
           }
@@ -69,15 +64,15 @@ export function readClaimLiveBox(args: {
       const first = span.getClientRects()[0];
       if (first && first.width > 1 && first.height > 1) {
         return {
-          box: { top: first.top - rectTop, bottom: first.bottom - rectTop, at: first.left },
+          box: { top: first.top - rect.top, bottom: first.bottom - rect.top, at: first.left },
           spanEl: span,
         };
       }
     }
-    const coords = startOfSentence(editor, args.sentenceFrom, args.sentenceTo);
+    const coords = startOfSentence(editor, claim.sentence.from, claim.sentence.to);
     return coords
       ? {
-          box: { top: coords.top - rectTop, bottom: coords.bottom - rectTop, at: coords.at },
+          box: { top: coords.top - rect.top, bottom: coords.bottom - rect.top, at: coords.at },
           spanEl: null,
         }
       : null;
