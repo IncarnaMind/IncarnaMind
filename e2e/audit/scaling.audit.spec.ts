@@ -122,7 +122,9 @@ for (const scale of [1, 1.25, 1.5, 2]) {
           .toBeGreaterThanOrEqual(50);
         await openAll(window);
         await capture("all-50");
-        await allItems(window).last().scrollIntoViewIfNeeded();
+        await expect(async () => {
+          await allItems(window).last().scrollIntoViewIfNeeded({ timeout: 3_000 });
+        }).toPass({ timeout: 10_000 });
         const nearestCorner = async () => {
           const index = await allItems(window).evaluateAll(
             (items) =>

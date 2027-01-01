@@ -68,6 +68,12 @@ export async function measureScaling(
       } catch (error) {
         openError = String(error);
       }
+      const focusBeforeZoom = await window.evaluate(() => {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement) || active === document.body) return false;
+        const box = active.getBoundingClientRect();
+        return box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight;
+      });
       await setZoom(zoom);
       const actualZoom = await browserWindow.evaluate((win) => win.webContents.getZoomFactor());
       if (Math.abs(actualZoom - zoom) > 0.01)
@@ -164,6 +170,7 @@ export async function measureScaling(
         const clipped = [...document.querySelectorAll<HTMLElement>("body *")].flatMap((element) => {
           if (
             (modal && !modal.contains(element)) ||
+            element.closest('.sr-only, [aria-hidden="true"]') ||
             !element.childNodes.length ||
             ![...element.childNodes].some(
               (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
@@ -323,12 +330,21 @@ export async function measureScaling(
       }, screen);
       const name = `${screen}-${language}-scale${scale}-${width}x${height}-zoom${zoom}`;
       const focus = await inspectFocus(window);
+      const focusLostAfterZoom =
+        zoom !== 1 && focusBeforeZoom && (focus.onBody || !focus.inViewport || result.caretOutside);
       const contentSize = await browserWindow.evaluate((win) => win.getContentSize());
       const sizeMismatch =
-        Math.abs(result.viewport.width * actualZoom - width) > 2 ||
-        Math.abs(result.viewport.height * actualZoom - height) > 2;
+        Math.abs((contentSize[0] ?? 0) - width) > 2 ||
+        Math.abs((contentSize[1] ?? 0) - height) > 2 ||
+        Math.abs(result.viewport.width - width / actualZoom) > 1.1 ||
+        Math.abs(result.viewport.height - height / actualZoom) > 1.1;
       const scaleMismatch = Math.abs(result.viewport.deviceScale - scale * actualZoom) > 0.05;
-      await window.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" });
+      const still = await browserWindow.evaluate(
+        async (win): Promise<number[]> => [...(await win.webContents.capturePage()).toPNG()],
+      );
+      const png = Buffer.from(still);
+      const imageSize = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+      await writeFile(info.outputPath(`${name}.png`), png);
       let closeError: string | null = null;
       try {
         await surfaceProbe?.close?.();
@@ -347,10 +363,13 @@ export async function measureScaling(
             zoom,
             actualZoom,
             contentSize,
+            imageSize,
             sizeMismatch,
             scaleMismatch,
             ...result,
             focus,
+            focusBeforeZoom,
+            focusLostAfterZoom,
             openError,
             closeError,
           },
