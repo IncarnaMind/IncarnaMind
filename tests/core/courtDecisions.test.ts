@@ -121,13 +121,14 @@ async function checkParagraph(
   const block = paragraph(body);
   writeMind(client, [block]);
   await client.settled();
-  await core.checkSentences({
+  const result = await core.checkSentences({
     requestId: crypto.randomUUID(),
     mindId: mind.id,
     action: "find-support",
     from: { blockId: block.attrs.id, offset: 0 },
     to: { blockId: block.attrs.id, offset: body.length },
   });
+  expect(result).toMatchObject({ kind: "checked" });
   await client.settled();
   return claimSpans(readMind(client), null).map((span) => span.check);
 }

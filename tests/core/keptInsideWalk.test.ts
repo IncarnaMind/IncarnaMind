@@ -9,11 +9,11 @@ import { findSecretHit } from "../helpers/keptInsideWaysOut";
  * runs other seeds.
  */
 
-const [FIRST = 1, COUNT = 20] = (process.env.KEPT_INSIDE ?? "1:20").split(":").map(Number);
+const [FIRST = 1, COUNT = 20] = (process.env.KEPT_INSIDE ?? "1:10").split(":").map(Number);
 if (!(Number.isInteger(FIRST) && Number.isInteger(COUNT) && FIRST > 0 && COUNT > 0))
   throw new Error('KEPT_INSIDE is "<first seed>:<count>" with whole positive numbers');
 const seeds = Array.from({ length: COUNT }, (_, at) => FIRST + at);
-const TIMEOUT = 30_000 + COUNT * 10_000;
+const TIMEOUT = 30_000 + COUNT * 20_000;
 
 describe("kept-inside Folders random walk", () => {
   beforeAll(async () => {

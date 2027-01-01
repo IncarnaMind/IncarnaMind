@@ -1,6 +1,11 @@
 import type * as Y from "yjs";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
-import { movedAnchorFor, type ToldVersionEntry, type ToldVersionsState } from "./namedNotePlaces";
+import {
+  movedAnchorFor,
+  type ToldVersionEntry,
+  type ToldVersionsState,
+  versionFromOtherNote,
+} from "./namedNotePlaces";
 import { type Beside, besideOf, changedCause, writtenOver, wroteSince } from "./noteWriteCause";
 import {
   type AskedChange,
@@ -98,7 +103,13 @@ export function inspectNoteVersion(input: {
   }
   // A made-up version, such as "0", has nothing to write over in an empty Note. After this
   // program's own write, the same call may be a retry of one the User has undone: it stays refused.
-  if (!then && !kept?.wrote && !ISSUED_VERSION.test(version) && isEmptyNoteForFirstWrite(blocks)) {
+  if (
+    !then &&
+    !kept?.wrote &&
+    !ISSUED_VERSION.test(version) &&
+    !versionFromOtherNote(versions, pairingId, mindId, version) &&
+    isEmptyNoteForFirstWrite(blocks)
+  ) {
     return { ok: true, kind: "empty", note, emptyNote: true };
   }
   const settled = settledOf(blocks, pairingId, reaches);
