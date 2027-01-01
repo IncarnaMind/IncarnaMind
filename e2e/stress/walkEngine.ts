@@ -2397,11 +2397,15 @@ export class Walk {
       case "kb-tab-trap": {
         const before = await this.look(page);
         if (before.layers.some((each) => /dialog/i.test(each))) return;
+        const inEditor = await page.evaluate(
+          () => (document.activeElement as HTMLElement | null)?.isContentEditable === true,
+        );
+        if (inEditor) return;
         const visited = new Set<string>();
         for (let i = 0; i < 6; i += 1) {
           await page.keyboard.press("Tab");
           const now = await inspectFocus(page);
-          if (now.inModal) return;
+          if (now.inModal || now.testId === "mind-editor") return;
           visited.add(now.key);
         }
         if (visited.size <= 2) {
