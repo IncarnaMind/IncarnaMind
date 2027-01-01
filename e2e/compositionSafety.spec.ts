@@ -134,11 +134,6 @@ for (const language of ["en", "zh-CN"] as const)
           await savedAsShown(window, id);
           await window.keyboard.press("ControlOrMeta+z");
           await expect.poll(() => saved(window, id)).toEqual(before);
-          await window.keyboard.type("x");
-          await expect(frontMind(window).getByTestId("mind-editor")).toContainText("x");
-          await savedAsShown(window, id);
-          await window.keyboard.press("ControlOrMeta+z");
-          await expect.poll(() => saved(window, id)).toEqual(before);
           const cdp = await window.context().newCDPSession(window);
           try {
             await cdp.send("Input.imeSetComposition", {
@@ -153,6 +148,15 @@ for (const language of ["en", "zh-CN"] as const)
           await expect.poll(() => composing(window), { timeout: 3000 }).toBe(false);
           await expect(frontMind(window).getByTestId("mind-editor")).toContainText("海");
           await savedAsShown(window, id);
+          await window.keyboard.press("ControlOrMeta+z");
+          await expect.poll(() => saved(window, id)).toEqual(before);
+          await window.keyboard.press("ArrowRight");
+          await window.keyboard.type("x");
+          await expect(frontMind(window).getByTestId("mind-editor")).toContainText("x");
+          await savedAsShown(window, id);
+          await window.keyboard.press("Backspace");
+          await expect.poll(() => saved(window, id)).toEqual(before);
+          await window.keyboard.type("x");
           await window.keyboard.press("ControlOrMeta+z");
           await expect.poll(() => saved(window, id)).toEqual(before);
           await running.app.close();
