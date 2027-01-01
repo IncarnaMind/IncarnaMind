@@ -488,8 +488,9 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
       }
 
       // Check whether the supported uncited sentence gets a Mark offering "Add as Citation" / "添加为引用".
-      const notCitedMark = frontMind(window).locator(
-        '[data-testid="claim-mark"][data-check="supported"]',
+      const notePane = window.locator(`[data-testid="mind-pane"][data-mind-id="${checkMindId}"]`);
+      const notCitedMark = notePane.locator(
+        '[data-testid="claim-mark"][data-addable="true"], [data-testid="claim-mark"][data-check="supported"]',
       );
       const addCiteCount = await notCitedMark.count();
       if (addCiteCount > 0) {
@@ -507,10 +508,10 @@ test("Quick start walkthrough (EN & ZH) + Check with no AI + two Notes with one 
           );
         }
         await setLanguage(window, "en");
-        const addBtn = card.getByRole("button", { name: "Add as Citation" });
+        const addBtn = card.getByTestId("claim-add-citation");
         if (await addBtn.isVisible()) {
           await pointAndClick(window, addBtn);
-          await expect(frontMind(window).locator('[data-testid="citation-chip"]')).toHaveCount(1, {
+          await expect(notePane.locator('[data-testid="citation-chip"]')).toHaveCount(1, {
             timeout: 10_000,
           });
         }

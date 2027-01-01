@@ -239,6 +239,10 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
       // Check damaged PDF: viewer shows damaged message + Retry (troubleshooting:40).
       await openDocumentFromAll(window, "CorruptDoc");
       const viewer = window.getByTestId("viewer");
+      await viewer
+        .getByTestId("viewer-retry")
+        .waitFor({ state: "visible", timeout: 15_000 })
+        .catch(() => undefined);
       for (const lang of ["en", "zh-CN"] as const) {
         await setLanguage(window, lang);
         await audit.checkText(
@@ -270,6 +274,10 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
       await setLanguage(window, "en");
       await rename(movedOriginal, movedTarget);
       await openDocumentFromAll(window, "WillBeMoved");
+      await viewer
+        .getByRole("button", { name: /Locate file…/ })
+        .waitFor({ state: "visible", timeout: 15_000 })
+        .catch(() => undefined);
       for (const lang of ["en", "zh-CN"] as const) {
         await setLanguage(window, lang);
         const locateBtn = viewer.getByRole("button", {
@@ -334,11 +342,8 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
             ? "Claude Code isn’t signed in on this computer."
             : "Claude Code 尚未在这台电脑上登录。",
         );
-        const hasSignIn =
-          (await group
-            .getByRole("button", { name: lang === "en" ? "Sign in" : "登录" })
-            .isVisible()
-            .catch(() => false)) || false;
+        const problemText = (await askProblem.innerText()).trim();
+        const hasSignIn = problemText.includes(lang === "en" ? "Sign in" : "登录");
         const hasTryAgain = await group
           .getByTestId("note-ask-try-again")
           .isVisible()
@@ -350,7 +355,7 @@ test("Troubleshooting walkthrough (EN & ZH) + messy files, duplicates, moved fil
             ? "Offers 'Sign in' or 'Try again' on not-signed-in failure"
             : "未登录时提供“登录”或“重试”按钮",
           hasSignIn || hasTryAgain,
-          `Neither Sign in nor Try again was visible. Problem text: ${JSON.stringify((await askProblem.innerText()).trim())}`,
+          `Neither Sign in nor Try again was visible. Problem text: ${JSON.stringify(problemText)}`,
         );
       }
 

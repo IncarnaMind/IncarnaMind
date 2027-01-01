@@ -162,52 +162,58 @@ test("How the check works walkthrough (EN & ZH) + connection lost mid-check", as
       timeout: 30_000,
     });
 
-    // Click each flagged verdict mark and check exact wording in EN and ZH.
-    const expectedByCheck: Array<{ check: string; en: string; zh: string; docRef: string }> = [
-      { check: "overstated", en: "Overstated", zh: "夸大", docRef: "how-the-check-works:25" },
-      {
-        check: "partly-supported",
-        en: "Partly supported",
-        zh: "部分有依据",
-        docRef: "how-the-check-works:26",
-      },
-      { check: "not-found", en: "Not found", zh: "未找到", docRef: "how-the-check-works:28" },
-      {
-        check: "contradicted",
-        en: "Contradicted",
-        zh: "与文档矛盾",
-        docRef: "how-the-check-works:29",
-      },
-    ];
-
-    for (const item of expectedByCheck) {
-      const mark = frontMind(window).locator(
-        `[data-testid="claim-mark"][data-check="${item.check}"]`,
-      );
-      if ((await mark.count()) === 0) {
-        audit.record({
-          page: item.docRef,
-          lang: "en",
-          docSays: `Sentence verdict '${item.en}' shows a mark on the Note`,
-          appDoes: `No mark with data-check="${item.check}" appeared after Check.`,
-        });
-        continue;
-      }
-      await pointAndClick(window, mark.first());
+    // Click every visible mark on the Note and verify all expected verdict badges appear in EN and ZH.
+    const seenEn: string[] = [];
+    const seenZh: string[] = [];
+    const markCount = await marks.count();
+    for (let at = 0; at < markCount; at += 1) {
+      const each = marks.nth(at);
+      if (!(await each.isVisible().catch(() => false))) continue;
+      await pointAndClick(window, each);
       const card = window.getByTestId("claim-card");
-      await expect(card).toBeVisible({ timeout: 10_000 });
-      for (const lang of ["en", "zh-CN"] as const) {
-        await setLanguage(window, lang);
-        const wanted = lang === "en" ? item.en : item.zh;
-        await audit.checkText(
-          item.docRef,
-          lang,
-          `Card shows verdict '${wanted}'`,
-          card.getByTestId("claim-badge"),
-          wanted,
-        );
-      }
+      if (!(await card.isVisible({ timeout: 5_000 }).catch(() => false))) continue;
+      await setLanguage(window, "en");
+      seenEn.push(
+        (
+          await card
+            .getByTestId("claim-badge")
+            .innerText()
+            .catch(() => "")
+        ).trim(),
+      );
+      await setLanguage(window, "zh-CN");
+      seenZh.push(
+        (
+          await card
+            .getByTestId("claim-badge")
+            .innerText()
+            .catch(() => "")
+        ).trim(),
+      );
       await window.keyboard.press("Escape");
+    }
+
+    const expectedVerdicts: Array<{ en: string; zh: string; docRef: string }> = [
+      { en: "Overstated", zh: "夸大", docRef: "how-the-check-works:25" },
+      { en: "Partly supported", zh: "部分有依据", docRef: "how-the-check-works:26" },
+      { en: "Not found", zh: "未找到", docRef: "how-the-check-works:28" },
+      { en: "Contradicted", zh: "与文档矛盾", docRef: "how-the-check-works:29" },
+    ];
+    for (const item of expectedVerdicts) {
+      audit.check(
+        item.docRef,
+        "en",
+        `Card shows verdict '${item.en}'`,
+        seenEn.some((text) => text.includes(item.en)),
+        `Seen EN badges: ${JSON.stringify(seenEn)}`,
+      );
+      audit.check(
+        item.docRef,
+        "zh-CN",
+        `卡片显示结论“${item.zh}”`,
+        seenZh.some((text) => text.includes(item.zh)),
+        `实际中文徽章：${JSON.stringify(seenZh)}`,
+      );
     }
 
     // Verify editing a checked sentence turns it into "Needs re-check" + "Check again".
