@@ -83,6 +83,7 @@ import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import { patchTableXml } from "./tablePatch";
 import {
+  applyCarriedPending,
   applyPushDownInPlace,
   cellHasTyped,
   waitingWordChangesOf,
@@ -322,7 +323,14 @@ export class DocumentPatch {
       counterpart.pending.deleted?.id === was.deleted?.id ? undefined : counterpart.pending.deleted;
     const out = review.waiting(xml, { inserted, deleted });
     const user = review.user("insert");
-    return added && user && !counterpart.pending.inserted ? trackBlocks(out, user, ids) : out;
+    const carriedDel =
+      this.carried.get(counterpart)?.some((token, at) => {
+        const current = this.writtenTokens.get(counterpart.node)?.[at];
+        return token !== null && current !== undefined && isWordChange(current.pending.deleted);
+      }) ?? false;
+    return added && user && !counterpart.pending.inserted && !carriedDel
+      ? trackBlocks(out, user, ids)
+      : out;
   }
 
   /**
@@ -754,12 +762,16 @@ export class DocumentPatch {
         if (step !== "delete") y++;
       }
       let at = own.length;
+      const pushDown = this.strippedMarks.get(based.element);
       after.forEach((each, which) => {
         at += 1;
-        const length = theirs[which]?.length ?? 0;
-        const carried = from.slice(at, at + length);
-        if (carried.some((token) => token !== null)) this.carried.set(each, carried);
-        at += length;
+        const tokens = theirs[which] ?? [];
+        const carried = from.slice(at, at + tokens.length);
+        if (carried.some((token) => token !== null)) {
+          this.carried.set(each, carried);
+          applyCarriedPending(tokens, carried, head.pending, pushDown);
+        }
+        at += tokens.length;
       });
     });
   }

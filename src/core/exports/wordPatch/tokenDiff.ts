@@ -27,9 +27,7 @@ export function tokenWords(tokens: readonly Token[]): { key: string; length: num
 }
 
 /** Word-level edit-distance scorer against `now` for `resolvedAway`. */
-export function wordDiffCostAgainst(
-  now: readonly Token[],
-): (leftTokens: readonly Token[]) => number {
+function wordDiffCostAgainst(now: readonly Token[]): (leftTokens: readonly Token[]) => number {
   const right = tokenWords(now);
   const rightKeys = right.map((word) => word.key);
   return (leftTokens) => {
@@ -52,6 +50,137 @@ export function wordDiffCostAgainst(
     }
     return total;
   };
+}
+
+/** How many resolved changes in a paragraph its export weighs one by one when the User edited it too. */
+const GREEDY_CHANGES = 16;
+
+/** Someone's change a base token is part of, resolved since, and whether the token is what it adds. */
+interface Resolved {
+  id: string;
+  adds: boolean;
+}
+
+/**
+ * The base tokens that someone's changes from the file the User accepted or
+ * rejected since took away: an insertion rejected, a deletion accepted. The
+ * Mind no longer says which way each went, so it is read from the text now:
+ * the ways that give it exactly, if any do (`exactly`), else the ways that
+ * leave it nearest: all one way, then change by change.
+ */
+export function resolvedAway(
+  base: readonly Token[],
+  now: readonly Token[],
+  stillWaiting?: ReadonlySet<string>,
+): Set<number> {
+  const waiting = new Set<string>();
+  for (const token of now) {
+    for (const each of [token.pending.inserted, token.pending.deleted])
+      if (isWordChange(each)) waiting.add(each.id);
+  }
+  // A change still waiting elsewhere in the Note (moved out by splitting the paragraph, say) was
+  // never resolved here: its base tokens are gone from this paragraph, not accepted.
+  const moved = new Set<number>();
+  const changeOf = base.map((token, index): Resolved | null => {
+    const { inserted, deleted } = token.pending;
+    const one = isWordChange(inserted)
+      ? { id: inserted.id, adds: true }
+      : isWordChange(deleted)
+        ? { id: deleted.id, adds: false }
+        : null;
+    if (!one || waiting.has(one.id)) return null;
+    if (!stillWaiting?.has(one.id)) return one;
+    moved.add(index);
+    return null;
+  });
+  const ids = new Set(changeOf.flatMap((change) => (change ? [change.id] : [])));
+  if (ids.size === 0) return moved;
+  const keysNow = now.map((token) => token.key);
+  const exact = exactly(base, changeOf, keysNow, moved);
+  const acceptedIds = exact ?? new Map<string, boolean>();
+  const kept = (index: number) => {
+    if (moved.has(index)) return false;
+    const change = changeOf[index];
+    return !change || change.adds === (acceptedIds.get(change.id) ?? true);
+  };
+  if (!exact) {
+    const score = wordDiffCostAgainst(now);
+    const cost = () => score(base.filter((_, i) => kept(i)));
+    const all = (accepted: boolean) => {
+      for (const id of ids) acceptedIds.set(id, accepted);
+      return cost();
+    };
+    const allAccepted = all(true);
+    if (all(false) > allAccepted) all(true);
+    // Each change weighed on its own costs two comparisons of the paragraph: only for a few.
+    if (ids.size <= GREEDY_CHANGES) {
+      for (const id of ids) {
+        const was = acceptedIds.get(id) ?? true;
+        const before = cost();
+        acceptedIds.set(id, !was);
+        if (cost() >= before) acceptedIds.set(id, was);
+      }
+    }
+  }
+  return new Set(base.flatMap((_, index) => (kept(index) ? [] : [index])));
+}
+
+/**
+ * Whether each resolved change was accepted, such that the text as imported
+ * becomes the text now exactly; null if no way does (the User edited it too).
+ */
+function exactly(
+  base: readonly Token[],
+  changeOf: readonly (Resolved | null)[],
+  now: readonly string[],
+  moved: ReadonlySet<number>,
+): Map<string, boolean> | null {
+  /** The base in stretches: text no resolved change has, and each change's own. */
+  const stretches: { id: string | null; from: number; to: number }[] = [];
+  changeOf.forEach((change, index) => {
+    const id = change?.id ?? null;
+    const last = stretches.at(-1);
+    if (last && last.id === id) last.to = index + 1;
+    else stretches.push({ id, from: index, to: index + 1 });
+  });
+  const matches = (from: number, to: number, accepted: boolean | null, at: number) => {
+    let y = at;
+    for (let x = from; x < to; x++) {
+      if (moved.has(x)) continue;
+      if (accepted !== null && changeOf[x]?.adds !== accepted) continue;
+      if (now[y] !== (base[x] as Token).key) return -1;
+      y++;
+    }
+    return y;
+  };
+  /** After each stretch, each place in the text now it can end at, with how it got there. */
+  const reached: Map<number, { from: number; accepted: boolean | null }>[] = [];
+  let places = new Map<number, { from: number; accepted: boolean | null }>([
+    [0, { from: 0, accepted: null }],
+  ]);
+  for (const stretch of stretches) {
+    const next = new Map<number, { from: number; accepted: boolean | null }>();
+    for (const at of places.keys()) {
+      for (const accepted of stretch.id === null ? [null] : [true, false]) {
+        const end = matches(stretch.from, stretch.to, accepted, at);
+        if (end >= 0 && !next.has(end)) next.set(end, { from: at, accepted });
+      }
+    }
+    if (next.size === 0) return null;
+    reached.push(next);
+    places = next;
+  }
+  if (!places.has(now.length)) return null;
+  const accepted = new Map<string, boolean>();
+  let at = now.length;
+  for (let index = stretches.length - 1; index >= 0; index--) {
+    const step = reached[index]?.get(at);
+    if (!step) return null;
+    const { id } = stretches[index] as { id: string | null };
+    if (id !== null && step.accepted !== null) accepted.set(id, step.accepted);
+    at = step.from;
+  }
+  return accepted;
 }
 
 /**
