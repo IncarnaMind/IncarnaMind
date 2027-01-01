@@ -9,7 +9,7 @@ import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
 import { layoutGrid } from "./tableRows";
 import { type ColumnStepPlan, finishColumnUndo, recordColumnStep } from "./tableUndoColumn";
-import { alignRestoredMerges } from "./tableUndoMerge";
+import { alignRestoredMerges, trackRelocatedRows } from "./tableUndoMerge";
 
 type StackItem = Y.UndoManager["undoStack"][number];
 
@@ -285,6 +285,12 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       finishColumnUndo(manager.doc, manager, isUndo, applied, prevRedoTop, columnPlans);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
+  };
+  const stopTracking = trackRelocatedRows(manager);
+  const destroy = manager.destroy.bind(manager);
+  manager.destroy = () => {
+    stopTracking();
+    destroy();
   };
   manager.undo = () => run(manager.undoStack, true, undo);
   manager.redo = () => run(manager.redoStack, false, redo);

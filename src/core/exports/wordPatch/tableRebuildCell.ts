@@ -80,7 +80,12 @@ export function rebuiltCell(
       .map((counterpart) => host.counterpartXml(counterpart))
       .join("");
   }
-  if (!content.trimEnd().endsWith("</w:p>") && !content.trimEnd().endsWith("<w:p/>"))
+  const trimmed = content.trimEnd();
+  if (
+    !trimmed.endsWith("</w:p>") &&
+    !trimmed.endsWith("<w:p/>") &&
+    !(trimmed.endsWith("</w:sdt>") && /<w:p[\s/>]/.test(trimmed))
+  )
     content += "<w:p/>";
   const userInsert = wrapUserBody ? host.review.user("insert") : null;
   if (userInsert) content = trackBlocks(content, userInsert, host.ids);

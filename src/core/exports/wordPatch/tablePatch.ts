@@ -51,6 +51,7 @@ export interface TablePatchHost {
     element: XmlElement,
     sources: readonly string[],
     extra?: readonly Splice[],
+    moved?: boolean,
   ) => string;
   sourcesIn: (counterpart: Counterpart) => string[];
   keptBetween: (table: XmlElement) => string;

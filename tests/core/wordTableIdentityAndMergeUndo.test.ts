@@ -7,18 +7,22 @@ import crypto from "node:crypto";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import type { AgentNoteChange } from "../../src/core/api";
 import { child, descendants, parseXml } from "../../src/core/documents/formats/xml";
 import { sliceOf } from "../../src/core/exports/packagePatch/text";
-import { gridOf, resolveProposals } from "../../src/shared/proposals";
+import { gridOf, pendingProposals, resolveProposals } from "../../src/shared/proposals";
 import { withProposalUndo } from "../../src/shared/proposalUndo";
 import { layoutGrid } from "../../src/shared/tableRows";
 import { optionsWith } from "../helpers/agentChanges";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { acceptedParagraphs, rejectedParagraphs, unzip } from "../helpers/docx";
+import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, resolveChanges } from "../helpers/minds";
+import { replyingModel } from "../helpers/models";
 import { packageFaults } from "../helpers/sentPackage";
 import { walkWordFile } from "../helpers/sentWordWalk";
-import { paragraph, run, tracked, wordFile } from "../helpers/word";
+import { PNG, paragraph, picture, run, tracked, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const LUIS = 'w:author="Luis Ortega" w:date="2026-10-02T09:00:00Z"';
@@ -63,6 +67,16 @@ function suggestRow(blocks: Y.XmlFragment, cells: readonly string[]): string {
     });
   }, "agent");
   return request;
+}
+
+function structured<T>(result: unknown): T {
+  const { isError, structuredContent, content } = result as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: { text?: string }[];
+  };
+  expect(isError ?? false, content?.[0]?.text).toBe(false);
+  return structuredContent as T;
 }
 
 describe("Word table origin pairing and vertical-merge Undo (#5192)", () => {
@@ -401,6 +415,363 @@ describe("Word table origin pairing and vertical-merge Undo (#5192)", () => {
       core.close();
     }
   });
+
+  test("moving a styled row preserves height, header, shading, borders, widths, vertical alignment, picture, and content controls without clashing ids", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    try {
+      const styledCell = (width: number, inside: string, extraPr = "") =>
+        `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${extraPr}</w:tcPr>${inside}</w:tc>`;
+      const lookPr =
+        '<w:tcBorders><w:top w:val="single" w:sz="8" w:space="0" w:color="1F4E79"/></w:tcBorders>' +
+        '<w:shd w:val="clear" w:color="auto" w:fill="D9E1F2"/>' +
+        '<w:vAlign w:val="center"/>';
+      const inlineSdt = `<w:sdt><w:sdtPr><w:id w:val="9001"/></w:sdtPr><w:sdtContent>${run("Tagged")}</w:sdtContent></w:sdt>`;
+      const blockSdt =
+        `<w:sdt><w:sdtPr><w:id w:val="9002"/></w:sdtPr><w:sdtContent>` +
+        `${paragraph(run("Controlled"), { paraId: "22222222" })}</w:sdtContent></w:sdt>`;
+      const original = wordFile({
+        media: { rIdImg1: { name: "media/image1.png", data: PNG } },
+        body:
+          `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="dxa"/></w:tblPr>` +
+          `<w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="1800"/></w:tblGrid>` +
+          `<w:tr><w:trPr><w:tblHeader/></w:trPr>${styledCell(3200, paragraph(run("H1")))}${styledCell(1800, paragraph(run("H2")))}</w:tr>` +
+          `<w:tr>${styledCell(3200, paragraph(run("Row1")))}${styledCell(1800, paragraph(run("100")))}</w:tr>` +
+          `<w:tr><w:trPr><w:trHeight w:val="720" w:hRule="exact"/><w:tblHeader/></w:trPr>` +
+          `${styledCell(3200, paragraph(`${inlineSdt}${picture("rIdImg1", "Seal")}`, { paraId: "11111111" }), lookPr)}` +
+          `${styledCell(1800, blockSdt, lookPr)}</w:tr>` +
+          `</w:tbl>`,
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, original, {
+        name: "MovedRowLooks.docx",
+        origin: "own",
+      });
+      // Move the styled row above Row1 so it falls outside the longest increasing base-row run.
+      editMind(client, (blocks) => {
+        const rows = blocks[0]?.content;
+        if (rows && rows.length === 3) {
+          const [moved] = rows.splice(2, 1);
+          if (moved) {
+            for (const cell of moved.content ?? []) cell.type = "tableHeader";
+            rows.splice(1, 0, moved);
+          }
+        }
+        return blocks;
+      });
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+      const parts = unzip(data);
+      expect(packageFaults(parts)).toEqual([]);
+      const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+      const trs = rowsXmlOf(xml);
+      expect(trs).toHaveLength(4);
+      const inserted = trs.find((tr) => tr.includes("Tagged") && /<w:trPr>.*<w:ins\b/.test(tr));
+      const deleted = trs.find((tr) => tr.includes("Tagged") && /<w:trPr>.*<w:del\b/.test(tr));
+      expect(inserted).toBeDefined();
+      expect(deleted).toBeDefined();
+      // Moved row keeps every visual property, picture, and content control.
+      expect(inserted).toContain('<w:trHeight w:val="720" w:hRule="exact"/>');
+      expect(inserted).toContain("<w:tblHeader/>");
+      expect(inserted).toContain('w:fill="D9E1F2"');
+      expect(inserted).toContain('w:color="1F4E79"');
+      expect(inserted).toContain('<w:tcW w:w="3200" w:type="dxa"/>');
+      expect(inserted).toContain('<w:tcW w:w="1800" w:type="dxa"/>');
+      expect(inserted).toContain('<w:vAlign w:val="center"/>');
+      expect(inserted).toContain("<w:drawing>");
+      expect(inserted).toContain('r:embed="rIdImg1"');
+      expect(inserted).toContain('<w:id w:val="9001"/>');
+      expect(inserted).toContain('<w:id w:val="9002"/>');
+      // Deleted copy at the old place strips clashing paraIds, sdt ids, and non-copyable drawing.
+      expect(deleted).not.toContain('w14:paraId="11111111"');
+      expect(deleted).not.toContain('w14:paraId="22222222"');
+      expect(deleted).not.toContain('<w:id w:val="9001"/>');
+      expect(deleted).not.toContain('<w:id w:val="9002"/>');
+      expect(deleted).not.toContain("<w:drawing>");
+      expect(acceptedParagraphs(xml)).toEqual(["H1", "H2", "Tagged", "Controlled", "Row1", "100"]);
+      expect(rejectedParagraphs(xml)).toEqual(["H1", "H2", "Row1", "100", "Tagged", "Controlled"]);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("vertical-merge Undo keeps core.undoAgentChange, Redo/Undo, and two open windows aligned", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const folder = await core.createLibraryGroup({ name: "Work", description: "" });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "MergeUndo",
+          markdown:
+            "| Group | Item | Amount |\n| --- | --- | --- |\n| Staff | Winter | 93,640 |\n| A | North | 80,368 |\n| B | Port | 39,337 |",
+        },
+      }),
+    );
+    const changes: AgentNoteChange[] = [];
+    core.on("agents.noteChanged", (change) => changes.push(change));
+
+    const win1 = await connectToMind(core, mindId);
+    const win2 = await connectToMind(core, mindId);
+    // Turn rows 1..3 into a 3-row vertical merge in column 0.
+    const tableBlock = (
+      blocks: { type?: string; content?: { content?: { attrs?: Record<string, unknown> }[] }[] }[],
+    ) => blocks.find((b) => b.type === "table");
+    editMind(win1, (blocks) => {
+      const rows = tableBlock(blocks)?.content ?? [];
+      const head = rows[1]?.content?.[0];
+      if (head) head.attrs = { ...head.attrs, rowspan: 3 };
+      rows[2]?.content?.shift();
+      rows[3]?.content?.shift();
+      return blocks;
+    });
+    await win1.settled();
+    await win2.settled();
+
+    const tableTexts = (client: MindClient) => {
+      const tbl = client.blocks
+        .toArray()
+        .find((b): b is Y.XmlElement => b instanceof Y.XmlElement && b.nodeName === "table");
+      if (!tbl) return { widths: [] as number[], rows: [] as string[][] };
+      return {
+        widths: layoutGrid(gridOf(tbl)).widths,
+        rows: tbl
+          .toArray()
+          .filter((r): r is Y.XmlElement => r instanceof Y.XmlElement)
+          .map((r) =>
+            r
+              .toArray()
+              .filter((c): c is Y.XmlElement => c instanceof Y.XmlElement)
+              .map((c) => c.toString().replace(/<[^>]+>/g, "")),
+          ),
+      };
+    };
+
+    const undo1 = withProposalUndo(
+      new Y.UndoManager(win1.blocks, { trackedOrigins: new Set([null, "editor"]) }),
+    );
+
+    // Step 1 & Step 2: Window 1 removes both continuation rows of the vertical merge (rowspan 3 -> 2 -> 1).
+    editMind(win1, (blocks) => {
+      const rows = tableBlock(blocks)?.content ?? [];
+      rows.splice(2, 1);
+      const head = rows[1]?.content?.[0];
+      if (head?.attrs) head.attrs.rowspan = 2;
+      return blocks;
+    });
+    await win1.settled();
+    await win2.settled();
+    undo1.stopCapturing();
+
+    editMind(win1, (blocks) => {
+      const rows = tableBlock(blocks)?.content ?? [];
+      rows.pop();
+      const head = rows[1]?.content?.[0];
+      if (head?.attrs) head.attrs.rowspan = 1;
+      return blocks;
+    });
+    await win1.settled();
+    await win2.settled();
+    undo1.stopCapturing();
+
+    // Step 3: Agent appends a full-width row to its own Note (applied with an undo step).
+    const read = structured<{ version: string; markdown: string }>(
+      await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      }),
+    );
+    const tblRef = /(¶\d+)✓? Group \|/.exec(read.markdown)?.[1];
+    expect(tblRef).toBeDefined();
+    const append = structured<{ status: string }>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: [
+            {
+              paragraph: tblRef,
+              text: "| Group | Item | Amount |\n| --- | --- | --- |\n| Staff | Winter | 93,640 |\n| East | Harbor | 44,738 |",
+            },
+          ],
+        },
+      }),
+    );
+    expect(append.status).toBe("applied");
+    await win1.settled();
+    await win2.settled();
+    const step = changes.at(-1)?.step ?? "";
+    expect(step).not.toBe("");
+
+    // Step 4: Window 1 undoes both deletions, restoring the 3-row vertical merge in exact order.
+    undo1.undo();
+    undo1.undo();
+    await win1.settled();
+    await win2.settled();
+    const afterUndo = [
+      ["Group", "Item", "Amount"],
+      ["Staff", "Winter", "93,640"],
+      ["North", "80,368"],
+      ["Port", "39,337"],
+      ["East", "Harbor", "44,738"],
+    ];
+    expect(tableTexts(win1)).toEqual({ widths: [3, 3, 3, 3, 3], rows: afterUndo });
+    expect(tableTexts(win2)).toEqual({ widths: [3, 3, 3, 3, 3], rows: afterUndo });
+
+    // (b) User's Redo (both steps) and then Undo again across both windows.
+    undo1.redo();
+    undo1.redo();
+    await win1.settled();
+    await win2.settled();
+    const afterRedo = [
+      ["Group", "Item", "Amount"],
+      ["Staff", "Winter", "93,640"],
+      ["East", "Harbor", "44,738"],
+    ];
+    expect(tableTexts(win1)).toEqual({ widths: [3, 3, 3], rows: afterRedo });
+    expect(tableTexts(win2)).toEqual({ widths: [3, 3, 3], rows: afterRedo });
+
+    undo1.undo();
+    undo1.undo();
+    await win1.settled();
+    await win2.settled();
+    expect(tableTexts(win1)).toEqual({ widths: [3, 3, 3, 3, 3], rows: afterUndo });
+    expect(tableTexts(win2)).toEqual({ widths: [3, 3, 3, 3, 3], rows: afterUndo });
+
+    // (a) core.undoAgentChange takes the AI row away cleanly on both windows (no clone left).
+    expect(await core.undoAgentChange(step)).toBe("done");
+    await win1.settled();
+    await win2.settled();
+    const withoutAi = [
+      ["Group", "Item", "Amount"],
+      ["Staff", "Winter", "93,640"],
+      ["North", "80,368"],
+      ["Port", "39,337"],
+    ];
+    expect(tableTexts(win1)).toEqual({ widths: [3, 3, 3, 3], rows: withoutAi });
+    expect(tableTexts(win2)).toEqual({ widths: [3, 3, 3, 3], rows: withoutAi });
+
+    // core.redoAgentChange brings the AI row back outside the merge, and Undo removes it again.
+    expect(await core.redoAgentChange(step)).toBe("done");
+    await win1.settled();
+    await win2.settled();
+    expect(tableTexts(win1)).toEqual({ widths: [3, 3, 3, 3, 3], rows: afterUndo });
+    expect(tableTexts(win2)).toEqual({ widths: [3, 3, 3, 3, 3], rows: afterUndo });
+    expect(await core.undoAgentChange(step)).toBe("done");
+    await win1.settled();
+    await win2.settled();
+    expect(tableTexts(win1)).toEqual({ widths: [3, 3, 3, 3], rows: withoutAi });
+    expect(tableTexts(win2)).toEqual({ widths: [3, 3, 3, 3], rows: withoutAi });
+  });
+
+  test.each(["accept", "reject"] as const)(
+    "vertical-merge Undo followed by %s of the proposed AI row stays aligned across two windows",
+    async (decision) => {
+      const dataDir = await createTempDataFolder();
+      const core = startCore(dataDir);
+      try {
+        const original = wordFile({
+          body: tblXml(3, [
+            `<w:tr>${cellXml(paragraph(run("Terms")))}${cellXml(paragraph(run("North")))}${cellXml(paragraph(run("30,103")))}</w:tr>`,
+            `<w:tr>${cellXml(paragraph(run("Staff")), '<w:vMerge w:val="restart"/>')}${cellXml(paragraph(run("Winter")))}${cellXml(paragraph(run("93,640")))}</w:tr>`,
+            `<w:tr>${cellXml(paragraph(""), "<w:vMerge/>")}${cellXml(paragraph(run("North")))}${cellXml(paragraph(run("80,368")))}</w:tr>`,
+            `<w:tr>${cellXml(paragraph(""), "<w:vMerge/>")}${cellXml(paragraph(run("Port")))}${cellXml(paragraph(run("39,337")))}</w:tr>`,
+          ]),
+        });
+        const { mindId, client: win1 } = await importWordBytes(core, dataDir, original, {
+          name: `TwoWinMerge-${decision}.docx`,
+          origin: "own",
+        });
+        const win2 = await connectToMind(core, mindId);
+        const undo1 = withProposalUndo(
+          new Y.UndoManager(win1.blocks, { trackedOrigins: new Set([null, "editor"]) }),
+        );
+        editMind(win1, (blocks) => {
+          const rows = blocks[0]?.content ?? [];
+          rows.splice(2, 1);
+          const head = rows[1]?.content?.[0];
+          if (head?.attrs) head.attrs.rowspan = 2;
+          return blocks;
+        });
+        await win1.settled();
+        await win2.settled();
+        undo1.stopCapturing();
+
+        editMind(win1, (blocks) => {
+          const rows = blocks[0]?.content ?? [];
+          rows.pop();
+          const head = rows[1]?.content?.[0];
+          if (head?.attrs) head.attrs.rowspan = 1;
+          return blocks;
+        });
+        await win1.settled();
+        await win2.settled();
+        undo1.stopCapturing();
+
+        const aiRequest = suggestRow(win1.blocks, ["East", "44,738", "70,223"]);
+        await win1.settled();
+        await win2.settled();
+
+        undo1.undo();
+        undo1.undo();
+        await win1.settled();
+        await win2.settled();
+        // Redo then Undo again before deciding in the second window.
+        undo1.redo();
+        undo1.redo();
+        await win1.settled();
+        await win2.settled();
+        undo1.undo();
+        undo1.undo();
+        await win1.settled();
+        await win2.settled();
+
+        win2.doc.transact(
+          () => resolveProposals(win2.blocks, (ref) => ref.request === aiRequest, decision),
+          "agent",
+        );
+        await win2.settled();
+        await win1.settled();
+
+        for (const client of [win1, win2]) {
+          expect(pendingProposals(client.blocks)).toEqual([]);
+          const tbl = client.blocks
+            .toArray()
+            .find((b): b is Y.XmlElement => b instanceof Y.XmlElement && b.nodeName === "table");
+          expect(tbl).toBeDefined();
+          if (tbl) {
+            expect(layoutGrid(gridOf(tbl)).widths).toEqual(
+              decision === "accept" ? [3, 3, 3, 3, 3] : [3, 3, 3, 3],
+            );
+          }
+        }
+        const exported = await core.exportMind(mindId, { format: "docx" });
+        const parts = unzip(exported.data);
+        expect(packageFaults(parts)).toEqual([]);
+        const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+        if (decision === "reject") {
+          expect(xml).toBe(unzip(original).get("word/document.xml")?.toString("utf8"));
+        } else {
+          expect(acceptedParagraphs(xml)).toContain("East");
+          expect(acceptedParagraphs(xml)).toContain("Port");
+          const vMerges = descendants(parseXml(xml), "w:tc")
+            .map((tc) => child(child(tc, "w:tcPr") ?? tc, "w:vMerge"))
+            .filter((each) => each !== undefined);
+          expect(vMerges).toHaveLength(3);
+        }
+      } finally {
+        core.close();
+      }
+    },
+  );
 
   test("regression seeds 17000309, 17000850, 17000958, and 17001564 pass end-to-end", async () => {
     for (const seed of [17000309, 17000850, 17000958, 17001564]) {

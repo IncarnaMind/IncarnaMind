@@ -251,6 +251,8 @@ export function rebuiltCellProperties(
   if (origin) {
     const stripped = ctx.resolvedCells?.get(origin.tc);
     if (stripped && stripped.size > 0) properties.remove(...stripped);
+    const colResolvedMark = ctx.resolvedCols?.get(ctx.col);
+    if (colResolvedMark) properties.remove(colResolvedMark);
     const baseRowspan = Math.max(Math.trunc(Number(origin.node.attrs?.rowspan)) || 1, 1);
     if (shape.rowspan !== baseRowspan) properties.remove("w:cellMerge");
     if (!ctx.spanChange && overlapsResolvedCol(ctx.resolvedCols, ctx.col, shape.colspan)) {

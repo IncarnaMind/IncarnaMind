@@ -381,6 +381,10 @@ export class DocumentPatch {
 
   /** The sources of what is kept as is in a counterpart as imported, in its cells too. */
   private sourcesIn(counterpart: Counterpart): string[] {
+    if (counterpart.kind === "kept") {
+      const source = readWordAtom(counterpart.node.attrs ?? {}).source;
+      return source ? [source] : [];
+    }
     if (counterpart.kind === "paragraph") {
       return (counterpart.node.content ?? []).flatMap((node) => {
         const source = sourceOf(node);
@@ -1396,7 +1400,8 @@ export class DocumentPatch {
           this.cell(tc, baseCell, cell, baseRowPending, curRowPending, extra, stripped),
         counterpartXml: (each) =>
           this.counterpartXml(each, scopeOf(this.input.base.root, this.parents), () => []),
-        removedCopy: (el, sources, extra) => this.removedCopy(el, sources, false, extra),
+        removedCopy: (el, sources, extra, moved) =>
+          this.removedCopy(el, sources, Boolean(moved), extra),
         sourcesIn: (each) => this.sourcesIn(each),
         keptBetween: (tbl) => this.keptBetween(tbl),
       },
