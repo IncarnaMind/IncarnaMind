@@ -1398,68 +1398,79 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
     // the second chip to the next line when shortening both isn't enough), and pressing the quote's
     // remove button works in English and Chinese down to the narrowest column (196 px).
     const checkNarrowQuoteRemove = async (label: string, widthPx: number) => {
-      await slideSelect(
-        window,
-        frontMind(window).locator("p", { hasText: "Column width and scope chip" }).first(),
-        "Column width and scope chip",
-      );
+      const paragraph = frontMind(window)
+        .locator("p", { hasText: "Column width and scope chip" })
+        .first();
+      // Collapse any prior selection first so clicking × on the previous pass doesn't hold whole=true.
+      await paragraph.click();
+      await slideSelect(window, paragraph, "Column width and scope chip");
       const quoteChip = footAsk.getByTestId("note-ask-quote");
       const removeBtn = footAsk.getByTestId("note-ask-quote-remove");
       const scopeChip = footAsk.getByTestId("note-ask-scope-chip");
       await expect(quoteChip).toBeVisible();
       await expect(scopeChip).toBeVisible();
 
-      await footAsk.evaluate((askEl, w) => {
-        const box = askEl.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
-        if (!box) throw new Error("Missing note-ask-box");
-        box.style.width = `${w}px`;
-        box.style.maxWidth = `${w}px`;
-        box.style.minWidth = `${w}px`;
-      }, widthPx);
+      try {
+        await footAsk.evaluate((askEl, w) => {
+          const box = askEl.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
+          if (!box) throw new Error("Missing note-ask-box");
+          box.style.width = `${w}px`;
+          box.style.maxWidth = `${w}px`;
+          box.style.minWidth = `${w}px`;
+        }, widthPx);
 
-      await expect
-        .poll(async () => {
-          return await footAsk.evaluate(() => {
-            const box = document.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
-            const quote = document.querySelector<HTMLElement>('[data-testid="note-ask-quote"]');
-            const remove = document.querySelector<HTMLElement>(
-              '[data-testid="note-ask-quote-remove"]',
-            );
-            const scope = document.querySelector<HTMLElement>(
-              '[data-testid="note-ask-scope-chip"]',
-            );
-            if (!box || !quote || !remove || !scope) return { ok: false, reason: "missing" };
-            const br = box.getBoundingClientRect();
-            const qr = quote.getBoundingClientRect();
-            const rr = remove.getBoundingClientRect();
-            const sr = scope.getBoundingClientRect();
-            const sameLine = Math.abs(qr.top - sr.top) < 8;
-            const overlaps = sameLine
-              ? qr.right > sr.left + 1 && sr.right > qr.left + 1
-              : qr.bottom > sr.top + 1 && sr.bottom > qr.top + 1;
-            const hit = document.elementFromPoint(rr.left + rr.width / 2, rr.top + rr.height / 2);
-            const removeHit = hit !== null && (hit === remove || remove.contains(hit));
-            const inside =
-              qr.right <= br.right + 1 &&
-              sr.right <= br.right + 1 &&
-              rr.left >= qr.left - 1 &&
-              rr.right <= qr.right + 1;
-            return {
-              ok: !overlaps && removeHit && inside && qr.width >= 48 && sr.width >= 48,
-              overlaps,
-              removeHit,
-              inside,
-              sameLine,
-              quoteW: Math.round(qr.width),
-              scopeW: Math.round(sr.width),
-            };
-          });
-        })
-        .toMatchObject({ ok: true });
+        await expect
+          .poll(async () => {
+            return await footAsk.evaluate(() => {
+              const box = document.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
+              const quote = document.querySelector<HTMLElement>('[data-testid="note-ask-quote"]');
+              const remove = document.querySelector<HTMLElement>(
+                '[data-testid="note-ask-quote-remove"]',
+              );
+              const scope = document.querySelector<HTMLElement>(
+                '[data-testid="note-ask-scope-chip"]',
+              );
+              if (!box || !quote || !remove || !scope) return { ok: false, reason: "missing" };
+              const br = box.getBoundingClientRect();
+              const qr = quote.getBoundingClientRect();
+              const rr = remove.getBoundingClientRect();
+              const sr = scope.getBoundingClientRect();
+              const sameLine = Math.abs(qr.top - sr.top) < 8;
+              const overlaps = sameLine
+                ? qr.right > sr.left + 1 && sr.right > qr.left + 1
+                : qr.bottom > sr.top + 1 && sr.bottom > qr.top + 1;
+              const hit = document.elementFromPoint(rr.left + rr.width / 2, rr.top + rr.height / 2);
+              const removeHit = hit !== null && (hit === remove || remove.contains(hit));
+              const inside =
+                qr.right <= br.right + 1 &&
+                sr.right <= br.right + 1 &&
+                rr.left >= qr.left - 1 &&
+                rr.right <= qr.right + 1;
+              return {
+                ok: !overlaps && removeHit && inside && qr.width >= 48 && sr.width >= 48,
+                overlaps,
+                removeHit,
+                inside,
+                sameLine,
+                quoteW: Math.round(qr.width),
+                scopeW: Math.round(sr.width),
+              };
+            });
+          })
+          .toMatchObject({ ok: true });
 
-      // Press the actual remove button: the quote chip clears back to the whole Note.
-      await pointAndClick(window, removeBtn);
-      await expect(quoteChip, `${label} @ ${widthPx}px`).toHaveCount(0);
+        // Press the actual remove button: the quote chip clears back to the whole Note.
+        await pointAndClick(window, removeBtn);
+        await expect(quoteChip, `${label} @ ${widthPx}px`).toHaveCount(0);
+      } finally {
+        await footAsk.evaluate((askEl) => {
+          const box = askEl.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
+          if (!box) return;
+          box.style.width = "";
+          box.style.maxWidth = "";
+          box.style.minWidth = "";
+        });
+      }
     };
 
     try {

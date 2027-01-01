@@ -33,6 +33,9 @@ const electron = vi.hoisted(() => {
       focus: () => this.asked.push("webContents.focus"),
       setWindowOpenHandler: () => undefined,
       on: () => undefined,
+      getZoomFactor: () => 1,
+      getZoomLevel: () => 0,
+      setZoomLevel: () => undefined,
     };
 
     constructor(options: { focusable?: boolean }) {
@@ -140,7 +143,12 @@ interface AppWindow {
   restore(): void;
   show(): void;
   focus(): void;
-  webContents: { send(...args: unknown[]): void };
+  webContents: {
+    send(...args: unknown[]): void;
+    getZoomFactor(): number;
+    getZoomLevel(): number;
+    setZoomLevel(level: number): void;
+  };
 }
 
 function appWindow(): AppWindow {
@@ -156,7 +164,12 @@ function appWindow(): AppWindow {
     restore: () => steps.push("restore"),
     show: () => steps.push("show"),
     focus: () => steps.push("focus"),
-    webContents: { send: (...args) => sent.push(args) },
+    webContents: {
+      send: (...args) => sent.push(args),
+      getZoomFactor: () => 1,
+      getZoomLevel: () => 0,
+      setZoomLevel: () => undefined,
+    },
   };
 }
 

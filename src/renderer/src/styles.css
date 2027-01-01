@@ -3971,7 +3971,8 @@
       &:has(.note-ask-input-chip) .note-ask-scope-chip {
         max-width: calc(100% - 30px);
       }
-      &:not([data-fit-r1-trim]) .note-ask-input-quote:not(.note-ask-scope-chip):not(.note-ask-input-chip) {
+      &:not([data-fit-r1-trim])
+        .note-ask-input-quote:not(.note-ask-scope-chip):not(.note-ask-input-chip) {
         flex: 0 1 auto;
         min-width: var(--note-ask-note-min, 0px);
       }
