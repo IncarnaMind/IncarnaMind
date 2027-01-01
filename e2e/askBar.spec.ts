@@ -276,7 +276,7 @@ test("ask bar: a prompt pressed twice quickly leaves one answer, finished, with 
 async function clickViewZoom(
   app: ElectronApplication,
   mainWindow: Page,
-  role: "zoomin" | "zoomout" | "resetzoom",
+  itemId: "view.zoomIn" | "view.zoomOut" | "view.resetZoom",
 ): Promise<number> {
   const mainWin = await app.browserWindow(mainWindow);
   const webContentsId = await mainWin.evaluate((win) => win.webContents.id);
@@ -286,16 +286,12 @@ async function clickViewZoom(
         (win) => !win.isDestroyed() && win.webContents.id === id,
       );
       if (!target) throw new Error("App window not found.");
-      for (const top of Menu.getApplicationMenu()?.items ?? []) {
-        const found = top.submenu?.items.find((item) => item.role?.toLowerCase() === wanted);
-        if (found) {
-          found.click({}, target, target.webContents);
-          return target.webContents.getZoomFactor();
-        }
-      }
-      throw new Error(`View menu item ${wanted} not found.`);
+      const found = Menu.getApplicationMenu()?.getMenuItemById(wanted);
+      if (!found) throw new Error(`View menu item ${wanted} not found.`);
+      found.click({}, target, target.webContents);
+      return target.webContents.getZoomFactor();
     },
-    { id: webContentsId, wanted: role },
+    { id: webContentsId, wanted: itemId },
   );
 }
 
@@ -304,12 +300,12 @@ async function zoomThroughViewMenu(
   mainWindow: Page,
   target: "80" | "150" | "100",
 ): Promise<number> {
-  let factor = await clickViewZoom(app, mainWindow, "resetzoom");
+  let factor = await clickViewZoom(app, mainWindow, "view.resetZoom");
   if (target === "100") return factor;
   for (let step = 0; step < 8; step++) {
     if (target === "80" && factor <= 0.85) return factor;
     if (target === "150" && factor >= 1.44) return factor;
-    factor = await clickViewZoom(app, mainWindow, target === "80" ? "zoomout" : "zoomin");
+    factor = await clickViewZoom(app, mainWindow, target === "80" ? "view.zoomOut" : "view.zoomIn");
   }
   return factor;
 }

@@ -16,9 +16,14 @@ export interface PanelCorner {
 }
 
 export interface ZoomablePanelWindow {
+  isDestroyed?(): boolean;
   getBounds(): PanelRect;
   setBounds(rect: PanelRect): void;
-  readonly webContents: { getZoomFactor(): number };
+  readonly webContents: {
+    getZoomFactor(): number;
+    getZoomLevel?(): number;
+    setZoomLevel?(level: number): void;
+  };
 }
 
 /**
@@ -64,6 +69,68 @@ export function fitPanelWindow(
   )
     return;
   window.setBounds(next);
+}
+
+/** Syncs `window` to `level` and resizes it if a CSS size has already been reported. */
+export function syncPanelZoom(
+  window: ZoomablePanelWindow | null,
+  level: number,
+  css: PanelSize | null,
+  workAreaOf: (rect: PanelRect) => PanelRect,
+): void {
+  if (!window || window.isDestroyed?.()) return;
+  if (window.webContents.getZoomLevel?.() !== level) window.webContents.setZoomLevel?.(level);
+  if (css) fitPanelWindow(window, css, workAreaOf(window.getBounds()));
+}
+
+/** Tracks the call window's CSS size and keeps its bounds and zoom synced with the app window. */
+export function createPanelSizer(deps: {
+  frontWindow(): ZoomablePanelWindow | undefined;
+  workAreaOf(rect: PanelRect): PanelRect;
+  cursorWorkArea(): PanelRect;
+  margin: number;
+}) {
+  let active: ZoomablePanelWindow | null = null;
+  let css: PanelSize | null = null;
+  const frontLevel = () => {
+    const front = deps.frontWindow();
+    return front && !front.isDestroyed?.() ? (front.webContents.getZoomLevel?.() ?? 0) : 0;
+  };
+  return {
+    place(width: number, height: number, corner: PanelCorner | null): PanelRect {
+      const front = deps.frontWindow();
+      const live = front && !front.isDestroyed?.() ? front : undefined;
+      const factor = live ? live.webContents.getZoomFactor() : 1;
+      const area = live ? deps.workAreaOf(live.getBounds()) : deps.cursorWorkArea();
+      return initialPanelBounds({ width, height }, factor, corner, area, deps.margin);
+    },
+    attach(window: ZoomablePanelWindow): void {
+      active = window;
+      css = null;
+    },
+    clear(window: ZoomablePanelWindow): void {
+      if (active !== window) return;
+      active = null;
+      css = null;
+    },
+    onDomReady(window: ZoomablePanelWindow): void {
+      syncPanelZoom(window, frontLevel(), css, deps.workAreaOf);
+    },
+    onZoomChanged(): void {
+      if (active && !active.isDestroyed?.() && css) {
+        fitPanelWindow(active, css, deps.workAreaOf(active.getBounds()));
+      }
+    },
+    resize(width: unknown, height: unknown): void {
+      const parsed = parsePanelSize(width, height);
+      if (!parsed || !active || active.isDestroyed?.()) return;
+      css = parsed;
+      fitPanelWindow(active, parsed, deps.workAreaOf(active.getBounds()));
+    },
+    syncZoom(level: number): void {
+      syncPanelZoom(active, level, css, deps.workAreaOf);
+    },
+  };
 }
 
 /** Places a newly opened call window at its saved top-right corner or the display's margin. */

@@ -4,6 +4,7 @@ import {
   initialPanelBounds,
   type PanelRect,
   parsePanelSize,
+  syncPanelZoom,
   zoomedPanelBounds,
 } from "../../src/main/meetings/panelBounds";
 
@@ -90,5 +91,28 @@ describe("call window bounds across zoom factors", () => {
     expect(parsePanelSize(0, 240)).toBeNull();
     expect(parsePanelSize(Number.NaN, 240)).toBeNull();
     expect(parsePanelSize("408", 240)).toBeNull();
+  });
+
+  test("syncPanelZoom applies a new zoom level and resizes the panel when a CSS size is known", () => {
+    let bounds: PanelRect = { x: 934, y: 24, width: 408, height: 240 };
+    let level = 0;
+    const win = {
+      isDestroyed: () => false,
+      getBounds: () => bounds,
+      setBounds: (next: PanelRect) => {
+        bounds = next;
+      },
+      webContents: {
+        getZoomFactor: () => 1.2 ** level,
+        getZoomLevel: () => level,
+        setZoomLevel: (next: number) => {
+          level = next;
+        },
+      },
+    };
+    syncPanelZoom(win, 2, { width: 408, height: 240 }, () => SCREEN);
+    expect(level).toBe(2);
+    expect(bounds.width).toBe(Math.ceil(408 * 1.44));
+    expect(bounds.x + bounds.width).toBe(934 + 408);
   });
 });

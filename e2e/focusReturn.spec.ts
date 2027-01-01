@@ -164,7 +164,7 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
     await pointAndClick(window, moreButton);
     const rowMenu = window.getByTestId("mind-actions").filter({ visible: true });
     await expect(rowMenu).toBeVisible();
-    await pointAndClick(window, rowMenu.getByTestId("mind.export"));
+    await pointAndClick(window, rowMenu.getByTestId("mind.exportMenu"));
     const exportDialog = window.getByTestId("export-dialog");
     await expect(exportDialog).toBeVisible();
     await window.keyboard.press("Escape");
@@ -175,7 +175,7 @@ test("Esc out of dialogs opened from a menu returns focus to the menu opener, or
     await row.hover();
     await pointAndClick(window, moreButton);
     await expect(rowMenu).toBeVisible();
-    await pointAndClick(window, rowMenu.getByTestId("mind.export"));
+    await pointAndClick(window, rowMenu.getByTestId("mind.exportMenu"));
     await expect(exportDialog).toBeVisible();
     await (await coreOf(window)).evaluate((core, id) => core.deleteMind(id), mindId);
     await expect(row).toHaveCount(0);

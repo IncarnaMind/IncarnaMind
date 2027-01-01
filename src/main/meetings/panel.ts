@@ -48,7 +48,8 @@ import {
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
 import { markWindowRole } from "../windowRoles";
-import { fitPanelWindow, initialPanelBounds, type PanelSize, parsePanelSize } from "./panelBounds";
+import { onAppZoomChanged } from "../zoom";
+import { createPanelSizer } from "./panelBounds";
 
 /** The panel's width before its page says its size, and its distance from the screen's top right corner. */
 const FIRST_WIDTH = 408;
@@ -87,7 +88,12 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
   let choice: { meetingId: string; shown: boolean } | null = null;
   /** The panel's top right corner where the User left it, for the next one this session. */
   let corner: { right: number; top: number } | null = null;
-  let lastCssSize: PanelSize | null = null;
+  const sizer = createPanelSizer({
+    frontWindow: () => options.appWindows()[0],
+    workAreaOf: (rect) => screen.getDisplayMatching(rect).workArea,
+    cursorWorkArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    margin: MARGIN,
+  });
   const held = new Map<HelpShortcut, string>();
   /**
    * Keys the window binds itself, as the window last said. Over a main window (a Mind, Library or
@@ -267,23 +273,9 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     }
   }
 
-  function place(width: number, height: number): Electron.Rectangle {
-    const [front] = options.appWindows();
-    const factor = front && !front.isDestroyed() ? front.webContents.getZoomFactor() : 1;
-    const display = front
-      ? screen.getDisplayMatching(front.getBounds())
-      : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    return initialPanelBounds({ width, height }, factor, corner, display.workArea, MARGIN);
-  }
-
-  const resizePanel = (css: PanelSize) => {
-    if (!panel || panel.isDestroyed()) return;
-    fitPanelWindow(panel, css, screen.getDisplayMatching(panel.getBounds()).workArea);
-  };
-
   function open(): void {
     const window = new BrowserWindow({
-      ...place(FIRST_WIDTH, FIRST_HEIGHT),
+      ...sizer.place(FIRST_WIDTH, FIRST_HEIGHT, corner),
       show: false,
       frame: false,
       resizable: false,
@@ -311,7 +303,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     markWindowRole(window, "panel");
     themeWindow(window, "sheet");
     panel = window;
-    lastCssSize = null;
+    sizer.attach(window);
     reported = { folded: false, pinned: false };
     pageReady = false;
     fieldWaiting = null;
@@ -349,11 +341,12 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
       }
       if (panel === window) {
         panel = null;
-        lastCssSize = null;
+        sizer.clear(window);
         tellShown();
       }
     });
-    window.webContents.on("zoom-changed", () => lastCssSize && resizePanel(lastCssSize));
+    window.webContents.on("dom-ready", () => sizer.onDomReady(window));
+    window.webContents.on("zoom-changed", () => sizer.onZoomChanged());
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     const page = join(__dirname, "../renderer/meetingPanel.html");
@@ -380,10 +373,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     !!panel && event.sender === panel.webContents;
 
   ipcMain.on(MEETING_PANEL_CHANNELS.size, (event, width: unknown, height: unknown) => {
-    const size = fromPanel(event) ? parsePanelSize(width, height) : null;
-    if (!size) return;
-    lastCssSize = size;
-    resizePanel(size);
+    if (fromPanel(event)) sizer.resize(width, height);
   });
   ipcMain.on(MEETING_PANEL_CHANNELS.close, (event) => {
     if (fromPanel(event)) choose(false);
@@ -471,6 +461,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     tellShown();
   });
 
+  onAppZoomChanged((level) => sizer.syncZoom(level));
   app.on("browser-window-focus", () => holdKeys(keysWanted()));
   app.on("browser-window-blur", () => holdKeys(keysWanted()));
 
