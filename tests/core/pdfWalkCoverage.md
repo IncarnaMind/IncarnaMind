@@ -27,7 +27,7 @@ extra words. A blank page is different from an unread scan: the latter is named 
 | Cite a sentence, across a line, column or page end, on the correct page and exact words | `pdfWalk.test.ts`, “selections across lines, columns and pages keep their own words and pages”, lines 375 and 379; `pdfWalkCitations.spec.ts`, “PDF Citations mark the quoted words over lines, columns and pages”, lines 82–102. |
 | Add a page in front, remove a page, and correct a figure | `pdfWalk.test.ts`, “a changed PDF keeps the right words and says when a highlight is gone”, lines 228–286. |
 | Kept words open on their new page | `openCurrentVersion.test.ts`, “opens a moved PDF quote at its new page without marking the old Citation found”, lines 107–114; `pdfWalkCitations.spec.ts`, “opening the current PDF follows a Citation to its new page”, lines 151–163. |
-| Missing or ambiguous words never mark other words | `pdfWalk.test.ts`, “a Citation does not guess between repeated words in a new PDF”, line 456; `openCurrentVersion.test.ts`, “does not guess a new page when the quote is repeated or gone”, line 128. |
+| Missing or ambiguous words never mark other words | `pdfWalk.test.ts`, “a Citation does not guess between repeated words in a new PDF”, line 456; `openCurrentVersion.test.ts`, “does not guess a new page when the quote is repeated or gone”, line 130. |
 | Check a Note and Word report before and after the figure changes | `pdfWalkChecks.test.ts`, “a changed PDF makes a Note's and a Word report's results need a new check”, lines 49–78. The scripted Check case uses the first seed of each shard. |
 
 The nightly “Files read whole” job also generates Excel, CSV, Word, PowerPoint, HTML, Markdown and

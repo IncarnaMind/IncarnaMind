@@ -116,6 +116,7 @@ describe("Open the current version, out of the cited one's view", () => {
   test("does not guess a new page when the quote is repeated or gone", async () => {
     const citation = { ...CITED, location: { kind: "page", from: 2, to: 2 } } as const;
     for (const elsewhere of [{ location: null }, null]) {
+      openDocument.mockClear();
       recheckCitation.mockResolvedValue(
         recheckOf({
           check: "not-found",
@@ -125,6 +126,7 @@ describe("Open the current version, out of the cited one's view", () => {
         }),
       );
       await opened.openCurrentVersion(citation, HOW);
+      expect(openDocument).toHaveBeenCalledOnce();
       expect(openDocument.mock.calls.at(-1)?.[0]).toMatchObject({ pageFrom: 2, pageTo: 2 });
     }
   });
