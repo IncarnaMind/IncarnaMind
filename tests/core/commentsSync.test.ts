@@ -83,7 +83,7 @@ test("a comment made in one window reaches the other, on the same words", async 
 });
 
 test.each(["deleted", "edited"] as const)(
-  "restoring and undoing a Checkpoint restores %s comments",
+  "restoring a Checkpoint preserves later work on %s comments",
   async (action) => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir);
@@ -105,6 +105,10 @@ test.each(["deleted", "edited"] as const)(
       ...savedComment,
       text: "Edited later.",
       resolvedAt: "2026-10-03T09:02:00Z",
+      replies: [
+        ...savedComment.replies,
+        { id: "later-reply", author: null, createdAt: "2026-10-03T09:02:00Z", text: "Done." },
+      ],
     };
     if (action === "deleted") client.doc.getMap(MIND_COMMENTS_FIELD).delete(COMMENT.id);
     else client.doc.getMap(MIND_COMMENTS_FIELD).set(COMMENT.id, laterEdit);
@@ -112,23 +116,24 @@ test.each(["deleted", "edited"] as const)(
     client.doc.getMap(MIND_COMMENTS_FIELD).set(laterComment.id, laterComment);
     await client.settled();
     const beforeComments = action === "deleted" ? [laterComment] : [laterEdit, laterComment];
+    const restoredComments = [action === "deleted" ? savedComment : laterEdit, laterComment];
     expect(mindCommentsOf(client.doc)).toEqual(beforeComments);
 
     const { before } = await core.restoreCheckpoint(mind.id, checkpoint.id);
     await client.settled();
-    await expect.poll(() => mindCommentsOf(other.doc)).toEqual([savedComment]);
-    expect(mindCommentsOf(client.doc)).toEqual([savedComment]);
+    expect(mindCommentsOf(client.doc)).toEqual(restoredComments);
+    await expect.poll(() => mindCommentsOf(other.doc)).toEqual(restoredComments);
 
     await core.restoreCheckpoint(mind.id, before.id);
     await client.settled();
-    expect(mindCommentsOf(client.doc)).toEqual(beforeComments);
+    expect(mindCommentsOf(client.doc)).toEqual(restoredComments);
     await core.restoreCheckpoint(mind.id, checkpoint.id);
     await client.settled();
-    expect(mindCommentsOf(client.doc)).toEqual([savedComment]);
+    expect(mindCommentsOf(client.doc)).toEqual(restoredComments);
     core.close();
     const reopened = startCore(dataDir);
     const afterRestart = await connectToMind(reopened, mind.id);
-    expect(mindCommentsOf(afterRestart.doc)).toEqual([savedComment]);
+    expect(mindCommentsOf(afterRestart.doc)).toEqual(restoredComments);
     reopened.close();
   },
 );

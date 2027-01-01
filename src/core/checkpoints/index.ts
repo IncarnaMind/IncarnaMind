@@ -324,8 +324,9 @@ export function createCheckpoints(options: CheckpointsOptions) {
           installFigureRuns(blocks.doc, runs);
           restoreBlocks(blocks);
           const comments = blocks.doc.getMap(MIND_COMMENTS_FIELD);
-          comments.clear();
-          for (const [id, comment] of old.getMap(MIND_COMMENTS_FIELD)) comments.set(id, comment);
+          for (const [id, comment] of old.getMap(MIND_COMMENTS_FIELD)) {
+            if (!comments.has(id)) comments.set(id, comment);
+          }
           // A Checkpoint saved before #2996 keeps checks, comments and changes under their old keys.
           keyMarks(blocks);
         });
