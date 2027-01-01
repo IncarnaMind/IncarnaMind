@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
@@ -232,11 +232,24 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       expect(await auditAccessibilityTree(window), "AX tree after asking AI").toEqual([]);
 
-      // 4. Run a check by keyboard alone and verify Check button + end announcement in AX tree.
+      // 4. Run a check by keyboard alone and verify Check button progress + end announcement in AX tree.
       const checkBtn = noteCheck(window);
       const checkSaid = window.getByTestId("note-check-said").last();
       await expect(checkSaid).toBeEmpty();
-      await keyboardCommand(window, translate(language, "mindCheck.command"), "run check");
+      const holdFile = join(scenario, "hold-check");
+      await writeFile(holdFile, "hold");
+      await writeOwnAiScenario(scenario, { holdFile });
+      try {
+        await keyboardCommand(window, translate(language, "mindCheck.command"), "run check");
+        await expect(checkBtn).toHaveAttribute("data-state", "checking", { timeout: 15_000 });
+        const progressLabel = (await checkBtn.innerText()).trim();
+        expect(progressLabel, "Check button must announce progress while checking").toMatch(
+          language === "zh-CN" ? /核对/ : /Checking/i,
+        );
+        expect(await auditAccessibilityTree(window), "AX tree while checking").toEqual([]);
+      } finally {
+        await rm(holdFile, { force: true });
+      }
       await expect(checkSaid).not.toBeEmpty({ timeout: 30_000 });
       const mark = window.locator('[data-testid="claim-mark"][data-check="contradicted"]').first();
       await expect(mark).toBeVisible({ timeout: 30_000 });
@@ -388,10 +401,78 @@ for (const language of ["en", "zh-CN"] as const) {
         timeout: 30_000,
       });
 
+      // Set a word-count target so a real [role="progressbar"] is visible on the Note.
+      await pointAndClick(window, window.getByTestId("mind-count-button").last());
+      await window.getByTestId("mind-count-target").fill("50");
+      await pointAndClick(window, window.getByTestId("mind-count-set"));
+      await expect(window.getByTestId("mind-count-progress").last()).toBeVisible();
+
       for (const scheme of ["dark", "light"] as const) {
         await window.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
 
-        // 0. Note view: ask box border, focus ring on ask input, claim mark visible, and menu box border.
+        // 0. Note view: progress bar, pressed button, ask box border, focus ring, and menu border.
+        const progressAudit = await window.evaluate(() => {
+          const bar = document.querySelector<HTMLElement>('[data-testid="mind-count-progress"]');
+          const fill = bar?.querySelector<HTMLElement>(".mind-count-fill") ?? null;
+          if (!bar || !fill) return null;
+          const probe = document.createElement("span");
+          probe.style.backgroundColor = "Canvas";
+          document.body.append(probe);
+          const canvas = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          const barStyle = getComputedStyle(bar);
+          const fillStyle = getComputedStyle(fill);
+          return {
+            barBorder: Number.parseFloat(barStyle.borderTopWidth),
+            fillBg: fillStyle.backgroundColor,
+            canvas,
+            fillVisible:
+              fillStyle.backgroundColor !== canvas ||
+              Number.parseFloat(fillStyle.borderTopWidth) > 0,
+          };
+        });
+        expect(progressAudit, `${scheme} contrast: progress bar exists`).not.toBeNull();
+        expect(
+          progressAudit && progressAudit.barBorder > 0 && progressAudit.fillVisible,
+          `${scheme} contrast: progress bar track border and fill stay visible (${JSON.stringify(progressAudit)})`,
+        ).toBe(true);
+
+        // Open Find bar in Note and verify pressed button ([aria-pressed="true"]) differs from unpressed.
+        await window.keyboard.press("ControlOrMeta+f");
+        const findBar = window.getByTestId("find-bar").last();
+        await expect(findBar).toBeVisible();
+        const matchCase = findBar.locator("button[aria-pressed]").first();
+        if ((await matchCase.getAttribute("aria-pressed")) !== "true") {
+          await pointAndClick(window, matchCase);
+        }
+        const findPressed = await findBar.evaluate((root) => {
+          const pressed = root.querySelector<HTMLElement>('button[aria-pressed="true"]');
+          const unpressed = root.querySelector<HTMLElement>('button[aria-pressed="false"]');
+          if (!pressed || !unpressed) return null;
+          const p = getComputedStyle(pressed);
+          const u = getComputedStyle(unpressed);
+          return {
+            differs:
+              p.backgroundColor !== u.backgroundColor ||
+              p.color !== u.color ||
+              p.borderTopColor !== u.borderTopColor ||
+              p.borderTopWidth !== u.borderTopWidth,
+            pBg: p.backgroundColor,
+            uBg: u.backgroundColor,
+            pBorder: `${p.borderTopWidth} ${p.borderTopColor}`,
+            uBorder: `${u.borderTopWidth} ${u.borderTopColor}`,
+          };
+        });
+        expect(
+          findPressed,
+          `${scheme} contrast: pressed & unpressed buttons in Find bar`,
+        ).not.toBeNull();
+        expect(
+          findPressed?.differs,
+          `${scheme} contrast: pressed button must differ from unpressed (${JSON.stringify(findPressed)})`,
+        ).toBe(true);
+        await window.keyboard.press("Escape");
+        await expect(findBar).toBeHidden();
         const askInput = window.getByTestId("note-ask-input").last();
         await askInput.focus();
         const noteContrast = await window.evaluate(() => {
@@ -484,11 +565,12 @@ for (const language of ["en", "zh-CN"] as const) {
           true,
         );
 
-        // Open claim card: dialog border visible, chosen tab distinct.
+        // Open claim card: inner card box border visible, double Escape closes card (#3102).
         await draftMark.press("Enter");
         const card = window.getByTestId("claim-card");
         await expect(card).toBeVisible();
-        await expect(card).not.toHaveCSS("border-top-width", "0px");
+        await expect(card.locator("> *").first()).not.toHaveCSS("border-top-width", "0px");
+        await window.keyboard.press("Escape");
         await window.keyboard.press("Escape");
         await expect(card).toBeHidden();
 
@@ -516,30 +598,53 @@ for (const language of ["en", "zh-CN"] as const) {
           `${scheme} contrast: chosen tab distinct from Canvas`,
         ).toBe(true);
 
-        // 3. All list: pressed view/filter button distinct from unpressed, chosen sidebar/All row distinct.
+        // 3. All list: chosen filter tab and chosen row distinct from unselected.
         await openAll(window);
+        const firstAllRow = window.getByTestId("all-row").first();
+        await expect(firstAllRow).toBeVisible();
+        if ((await firstAllRow.getAttribute("aria-selected")) !== "true") {
+          await pointAndClick(window, firstAllRow, { modifiers: ["ControlOrMeta"] });
+        }
         const allAudit = await window.evaluate(() => {
-          const pressed = [...document.querySelectorAll<HTMLElement>('[aria-pressed="true"]')].find(
-            (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+          const allPage = document.querySelector<HTMLElement>('[data-testid="all-page"]');
+          const selTab = allPage?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+          const unselTab = allPage?.querySelector<HTMLElement>(
+            '[role="tab"][aria-selected="false"]',
           );
-          const unpressed = [
-            ...document.querySelectorAll<HTMLElement>('[aria-pressed="false"]'),
-          ].find((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
-          const pressedResult =
-            pressed && unpressed
+          const tabResult =
+            selTab && unselTab
               ? (() => {
-                  const p = getComputedStyle(pressed);
-                  const u = getComputedStyle(unpressed);
+                  const s = getComputedStyle(selTab);
+                  const u = getComputedStyle(unselTab);
                   return {
                     differs:
-                      p.backgroundColor !== u.backgroundColor ||
-                      p.color !== u.color ||
-                      p.borderTopColor !== u.borderTopColor ||
-                      p.borderTopWidth !== u.borderTopWidth,
-                    pBg: p.backgroundColor,
+                      s.backgroundColor !== u.backgroundColor ||
+                      s.color !== u.color ||
+                      s.borderBottomColor !== u.borderBottomColor ||
+                      s.borderTopWidth !== u.borderTopWidth,
+                    sBg: s.backgroundColor,
                     uBg: u.backgroundColor,
-                    pBorder: `${p.borderTopWidth} ${p.borderTopColor}`,
-                    uBorder: `${u.borderTopWidth} ${u.borderTopColor}`,
+                  };
+                })()
+              : null;
+
+          const selRow = allPage?.querySelector<HTMLElement>('[role="row"][aria-selected="true"]');
+          const unselRow = allPage?.querySelector<HTMLElement>(
+            '[role="row"][aria-selected="false"]',
+          );
+          const rowResult =
+            selRow && unselRow
+              ? (() => {
+                  const s = getComputedStyle(selRow);
+                  const u = getComputedStyle(unselRow);
+                  return {
+                    differs:
+                      s.backgroundColor !== u.backgroundColor ||
+                      s.color !== u.color ||
+                      s.outlineStyle !== u.outlineStyle ||
+                      s.borderTopColor !== u.borderTopColor,
+                    sBg: s.backgroundColor,
+                    uBg: u.backgroundColor,
                   };
                 })()
               : null;
@@ -561,20 +666,20 @@ for (const language of ["en", "zh-CN"] as const) {
                 };
               })()
             : null;
-          return { pressedResult, currentResult };
+          return { tabResult, rowResult, currentResult };
         });
         expect(
-          allAudit.pressedResult,
-          `${scheme} contrast: pressed button found in All list`,
-        ).not.toBeNull();
+          allAudit.tabResult?.differs,
+          `${scheme} contrast: chosen All filter tab must differ from unselected (${JSON.stringify(allAudit.tabResult)})`,
+        ).toBe(true);
         expect(
-          allAudit.pressedResult?.differs,
-          `${scheme} contrast: pressed button must differ from unpressed (${JSON.stringify(allAudit.pressedResult)})`,
+          allAudit.rowResult?.differs,
+          `${scheme} contrast: chosen All row must differ from unselected (${JSON.stringify(allAudit.rowResult)})`,
         ).toBe(true);
         if (allAudit.currentResult) {
           expect(
             allAudit.currentResult.differs,
-            `${scheme} contrast: chosen row ([aria-current="page"]) must differ from Canvas`,
+            `${scheme} contrast: chosen sidebar nav item ([aria-current="page"]) must differ from Canvas`,
           ).toBe(true);
         }
 
