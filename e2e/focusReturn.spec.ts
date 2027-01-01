@@ -203,6 +203,7 @@ test("with three tabs open and the last shown, fallback lands on the shown tab a
     await openAll(window);
     await newMind(window);
     await newMind(window);
+    await window.keyboard.type("Harbour revenue was 42 million.");
     const tabs = window.locator('[data-testid="tab-group"][data-focused] [role="tab"]');
     await expect(tabs).toHaveCount(3);
     const shownTab = tabs.nth(2);
@@ -220,7 +221,7 @@ test("with three tabs open and the last shown, fallback lands on the shown tab a
 
     // Open the Note's check card and press Escape: focus lands on the check button and Cmd+K offers the Note's commands.
     const noteCheck = window.getByTestId("note-head-badge").getByTestId("note-check");
-    await expect(noteCheck).toBeVisible();
+    await expect(noteCheck).toBeEnabled();
     const card = await checkCard(window);
     await expect(card).toBeVisible();
     await window.keyboard.press("Escape");

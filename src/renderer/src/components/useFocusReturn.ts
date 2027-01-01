@@ -234,9 +234,9 @@ export function returnCheckCardFocus(
       active?.closest(".check-card") ||
       active?.closest('[data-testid="tab-strip"]')
     ) {
-      const button = anchor?.querySelector<HTMLElement>("button");
+      const button = anchor?.querySelector<HTMLElement>("button:not([disabled])");
       if (button) button.focus();
-      else anchor?.focus();
+      else focusPageFallback(null);
     }
   }
   after?.();
