@@ -32,6 +32,7 @@ on:
           - library
           - meetings
           - meetings-duration
+          - meeting-real
           - walk
           - refusals
           - calls
@@ -56,7 +57,7 @@ on:
           - small
           - large
       os:
-        description: "walk, refusals, calls, call-window: auto splits even/odd across Linux and Windows; pick one OS to run all seeds there"
+        description: "walk, refusals, calls, call-window: choose an OS; meeting-real: choose linux, windows or macos"
         type: choice
         default: auto
         options:
@@ -65,7 +66,7 @@ on:
           - windows
           - macos
       minutes:
-        description: "calls: how long each lasts; empty for one and a half to five minutes"
+        description: "calls: duration; meeting-real: minutes on the clock (default 5)"
         type: string
         default: ""
 
@@ -227,6 +228,56 @@ jobs:
           suite: meetings-duration
           script: stress:meetings:duration
           needs-speech: "true"
+
+  meeting-real-audio:
+    name: "Generate meeting speech"
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'meeting-real' }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: meeting-real-audio
+          script: stress:meetings:audio
+          needs-build: "false"
+          needs-speech: "true"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: meeting-real-audio
+          path: eval/results/meeting-real-audio/*.wav
+          if-no-files-found: error
+          retention-days: 1
+
+  stress-meeting-real:
+    name: "Stress: real-time meeting (${{ inputs.os }})"
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'meeting-real' }}
+    needs: meeting-real-audio
+    runs-on: ${{ inputs.os == 'windows' && 'windows-latest' || inputs.os == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 260
+    env:
+      MEETING_REAL_MINUTES: ${{ inputs.minutes || '5' }}
+      MEETING_REAL_AUDIO_DIR: eval/results/meeting-real-audio
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: meeting-real-audio
+          path: eval/results/meeting-real-audio
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: meeting-real-${{ inputs.os }}
+          script: stress:meetings:real
+          needs-speech: "true"
+          needs-ffmpeg: "false"
+      - name: Upload meeting measurements
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: meeting-real-${{ inputs.os }}
+          path: test-results/meeting-real/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # A seeded random User (#5175), only by hand. A seed always walks on the same system and in the
   # same language: even seeds on Linux, odd ones on Windows (e2e/stress/walk.stress.ts).
