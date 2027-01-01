@@ -1,5 +1,5 @@
 import { Extension } from "@tiptap/core";
-import { Plugin } from "@tiptap/pm/state";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { flushDomObserver } from "./domObserver";
 
 export const CompositionStartSelection = Extension.create({
@@ -9,6 +9,7 @@ export const CompositionStartSelection = Extension.create({
   addProseMirrorPlugins() {
     return [
       new Plugin({
+        key: new PluginKey("compositionStartSelection"),
         props: {
           handleDOMEvents: {
             compositionstart(view) {
