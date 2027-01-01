@@ -66,7 +66,6 @@ for (const scale of [1, 1.25, 1.5, 2]) {
       await writeFile(pdf, buildPdf([{ lines: ["The harbour carried 412 passengers in June."] }]));
       await writeFile(word, docxOf([{ text: "The harbour carried 412 passengers in June." }]));
       const { app, window } = await launchApp(data, {
-        fakeChat: true,
         home,
         ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },

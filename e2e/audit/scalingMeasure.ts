@@ -52,8 +52,7 @@ export async function measureScaling(
         const label = (element: Element) =>
           element.getAttribute("data-testid") ??
           element.getAttribute("aria-label") ??
-          (element.textContent ?? "").trim().slice(0, 100) ??
-          element.tagName;
+          ((element.textContent ?? "").trim().slice(0, 100) || element.tagName);
         const items = [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => {
           const style = getComputedStyle(element);
           const r = element.getBoundingClientRect();
@@ -95,31 +94,34 @@ export async function measureScaling(
         });
         const outside = items.flatMap((element) => {
           const box = rect(element);
+          let canX = false;
+          let canY = false;
           let parent = element.parentElement;
           while (parent) {
             const style = getComputedStyle(parent);
-            if (
-              (["auto", "scroll"].includes(style.overflowX) &&
-                parent.scrollWidth > parent.clientWidth) ||
-              (["auto", "scroll"].includes(style.overflowY) &&
-                parent.scrollHeight > parent.clientHeight)
-            )
-              return [];
+            canX ||=
+              ["auto", "scroll"].includes(style.overflowX) &&
+              parent.scrollWidth > parent.clientWidth;
+            canY ||=
+              ["auto", "scroll"].includes(style.overflowY) &&
+              parent.scrollHeight > parent.clientHeight;
             parent = parent.parentElement;
           }
-          return box.x < -1 ||
-            box.y < -1 ||
-            box.x + box.width > innerWidth + 1 ||
-            box.y + box.height > innerHeight + 1
+          return (!canX && (box.x < -1 || box.x + box.width > innerWidth + 1)) ||
+            (!canY && (box.y < -1 || box.y + box.height > innerHeight + 1))
             ? [{ label: label(element), box }]
             : [];
         });
         const overlaps: { first: string; second: string; area: number }[] = [];
+        const layer = (element: Element) =>
+          element.closest(
+            '[role="dialog"], [role="menu"], [data-testid="claim-card"], [data-testid="own-ask-card"], [data-testid="settings"]',
+          );
         for (let i = 0; i < visible.length; i++)
           for (let j = i + 1; j < visible.length; j++) {
             const a = visible[i];
             const b = visible[j];
-            if (!a || !b || a.contains(b) || b.contains(a)) continue;
+            if (!a || !b || a.contains(b) || b.contains(a) || layer(a) !== layer(b)) continue;
             const x = a.getBoundingClientRect();
             const y = b.getBoundingClientRect();
             const area =
@@ -160,7 +162,9 @@ export async function measureScaling(
             : [];
         });
         const focus =
-          document.activeElement instanceof HTMLElement ? rect(document.activeElement) : null;
+          document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? rect(document.activeElement)
+            : null;
         const focusOutside =
           focus !== null &&
           (focus.x < 0 ||
