@@ -15,6 +15,7 @@ import type { WordIds } from "../wordml";
 import type { Review } from "../wordReview";
 import { cellOnlyPending } from "../wordTableChanges";
 import { type Counterpart, nodePendings } from "./mind";
+import { sameTableOrigins } from "./tableOrigins";
 import { rebuiltTable } from "./tableRebuild";
 import {
   patchResolvedTableMarks,
@@ -141,7 +142,11 @@ function sameShapeTableSplices(
   rows: readonly NodeJSON[],
   tableResolved: TableResolvedFlags,
 ): { splices: Splice[]; resolvedMarks: ReturnType<typeof sameShapeResolvedMarks> } | null {
-  if (!sameTableShape(baseRows, rows)) return null;
+  if (
+    !sameTableShape(baseRows, rows) ||
+    !sameTableOrigins(baseRows, rows, host.origins, host.baseKey, host.currentOf)
+  )
+    return null;
   const sizes = patchSameShapeTableSizes(
     host.text,
     element,

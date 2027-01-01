@@ -9,6 +9,7 @@ import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
 import { layoutGrid } from "./tableRows";
 import { type ColumnStepPlan, finishColumnUndo, recordColumnStep } from "./tableUndoColumn";
+import { alignRestoredMerges } from "./tableUndoMerge";
 
 type StackItem = Y.UndoManager["undoStack"][number];
 
@@ -39,6 +40,7 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
   if (live.length === 0) return;
   doc.transact(() => {
     for (const [table, restored] of live) {
+      alignRestoredMerges(table, restored);
       const rows = xmlChildren(table);
       const base = rows.flatMap((row, r) => (restored.has(row) ? [] : [r]));
       if (base.length === 0) continue;

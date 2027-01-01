@@ -82,6 +82,7 @@ import {
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import { applyCarriedPending, carriedRanges, reconcileSplitHead } from "./splitCarry";
+import { longestIncreasing } from "./tableOrigins";
 import { patchTableXml } from "./tablePatch";
 import {
   applyPushDownInPlace,
@@ -1667,29 +1668,4 @@ function textBlocks(node: NodeJSON): Block[] {
       kind: "paragraph",
       content: [{ kind: "text", text: line, marks: { ...PLAIN } }],
     }));
-}
-
-/** The indices in the longest increasing run of `values` (ignoring -1s): what stays in its place. */
-function longestIncreasing(values: readonly number[]): Set<number> {
-  const tails: number[] = [];
-  const tailIndex: number[] = [];
-  const previous = new Array<number>(values.length).fill(-1);
-  values.forEach((value, index) => {
-    if (value < 0) return;
-    let low = 0;
-    let high = tails.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if ((tails[middle] as number) < value) low = middle + 1;
-      else high = middle;
-    }
-    tails[low] = value;
-    tailIndex[low] = index;
-    previous[index] = low > 0 ? (tailIndex[low - 1] as number) : -1;
-  });
-  const kept = new Set<number>();
-  for (let at = tailIndex[tails.length - 1] ?? -1; at >= 0; at = previous[at] as number) {
-    kept.add(values[at] as number);
-  }
-  return kept;
 }

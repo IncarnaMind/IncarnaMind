@@ -5,6 +5,7 @@ import { closeTag, openTag, type Splice, sliceOf } from "../packagePatch/text";
 import { trackBlocks } from "../wordReview";
 import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
 import * as tableChanges from "./tableChanges";
+import { longestIncreasing } from "./tableOrigins";
 import { isHeaderRow, type TablePatchHost, Wrapping } from "./tablePatch";
 import { rebuiltCell } from "./tableRebuildCell";
 import type { TableResolvedFlags } from "./tableResolvedMarks";
@@ -56,17 +57,27 @@ export function rebuiltTable(
   };
   const rowWrappers = new Wrapping(text);
   let rowChain: XmlElement[] = [];
-  const rowOrigins = rows.map((row) => {
-    const found = (row.content ?? []).map(originOf).find((each) => each !== null)?.tr ?? null;
-    const tr = found && !used.has(found) ? found : null;
-    if (tr) used.add(tr);
-    return { found, tr };
-  });
   const baseRows = (based.counterpart.node.content ?? []).flatMap((baseRow) => {
     const tr = host.origins.get(baseRow);
     return tr ? [{ tr, node: baseRow }] : [];
   });
+  const baseRowIndex = new Map(baseRows.map((each, index) => [each.tr, index]));
   const userInsert = host.review.user("insert");
+  const seenTr = new Set<XmlElement>();
+  const matchedRows = rows.map((row) => {
+    const found = (row.content ?? []).map(originOf).find((each) => each !== null)?.tr ?? null;
+    if (!found || seenTr.has(found)) return { found, baseAt: -1 };
+    seenTr.add(found);
+    return { found, baseAt: baseRowIndex.get(found) ?? -1 };
+  });
+  const keptBaseRows = userInsert
+    ? longestIncreasing(matchedRows.map((each) => each.baseAt))
+    : null;
+  const rowOrigins = matchedRows.map(({ found, baseAt }) => {
+    const tr = found && baseAt >= 0 && (!keptBaseRows || keptBaseRows.has(baseAt)) ? found : null;
+    if (tr) used.add(tr);
+    return { found, tr };
+  });
   const cellSources = (node: NodeJSON) =>
     counterpartsOf(node.content ?? [], host.baseKey).flatMap((inner) => host.sourcesIn(inner));
   const { addedCols, baseCols, resolved, removedCols, removedRows, deletedAt } =
@@ -124,12 +135,12 @@ export function rebuiltTable(
     host.keptBetween(element);
   layout.rows.forEach((slots, r) => {
     const row = rows[r] as NodeJSON;
-    const { found, tr } = rowOrigins[r] as { found: XmlElement | null; tr: XmlElement | null };
+    const { tr } = rowOrigins[r] as { found: XmlElement | null; tr: XmlElement | null };
     const rowPending = tr
       ? { ...curTablePending, ...nodePendings(row, host.reading) }
       : nodePendings(row, host.reading);
     if (tr) xml += removedRows(baseRows.findIndex((each) => each.tr === tr));
-    if (found) rowChain = chainOf(found, element);
+    if (tr) rowChain = chainOf(tr, element);
     xml += rowWrappers.to(rowChain);
     let rowXml = tr ? openTag(text, tr) : "<w:tr>";
     const tblPrEx = tr ? child(tr, "w:tblPrEx") : undefined;
@@ -195,9 +206,9 @@ export function rebuiltTable(
       }
       const node = nodeOf.get(slot.cell) as NodeJSON;
       const origin = originOf(node);
-      const fresh = origin && !used.has(origin.tc) ? origin : null;
+      const fresh = tr && origin && !used.has(origin.tc) ? origin : null;
       if (fresh) used.add(fresh.tc);
-      if (origin) cellChain = chainOf(origin.tc, origin.tr);
+      if (fresh) cellChain = chainOf(fresh.tc, fresh.tr);
       const baseCellPending = fresh ? nodePendings(fresh.node, host.baseReading) : undefined;
       const rowStripped = tr ? resolved.rows.get(tr) : undefined;
       const cellStripped = fresh ? resolved.cells.get(fresh.tc) : undefined;
