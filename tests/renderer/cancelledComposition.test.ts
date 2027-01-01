@@ -6,7 +6,7 @@
  */
 import type { Editor, JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
-import { type PluginView, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, type PluginView, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -671,4 +671,80 @@ describe("a composition open as its Note closes or another Note opens", () => {
     type(again, at(again, "Tide turns."), " Then");
     expect(useUndo.getState().done).toEqual([]);
   });
+});
+
+describe("a composition over a Document chip", () => {
+  for (const selection of ["node", "text"] as const)
+    for (const ending of ["keep", "cancel"] as const)
+      it(`${selection} selection ${ending} replaces only the selected chip`, async () => {
+        const { editor } = note(["Before.", "After."]);
+        editor.commands.insertContentAt(at(editor, "Before."), {
+          type: "documentChip",
+          attrs: { documentId: "doc", name: "Tides" },
+        });
+        undoStackOf(editor)?.clear();
+        const before = editor.getJSON();
+        let chip = -1;
+        editor.state.doc.descendants((node, pos) => {
+          if (node.type.name === "documentChip") chip = pos;
+        });
+        expect(chip).toBeGreaterThanOrEqual(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(
+            selection === "node"
+              ? NodeSelection.create(editor.state.doc, chip)
+              : TextSelection.create(editor.state.doc, chip, chip + 1),
+          ),
+        );
+        const ime = compose(editor);
+        expect(editor.state.selection.empty).toBe(true);
+        expect(JSON.stringify(editor.getJSON())).not.toContain("documentChip");
+        ime.show("chao");
+        if (ending === "keep") {
+          await ime.keep("潮汐");
+          expect(read(editor)).toEqual(["Before.潮汐", "After."]);
+          await undoInNote(editor);
+        } else await ime.cancel();
+        expect(editor.getJSON()).toEqual(before);
+      });
+});
+
+describe("a composition over a Block", () => {
+  const blocks: JSONContent[] = [
+    {
+      type: "picture",
+      attrs: { id: "picture", src: "data:image/png;base64,AA==", alt: "Picture" },
+    },
+    {
+      type: "bulletList",
+      attrs: { id: "list" },
+      content: [{ type: "listItem", content: [paragraph("List words.")] }],
+    },
+  ];
+  for (const block of blocks)
+    for (const ending of ["keep", "cancel"] as const)
+      it(`${block.type} ${ending} keeps other Blocks`, async () => {
+        const { editor } = note(["Before.", "After."]);
+        editor.commands.insertContentAt(at(editor, "Before.") + 1, block);
+        undoStackOf(editor)?.clear();
+        const before = editor.getJSON();
+        let pos = -1;
+        editor.state.doc.descendants((node, at) => {
+          if (node.type.name === block.type) pos = at;
+        });
+        expect(pos).toBeGreaterThanOrEqual(0);
+        editor.view.dispatch(
+          editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+        );
+        const ime = compose(editor);
+        expect(editor.state.selection.empty).toBe(true);
+        expect(JSON.stringify(editor.getJSON())).not.toContain(`"type":"${block.type}"`);
+        ime.show("chao");
+        if (ending === "keep") {
+          await ime.keep("潮汐");
+          expect(read(editor)).toEqual(["Before.", "潮汐", "After."]);
+          await undoInNote(editor);
+        } else await ime.cancel();
+        expect(editor.getJSON()).toEqual(before);
+      });
 });

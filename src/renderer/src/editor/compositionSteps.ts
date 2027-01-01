@@ -41,12 +41,13 @@ export function compositionEnded(
   stack: UndoStack,
   committed: string | null,
   undoTop: (() => void) | null,
+  placeholderId: string | null = null,
 ): void {
   const entry = open.get(stack);
   if (!entry) return;
   const step = stack.undoStack.at(-1);
   const own = step !== undefined && step !== entry.below && stack.undoStack.at(-2) === entry.below;
-  const left = own && !committed ? leftBy(entry.doc, step) : "kept";
+  const left = own && !committed ? leftBy(entry.doc, step, placeholderId) : "kept";
   const cancelled = left === "nothing" || (left === "typedOver" && undoTop !== null);
   if (left === "nothing" && step) takeOutOfHistory(stack, new Set([step]));
   else if (cancelled && step && undoTop) undoOnly(stack, step, undoTop);
@@ -79,11 +80,31 @@ const emptyText = (item: Y.Item) =>
   item.content.type instanceof Y.XmlText &&
   item.content.type.length === 0;
 
+function emptyPlaceholder(item: Y.Item, id: string | null): boolean {
+  if (!id) return false;
+  const node =
+    item.content instanceof Y.ContentType
+      ? item.content.type
+      : item.parentSub !== null
+        ? item.parent
+        : null;
+  return (
+    node instanceof Y.XmlElement &&
+    node.nodeName === "paragraph" &&
+    node.getAttribute("id") === id &&
+    node.toArray().every((child) => child instanceof Y.XmlText && child.length === 0)
+  );
+}
+
 /**
  * What `step` left in the Note: words of its own, words it took that were there, or nothing.
  * Words it wrote again elsewhere, as joining two paragraphs moves the second's, aren't its own.
  */
-function leftBy(doc: Y.Doc, step: UndoStep): "kept" | "typedOver" | "nothing" {
+function leftBy(
+  doc: Y.Doc,
+  step: UndoStep,
+  placeholderId: string | null,
+): "kept" | "typedOver" | "nothing" {
   const written: string[] = [];
   let other = false;
   const taken = new Set<Y.Item>();
@@ -93,7 +114,7 @@ function leftBy(doc: Y.Doc, step: UndoStep): "kept" | "typedOver" | "nothing" {
         return;
       }
       if (struct.content instanceof Y.ContentString) written.push(struct.content.str);
-      else other = true;
+      else if (!emptyPlaceholder(struct, placeholderId)) other = true;
     });
     Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
       if (
