@@ -10,18 +10,16 @@ import type { ProblemAction } from "./ProblemLine";
 import { useOfficeConverter } from "./SkippedFilesLine";
 
 /**
- * A Document that needs attention, in its viewer (#763): why in plain words, with the reader's
- * own message on hover, then its next step; `fallback` shows when it has no fix.
+ * A Document that needs attention, in its viewer (#763): why in plain words, then its next step;
+ * `fallback` shows when it has no fix.
  */
 export function DocumentFix({
   document,
   fallback = null,
-  message,
   reload,
 }: {
   document: Document;
   fallback?: ReactNode;
-  message?: string;
   /** Opens the file again in place, for a view that keeps its own copy of it. */
   reload?: () => void;
 }) {
@@ -104,7 +102,7 @@ export function DocumentFix({
   );
   return (
     <ViewerMessage tone="error" action={actions[0]} also={actions[1]}>
-      <span title={message || undefined}>{reason}</span>
+      <span>{reason}</span>
       {failedLine && <> {failedLine}</>}
     </ViewerMessage>
   );

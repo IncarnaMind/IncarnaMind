@@ -37,14 +37,19 @@ describe("an Edit with AI stopped by turned-off sending", () => {
     );
   });
 
-  // protects=any other failure keeps its message and Try again; fails_when=it loses the retry; no_claim=none beyond protects.
-  test("any other failure keeps Try again", () => {
+  // protects=any other failure keeps its typed error for localized rendering and Try again; fails_when=it loses the retry or leaks raw English
+  test("any other failure keeps Try again and localizes its error", () => {
     let retried = false;
     const problem = failedEdit({ kind: "network", message: "Offline." }, () => {
       retried = true;
     });
-    expect(problem).toMatchObject({ kind: "failed", message: "Offline." });
-    if (problem.kind === "failed") problem.retry();
+    expect(problem).toMatchObject({ kind: "failed", error: { kind: "network" } });
+    if (problem.kind === "failed") {
+      expect(providerErrorText(problem.error, say("zh-CN"))).toBe(
+        translate("zh-CN", "providers.test.network"),
+      );
+      problem.retry();
+    }
     expect(retried).toBe(true);
   });
 });

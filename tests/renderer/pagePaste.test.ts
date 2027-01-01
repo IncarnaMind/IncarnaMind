@@ -150,3 +150,36 @@ test("a quote made with Gmail's own button is the User's", () => {
     '<div>As the report says:</div><blockquote class="gmail_quote" style="margin:0px 0px 0px 40px">218,600 people.</blockquote>';
   expect(typed(pasted(own), "blockquote")[0]?.attrs.mail).toBeNull();
 });
+
+test("invisible elements and 1x1 tracking pixels are dropped on paste while visible text stays", () => {
+  const html =
+    '<div><p>Visible line</p><span style="display:none">Hidden1</span><div hidden>Hidden2</div>' +
+    '<span style="visibility:hidden">Hidden3</span><template><p>Hidden4</p></template>' +
+    "<noscript>Hidden5</noscript>" +
+    '<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width="1" height="1">' +
+    "</div>";
+  const doc = pasted(html);
+  expect(doc.textContent).toBe("Visible line");
+  expect(typed(doc, "image")).toHaveLength(0);
+  expect(typed(doc, "picture")).toHaveLength(0);
+});
+
+test("effective CSS precedence and visible descendants are preserved on paste", () => {
+  const html =
+    '<div><p style="display:none;display:block">Overridden</p>' +
+    '<p style="--display:none">CustomProp</p>' +
+    '<div style="visibility:hidden">HiddenParent<span style="visibility:visible">VisibleChild</span>' +
+    '<div style="display:none"><span style="visibility:visible">StillHiddenDisplay</span></div>' +
+    '<div hidden><span style="visibility:visible">StillHiddenAttr</span></div></div>' +
+    '<img src="data:image/png;base64,AA" width="1" height="100" style="width:400px;height:300px">' +
+    '<img src="data:image/png;base64,BB" width="1%" height="100">' +
+    "</div>";
+  const doc = pasted(html);
+  expect(doc.textContent).toContain("Overridden");
+  expect(doc.textContent).toContain("CustomProp");
+  expect(doc.textContent).toContain("VisibleChild");
+  expect(doc.textContent).not.toContain("HiddenParent");
+  expect(doc.textContent).not.toContain("StillHiddenDisplay");
+  expect(doc.textContent).not.toContain("StillHiddenAttr");
+  expect(typed(doc, "image")).toHaveLength(2);
+});

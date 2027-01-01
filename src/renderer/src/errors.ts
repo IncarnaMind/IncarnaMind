@@ -1,10 +1,11 @@
-import type { ProviderError } from "../../core/api";
+import type { ProviderError, ProviderErrorKind } from "../../core/api";
 import {
   type ErrorWording,
   InvalidInputError,
   SecretsFileDamagedError,
   TranslatableError,
 } from "../../core/errors";
+import { MAX_MESSAGE_LENGTH, redactSecrets } from "../../core/redact";
 import { errorPathOf, takePath, takeWording } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { saveFailureReason, systemErrorPath, systemReason } from "../../shared/systemReasons";
@@ -184,10 +185,47 @@ export function settingSaveMessage(
     : t("settings.saveFailed.plain", { setting });
 }
 
-/** What a provider's error says, in the interface language when the core worded it. */
+function providerErrorKindKey(kind: ProviderErrorKind): MessageKey {
+  switch (kind) {
+    case "unknown":
+    case "data-retention":
+      return "error.action.plain";
+    case "not-signed-in":
+    case "plan-limit":
+    case "blocked":
+      return `chatgpt.test.${kind}`;
+    case "window-too-small":
+      return "providers.test.too-long";
+    case "cut-short-small-window":
+      return "providers.test.cut-short";
+    default:
+      return `providers.test.${kind}`;
+  }
+}
+
+/** What a provider's error says, always in the interface language. */
 export function providerErrorText(
   error: ProviderError,
   t: (key: MessageKey, params?: MessageParams) => string,
 ): string {
-  return error.wording ? t(error.wording.key, error.wording.values) : error.message;
+  return error.wording
+    ? t(error.wording.key, error.wording.values)
+    : t(providerErrorKindKey(error.kind));
+}
+
+/**
+ * A service's own refusal words for an unknown error, marked as theirs: first line only, secrets
+ * taken out, cut to `MAX_MESSAGE_LENGTH`. Returns undefined when there is nothing to quote.
+ */
+export function serviceSaidText(
+  message: string | null | undefined,
+  t: (key: MessageKey, params?: MessageParams) => string,
+): string | undefined {
+  if (!message) return undefined;
+  const firstLine = message.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
+  if (!firstLine) return undefined;
+  const safe = redactSecrets(firstLine);
+  const words =
+    safe.length > MAX_MESSAGE_LENGTH ? `${safe.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : safe;
+  return t("error.serviceSaid", { words });
 }

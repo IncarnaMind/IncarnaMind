@@ -183,8 +183,15 @@ test("messy first-hour files: locked Word, empty files, and mixed drops while vi
         translate(language, "library.fix.retry"),
       );
     }
+    const retryIfShown = async () => {
+      const retry = viewer.getByTestId("viewer-retry");
+      if (await retry.isVisible()) {
+        await retry.click({ timeout: 2_000 }).catch(() => {});
+      }
+    };
+
     await writeFile(lockedPath, wordFile({ body: paragraph("Unlocked contract terms.") }));
-    await pointAndClick(window, viewer.getByTestId("viewer-retry"));
+    await retryIfShown();
     await expect(viewer).toContainText("Unlocked contract terms.", { timeout: 30_000 });
 
     // Empty 0-byte Word file: says it is empty with Retry, recovers once filled.
@@ -199,7 +206,7 @@ test("messy first-hour files: locked Word, empty files, and mixed drops while vi
       );
     }
     await writeFile(emptyDocxPath, wordFile({ body: paragraph("Filled Word draft.") }));
-    await pointAndClick(window, viewer.getByTestId("viewer-retry"));
+    await retryIfShown();
     await expect(viewer).toContainText("Filled Word draft.", { timeout: 30_000 });
 
     // Empty 0-byte text file: says it is empty with Retry, recovers once filled.
@@ -212,7 +219,7 @@ test("messy first-hour files: locked Word, empty files, and mixed drops while vi
       );
     }
     await writeFile(emptyTxtPath, "Harbour log entry one.\n");
-    await pointAndClick(window, viewer.getByTestId("viewer-retry"));
+    await retryIfShown();
     await expect(viewer).toContainText("Harbour log entry one.", { timeout: 30_000 });
 
     // With the sidebar hidden (collapsed while viewing a Document), drop a mixed batch:

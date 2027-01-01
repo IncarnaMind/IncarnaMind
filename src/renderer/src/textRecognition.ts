@@ -63,16 +63,15 @@ export function textRecognitionStatus(
     };
   }
   if (model?.state === "failed" && model.error) {
-    const { kind, message } = model.error;
+    const { kind } = model.error;
     return {
       testId: "text-recognition-failed",
       tone: "error",
       short: t(kind === "load" ? "status.scanModelFailed" : "status.scanModelDownloadFailed"),
-      full: `${
+      full:
         kind === "load"
           ? t("scan.model.loadFailed")
-          : t("scan.model.failed", { reason: t(failures[kind]) })
-      }\n${message}`,
+          : t("scan.model.failed", { reason: t(failures[kind]) }),
       retry: true,
     };
   }

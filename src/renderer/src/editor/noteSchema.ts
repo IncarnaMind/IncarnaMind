@@ -89,11 +89,32 @@ const BLOCK_TYPES: readonly string[] = [
 ];
 
 /**
+ * Markdown-style paste rules on marks (`_..._`, `*...*`, `~~...~~`, `` `...` ``, `==...==`) scan
+ * the whole diff range of a paste — including untouched surrounding text in a split paragraph —
+ * and corrupt plain text or HTML that holds literal underscores or asterisks. Real Markdown
+ * pasted as plain text is handled by `MarkdownPaste` instead.
+ */
+const NO_MARK_PASTE_RULES = new Set(["bold", "italic", "strike"]);
+
+const NoteStarterKit = StarterKit.extend({
+  addExtensions() {
+    return (this.parent?.() ?? []).map((extension) =>
+      NO_MARK_PASTE_RULES.has(extension.name)
+        ? extension.extend({ addPasteRules: () => [] })
+        : extension,
+    );
+  },
+});
+
+const InlineHighlight = Highlight.extend({ addPasteRules: () => [] });
+
+/**
  * Inline code takes no other look or comment, as before, but does take AI text (`GENERATED_MARK`,
  * #3839), a Proposal's marks (#2362) and a sentence's check (`CLAIM_CHECK_MARK`, #3961), which say
  * whose words they are, what a change does to them, and what a check found.
  */
 const InlineCode = Code.extend({
+  addPasteRules: () => [],
   excludes: [
     INLINE_CODE_MARK,
     COMMENT_MARK,
@@ -224,7 +245,7 @@ export function noteExtensions({
   });
 
   return [
-    StarterKit.configure({
+    NoteStarterKit.configure({
       // MindDocument takes Questions and Answers as well as Notes.
       document: false,
       code: false,
@@ -241,8 +262,8 @@ export function noteExtensions({
     InlineCode,
     MindDocument,
     Numbering,
-    // One colour: a `highlight` mark with no attributes. Mod-Shift-H, or `==text==` typed or pasted.
-    Highlight,
+    // One colour: a `highlight` mark with no attributes. Mod-Shift-H, or `==text==` typed.
+    InlineHighlight,
     CodeBlock,
     BlockMath.configure({ katexOptions: { displayMode: true, throwOnError: false }, onClick }),
     InlineMath.configure({ katexOptions: { throwOnError: false }, onClick }),

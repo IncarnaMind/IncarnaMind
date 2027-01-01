@@ -260,7 +260,7 @@ function FailedBefore({ problem }: { problem: WebPageProblem }) {
       <span title={problem.address} className="block truncate font-mono text-ui leading-5 text-ink">
         {problem.address}
       </span>
-      <ProblemLine role="status" testId="add-web-page-failed-reason" title={problem.message}>
+      <ProblemLine role="status" testId="add-web-page-failed-reason">
         {t(canTryAgain(problem) ? "webPages.couldNotFetch" : "webPages.notAdded", {
           reason: t(reasonKey(problem.reason)),
         })}
@@ -313,7 +313,6 @@ function AddressResult({
       {problem && reason && !heldInLocalMode(problem) && (
         <ProblemLine
           testId="add-web-page-problem"
-          title={problem.message}
           action={
             canTryAgain(problem)
               ? {

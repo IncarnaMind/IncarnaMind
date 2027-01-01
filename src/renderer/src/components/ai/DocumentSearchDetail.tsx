@@ -1,4 +1,5 @@
 import type { EmbeddingProvider, EmbeddingRebuild, ProviderError } from "../../../../core/api";
+import { serviceSaidText } from "../../errors";
 import { useT } from "../../i18n";
 import { ProblemMark } from "../ProblemLine";
 import { embeddingProviderLabel, testErrorKey } from "../providers/shared";
@@ -21,6 +22,10 @@ export function DocumentSearchDetail({
   const t = useT();
   const previous = rebuild?.previous ?? null;
   const previousLabel = previous ? embeddingProviderLabel(previous, t) : null;
+  const serviceSaid =
+    error && error.kind === "unknown" && !error.wording
+      ? serviceSaidText(error.message, t)
+      : undefined;
 
   return (
     <>
@@ -59,7 +64,12 @@ export function DocumentSearchDetail({
         </span>
       )}
       {error && (
-        <span role="alert" className={`block ${errorTextClass}`} title={error.message}>
+        <span
+          role="alert"
+          title={serviceSaid}
+          data-service-said={serviceSaid ? "true" : undefined}
+          className={`block ${errorTextClass}`}
+        >
           <ProblemMark />
           {t("embeddingProviders.settings.error", { reason: t(testErrorKey(error.kind)) })}
         </span>

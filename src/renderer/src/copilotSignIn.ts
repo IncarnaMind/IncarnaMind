@@ -8,6 +8,7 @@ import { create } from "zustand";
 import type { CopilotSignInErrorKind, CopilotStatus } from "../../core/api";
 import { copilotWay } from "../../core/providers/copilot/service";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { errorMessage } from "./errors";
 import { translateNow } from "./i18n";
 import { clearModelFailure } from "./modelHealth";
@@ -109,6 +110,7 @@ export async function signInWithCopilot(options: { keepDefault?: boolean } = {})
     useCopilot.setState({ status: result.status, open: false });
     return await choosePlan(result.status, options.keepDefault === true);
   } catch (error) {
+    logCaught(error, "copilot.signIn");
     useCopilot.setState({
       failure: { kind: "failed", message: errorMessage(error, translateNow) },
     });
@@ -148,6 +150,7 @@ export async function chooseCopilotPlan(options: { keepDefault?: boolean } = {})
   try {
     return await choosePlan(await core.getCopilot(), options.keepDefault === true);
   } catch (error) {
+    logCaught(error, "copilot.choosePlan");
     useCopilot.setState({
       failure: { kind: "failed", message: errorMessage(error, translateNow) },
     });

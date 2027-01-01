@@ -39,7 +39,8 @@ import { closeSelectionMenu } from "./editor/selectionDismissal";
 import { handSelectionToOwnAi } from "./editor/selectionToOwnAi";
 import { keepDecisions } from "./editor/theirChanges";
 import { failedEdit } from "./editProblems";
-import { errorMessage } from "./errors";
+import { logCaught } from "./errorLog";
+import { describeError, errorMessage } from "./errors";
 import { languageNow, translateNow } from "./i18n";
 import type { Words } from "./lineNames";
 import { modelInUseOf } from "./modelInUse";
@@ -68,7 +69,7 @@ export type EditProblem = (
   | { kind: "unchanged"; said?: string }
   | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
   | { kind: "kept-inside"; detail: string }
-  | { kind: "failed"; message: string; retry: () => void }
+  | { kind: "failed"; error: ProviderError; retry: () => void }
   | { kind: "consent-revoked"; error: ProviderError }
 ) & {
   menu?: MenuEdit;
@@ -257,10 +258,17 @@ function whenShown(editor: Editor, request: string): Promise<PendingProposal | n
 }
 
 /** A request that threw, as the result the composer shows. */
-const failure = (error: unknown): EditWithAiResult => ({
-  kind: "failed",
-  error: { kind: "unknown", message: errorMessage(error, t) },
-});
+const failure = (error: unknown): EditWithAiResult => {
+  const { wording, reason } = describeError(error);
+  return {
+    kind: "failed",
+    error: {
+      kind: "unknown",
+      message: errorMessage(error, t),
+      ...(wording ? { wording } : reason ? { wording: { key: reason } } : {}),
+    },
+  };
+};
 
 /** Closes the selection at the end of the text an edit is about, as an action does, unless the User has moved it. */
 function closeSelection(editor: Editor, range: { from: number; to: number }): void {
@@ -352,6 +360,7 @@ export async function requestEdit(
       model: modelInUseOf(doc),
     });
   } catch (error) {
+    logCaught(error, "editWithAi.request");
     result = failure(error);
   }
   watch.stop();

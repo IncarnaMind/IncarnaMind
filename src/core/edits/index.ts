@@ -91,6 +91,7 @@ import {
 import type { PreparedChatModel } from "../providers/chat";
 import { outputTokens } from "../providers/outputLimits";
 import { classifyProviderError } from "../providers/providerErrors";
+import { redactMessage } from "../redact";
 import { gateStop } from "../sendGate";
 import { inFlow } from "../timing/flows";
 import { waitsForUser } from "./applies";
@@ -141,10 +142,12 @@ const refusedAs = (why: Refused, text: string): EditWithAiResult =>
       ? { kind: "unplaced", quotes: why.quotes }
       : { kind: why.kind };
 
-const failedEdit = (failure: unknown): EditWithAiResult =>
-  gateStop(failure) instanceof LocalModeError
-    ? { kind: "local-mode" }
-    : { kind: "failed", error: classifyProviderError(failure) };
+const failedEdit = (failure: unknown): EditWithAiResult => {
+  if (gateStop(failure) instanceof LocalModeError) return { kind: "local-mode" };
+  const error = classifyProviderError(failure);
+  console.warn("editWithAi.failed", error.kind, redactMessage(error.message));
+  return { kind: "failed", error };
+};
 
 /** What the "edits" flow sends: the selected text, with the paragraphs it is in, and cited text's quotes when a change rewrites or removes it. */
 export const EDITS_FLOW_SENDS = ["selection", "source-quotes"] as const;

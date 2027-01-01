@@ -92,6 +92,7 @@ export function useMenuEditLine(editor: Editor, mindId: string, readOnly: boolea
         kind: "failed",
         blockId,
         text: parts.text,
+        ...(parts.serviceSaid && { serviceSaid: parts.serviceSaid }),
         action: retry
           ? {
               label: retry.label,

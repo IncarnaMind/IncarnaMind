@@ -11,13 +11,11 @@ import { useOllamaStatus } from "./OllamaCard";
 
 function AnswerProblem({
   kind,
-  details,
   action,
   also,
   children,
 }: {
   kind: ProviderErrorKind;
-  details: string | null;
   action: ProblemAction | undefined;
   also?: ProblemAction;
   children: ReactNode;
@@ -27,7 +25,6 @@ function AnswerProblem({
       <ProblemLine
         action={action && { ...action, testId: "answer-error-action" }}
         {...(also && { also: { ...also, testId: "answer-error-also" } })}
-        title={details ?? undefined}
         className="mt-1 select-none"
       >
         {children}
@@ -36,19 +33,12 @@ function AnswerProblem({
   );
 }
 
-export function LocalModelRefusedLine({
-  model,
-  details,
-}: {
-  model: string;
-  details: string | null;
-}) {
+export function LocalModelRefusedLine({ model }: { model: string }) {
   const t = useT();
   const localModel = useLocalModelSaved();
   return (
     <AnswerProblem
       kind="local-mode"
-      details={details}
       action={{
         label: t("localMode.turnOff"),
         onClick: () =>
@@ -66,13 +56,7 @@ export function LocalModelRefusedLine({
   );
 }
 
-export function OllamaNotRunningLine({
-  details,
-  onRetry,
-}: {
-  details: string | null;
-  onRetry?: (() => void) | undefined;
-}) {
+export function OllamaNotRunningLine({ onRetry }: { onRetry?: (() => void) | undefined }) {
   const t = useT();
   const { status, opening, detect, open } = useOllamaStatus();
   // Back from getting Ollama, or from starting it by hand: Try again once it runs.
@@ -97,7 +81,7 @@ export function OllamaNotRunningLine({
     action = { label: `${t("providers.ollama.get")} ↗`, onClick: getOllama };
   }
   return (
-    <AnswerProblem kind="ollama-not-running" details={details} action={action}>
+    <AnswerProblem kind="ollama-not-running" action={action}>
       {opening ? t("localModel.opening") : t("answer.error.ollama-not-running")}
     </AnswerProblem>
   );

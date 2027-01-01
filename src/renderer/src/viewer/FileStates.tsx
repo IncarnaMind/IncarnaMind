@@ -58,12 +58,7 @@ export function FileStates<T>({
         <>
           <ViewerHeader />
           {lines}
-          <DocumentFix
-            document={document}
-            message=""
-            reload={reload}
-            fallback={<TooLargeToDraw />}
-          />
+          <DocumentFix document={document} reload={reload} fallback={<TooLargeToDraw />} />
         </>
       );
     case "failed":
@@ -73,13 +68,10 @@ export function FileStates<T>({
           {lines}
           <DocumentFix
             document={document}
-            message={loaded.message}
             reload={reload}
             fallback={
               <ViewerMessage tone="error">
-                {loaded.message
-                  ? t("viewer.failed", { message: loaded.message })
-                  : t("viewer.notText")}
+                {loaded.message ? t("viewer.cantShow") : t("viewer.notText")}
               </ViewerMessage>
             }
           />

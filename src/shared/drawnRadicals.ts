@@ -16,6 +16,11 @@ const DRAWN_AS: readonly (readonly [font: RegExp, ideographs: ReadonlyMap<string
       ["\u2fd0", "鼸"],
     ]),
   ],
+  // Noto/Source Han SC draws 户 (U+6237) with the glyph of radical ⼾ (U+2F3E), whose NFKC is 戶 (U+6236).
+  [
+    /Noto\s*(?:Sans|Serif)\s*(?:CJK\s*)?SC|Source\s*Han\s*(?:Sans|Serif)\s*(?:SC|CN)/i,
+    new Map([["\u2f3e", "户"]]),
+  ],
 ];
 
 const EVERY = new Map(DRAWN_AS.flatMap(([, ideographs]) => [...ideographs]));

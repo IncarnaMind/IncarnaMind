@@ -27,6 +27,7 @@ import {
 } from "../components/icons";
 import { core } from "../core";
 import { withKeys } from "../editor/withShortcut";
+import { logCaught } from "../errorLog";
 import { translateNow, useT } from "../i18n";
 import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
@@ -220,7 +221,10 @@ export function PdfView({
         if (cancelled) return;
         if (isMissingDocumentError(error)) setLoaded({ kind: "missing" });
         else if (isPasswordError(error)) setLoaded({ kind: "locked" });
-        else setLoaded({ kind: "failed", message: error instanceof Error ? error.message : "" });
+        else {
+          logCaught(error, "viewer.pdf.open");
+          setLoaded({ kind: "failed", message: error instanceof Error ? error.message : "" });
+        }
       });
     return () => {
       cancelled = true;
@@ -259,7 +263,6 @@ export function PdfView({
           {banner}
           <DocumentFix
             document={document}
-            message={loaded.message}
             reload={reopen}
             fallback={
               <ViewerMessage
@@ -270,7 +273,7 @@ export function PdfView({
                   onClick: retry,
                 }}
               >
-                <span title={loaded.message}>{t("viewer.pdf.failed")}</span>
+                <span>{t("viewer.pdf.failed")}</span>
               </ViewerMessage>
             }
           />

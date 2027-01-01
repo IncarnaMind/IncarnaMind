@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { CheckMarkIcon, ClaimMarkIcon, NotYetCitedIcon, StopLineIcon } from "../components/icons";
-import { useT } from "../i18n";
+import { useLanguage, useT } from "../i18n";
 import type { NoteStateMark } from "../noteState";
 import { type CheckButtonView, nextHeldWidth } from "./checkButtonState";
 
@@ -78,11 +78,18 @@ const SAID_AFTER_MS = 500;
 
 /** What a run ended in, once, for a screen reader: the button's own words change in silence. */
 function CheckEnded({ view }: { view: CheckButtonView }) {
+  const language = useLanguage();
   const running = view.kind === "checking";
   const { words, title } = view;
   const result = title.startsWith(words) ? title : `${words} · ${title}`;
   const waiting = useRef(false);
+  const lastLanguage = useRef(language);
   const [said, setSaid] = useState("");
+  useEffect(() => {
+    if (lastLanguage.current === language) return;
+    lastLanguage.current = language;
+    setSaid("");
+  }, [language]);
   useEffect(() => {
     if (running) {
       waiting.current = true;

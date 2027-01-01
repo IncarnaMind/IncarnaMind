@@ -337,4 +337,15 @@ describe("pasting what Word copies", () => {
     const web = `<ol><li>One</li></ol><p class="Title">Not Word</p>`;
     expect(fromWord(web)).toBe(web);
   });
+
+  test("Word hidden text and tracked deletions are dropped while strikethrough and insertions stay", () => {
+    const doc = pasted(
+      word(
+        `<p class=MsoNormal>Keep <span style="mso-hide:all;display:none">Hidden</span>` +
+          `<del cite="mailto:a" datetime="2026-03-01">Old</del>` +
+          `<ins cite="mailto:a" datetime="2026-03-02">New</ins> and <s>Struck</s></p>`,
+      ),
+    );
+    expect(blocks(doc)).toEqual([{ type: "paragraph", text: "Keep New and Struck" }]);
+  });
 });

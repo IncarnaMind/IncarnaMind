@@ -338,7 +338,6 @@ function Failure({ failure }: { failure: CopilotFailure }) {
       role="alert"
       data-testid="copilot-failure"
       data-failure={failure.kind}
-      title={failure.message}
       className="flex flex-col gap-2"
     >
       <p className="text-ui leading-5 text-ink">

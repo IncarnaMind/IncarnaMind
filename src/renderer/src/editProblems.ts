@@ -12,4 +12,4 @@ export const failedEdit = (error: ProviderError, retry: () => void): EditProblem
     ? { kind: "consent-revoked", error }
     : error.kind === "cut-short"
       ? { kind: "cut-short" }
-      : { kind: "failed", message: error.message, retry };
+      : { kind: "failed", error, retry };

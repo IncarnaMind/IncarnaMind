@@ -18,6 +18,7 @@ import { normaliseAddress } from "../../../shared/webAddresses";
 import type { PageLook } from "../../adapters";
 import type { Document, WebPageOrigin, WebPageResult } from "../../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
+import { redactMessage } from "../../redact";
 import type { Database } from "../../storage";
 import { hashBytes } from "../files";
 import { writeWholeFile } from "../writeWhole";
@@ -158,8 +159,10 @@ export function createWebPages(options: WebPagesOptions) {
   };
 
   const failed = (address: string, error: unknown): WebPageResult => {
-    if (error instanceof WebPageError)
+    if (error instanceof WebPageError) {
+      console.warn("webPages.save", error.failure.reason, redactMessage(error.failure.message));
       return { outcome: "failed", address, failure: error.failure };
+    }
     throw error;
   };
 
