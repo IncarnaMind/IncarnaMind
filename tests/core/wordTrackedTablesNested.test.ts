@@ -1,6 +1,7 @@
 import { getSchema } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
+import { descendants, parseXml } from "../../src/core/documents/formats/xml";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { proposalsIn } from "../../src/renderer/src/editor/proposalReview";
 import { outOfDateProposals, pendingProposals } from "../../src/shared/proposals";
@@ -277,7 +278,10 @@ describe("authorless tracked tables and partial deletion of struck text", () => 
           const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
           expect(acceptedParagraphs(xml).filter(Boolean)).toEqual(accepted);
           expect(rejectedParagraphs(xml)).toContain("12,345");
-          expect(xml).not.toMatch(/<w:ins\b[^>]*>[\s\S]*?12,345[\s\S]*?<\/w:ins>/);
+          const insWithFigure = descendants(parseXml(xml), "w:ins").some((el) =>
+            xml.slice(el.start ?? 0, el.end ?? 0).includes("12,345"),
+          );
+          expect(insWithFigure).toBe(false);
         } finally {
           core.close();
         }

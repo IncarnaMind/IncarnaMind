@@ -599,11 +599,12 @@ export class WordWalk {
             `partial delete in struck ${picked.container} dropped ${picked.keptFigure} on Reject (trackChanges=${trackChanges})`,
           );
         }
-        if (
-          new RegExp(
-            `<w:ins\\b[^>]*w:author="${USER}"[^>]*>[\\s\\S]*?${picked.keptFigure}[\\s\\S]*?<\\/w:ins>`,
-          ).test(xml)
-        ) {
+        const insByUser = descendants(parseXml(xml), "w:ins").some(
+          (el) =>
+            el.attrs["w:author"] === USER &&
+            standsIn(plainText(xml.slice(el.start ?? 0, el.end ?? 0)), picked.keptFigure),
+        );
+        if (insByUser) {
           this.faults.push(
             `partial delete in struck ${picked.container} re-inserted ${picked.keptFigure} as ${USER} (trackChanges=${trackChanges})`,
           );
