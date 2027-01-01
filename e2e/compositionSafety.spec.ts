@@ -96,6 +96,58 @@ async function composing(window: Page): Promise<boolean> {
 }
 
 async function composition(window: Page, ending: "commit" | "cancel"): Promise<void> {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  await editor.evaluate((dom) => {
+    const view = (dom as unknown as { editor: Editor }).editor.view;
+    const records: unknown[] = [];
+    (globalThis as unknown as { equationTrace: unknown[] }).equationTrace = records;
+    const snapshot = (stage: string, event?: Event) => {
+      const browser = document.getSelection();
+      const position = (node: Node | null | undefined, offset: number | undefined) => {
+        if (!node || offset === undefined) return null;
+        try {
+          return view.posAtDOM(node, offset);
+        } catch {
+          return null;
+        }
+      };
+      const input = (
+        view as unknown as { input: { compositionNode?: Node; compositionID?: number } }
+      ).input;
+      records.push({
+        stage,
+        event: event?.type,
+        data: event instanceof InputEvent || event instanceof CompositionEvent ? event.data : null,
+        selection: view.state.selection.toJSON(),
+        browser: {
+          anchor: position(browser?.anchorNode, browser?.anchorOffset),
+          focus: position(browser?.focusNode, browser?.focusOffset),
+        },
+        composing: view.composing,
+        compositionID: input?.compositionID,
+        compositionNode: input?.compositionNode?.textContent,
+        content: view.state.doc.toJSON(),
+        html: dom.innerHTML,
+      });
+    };
+    for (const name of [
+      "compositionstart",
+      "compositionupdate",
+      "compositionend",
+      "beforeinput",
+      "input",
+    ]) {
+      dom.addEventListener(name, (event) => snapshot("capture", event), true);
+      dom.addEventListener(name, (event) => snapshot("bubble", event));
+    }
+    const dispatch = view.dispatch.bind(view);
+    view.dispatch = (tr) => {
+      snapshot("before-dispatch");
+      dispatch(tr);
+      snapshot("after-dispatch");
+    };
+    snapshot("before-composition");
+  });
   const cdp = await window.context().newCDPSession(window);
   try {
     await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
@@ -107,6 +159,14 @@ async function composition(window: Page, ending: "commit" | "cancel"): Promise<v
   } finally {
     await cdp.detach();
   }
+  console.log(
+    "EQUATION_TRACE",
+    JSON.stringify(
+      await window.evaluate(
+        () => (globalThis as unknown as { equationTrace: unknown[] }).equationTrace,
+      ),
+    ),
+  );
   await expect.poll(() => composing(window), { timeout: 3000 }).toBe(false);
 }
 
