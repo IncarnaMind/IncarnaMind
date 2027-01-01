@@ -126,7 +126,7 @@ test("a repeated ask stays responsive at maximum zoom", async () => {
           const target = change.target;
           if (
             !(target instanceof HTMLElement) ||
-            !target.matches(".own-ask-actions, .undo-pill-place")
+            !target.matches(".own-ask-answers, .undo-pill-place")
           )
             continue;
           mutations += 1;
