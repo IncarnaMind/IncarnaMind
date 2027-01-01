@@ -109,7 +109,7 @@ function clear(): void {
   useDragState.setState({ over: null, at: null, refusal: null });
 }
 
-function endDrag(): void {
+export function endDrag(): void {
   // A drop nothing took, or a drag ended some other way, fades its picture where it is.
   if (lifted) letGo(pointerAt);
   clear();

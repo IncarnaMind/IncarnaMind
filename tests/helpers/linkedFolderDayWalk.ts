@@ -451,7 +451,8 @@ async function verifyInvariants(model: DayModel, core: Core, stepLabel: string):
       }
       if (state.kind === "checked") {
         const entry = fileByDocId.get(fc.docId);
-        if (entry) {
+        // A file saved as another kind with the same words keeps its verdicts.
+        if (entry && entry.file.volatileLine !== fc.checkedLine) {
           const checkDoc = await connectToFileCheck(core, fc.docId);
           for (const { sentence, check } of resultsIn(checkDoc)) {
             if (sentence.includes(entry.file.volatileLine) && check.state === "supported") {

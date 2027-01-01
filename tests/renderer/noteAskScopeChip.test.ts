@@ -1038,8 +1038,8 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     expect(tightRow2Only.r2).toBe("cut-model");
 
     // Narrow split pane with a selection quote (cannot collapse to icon) and a single Document
-    // scope whose floor exceeds the remaining width: cut-scope trims the scope instead of pinning
-    // its floor past the box's right edge (#5175, seed 860).
+    // scope whose floor exceeds the remaining width: wraps the second chip onto its own line so
+    // both chips and the quote's remove button stay whole (#5175, seed 860).
     const narrowQuoteScope = computeNoteAskUnderFit(
       mockRow({
         avail: 215,
@@ -1060,7 +1060,78 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     expect(narrowQuoteScope).toMatchObject({
       rows: 2,
       r1: "cut-scope",
-      r1Trim: "scope",
+      r1Trim: "wrap",
+    });
+
+    // Narrow column with a quote chip and a fixed left-out scope: shortens both on one line while
+    // both floors fit, then wraps the scope chip to the next line instead of crushing the quote's ×.
+    const quoteLeftOutFits = computeNoteAskUnderFit(
+      mockRow({
+        avail: 310,
+        quote: true,
+        noteText: "季度港口台账",
+        noteWidth: 220,
+        scopeText: "全部文档",
+        scopeNoun: "个文件夹",
+        scopeNounWidth: 52,
+        scopeWidth: 230,
+        scopeFixed: true,
+        agentName: 80,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modelButton: true,
+        mode: 82,
+      }),
+    );
+    expect(quoteLeftOutFits).toMatchObject({
+      rows: 2,
+      r1: "scope-short",
+      r1Trim: null,
+    });
+    const quoteLeftOutWraps = computeNoteAskUnderFit(
+      mockRow({
+        avail: 215,
+        quote: true,
+        noteText: "季度港口台账",
+        noteWidth: 220,
+        scopeText: "全部文档",
+        scopeNoun: "个文件夹",
+        scopeNounWidth: 52,
+        scopeWidth: 230,
+        scopeFixed: true,
+        agentName: 80,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modelButton: true,
+        mode: 82,
+      }),
+    );
+    expect(quoteLeftOutWraps).toMatchObject({
+      rows: 2,
+      r1: "scope-short",
+      r1Trim: "wrap",
+    });
+
+    // Even with no scope chip, a quote chip at the narrowest column splits to two rows rather than
+    // shrinking below its floor and hiding its remove button.
+    const quoteAloneNarrow = computeNoteAskUnderFit(
+      mockRow({
+        avail: 172,
+        quote: true,
+        noteText: "Harbour brief",
+        noteWidth: 160,
+        agentName: 80,
+        agentButton: true,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modelButton: true,
+        mode: 82,
+      }),
+    );
+    expect(quoteAloneNarrow).toMatchObject({
+      rows: 2,
+      r1: "full",
+      r1Trim: null,
     });
 
     // Exhaustive width sweep from 320 px to 900 px in steps of 1 px across EN and zh-CN with

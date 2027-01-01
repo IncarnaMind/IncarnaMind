@@ -124,6 +124,7 @@ export interface TrackedCitation {
 export interface TrackedFileCheck {
   docId: string;
   checkedHash: string;
+  checkedLine: string;
   /** Document ids that existed and were citable when this check ran, mapped to their contentHash at check time. */
   sourceSnapshot: Map<string, { hash: string; notCited: boolean }>;
   /** Whether we expect the check to have gone outdated since it ran. */

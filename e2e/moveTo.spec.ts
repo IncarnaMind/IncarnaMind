@@ -7,6 +7,7 @@ import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { allItem, openAll, openFromAll } from "./all";
 import {
   addDocuments,
+  capture,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -276,3 +277,77 @@ for (const [language, width] of [
     }
   });
 }
+
+test("Move to… indents icon and name together, caps indent after depth 4, and keeps the full title", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await setWindowSize(app, window, 900, 700);
+    await dismissChatSetup(window);
+    const names = [
+      "Depth 0 Root Folder",
+      "Depth 1 Subfolder",
+      "Depth 2 Subfolder",
+      "Depth 3 Subfolder",
+      "Depth 4 Capped Level",
+      "Depth 5 Very Long Folder Name That Truncates",
+      "Depth 6 Even Deeper Folder Name",
+      "Depth 7 Deepest Folder Name",
+    ];
+    await (await coreOf(window)).evaluate(async (core: CoreBridge, folderNames) => {
+      let parentId: string | undefined;
+      for (const name of folderNames) {
+        const group = await core.createLibraryGroup({
+          name,
+          description: "",
+          ...(parentId && { parentId }),
+        });
+        parentId = group.id;
+      }
+      await core.createMind({ title: "Nested note" });
+    }, names);
+
+    await focusItem(window, "Nested note");
+    await window.keyboard.press("ControlOrMeta+Shift+KeyM");
+    await expect(field(window)).toBeFocused();
+    await capture(window, "move-to-deep-after");
+
+    const measured = await picker(window).evaluate((el, expectedNames) => {
+      const rows = [...el.querySelectorAll<HTMLElement>('[data-testid="move-to-option"]')];
+      return expectedNames.map((name) => {
+        const row = rows.find(
+          (each) =>
+            each.querySelector('[data-testid="move-to-option-label"]')?.textContent === name,
+        );
+        const icon = row?.querySelector("svg")?.getBoundingClientRect();
+        const label = row?.querySelector<HTMLElement>('[data-testid="move-to-option-label"]');
+        const labelBox = label?.getBoundingClientRect();
+        return {
+          name,
+          iconX: icon?.x ?? -1,
+          gap: icon && labelBox ? labelBox.x - icon.right : -1,
+          title: label?.getAttribute("title") ?? null,
+        };
+      });
+    }, names);
+
+    // Icon and name move together (constant gap) across every depth, and keep the title tooltip.
+    const baseGap = measured[0]?.gap ?? -1;
+    expect(baseGap).toBeGreaterThanOrEqual(4);
+    expect(baseGap).toBeLessThanOrEqual(16);
+    for (const row of measured) {
+      expect(row.title).toBe(row.name);
+      expect(Math.abs(row.gap - baseGap)).toBeLessThanOrEqual(1);
+    }
+    // Indent increases from depth 0 through depth 4, then stops growing for depths 5..7.
+    for (let depth = 1; depth <= 4; depth++) {
+      expect(measured[depth]?.iconX).toBeGreaterThan((measured[depth - 1]?.iconX ?? 0) + 12);
+    }
+    for (let depth = 5; depth < measured.length; depth++) {
+      expect(
+        Math.abs((measured[depth]?.iconX ?? 0) - (measured[4]?.iconX ?? 0)),
+      ).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await app.close();
+  }
+});
