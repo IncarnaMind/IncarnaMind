@@ -47,6 +47,13 @@ describe("A Document's fix (#763)", () => {
     expect(en("library.fix.readAgain")).toBe("Read it again");
     expect(documentFix(doc({ size: 0 }))).toMatchObject({ reason: "library.fix.empty" });
     expect(en("library.fix.empty")).toBe("This file is empty");
+    const emptyDocx = failed("unreadable", {
+      kind: "docx",
+      size: 0,
+      failure: { reason: "unreadable", message: "Not a ZIP package: no end record." },
+    });
+    expect(documentStatusText(emptyDocx, en, "en", null)).toBe("Failed: the file is empty");
+    expect(documentStatusText(emptyDocx, zh, "zh-CN", null)).toBe("失败：文件是空的");
   });
 
   test("a picture says it is a picture, not a scan, and one that couldn't be read offers Read it again (#762)", () => {

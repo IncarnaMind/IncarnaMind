@@ -1,6 +1,7 @@
 import type { Document } from "../../../core/api";
 import { unreadOfParts, unreadPartsText } from "../../../shared/unreadFiles";
 import { readWithHiddenSheets } from "../documentFacts";
+import { showsFailureMessage } from "../documentStatus";
 import { useT } from "../i18n";
 import { fileStatusLabel } from "../linkedFolders";
 
@@ -28,7 +29,7 @@ export function DocumentStatusLines({ document, status }: { document: Document; 
           {unreadParts}
         </span>
       )}
-      {document.failure?.message && document.status === "failed" && (
+      {showsFailureMessage(document) && document.failure?.message && (
         <span className="block text-ink-meta">{document.failure.message}</span>
       )}
     </>
