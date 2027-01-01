@@ -689,7 +689,8 @@ describe("a composition over a Document chip", () => {
           type: "documentChip",
           attrs: { documentId: "doc", name: "Tides" },
         });
-        undoStackOf(editor)?.clear();
+        const history = undoStackOf(editor);
+        if (history instanceof Y.UndoManager) history.clear();
         const before = editor.getJSON();
         let chip = -1;
         editor.state.doc.descendants((node, pos) => {
@@ -733,7 +734,8 @@ describe("a composition over a Block", () => {
       it(`${block.type} ${ending} keeps other Blocks`, async () => {
         const { editor } = note(["Before.", "After."]);
         editor.commands.insertContentAt(at(editor, "Before.") + 1, block);
-        undoStackOf(editor)?.clear();
+        const history = undoStackOf(editor);
+        if (history instanceof Y.UndoManager) history.clear();
         const before = editor.getJSON();
         let pos = -1;
         editor.state.doc.descendants((node, at) => {
@@ -762,7 +764,8 @@ describe("a composition over a whole Note or table", () => {
       it(`${kind} ${ending} restores the Note`, async () => {
         const { editor } =
           kind === "all" ? note(["Before.", "After."]) : note([[["One", "Two"]], "After."]);
-        undoStackOf(editor)?.clear();
+        const history = undoStackOf(editor);
+        if (history instanceof Y.UndoManager) history.clear();
         const before = editor.getJSON();
         if (kind === "all")
           editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
