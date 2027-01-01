@@ -92,6 +92,7 @@ export interface KeyboardStop {
   visibleFocus: boolean;
   indicator: string;
   onBody: boolean;
+  offscreen: boolean;
   box: { x: number; y: number; w: number; h: number } | null;
 }
 
@@ -103,6 +104,7 @@ export interface KeyboardRecord {
   still: string | null;
   stops: number;
   invisibleStops: KeyboardStop[];
+  offscreenStops: KeyboardStop[];
   bodyStops: number;
   reachableCount: number;
   visibleInteractiveCount: number;
@@ -185,16 +187,40 @@ export async function applyVariant(window: Page, variant: VariantSpec): Promise<
   }, variant.theme);
   await expect(window.locator("html")).toHaveAttribute("data-theme", variant.theme);
   await window.evaluate(() => {
-    for (const animation of document.getAnimations()) animation.finish();
+    for (const animation of document.getAnimations()) {
+      try {
+        animation.finish();
+      } catch {
+        // Infinite animations (e.g. recording dot, spinners) cannot finish.
+      }
+    }
   });
   await motionSettled(window);
 }
 
-export async function saveStill(page: Page, name: string): Promise<string> {
+export async function saveStill(
+  page: Page,
+  name: string,
+  app?: ElectronApplication,
+  zoom = 1,
+): Promise<string> {
   const safe = name.replace(/[^A-Za-z0-9_.-]+/g, "_");
   const rel = `stills/${safe}.png`;
   const full = join(STRAIN_OUT, rel);
   mkdirSync(dirname(full), { recursive: true });
+  if (app && zoom !== 1) {
+    // At non-1.0 zoom, Playwright's page.screenshot crops to CSS viewport; capturePage captures the real window.
+    const bw = await app.browserWindow(page).catch(() => null);
+    if (bw) {
+      const b64 = await bw
+        .evaluate(async (win) => (await win.webContents.capturePage()).toPNG().toString("base64"))
+        .catch(() => null);
+      if (b64) {
+        writeFileSync(full, Buffer.from(b64, "base64"));
+        return rel;
+      }
+    }
+  }
   await page.screenshot({ path: full });
   return rel;
 }
@@ -343,7 +369,7 @@ export function layoutProbe(page: Page): Promise<LayoutProbeResult> {
 
     for (const el of activeRoot.querySelectorAll<HTMLElement>(INTERACTIVE)) {
       if (!isVisible(el)) continue;
-      if (el.closest("[aria-hidden='true'], .sr-only, [data-testid='viewer']")) continue;
+      if (el.closest("[aria-hidden='true'], [inert], .sr-only, [data-testid='viewer']")) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
       const clip = clipInfoOf(el);
@@ -409,6 +435,15 @@ export function layoutProbe(page: Page): Promise<LayoutProbeResult> {
     }
 
     // Check pairwise overlaps among visible interactive controls.
+    const isRowOverlayAction = (el: HTMLElement) => {
+      const tid = el.getAttribute("data-testid") ?? "";
+      return (
+        tid === "tab-close" ||
+        tid === "folder-menu" ||
+        tid === "sidebar-conversation-more" ||
+        tid.endsWith("-menu")
+      );
+    };
     for (let i = 0; i < visibleControls.length; i++) {
       const a = visibleControls[i];
       if (!a) continue;
@@ -416,6 +451,21 @@ export function layoutProbe(page: Page): Promise<LayoutProbeResult> {
         const b = visibleControls[j];
         if (!b) continue;
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        // Skip intentional hover-revealed overlay action inside the same tab or sidebar row wrapper.
+        if (
+          (isRowOverlayAction(a.el) || isRowOverlayAction(b.el)) &&
+          a.el.closest(
+            "[data-testid='sidebar-folder'], [data-testid='sidebar-conversation'], [data-testid='tab-list'] > div",
+          ) ===
+            b.el.closest(
+              "[data-testid='sidebar-folder'], [data-testid='sidebar-conversation'], [data-testid='tab-list'] > div",
+            ) &&
+          a.el.closest(
+            "[data-testid='sidebar-folder'], [data-testid='sidebar-conversation'], [data-testid='tab-list'] > div",
+          ) !== null
+        ) {
+          continue;
+        }
         const ox = Math.min(a.vis.right, b.vis.right) - Math.max(a.vis.left, b.vis.left);
         const oy = Math.min(a.vis.bottom, b.vis.bottom) - Math.max(a.vis.top, b.vis.top);
         if (ox >= 4 && oy >= 4) {
@@ -461,9 +511,27 @@ export function layoutProbe(page: Page): Promise<LayoutProbeResult> {
       if (!hasDirectText) continue;
       const r = el.getBoundingClientRect();
       if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
+      // Ignore visually-hidden 1x1 accessibility spans (sr-only pattern).
+      if (el.clientWidth <= 1 && el.clientHeight <= 1) continue;
       const s = getComputedStyle(el);
       const text = (el.textContent ?? "").trim().slice(0, 50);
       if (!text) continue;
+      // Flag list/row item names crushed to <= 34px wide while truncating much longer text.
+      const tid = el.getAttribute("data-testid") ?? "";
+      if (
+        (tid === "all-open" || tid === "sidebar-folder-open" || tid === "row-text") &&
+        el.clientWidth > 0 &&
+        el.clientWidth <= 36 &&
+        el.scrollWidth > el.clientWidth + 24
+      ) {
+        issues.push({
+          kind: "text-clipped-x",
+          where: describe(el),
+          detail: `crushed unreadable: clientW ${el.clientWidth}px vs scrollW ${el.scrollWidth}px`,
+          text,
+          box: roundBox(r),
+        });
+      }
       const clipsX =
         el.scrollWidth > el.clientWidth + 2 &&
         (s.overflowX === "hidden" || s.overflowX === "clip") &&
@@ -509,13 +577,17 @@ export async function probeScreen(
   vp: ViewportSpec,
   variant: VariantSpec,
   alwaysShot = false,
+  app?: ElectronApplication,
 ): Promise<ScreenRecord> {
   const layout = await layoutProbe(page);
   const contrast = await contrastScan(page);
-  // Deduplicate contrast issues by (where, color, background) so repeated rows don't flood JSON.
+  // Deduplicate contrast issues and ignore transparent PDF textLayer spans and .sr-only controls.
   const seen = new Set<string>();
   const contrastIssues: ContrastIssue[] = [];
   for (const issue of contrast.issues) {
+    if (issue.color.includes("rgba(0, 0, 0, 0)") || issue.where.includes("[viewer-grid-keys]")) {
+      continue;
+    }
     const key = `${issue.where}|${issue.color}|${issue.background}|${issue.need}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -523,7 +595,9 @@ export async function probeScreen(
   }
   const hasFault = layout.issues.length > 0 || contrastIssues.length > 0;
   const still =
-    alwaysShot || hasFault ? await saveStill(page, `${screen}__${vp.id}__${variant.id}`) : null;
+    alwaysShot || hasFault
+      ? await saveStill(page, `${screen}__${vp.id}__${variant.id}`, app, vp.zoom)
+      : null;
   const rec: ScreenRecord = {
     screen,
     viewport: vp.id,
@@ -564,7 +638,7 @@ export async function probeMatrix(
       const alwaysShot =
         (variant.id === "en-light" && (vp.id === "1366x768" || vp.id === "1366x768-z150")) ||
         (variant.id === "zh-dark" && (vp.id === "640x460" || vp.id === "1024x700"));
-      await probeScreen(page, report, screen, vp, variant, alwaysShot);
+      await probeScreen(page, report, screen, vp, variant, alwaysShot, app);
     }
   }
 }
@@ -618,7 +692,13 @@ export async function probeKeyboard(
     const sampled = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body || el === document.documentElement) {
-        return { what: "(body)", onBody: true, box: null, sample: null as FocusStyleSample | null };
+        return {
+          what: "(body)",
+          onBody: true,
+          offscreen: false,
+          box: null,
+          sample: null as FocusStyleSample | null,
+        };
       }
       const probe = document.createElement("span");
       probe.style.color = "var(--color-accent)";
@@ -692,9 +772,15 @@ export async function probeKeyboard(
         row: row ? readBox(getComputedStyle(row)) : null,
         cssHighlight,
       };
+      const offscreen =
+        rect.right <= 0 ||
+        rect.left >= globalThis.innerWidth ||
+        rect.bottom <= 0 ||
+        rect.top >= globalThis.innerHeight;
       return {
         what: `${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[role=${el.getAttribute("role")}]` : ""} ${testid ? `[${testid}]` : ""} "${label}"`,
         onBody: false,
+        offscreen,
         box: {
           x: Math.round(rect.x),
           y: Math.round(rect.y),
@@ -713,6 +799,7 @@ export async function probeKeyboard(
       visibleFocus: classified.visibleFocus,
       indicator: classified.indicator,
       onBody: sampled.onBody,
+      offscreen: sampled.offscreen,
       box: sampled.box,
     };
     stops.push(stop);
@@ -726,9 +813,10 @@ export async function probeKeyboard(
     }
   }
   const invisibleStops = stops.filter((s) => !s.onBody && !s.visibleFocus);
+  const offscreenStops = stops.filter((s) => !s.onBody && s.offscreen);
   const bodyStops = stops.filter((s) => s.onBody).length;
   const still =
-    invisibleStops.length > 0 || bodyStops > 0
+    invisibleStops.length > 0 || offscreenStops.length > 0 || bodyStops > 0
       ? await saveStill(page, `kbd_${screen}__${vp.id}__${variant.id}`)
       : null;
   const rec: KeyboardRecord = {
@@ -739,6 +827,7 @@ export async function probeKeyboard(
     still,
     stops: stops.length,
     invisibleStops,
+    offscreenStops,
     bodyStops,
     reachableCount: seen.size,
     visibleInteractiveCount,

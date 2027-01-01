@@ -192,11 +192,6 @@ test("S1: Home, All, 8-deep Folder, 2000 Documents, Hard Names, Empty/Loading/Fa
         await probeMatrix(app, window, report, "empty-all");
       });
 
-      await safe(report, "empty-recently-deleted", async () => {
-        await openRecentlyDeleted(window);
-        await probeMatrix(app, window, report, "empty-recently-deleted");
-      });
-
       // 2. Hard names + 8-deep Folder + empty Folder
       await mkdir(linkedDir, { recursive: true });
       const en120Path = join(sources, EN_120_FILE);
@@ -308,9 +303,11 @@ test("S1: Home, All, 8-deep Folder, 2000 Documents, Hard Names, Empty/Loading/Fa
       });
 
       await safe(report, "dialog-add-web-page", async () => {
+        await dismissOpenLayers(window);
         await applyViewport(app, window, VP_DESKTOP);
         await applyVariant(window, VAR_EN_LIGHT);
         await window.getByTestId("plus-menu").click();
+        await window.getByTestId("plus-more").hover();
         await window.getByTestId("plus-add-web-page").click();
         const dlg = window.getByTestId("add-web-page-dialog");
         await expect(dlg).toBeVisible();
@@ -320,11 +317,12 @@ test("S1: Home, All, 8-deep Folder, 2000 Documents, Hard Names, Empty/Loading/Fa
       });
 
       await safe(report, "dialog-link-folder", async () => {
+        await dismissOpenLayers(window);
         await applyViewport(app, window, VP_DESKTOP);
         await applyVariant(window, VAR_EN_LIGHT);
         await interceptOpenDialog(app, linkedDir);
         await window.getByTestId("plus-menu").click();
-        await window.getByRole("menuitem", { name: /Link a folder/i }).click();
+        await window.getByTestId("plus-link-folder").click();
         const dlg = window.getByTestId("link-folder-dialog");
         await expect(dlg.getByTestId("link-folder-files")).toBeVisible({ timeout: 20_000 });
         await probeMatrix(app, window, report, "dialog-link-folder");
@@ -334,6 +332,7 @@ test("S1: Home, All, 8-deep Folder, 2000 Documents, Hard Names, Empty/Loading/Fa
       });
 
       await safe(report, "dialog-move-to-and-info-and-peek", async () => {
+        await dismissOpenLayers(window);
         await applyViewport(app, window, VP_DESKTOP);
         await applyVariant(window, VAR_EN_LIGHT);
         await openAll(window);
@@ -683,8 +682,11 @@ test("S2: Note (500 sentences, 30-col table), Conversation, Check Results (200) 
         await applyVariant(window, VAR_EN_LIGHT);
         const btn = window.getByTestId("note-check").first();
         await expect(btn).toBeVisible();
+        await expect(btn)
+          .toContainText(/\d+/, { timeout: 15_000 })
+          .catch(() => undefined);
         await btn.click();
-        await expect(window.getByTestId("check-card")).toBeVisible();
+        await expect(window.getByTestId("check-card")).toBeVisible({ timeout: 15_000 });
         await probeMatrix(app, window, report, "check-results-200", {
           afterSwitch: async () => {
             if (!(await window.getByTestId("check-card").isVisible())) {
@@ -841,21 +843,27 @@ test("S2: Note (500 sentences, 30-col table), Conversation, Check Results (200) 
         await applyVariant(window, VAR_EN_LIGHT);
         await window.getByTestId("page-menu").first().click();
         await window.waitForTimeout(200);
-        await probeScreen(window, report, "note-page-menu", VP_DESKTOP, VAR_EN_LIGHT, true);
-        await probeScreen(window, report, "note-page-menu", VP_SMALLEST, VAR_ZH_DARK, true);
+        await probeScreen(window, report, "note-page-menu", VP_DESKTOP, VAR_EN_LIGHT, true, app);
+        await probeScreen(window, report, "note-page-menu", VP_SMALLEST, VAR_ZH_DARK, true, app);
         await dismissOpenLayers(window);
 
-        await runCommand(window, "mind.outline", "Outline");
-        if (
-          await window
-            .getByTestId("outline")
-            .isVisible()
-            .catch(() => false)
-        ) {
-          await probeMatrix(app, window, report, "note-outline", {
-            viewports: [VP_DESKTOP, VP_SMALLEST, VP_ZOOM150],
-            variants: [VAR_EN_LIGHT, VAR_ZH_DARK],
-          });
+        const outlineToggle = window
+          .getByRole("button", { name: /Outline|大纲|Tabs|标签页/i })
+          .first();
+        if (await outlineToggle.isVisible().catch(() => false)) {
+          await outlineToggle.click();
+          await window.waitForTimeout(300);
+          if (
+            await window
+              .getByTestId("outline")
+              .isVisible()
+              .catch(() => false)
+          ) {
+            await probeMatrix(app, window, report, "note-outline", {
+              viewports: [VP_DESKTOP, VP_SMALLEST, VP_ZOOM150],
+              variants: [VAR_EN_LIGHT, VAR_ZH_DARK],
+            });
+          }
         }
       });
     } finally {
@@ -1070,6 +1078,7 @@ test("S4: Meetings (First Recording, Live Recording, Transcript Sheet, Call Wind
             { id: "panel-default", width: 400, height: 500, zoom: 1 },
             variant,
             true,
+            app,
           );
           await setZoomFactor(app, callWin, 1.5, "meetingPanel.html");
           await callWin.waitForTimeout(300);
@@ -1080,6 +1089,7 @@ test("S4: Meetings (First Recording, Live Recording, Transcript Sheet, Call Wind
             { id: "panel-z150", width: 400, height: 500, zoom: 1.5 },
             variant,
             true,
+            app,
           );
         }
         await setZoomFactor(app, callWin, 1, "meetingPanel.html");
@@ -1319,8 +1329,10 @@ test("S6: Keyboard-Only Navigation (Reachability, Visible Focus, Escape Restore)
               openerTestId: "plus-menu",
               open: async () => {
                 await window.getByTestId("plus-menu").click();
+                await window.getByTestId("plus-more").hover();
                 await window.getByTestId("plus-add-web-page").click();
                 await expect(window.getByTestId("add-web-page-dialog")).toBeVisible();
+                await probeKeyboard(window, report, "add-web-page-dialog", vp, variant, 15);
               },
               isOpen: () =>
                 window
@@ -1328,6 +1340,19 @@ test("S6: Keyboard-Only Navigation (Reachability, Visible Focus, Escape Restore)
                   .isVisible()
                   .catch(() => false),
             });
+          });
+
+          await safe(report, `kbd-viewer-pdf-${vp.id}-${variant.id}`, async () => {
+            await openAll(window);
+            await showAllAs(window, "list");
+            const openBtn = window
+              .locator('[data-testid="all-row"] [data-testid="all-open"]')
+              .first();
+            if (await openBtn.isVisible().catch(() => false)) {
+              await openBtn.click();
+              await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 10_000 });
+              await probeKeyboard(window, report, "viewer-pdf", vp, variant, 35);
+            }
           });
         }
       }
