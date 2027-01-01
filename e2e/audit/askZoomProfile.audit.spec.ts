@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
@@ -35,6 +35,14 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 test("a repeated ask stays responsive at maximum zoom", async () => {
   test.setTimeout(120_000);
   const info = test.info();
+  const assets = join(process.cwd(), "out/renderer/assets");
+  for (const prefix of ["OwnAsk-", "Workspace-", "checkComments-"]) {
+    const asset = (await readdir(assets)).find(
+      (name) => name.startsWith(prefix) && name.endsWith(".js"),
+    );
+    if (asset)
+      await writeFile(info.outputPath(`${prefix}bundle.js`), await readFile(join(assets, asset)));
+  }
   const folders = await Promise.all(Array.from({ length: 4 }, () => createDataFolder()));
   const [data = "", home = "", bin = "", files = ""] = folders;
   await installProgram(
