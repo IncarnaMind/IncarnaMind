@@ -157,7 +157,7 @@ test("Canvas export: ledger web page, PDF, picture, older version, and English/C
     expect(pdfPath.endsWith(".pdf")).toBe(true);
     await expect(window.getByTestId("export-entered-data-omitted")).toHaveCount(0);
     const pdfBytes = await readFile(pdfPath);
-    const extracted = await pdfText(new Uint8Array(pdfBytes));
+    const extracted = (await pdfText(new Uint8Array(pdfBytes))).join("\n");
     expect(extracted).toContain("Lunch Alpha");
     expect(extracted).toContain("Metro Beta");
 
@@ -282,7 +282,7 @@ test("Canvas export: ledger web page, PDF, picture, older version, and English/C
     expect(oldHtml).not.toContain("Canvas Version Two");
 
     const oldPdfPath = await exportFromCanvasMenu(window, "pdf");
-    const oldPdfText = await pdfText(new Uint8Array(await readFile(oldPdfPath)));
+    const oldPdfText = (await pdfText(new Uint8Array(await readFile(oldPdfPath)))).join("\n");
     expect(oldPdfText).toContain("Canvas Version One");
     expect(oldPdfText).not.toContain("Canvas Version Two");
 
