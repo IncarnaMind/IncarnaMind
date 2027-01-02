@@ -1,0 +1,64 @@
+name: Agent Config & Lockfile Guard
+
+on:
+  pull_request:
+    paths:
+      - '**/AGENTS.md'
+      - '**/CLAUDE.md'
+      - '.mcp.json'
+      - '**/.mcp.json'
+      - '.claude/**'
+      - '.cursor/**'
+      - '.cursor-plugin/**'
+      - '.codex/**'
+      - '.github/copilot-instructions.md'
+      - 'package-lock.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/agent-config-guard.yml'
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Audit agent and MCP configurations
+        uses: vovanmix-oss/agent-config-guard@dc0296e8ed4e97e0cf1a70acaca44105f1dd4f82 # v1
+        with:
+          path: '.'
+          fail-on: 'error'
+          format: 'sarif'
+          sarif-output: 'agent-config-guard.sarif'
+
+      - name: Upload SARIF results
+        if: always() && hashFiles('agent-config-guard.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'agent-config-guard.sarif'
+
+      - name: Extract base lockfile for differential audit
+        id: base_lock
+        shell: bash
+        run: |
+          if [ -f package-lock.json ] && git show "origin/${{ github.base_ref }}:package-lock.json" > /tmp/base-package-lock.json 2>/dev/null; then
+            echo "head=package-lock.json" >> "$GITHUB_OUTPUT"
+            echo "base=/tmp/base-package-lock.json" >> "$GITHUB_OUTPUT"
+          elif [ -f pnpm-lock.yaml ] && git show "origin/${{ github.base_ref }}:pnpm-lock.yaml" > /tmp/base-pnpm-lock.yaml 2>/dev/null; then
+            echo "head=pnpm-lock.yaml" >> "$GITHUB_OUTPUT"
+            echo "base=/tmp/base-pnpm-lock.yaml" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Audit lockfile supply-chain diffs
+        if: steps.base_lock.outputs.head != ''
+        uses: vovanmix-oss/lockguard-ci@79f3653a077d6fcbfdd64715b937a10b0ef45e39 # v1
+        with:
+          head-lockfile: ${{ steps.base_lock.outputs.head }}
+          base-lockfile: ${{ steps.base_lock.outputs.base }}
+          min-age-hours: '72'
+          format: 'markdown'
