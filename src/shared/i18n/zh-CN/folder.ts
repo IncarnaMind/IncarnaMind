@@ -26,6 +26,7 @@ export const messages = {
   "folder.newMindHere": "在此新建笔记",
   "folder.newWith": "新建文件夹并放入所选项目",
   "folder.newWith.document": "新建文件夹并放入此文档",
+  "folder.newWith.document.menu": "放入新建文件夹",
   "folder.newWith.documents": "新建文件夹并放入 {count} 个文档",
   "folder.newWith.items": "新建文件夹并放入 {count} 项",
   "folder.newWith.mind": "新建文件夹并放入此笔记",

@@ -49,6 +49,7 @@ import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript"
 import type { ObjectRef, Translate } from "./objects";
 import { openNoteConversation } from "./openNoteConversation";
 import type { MoreItem } from "./paletteShortened";
+import { isNamedTitleOnly } from "./paletteTitleOnly";
 import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
 import { moveFromPalette } from "./sidebarMoves";
@@ -406,18 +407,21 @@ export function noteGroup(
   found: readonly MindTextMatch[],
   minds: readonly Mind[],
   t: Translate,
+  namedIds?: ReadonlySet<string>,
 ): PaletteGroup[] {
   const byId = new Map(minds.map((mind) => [mind.id, mind]));
   const items = found.flatMap((match): PaletteItem[] => {
     const mind = byId.get(match.mindId);
     if (!mind) return [];
+    const name = nameOfMind(mind, t);
+    if (isNamedTitleOnly(namedIds, mind.id, match.excerpt, name)) return [];
     return [
       {
         kind: "note",
         key: `note:${match.mindId}`,
         mindId: match.mindId,
         blockId: match.blockId,
-        name: nameOfMind(mind, t),
+        name,
         meta: match.heading,
         excerpt: match.excerpt,
         highlights: match.highlights,
@@ -472,11 +476,14 @@ export function documentTextGroup(
   documents: readonly NamedDocument[],
   t: Translate,
   folders: ReadonlyMap<string, string> = NO_FOLDERS,
+  namedIds?: ReadonlySet<string>,
 ): PaletteGroup[] {
   const byId = new Map(documents.map((document) => [document.id, document]));
   const items = found.flatMap((match): PaletteItem[] => {
     const document = byId.get(match.documentId);
     if (!document || !isListedDocument(document)) return [];
+    const title = displayName(document);
+    if (isNamedTitleOnly(namedIds, document.id, match.excerpt, title, true)) return [];
     return [
       {
         kind: "passage",
@@ -484,7 +491,7 @@ export function documentTextGroup(
         documentId: match.documentId,
         documentKind: document.kind,
         mindId: null,
-        name: nameWithPlace(displayName(document), folders.get(document.id) ?? null),
+        name: nameWithPlace(title, folders.get(document.id) ?? null),
         meta: passagePlace(document.kind, match, t),
         pageFrom: match.pageFrom,
         pageTo: match.pageTo,

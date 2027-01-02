@@ -125,7 +125,7 @@ test("help during the call: the floating panel above the meeting gives one or tw
   const panel = await panelOf(app);
   await pressHelpPrompt(panel, "Say no politely");
   await expect(panel.getByTestId("help-set-up")).toHaveText(
-    "Help during the call needs your AI · Connect your AI",
+    "Call help needs your AI · Connect your AI",
   );
   await pointAndClick(panel, panel.getByTestId("help-set-up").getByRole("button"));
   await expect(window.getByTestId("settings-page-ai")).toBeVisible();

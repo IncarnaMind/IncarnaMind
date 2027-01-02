@@ -34,19 +34,19 @@ const NAMES = {
 const QUESTIONS = {
   en: {
     meeting: [
-      "Your text in “Meeting, 6 October” is gone.",
+      "This deletes your text in “Meeting, 6 October” for good.",
       "Its recording and Transcript are deleted too.",
     ],
-    plain: ["Your text in “Tide tables” is gone."],
+    plain: ["This deletes your text in “Tide tables” for good."],
     both: [
-      "Your text in 2 notes is gone.",
+      "This deletes your text in 2 notes for good.",
       "Their meetings’ recordings and Transcripts are deleted too.",
     ],
   },
   "zh-CN": {
-    meeting: ["“会议，10月6日”中你写的内容将丢失。", "会议的录音和转写稿也将彻底删除。"],
-    plain: ["“Tide tables”中你写的内容将丢失。"],
-    both: ["这 2 篇笔记中你写的内容将丢失。", "其中会议的录音和转写稿也将彻底删除。"],
+    meeting: ["这会彻底删除“会议，10月6日”中你写的内容。", "会议的录音和转写稿也将彻底删除。"],
+    plain: ["这会彻底删除“Tide tables”中你写的内容。"],
+    both: ["这会彻底删除 2 篇笔记中你写的内容。", "其中会议的录音和转写稿也将彻底删除。"],
   },
 } as const;
 
@@ -253,7 +253,7 @@ describe("A deleted Meeting's audio", { timeout: 60_000 }, () => {
     expect(existsSync(meetingFolder(dataDir, meeting.id))).toBe(false);
     // Delete Permanently would take its Transcript now, its recording being gone already.
     expect(await questionOf(core, "en", [meeting.mindId])).toEqual([
-      "Your text in “Meeting, 6 October” is gone.",
+      "This deletes your text in “Meeting, 6 October” for good.",
       "Its Transcript is deleted too.",
     ]);
 
@@ -402,7 +402,7 @@ describe("A deleted Meeting's Transcript", { timeout: 60_000 }, () => {
     expect(await transcriptsIn(core)).toEqual([]);
     expect((await core.listDeleted()).map((item) => item.kind)).toEqual(["mind"]);
     expect(await questionOf(core, "en", [meeting.mindId])).toEqual([
-      "Your text in “Meeting, 6 October” is gone.",
+      "This deletes your text in “Meeting, 6 October” for good.",
       "Its recording and Transcript are deleted too.",
     ]);
 

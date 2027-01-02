@@ -192,7 +192,12 @@ describe("The place a Document shows when another has its name and its folder", 
       kind: "xlsx",
       path: `/f/${month}/Sales.xlsx`,
     })) as never;
-    const hit = (documentId: string) => ({ documentId, passageId: documentId, highlights: [] });
+    const hit = (documentId: string) => ({
+      documentId,
+      passageId: documentId,
+      excerpt: "Quarterly sales rose 12%.",
+      highlights: [],
+    });
     const [found] = documentTextGroup(
       [hit("2026-10"), hit("2026-11")] as never,
       documents,

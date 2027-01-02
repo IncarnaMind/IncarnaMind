@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect } from "react";
+import { fitRow2, type NoteAskUnderRow2Fit, syncCssPx, syncDataAttr } from "./noteAskUnderControls";
 import {
   bumpNoteAskUnderMeasureGeneration,
   computedStyleOf,
@@ -23,7 +24,7 @@ export type NoteAskUnderFit =
 export type NoteAskUnderTrim = "scope" | "model" | null;
 export type NoteAskUnderRow1Fit = "full" | "cut-note" | "cut-scope" | "note-icon" | "scope-short";
 export type NoteAskUnderRow1Trim = "scope" | "quote" | "wrap" | null;
-export type NoteAskUnderRow2Fit = "full" | "agent-mark" | "cut-model" | "model-arrow";
+export type { NoteAskUnderRow2Fit };
 
 export interface NoteAskUnderFitResult {
   rows: 1 | 2;
@@ -32,23 +33,12 @@ export interface NoteAskUnderFitResult {
   r1: NoteAskUnderRow1Fit | null;
   r1Trim: NoteAskUnderRow1Trim;
   r2: NoteAskUnderRow2Fit | null;
+  agentTight: boolean;
   noteMinPx: number | null;
   scopeMinPx: number | null;
   modelMinPx: number | null;
   /** What Row 2 leaves the model's name when it is cut: a row that wraps would sooner take a third line. */
   modelMaxPx: number | null;
-}
-
-function fitRow2(
-  agent: ReturnType<typeof measureAgent>,
-  model: ReturnType<typeof measureModel>,
-  r2Budget: number,
-): NoteAskUnderRow2Fit {
-  if (agent.full + model.full <= r2Budget) return "full";
-  if (agent.mark + model.full <= r2Budget) return "agent-mark";
-  if (model.shrinkable && agent.mark + model.min <= r2Budget) return "cut-model";
-  if (model.canCollapseToArrow && agent.mark + model.min > r2Budget) return "model-arrow";
-  return model.shrinkable ? "cut-model" : "agent-mark";
 }
 
 function fitRow1(
@@ -102,6 +92,7 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
     r1: null,
     r1Trim: null,
     r2: null,
+    agentTight: false,
     noteMinPx: null,
     scopeMinPx: null,
     modelMinPx: null,
@@ -127,8 +118,12 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
   const visibleR2 = [agentEl, modelEl, modeEl].filter((el) => !isHidden(el)).length;
   const r2Budget = avail - Math.max(0, visibleR2 - 1) * outerGap - wMode;
   const row2 = () => {
-    const r2 = fitRow2(agent, model, r2Budget);
-    return { r2, modelMaxPx: r2 === "cut-model" ? Math.max(0, r2Budget - agent.mark) : null };
+    const { r2, agentTight } = fitRow2(agent, model, r2Budget);
+    return {
+      r2,
+      agentTight,
+      modelMaxPx: r2 === "cut-model" ? Math.max(0, r2Budget - agent.mark) : null,
+    };
   };
 
   if (isWorking) {
@@ -174,17 +169,28 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
     modelMinPx: model.full > 0 ? model.min : null,
     modelMaxPx: null,
   };
-  const oneRow = (fit: NoteAskUnderFit, trim: NoteAskUnderTrim = null): NoteAskUnderFitResult => ({
+  const oneRow = (
+    fit: NoteAskUnderFit,
+    trim: NoteAskUnderTrim = null,
+    agentTight = false,
+  ): NoteAskUnderFitResult => ({
     rows: 1,
     fit,
     trim,
     r1: null,
     r1Trim: null,
     r2: null,
+    agentTight,
     ...mins,
   });
 
   if (note.full + scope.full + agent.full + model.full <= budget) return oneRow("full");
+  if (
+    agent.fullPlain < agent.full &&
+    note.full + scope.full + agent.fullPlain + model.full <= budget
+  ) {
+    return oneRow("full", null, true);
+  }
   if (note.full + scope.full + agent.mark + model.full <= budget) return oneRow("agent-mark");
   if (note.shrinkable && note.min + scope.full + agent.mark + model.full <= budget) {
     return oneRow("cut-note");
@@ -222,22 +228,6 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
   return { rows: 2, fit: null, trim: null, r1, r1Trim, ...mins, ...row2() };
 }
 
-function syncDataAttr(row: HTMLElement, key: keyof DOMStringMap, value: string | null): void {
-  if (value === null) {
-    if (key in row.dataset) delete row.dataset[key];
-  } else if (row.dataset[key] !== value) {
-    row.dataset[key] = value;
-  }
-}
-
-function syncCssPx(row: HTMLElement, name: string, value: number | null): void {
-  const next = value !== null ? `${value}px` : "";
-  if (row.style.getPropertyValue(name) !== next) {
-    if (next) row.style.setProperty(name, next);
-    else row.style.removeProperty(name);
-  }
-}
-
 const OWN_ATTRS = new Set([
   "data-rows",
   "data-fit",
@@ -245,6 +235,7 @@ const OWN_ATTRS = new Set([
   "data-fit-r1",
   "data-fit-r1-trim",
   "data-fit-r2",
+  "data-agent-tight",
   "style",
 ]);
 
@@ -263,6 +254,7 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
       syncDataAttr(row, "fitR1", res.r1);
       syncDataAttr(row, "fitR1Trim", res.r1Trim);
       syncDataAttr(row, "fitR2", res.r2);
+      syncDataAttr(row, "agentTight", res.agentTight ? "" : null);
       syncCssPx(row, "--note-ask-note-min", res.noteMinPx);
       syncCssPx(row, "--note-ask-scope-min", res.scopeMinPx);
       syncCssPx(row, "--note-ask-model-min", res.modelMinPx);

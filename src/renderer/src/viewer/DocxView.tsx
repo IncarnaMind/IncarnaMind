@@ -479,6 +479,13 @@ function DocxPages({
           )}
           <div ref={content} className="relative">
             <div ref={styles} />
+            {rendered === "no" && (
+              <div className="docx-view" aria-hidden="true">
+                <div className="docx-wrapper">
+                  <section className="docx docx-placeholder" />
+                </div>
+              </div>
+            )}
             <div ref={host} className="docx-view" style={{ zoom }} />
             <AnnotationNoteLayer
               container={scroller}

@@ -46,6 +46,18 @@ export function DeletePermanentlyDialog({
         ? t("deleted.confirm.title.documents", { count })
         : t("deleted.confirm.title.items", { count });
   const lost = lostSentences(items, deletedName).map(({ key, params }) => t(key, params));
+  const hasFiles = items.some((item) => item.kind === "document");
+  const foot = t("deleted.confirm.foot");
+  const lead = lost.reduce((said, next) => `${said}${gap(said, next)}${next}`, "");
+  const withFoot =
+    language === "zh-CN" && lead.endsWith("。") && foot.startsWith("无法")
+      ? `${lead.slice(0, -1)}，${foot}`
+      : lead
+        ? `${lead}${gap(lead, foot)}${foot}`
+        : foot;
+  const body = hasFiles
+    ? `${withFoot}${gap(withFoot, t("deleted.confirm.filesStay"))}${t("deleted.confirm.filesStay")}`
+    : withFoot;
 
   const confirm = () => {
     const doomed = request?.items ?? [];
@@ -68,9 +80,7 @@ export function DeletePermanentlyDialog({
           {title}
         </h2>
         <p id="delete-permanently-body" className={`${dialogTextClass} break-words`}>
-          {[...lost, t("deleted.confirm.foot")].reduce(
-            (said, next) => `${said}${gap(said, next)}${next}`,
-          )}
+          {body}
         </p>
         <div className={dialogActionsClass}>
           <button type="button" onClick={onClose} className={buttonClass}>
