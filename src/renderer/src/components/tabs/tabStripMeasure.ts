@@ -128,7 +128,7 @@ export function fitStripLayout(
   const takes = (step: (typeof STEPS)[number]) => {
     if (step === "checkUnheld")
       return Boolean(controls?.querySelector(".note-check[data-held]:not([data-running])"));
-    if (step === "exportIcon") return Boolean(band.querySelector('[data-testid="export-mind"]'));
+    if (step === "exportIcon") return Boolean(band.querySelector(".tab-export"));
     return step !== "checkCompact" || Boolean(check);
   };
   let short = cramped();
