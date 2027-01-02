@@ -49,6 +49,11 @@ interface RehearsedCopy {
   reply: string;
   fixReply: string;
   intro: string;
+  introQuote: string;
+  h1Quote: string;
+  amendmentQuote: string;
+  presentationQuote: string;
+  leedsQuote: string;
   tableHeading: [string, string, string];
   rows: [string, string, string][];
   chartTitle: string;
@@ -83,6 +88,15 @@ const WORDS: Record<"en" | "zh-CN", FilmWords> = {
       fixReply: "Updated the sentence to match the Q3 2026 trading update.",
       intro:
         "Northwind Retail reported Q3 2026 revenue of £1,284 million and lowered full-year underlying EBITDA guidance to £400 million–£420 million.",
+      introQuote:
+        "We now expect underlying EBITDA for the full year of £400 million to £420 million (July: £420 million to £440 million).",
+      h1Quote:
+        "Net debt was £1,150 million on 27 June 2026, and EBITDA for the last twelve months was £426 million: net debt to EBITDA of 2.7 times.",
+      amendmentQuote:
+        "Clause 7.1 of the Agreement is replaced as follows: the Company shall ensure that Leverage in respect of each Relevant Period ending on a Quarter Date falling on or after 31 December 2026 does not exceed 3.25:1.",
+      presentationQuote: "about 2.9x",
+      leedsQuote:
+        "The Leeds fulfilment centre will open in the first quarter of 2027, a quarter later than planned, and we expect the online margin to recover from then.",
       tableHeading: ["Period", "Net debt to EBITDA (x)", "Covenant limit (x)"],
       rows: [
         ["H1 2026", "2.7", "3.5"],
@@ -115,6 +129,15 @@ const WORDS: Record<"en" | "zh-CN", FilmWords> = {
       fixReply: "已按 2026 年第三季度经营更新修改该句。",
       intro:
         "Northwind Retail 2026 年第三季度收入为 12.84 亿英镑，全年基础 EBITDA 指引下调至 4.00 亿至 4.20 亿英镑。",
+      introQuote:
+        "我们现在预计全年基础 EBITDA 为 4.00 亿至 4.20 亿英镑（7 月时为 4.20 亿至 4.40 亿英镑）。",
+      h1Quote:
+        "2026 年 6 月 27 日净债务为 11.50 亿英镑，过去十二个月 EBITDA 为 4.26 亿英镑，净债务与 EBITDA 之比为 2.7 倍。",
+      amendmentQuote:
+        "协议第 7.1 条修改如下：对于截止于 2026 年 12 月 31 日或之后的季度日的每一相关期间，公司应确保杠杆率不超过 3.25 倍。",
+      presentationQuote: "约 2.9 倍",
+      leedsQuote:
+        "利兹配送中心将于 2027 年第一季度投入使用，比原计划晚一个季度，我们预计线上毛利率届时开始回升。",
       tableHeading: ["期间", "净债务 / EBITDA（倍）", "契约上限（倍）"],
       rows: [
         ["2026 上半年", "2.7", "3.5"],
@@ -140,7 +163,7 @@ function buildRehearsedMarkdown(
   copy: RehearsedCopy,
   cites: { h1?: string; q3?: string; amendment?: string; presentation?: string },
 ): string {
-  const tag = (id?: string) => (id ? ` [cite:${id}]` : "");
+  const tag = (handle?: string) => (handle ? ` ${handle}` : "");
   const [h0, h1, h2] = copy.tableHeading;
   const [r0, r1, r2] = copy.rows;
   const table = [
@@ -157,6 +180,12 @@ function buildRehearsedMarkdown(
     copy.wrong,
     ...copy.after,
   ].join("\n\n");
+}
+
+function handleFromPassage(passage?: SearchPassage): string | undefined {
+  const text = passage?.text ?? "";
+  const match = /\[:\d+\.\d+[a-z]{2}\]/.exec(text);
+  return match?.[0];
 }
 
 async function scrollSmoothly(window: Page, deltaY: number): Promise<void> {
@@ -251,9 +280,9 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   try {
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
+    if (language !== "en") await setLanguage(window, language);
     if (recordFilm) await atSurface(app, window, HALF_SURFACE);
     else await setWindowSize(app, window, 1280, 860);
-    if (language !== "en") await setLanguage(window, language);
     await window.evaluate(async (path) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await core.setOutputLocation(path);
@@ -417,19 +446,26 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
             ...((ebitda.passages as SearchPassage[] | undefined) ?? []),
             ...((covenant.passages as SearchPassage[] | undefined) ?? []),
           ];
-          const findId = (pattern: RegExp) =>
-            passages.find((each) => pattern.test(`${each.document ?? ""} ${each.text ?? ""}`))
-              ?.passageId;
-          const cites = {
-            h1: findId(/H1 2026|上半年业绩/),
-            q3: findId(/Q3 2026|第三季度经营更新/),
-            amendment: findId(/Amendment|修订函/),
-            presentation: findId(/Lender presentation|贷款人沟通材料/),
+          const findPassage = (pattern: RegExp) =>
+            passages.find((each) => pattern.test(`${each.document ?? ""} ${each.text ?? ""}`));
+          const matched = {
+            h1: findPassage(/H1 2026|上半年业绩/),
+            q3: findPassage(/Q3 2026|第三季度经营更新/),
+            amendment: findPassage(/Amendment|修订函/),
+            presentation: findPassage(/Lender presentation|贷款人沟通材料/),
           };
-          const toRead = Object.values(cites).filter((id): id is string => Boolean(id));
+          const toRead = Object.values(matched)
+            .map((p) => p?.passageId)
+            .filter((id): id is string => Boolean(id));
           if (toRead.length > 0) {
             await call("read_passages", { passageIds: toRead.slice(0, 3), cited: true });
           }
+          const cites = {
+            h1: handleFromPassage(matched.h1),
+            q3: handleFromPassage(matched.q3),
+            amendment: handleFromPassage(matched.amendment),
+            presentation: handleFromPassage(matched.presentation),
+          };
           await call("create_mind", {
             title: words.rehearsed.title,
             folderId: creditId,
@@ -479,14 +515,27 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     await shot("03-note-full");
 
     if (rehearse) {
+      const r = words.rehearsed;
       await writeOwnAiCheckConfig(scenarioDir, {
         truth: [
+          { match: r.title, verdict: "nothing to check" },
+          { match: r.intro, verdict: "supported", sourceQuote: r.introQuote },
+          { match: "2.7", verdict: "supported", sourceQuote: r.h1Quote },
+          { match: "3.1", verdict: "supported", sourceQuote: r.sourceQuote },
+          { match: "2.9", verdict: "supported", sourceQuote: r.presentationQuote },
+          { match: "3.5", verdict: "supported", sourceQuote: r.amendmentQuote },
+          { match: "3.25", verdict: "supported", sourceQuote: r.amendmentQuote },
+          { match: r.rows[0][0], verdict: "nothing to check" },
+          { match: r.rows[1][0], verdict: "nothing to check" },
+          { match: r.rows[2][0], verdict: "nothing to check" },
           {
-            match: words.rehearsed.wrong,
+            match: r.wrong,
             verdict: "contradicted",
-            sourceQuote: words.rehearsed.sourceQuote,
-            explanation: words.rehearsed.explanation,
+            sourceQuote: r.sourceQuote,
+            explanation: r.explanation,
           },
+          { match: r.after[0] ?? "", verdict: "supported", sourceQuote: r.amendmentQuote },
+          { match: r.after[1] ?? "", verdict: "supported", sourceQuote: r.leedsQuote },
         ],
       });
     }

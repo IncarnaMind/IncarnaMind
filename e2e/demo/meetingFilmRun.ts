@@ -13,7 +13,12 @@ import {
   setLanguage,
   setWindowSize,
 } from "../app";
-import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
+import {
+  assertNoBuiltInChatModel,
+  launchWithOwnAi,
+  writeOwnAiCheckConfig,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
 import {
   atSurface,
@@ -173,9 +178,9 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   try {
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
+    if (language !== "en") await setLanguage(window, language);
     if (recordFilm) await atSurface(app, window, FULL_SURFACE);
     else await setWindowSize(app, window, 1280, 860);
-    if (language !== "en") await setLanguage(window, language);
     if (!rehearse) {
       await connectCall(app);
       await learnLines(app, liveAudio);
@@ -278,7 +283,10 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     const control = window.getByTestId("meeting-foot");
     await expect(control).toHaveAttribute("data-status", "recording", { timeout: 60_000 });
     mark("recording");
-    if (recordFilm) await ptr.boxOf(control, "control");
+    if (recordFilm) {
+      await ptr.boxOf(control, "control");
+      await ptr.leave();
+    }
     await pause(800);
     await shot("03-recording");
 
@@ -345,6 +353,13 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await pause(1200);
 
     if (rehearse) {
+      await writeOwnAiCheckConfig(scenarioDir, {
+        truth: words.call.map((line) => ({
+          match: line.text.slice(0, 24),
+          verdict: "supported",
+          sourceQuote: line.text,
+        })),
+      });
       await writeOwnAiScenario(scenarioDir, { mode: "meeting-fill" });
     }
     mark("ask");
@@ -374,6 +389,11 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await expect
       .poll(() => editor.getByTestId("citation").count(), { timeout: 30_000 })
       .toBeGreaterThan(0);
+    const keepApplied = window.getByTestId("applied-card-dismiss").first();
+    if ((await keepApplied.count()) > 0 && (await keepApplied.isVisible())) {
+      await keepApplied.click();
+      await pause(300);
+    }
     mark("cited");
     await pause(1000);
     await shot("08-notes");

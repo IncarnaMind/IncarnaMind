@@ -21,9 +21,10 @@ const COLORS = {
   replyText: "#d8dee9",
 };
 
-const HEADER_FONT = '500 22px "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif';
+const HEADER_FONT =
+  '500 22px "SF Pro Text", "Hiragino Sans GB", "Noto Sans CJK SC", "Helvetica Neue", Arial, sans-serif';
 const BODY_FONT =
-  '400 23px "SF Mono", Menlo, Monaco, "PingFang SC", "Noto Sans Mono CJK SC", "Noto Sans CJK SC", monospace';
+  '400 23px Menlo, "Hiragino Sans GB", "Noto Sans Mono CJK SC", "Noto Sans CJK SC", "Arial Unicode MS", monospace';
 
 /**
  * Parses `turn-1.stream.jsonl` and `turn-1.times.json` into ordered stream events.

@@ -33,7 +33,7 @@ export const OUT_HEIGHT = 1080;
 export const OUT_FPS = 30;
 export const GIF_WIDTH = 1280;
 export const GIF_FPS = 15;
-export const MAX_GIF_BYTES = 5 * 1024 * 1024;
+export const MAX_GIF_BYTES = 4_950_000;
 
 /**
  * The cut list for the ~45-second README film. Every cut point lands where the pointer rests;
@@ -209,13 +209,17 @@ export function resolveCutPlan(agentTake, meetingTake, streamEvents = []) {
   ];
   const plan = [];
   let cursor = 0;
+  const lastEndByPart = new Map();
 
   for (const segment of CUT_SEGMENTS) {
     const take = segment.part === "meeting" ? meetingTake : agentTake;
     if (!take?.marks) continue;
-    const start = resolveMark(take.marks, segment.from);
+    let start = resolveMark(take.marks, segment.from);
     let end = resolveMark(take.marks, segment.to);
-    if (start === null || end === null || end <= start + 0.05) continue;
+    if (start === null || end === null) continue;
+    const prevEnd = lastEndByPart.get(segment.part);
+    if (prevEnd !== undefined && start < prevEnd) start = prevEnd;
+    if (end <= start + 0.05) continue;
 
     let spans = [[start, end]];
     if (segment.compressIdle) {
@@ -251,6 +255,8 @@ export function resolveCutPlan(agentTake, meetingTake, streamEvents = []) {
 
     const duration = spans.reduce((sum, [a, b]) => sum + (b - a), 0);
     if (duration <= 0.05) continue;
+    const finalEnd = spans.at(-1)?.[1] ?? end;
+    lastEndByPart.set(segment.part, finalEnd);
     plan.push({
       id: segment.id,
       label: segment.label,
