@@ -727,3 +727,63 @@ test("without GapCursor, document-edge keys fall back to the nearest text and ne
   ]);
   expect(editor.state.doc.firstChild?.textContent).toBe("beforex");
 });
+
+test("mouseup flushes the DOM observer on the next key only when leaving a NodeSelection", () => {
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: [...noteExtensions({ uniqueIds: false }), PageCaret],
+    content: {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Document " },
+            { type: "documentChip", attrs: { documentId: "doc-1", name: "Tides" } },
+            { type: "text", text: " end." },
+          ],
+        },
+      ],
+    },
+  });
+  editors.push(editor);
+  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+
+  const observer = (editor.view as unknown as { domObserver: { forceFlush(): void } }).domObserver;
+  const forceFlush = vi.spyOn(observer, "forceFlush");
+
+  const dispatchMouseUp = (target: Node | null) => {
+    const event = { target } as unknown as MouseEvent;
+    editor.view.someProp("handleDOMEvents", (handlers) => handlers.mouseup?.(editor.view, event));
+  };
+
+  let chipPos = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === "documentChip") chipPos = pos;
+  });
+  expect(chipPos).toBeGreaterThan(0);
+
+  // 1. Plain TextSelection click followed by ArrowRight does not force-flush domObserver.
+  const paragraph = editor.view.dom.querySelector("p");
+  editor.commands.setTextSelection(1);
+  dispatchMouseUp(paragraph);
+  press(editor, "ArrowRight");
+  expect(forceFlush).not.toHaveBeenCalled();
+
+  // 2. Clicking on the selected chip itself does not force-flush domObserver on the next key.
+  editor.view.dispatch(
+    editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chipPos)),
+  );
+  const chipDom = editor.view.nodeDOM(chipPos);
+  dispatchMouseUp(chipDom);
+  press(editor, "ArrowRight");
+  expect(forceFlush).not.toHaveBeenCalled();
+
+  // 3. Clicking away from a NodeSelection (into text outside the chip) flushes before the next key.
+  editor.view.dispatch(
+    editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chipPos)),
+  );
+  dispatchMouseUp(paragraph);
+  press(editor, "Home");
+  expect(forceFlush).toHaveBeenCalledTimes(1);
+});

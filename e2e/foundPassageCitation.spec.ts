@@ -303,6 +303,7 @@ for (const [language, width] of [
 
     // All together from the row: the Note changes and nothing else, and one Undo takes all back.
     await pointAndClick(window, window.getByTestId("mind-editor").locator(":scope > p").last());
+    await expect.poll(async () => (await caretAndScroll(window)).paragraph).toBe(2);
     const where = await caretAndScroll(window);
     const again = await checkCard(window);
     await pointAndClick(window, again.getByTestId("found-passages-add"));
