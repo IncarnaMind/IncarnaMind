@@ -427,7 +427,7 @@ describe("first-hour alpha.10 fixes (#4853)", () => {
     );
     expect(container.textContent).not.toContain("句");
 
-    // Notes (neutralCount false) keep 句.
+    // Look rows match the Check button's 处 in Chinese.
     act(() => {
       root?.render(
         createElement(HealthCardBody, {
@@ -442,7 +442,7 @@ describe("first-hour alpha.10 fixes (#4853)", () => {
       );
     });
     expect(container.querySelector('[data-testid="note-health-look"]')?.textContent).toBe(
-      "2 句需要留意",
+      "2 处需要留意",
     );
   });
 

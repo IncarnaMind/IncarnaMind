@@ -66,8 +66,8 @@ const WORDS = {
     fourChecked: "核对 4 句",
     allSupported: "核对 2 句",
     lookOnly: "2 句有依据",
-    twoLook: "2 句需要留意",
-    needLookRow: "1 句需要留意",
+    twoLook: "2 处需要留意",
+    needLookRow: "1 处需要留意",
     toCheck: "1 句未核对",
     cantCheck: "1 句无法核对",
     sentences: {

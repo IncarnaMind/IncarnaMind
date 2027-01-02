@@ -56,7 +56,7 @@ const WORDS = {
     request: "添加核对用的收入表格",
     afterWords: "1 处需要留意",
     supported: "22 句有依据",
-    look: "1 句需要留意",
+    look: "1 处需要留意",
     uncited: "1 句可添加引用",
   },
 } as const;

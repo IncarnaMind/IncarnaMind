@@ -408,6 +408,10 @@ test("Claude Code connected, no model: its row, Connect another AI…, then the 
   const settings = await openSettings(window, "ai");
   expect(await order(settings, PARTS)).toEqual(["agents-connected", "ai-jobs", "ai-limits"]);
   await expect(settings.getByTestId("ai-use-model")).toHaveCount(0);
+  const externalToggle = settings.getByTestId("agent-external-toggle");
+  await expect(externalToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(settings.getByTestId("agent-pairing")).toHaveCount(0);
+  await externalToggle.click();
   await expect(settings.getByTestId("agent-pairing")).toHaveAttribute("data-name", "Claude Code");
   await expect(settings.getByTestId("agents-enabled")).toHaveCount(0);
   await expect(settings.getByTestId("agents-list")).toHaveCount(0);
@@ -447,6 +451,7 @@ test("Claude Code connected, no model: its row, Connect another AI…, then the 
       .getByRole("button", { name: language === "en" ? "Settings" : "设置", exact: true })
       .click();
     const narrow = await showSettingsPage(window, "ai");
+    await narrow.getByTestId("agent-external-toggle").click();
     await expect(narrow.getByTestId("agent-pairing")).toBeInViewport();
     await expectFullWidthPairingRow(narrow, `claude-code nested ${language} 900x560`, {
       hasFolders: false,
@@ -566,6 +571,10 @@ test("connecting turned off: the switch stays, off, until the User turns it on",
   await expect(settings.getByTestId("agents-connected")).toContainText(
     "Off: no agent can reach your Documents.",
   );
+  await expect(
+    settings.getByTestId("agents-programs-found").locator('[data-client="claude-code"]'),
+  ).toBeVisible();
+  await settings.getByTestId("agent-external-toggle").click();
   await expect(settings.getByTestId("agent-pairing")).toBeVisible();
   await shot(window, "ai-claude-off-en-1440");
   await enabled.click();
@@ -652,5 +661,9 @@ test("agents that can't be read: Your AI says so with Try again, and the page st
 
   await controlReads(app as ElectronApplication, "core:getAgents", { settle: "resolve" });
   await expect(failed).toHaveCount(0);
+  await expect(
+    settings.getByTestId("agents-programs-found").locator('[data-client="claude-code"]'),
+  ).toBeVisible();
+  await settings.getByTestId("agent-external-toggle").click();
   await expect(settings.getByTestId("agent-pairing")).toHaveAttribute("data-name", "Claude Code");
 });

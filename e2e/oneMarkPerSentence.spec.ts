@@ -83,7 +83,7 @@ const LANGUAGES = {
     marks: ["有依据", "需要留意：无依据", "需要留意：与文档矛盾", "有依据，尚未引用"].map(
       (state) => `句子核对：${state}`,
     ),
-    health: { look: "4 句需要留意", supported: "1 句有依据" },
+    health: { look: "4 处需要留意", supported: "1 句有依据" },
   },
 } as const;
 

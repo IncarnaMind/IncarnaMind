@@ -774,10 +774,17 @@ function Grid({
         right = Math.max(right, model.merges.get(cellIndex(row, column))?.right ?? right);
       }
     }
+    const firstCol = Math.max(scrollTo.left, model.frozen.columns);
+    const firstEnd = Math.min(
+      model.merges.get(cellIndex(scrollTo.top, firstCol))?.right ?? firstCol,
+      columns.last,
+    );
     element.scrollLeft = scrollAcross(
       {
         left: columns.start(scrollTo.left),
         right: columns.start(Math.min(right, columns.last) + 1),
+        firstWidth:
+          firstCol <= columns.last ? columns.start(firstEnd + 1) - columns.start(firstCol) : 0,
       },
       columns.start(model.frozen.columns),
       element.clientWidth - ROW_HEADER_WIDTH,

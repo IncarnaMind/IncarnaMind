@@ -29,6 +29,7 @@ vi.mock("../../src/renderer/src/core", () => ({ core: bridge }));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: {
     getState: () => ({ openMind: async () => {}, settings: { language: opened.language } }),
+    subscribe: () => () => undefined,
   },
 }));
 vi.mock("../../src/renderer/src/editWithAi", () => ({ noteBusy: vi.fn() }));

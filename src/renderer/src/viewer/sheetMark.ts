@@ -60,19 +60,21 @@ export function markGutter(size: { full: number; compact: number }, body: number
  * `right` in the grid's coordinates, in a `body` that many pixels wide whose
  * first `frozen` pixels are frozen columns, keeping a `gutter` for the mark.
  * The least scroll that shows them all with the gutter after them, so column A
- * stays in view when it can; without the gutter when only the cells fit; and,
- * when they are wider than the view, their right end and the gutter, as a
- * row's figures sit right of its label.
+ * stays in view when it can; without the gutter when only the cells fit or
+ * when they overhang by less than their first column's width (`firstWidth`);
+ * and, when wider by that column or more, their right end and the gutter (#2388).
  */
 export function scrollAcross(
-  cited: { left: number; right: number },
+  cited: { left: number; right: number; firstWidth?: number },
   frozen: number,
   body: number,
   gutter: number,
 ): number {
   const width = cited.right - Math.max(cited.left, frozen);
   const room = body - frozen;
-  const after = width <= room && width + gutter > room ? 0 : gutter;
+  const firstRoom = cited.firstWidth ?? 0;
+  const keepsStart = width <= room || (firstRoom > 0 && width - room < firstRoom);
+  const after = keepsStart && width + gutter > room ? 0 : gutter;
   return Math.max(0, cited.right + after - body);
 }
 

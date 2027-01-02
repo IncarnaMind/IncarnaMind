@@ -95,6 +95,7 @@ vi.mock("../../src/renderer/src/store", () => ({
         openSettings: () => undefined,
         updateSettings: async () => undefined,
       }),
+      subscribe: () => () => undefined,
     },
   ),
 }));

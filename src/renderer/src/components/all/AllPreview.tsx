@@ -8,6 +8,8 @@ import { firstPagePicture, peekFirstPagePicture } from "./firstPagePicture";
 
 /** As much of the first page as a card shows. */
 const KEPT = 900;
+const PREVIEW_BATCH = 8;
+const MAX_PREVIEW_UNITS = 64;
 const PDF_SETTLE_MS = 150;
 const MAX_CACHED_WORDS = 500;
 
@@ -33,20 +35,48 @@ export function formatPreviewText(raw: string, sheet: boolean): string {
     .slice(0, KEPT);
 }
 
-function wordsOf(documentId: string, contentHash: string, sheet: boolean): Promise<string> {
-  const key = `${documentId}:${contentHash}:${sheet ? "s" : "t"}`;
+/** Reads enough leading Units to fill the preview card; multi-part files don't stop at a title-only first part. */
+export async function readPreviewWords(
+  readVersionText: typeof core.readVersionText,
+  documentId: string,
+  contentHash: string,
+  { sheet, multiPart }: { sheet: boolean; multiPart: boolean },
+): Promise<string> {
+  if (!multiPart) {
+    const text = await readVersionText({ documentId, contentHash, pageFrom: 1, pageTo: 1 });
+    return formatPreviewText((text?.pages ?? []).map((page) => page.text).join("\n"), sheet);
+  }
+  const chunks: string[] = [];
+  let formatted = "";
+  for (let from = 1; from <= MAX_PREVIEW_UNITS; from += PREVIEW_BATCH) {
+    const to = Math.min(MAX_PREVIEW_UNITS, from + PREVIEW_BATCH - 1);
+    const text = await readVersionText({ documentId, contentHash, pageFrom: from, pageTo: to });
+    const pages = text?.pages ?? [];
+    if (pages.length === 0) break;
+    for (const page of pages) chunks.push(page.text);
+    formatted = formatPreviewText(chunks.join("\n"), sheet);
+    if (formatted.length >= KEPT || pages.length < to - from + 1) break;
+  }
+  return formatted;
+}
+
+function wordsOf(
+  documentId: string,
+  contentHash: string,
+  sheet: boolean,
+  multiPart: boolean,
+): Promise<string> {
+  const key = `${documentId}:${contentHash}:${sheet ? "s" : multiPart ? "m" : "t"}`;
   let words = firstWords.get(key);
   if (!words) {
-    words = core
-      .readVersionText({ documentId, contentHash, pageFrom: 1, pageTo: 1 })
-      .then((text) =>
-        formatPreviewText((text?.pages ?? []).map((page) => page.text).join("\n"), sheet),
-      )
-      .catch((error: unknown) => {
-        firstWords.delete(key);
-        logCaught(error);
-        return "";
-      });
+    words = readPreviewWords(core.readVersionText, documentId, contentHash, {
+      sheet,
+      multiPart,
+    }).catch((error: unknown) => {
+      firstWords.delete(key);
+      logCaught(error);
+      return "";
+    });
     firstWords.set(key, words);
     while (firstWords.size > MAX_CACHED_WORDS) {
       const oldest = firstWords.keys().next().value;
@@ -61,17 +91,18 @@ function useFirstWords(item: AllItem): string {
   const documentId = item.ref.kind === "document" ? item.ref.id : null;
   const contentHash = item.status === "ready" ? item.contentHash : null;
   const sheet = item.kind === "xlsx" || item.kind === "csv";
+  const multiPart = item.kind === "docx";
   const [preview, setPreview] = useState<{ contentHash: string; words: string } | null>(null);
   useEffect(() => {
     if (!documentId || !contentHash) return;
     let current = true;
-    void wordsOf(documentId, contentHash, sheet).then((words) => {
+    void wordsOf(documentId, contentHash, sheet, multiPart).then((words) => {
       if (current) setPreview({ contentHash, words });
     });
     return () => {
       current = false;
     };
-  }, [documentId, contentHash, sheet]);
+  }, [documentId, contentHash, sheet, multiPart]);
   return preview?.contentHash === contentHash ? preview.words : "";
 }
 

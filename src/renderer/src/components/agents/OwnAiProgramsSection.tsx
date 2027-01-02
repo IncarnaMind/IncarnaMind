@@ -126,13 +126,17 @@ function FoundProgramRow({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const isJustSetUp = pairing !== null && justSetUp?.pairingId === pairing.id;
-  // Closed by default when only ticked; open by default when already externally set up so nothing
-  // a User configured earlier is hidden.
-  const [externalOpen, setExternalOpen] = useState(externallyConfigured || isJustSetUp);
+  const needsAttention =
+    pairing !== null &&
+    (broken ||
+      settings.skillsOutOfDate.includes(pairing.id) ||
+      settings.shimsOutOfDate.includes(pairing.id) ||
+      settings.awaitingInstall.includes(pairing.id));
+  const [externalOpen, setExternalOpen] = useState(isJustSetUp || needsAttention);
 
   useEffect(() => {
-    if (isJustSetUp || externallyConfigured) setExternalOpen(true);
-  }, [isJustSetUp, externallyConfigured]);
+    if (isJustSetUp || needsAttention) setExternalOpen(true);
+  }, [isJustSetUp, needsAttention]);
 
   const handleToggle = async (next: boolean) => {
     setBusy(true);

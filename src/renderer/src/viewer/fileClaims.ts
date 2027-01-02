@@ -6,11 +6,15 @@ import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import type { Document, LookedPlace } from "../../../core/api";
 import { isOffList, listAt } from "../../../shared/cellLists";
+import { displayName } from "../../../shared/documentNames";
+import { useAskedAgent } from "../askedAgent";
 import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { commands } from "../commands/registry";
 import type { FileCard } from "../editor/fileCardContext";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
+import { itemKey, useItemChecks } from "../itemCheck";
+import { fileItem } from "../itemOutcomes";
 import { useAppStore } from "../store";
 import { useWalls } from "../turnWall";
 import { keptInsideName } from "../walls";
@@ -18,6 +22,7 @@ import { lookOrder, rememberLooked } from "./lookOrder";
 import { useCanOpenExternally } from "./openExternally";
 import { checkedLine } from "./openedForLine";
 import { useVersionContentHash } from "./useDocumentFile";
+import { useEditAsNote } from "./useEditAsNote";
 
 interface AskedPlace {
   /** The result to open the card of: a sentence's check, or a formula's (`formulaResults`). */
@@ -98,10 +103,34 @@ export function useFileCard(
   placeOf: (checkId: string) => string | null,
 ): FileCard {
   const t = useT();
-  const oldVersion = useVersionContentHash() !== null;
+  const versionHash = useVersionContentHash();
+  const oldVersion = versionHash !== null;
   const walls = useWalls();
   const opens = useCanOpenExternally(document);
   const language = useLanguage();
+  const item = useMemo(() => fileItem(document.id, versionHash), [document.id, versionHash]);
+  const running = useItemChecks((state) => state.running[itemKey(item)] === true);
+  const targetId = file?.checkDoc.targetId ?? null;
+  const asked = useAskedAgent(targetId ? { kind: "check", mindId: targetId } : null, {
+    item: true,
+  });
+  const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";
+  const editAsNote = useEditAsNote(
+    item,
+    document.kind === "docx" &&
+      !oldVersion &&
+      file !== null &&
+      file.marks.length > 0 &&
+      !running &&
+      !backgroundRun
+      ? document.contentHash
+      : null,
+    {
+      name: displayName(document),
+      onOpened: () => setOpenClaim(tab, null),
+      registerHandle: false,
+    },
+  );
   const order = useMemo(() => (file ? lookOrder(file, t, language) : []), [file, t, language]);
   const opened = useChecks((state) => state.openClaim[tab] ?? null);
   useEffect(() => {
@@ -151,7 +180,8 @@ export function useFileCard(
                   .catch(useAppStore.getState().reportError),
             }
           : null,
+      editAsNote,
     }),
-    [document, tab, file, order, marks, placeOf, walls, oldVersion, opens, t],
+    [document, tab, file, order, marks, placeOf, walls, oldVersion, opens, editAsNote, t],
   );
 }

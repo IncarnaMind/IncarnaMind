@@ -18,6 +18,10 @@ export const useJustAdded = create<JustAdded>(() => ({
   adds: [],
 }));
 
+export function clearJustAdded(): void {
+  if (useJustAdded.getState().ids.size > 0) useJustAdded.setState({ ids: new Set() });
+}
+
 useUndo.subscribe(({ line }, before) => {
   const added =
     line === before.line || !line?.change || line.restored ? undefined : line.change.addedDocuments;
