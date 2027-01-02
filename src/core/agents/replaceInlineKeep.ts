@@ -108,9 +108,17 @@ function restoreInlineNodes(
       return needle === "" ? [] : [{ index, needle, node: token.node }];
     })
     .sort((a, b) => b.needle.length - a.needle.length || a.index - b.index);
+  const needleCounts = new Map<string, number>();
+  for (const { needle } of candidates) {
+    needleCounts.set(needle, (needleCounts.get(needle) ?? 0) + 1);
+  }
   for (const { index, needle, node } of candidates) {
     const replacement = inlineNodeJson(node);
-    const prev = prevPlacedPos(echoTextblocks, placedNodes, index);
+    // Identical labels pair in document order from Block 0 so attributes never swap across an anchor.
+    const prev =
+      (needleCounts.get(needle) ?? 0) === 1
+        ? prevPlacedPos(echoTextblocks, placedNodes, index)
+        : null;
     const matched = prev
       ? replaceEchoedInline(echoTextblocks, needle, replacement, [prev[0], prev[1] + 1]) ||
         replaceEchoedInline(echoTextblocks, needle, replacement)

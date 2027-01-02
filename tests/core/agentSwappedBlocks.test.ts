@@ -564,13 +564,32 @@ describe("Swapped inline pieces across multiple Blocks through propose_changes",
         {
           name: "en-short-number-not-embedded-in-year",
           body: paragraph(
-            `${run("Under ")}${field("REF c7", "Clause 7")}${run(" see note ")}${field("REF n2", "2")}${run(".")}`,
+            `${run("Under ")}${field("REF c7", "Clause 7")}${run(" see note ")}${field("REF n2", "2")}${run(" at rate ")}${field("REF n5", "5")}${run("kg.")}`,
           ),
-          replacement: "- In 2025 Clause 7 applies.\n- See note 2.",
+          replacement: "- In 2025 Clause 7 applies at rate 5kg.\n- See note 2.",
           assertAccepted: ({ blocks, atoms, exported }) => {
-            expect(blocks).toEqual(["In 2025 {Clause 7} applies.", "See note {2}."]);
-            expect(atoms.map((a) => a.text)).toEqual(["Clause 7", "2"]);
-            expect(exported.fields.map((f) => f.display)).toEqual(["Clause 7", "2"]);
+            expect(blocks).toEqual(["In 2025 {Clause 7} applies at rate {5}kg.", "See note {2}."]);
+            expect(atoms.map((a) => a.text)).toEqual(["Clause 7", "5", "2"]);
+            expect(exported.fields.map((f) => f.display)).toEqual(["Clause 7", "5", "2"]);
+          },
+        },
+        {
+          name: "en-duplicate-label-order-across-moved-anchor",
+          body: paragraph(
+            `${field("REF c101", "Clause 10.1")}${run(" anchors ")}${field("REF rent", "Clause 7")}${run(" and ")}${field("REF repairs", "Clause 7")}${run(".")}`,
+          ),
+          replacement: "- Clause 7 rent.\n- Clause 10.1 anchor.\n- Clause 7 repairs.",
+          assertAccepted: ({ blocks, exported }) => {
+            expect(blocks).toEqual([
+              "{Clause 7} rent.",
+              "{Clause 10.1} anchor.",
+              "{Clause 7} repairs.",
+            ]);
+            expect(exported.fields.map((f) => f.instr)).toEqual([
+              "REF rent",
+              "REF c101",
+              "REF repairs",
+            ]);
           },
         },
         {

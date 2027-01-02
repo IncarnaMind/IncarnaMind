@@ -14,7 +14,11 @@ const CONTAINER_TYPES: ReadonlySet<string> = new Set([
   "blockquote",
 ]);
 const TABLE_TYPES: ReadonlySet<string> = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
-const ASCII_ALNUM = /[A-Za-z0-9]/;
+const ASCII_DIGIT = /[0-9]/;
+const ASCII_LETTER = /[A-Za-z]/;
+
+const sameWordClass = (a: string, b: string): boolean =>
+  (ASCII_DIGIT.test(a) && ASCII_DIGIT.test(b)) || (ASCII_LETTER.test(a) && ASCII_LETTER.test(b));
 
 export type BlockPos = [number, number];
 
@@ -66,14 +70,14 @@ interface CharOrigin {
 }
 
 function findWholeNeedle(haystack: string, candidate: string): number {
-  const checkStart = ASCII_ALNUM.test(candidate[0] ?? "");
-  const checkEnd = ASCII_ALNUM.test(candidate[candidate.length - 1] ?? "");
+  const first = candidate[0] ?? "";
+  const last = candidate[candidate.length - 1] ?? "";
   for (let from = 0; ; ) {
     const at = haystack.indexOf(candidate, from);
     if (at < 0) return -1;
-    const beforeOk = !checkStart || at === 0 || !ASCII_ALNUM.test(haystack[at - 1] ?? "");
+    const beforeOk = at === 0 || !sameWordClass(haystack[at - 1] ?? "", first);
     const end = at + candidate.length;
-    const afterOk = !checkEnd || end === haystack.length || !ASCII_ALNUM.test(haystack[end] ?? "");
+    const afterOk = end === haystack.length || !sameWordClass(last, haystack[end] ?? "");
     if (beforeOk && afterOk) return at;
     from = at + 1;
   }
