@@ -50,6 +50,9 @@ export const messages = {
   "versions.putBack.leftOut.other":
     "Put back {version} · {count} Citations you checked aren’t in it",
   "versions.putBack.name": "Put Back Version",
+  "versions.compare.legend.added": "Green was added since.",
+  "versions.compare.legend.both": "Green was added since. Struck out was removed since.",
+  "versions.compare.legend.removed": "Struck out was removed since.",
   "versions.compare.noChanges": "No changes: these two versions read the same.",
   "versions.compare.removed": "Removed: ",
   "versions.compare.added": "Added: ",

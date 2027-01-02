@@ -13,6 +13,7 @@ import {
   dismissChatSetup,
   frontMind,
   launchApp,
+  motionSettled,
   pointAndClick,
   removeDataFolder,
   runCommandNamed,
@@ -32,8 +33,9 @@ import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } fr
 
 const TRIPS = "The ferry carried 412,000 passengers in 2025.";
 const VANS = "Every freight van uses the north ramp.";
-const SOURCE =
-  "# Harbour facts\n\nThe ferry carried 214,000 passengers in 2025.\n\nMost freight vans use the south ramp.\n";
+const TRIPS_OK = "The ferry carried 214,000 passengers in 2025.";
+const VANS_OK = "Most freight vans use the south ramp.";
+const SOURCE = `# Harbour facts\n\n${TRIPS_OK}\n\n${VANS_OK}\n`;
 
 const REPORT = wordFile({
   body: [
@@ -42,7 +44,21 @@ const REPORT = wordFile({
     paragraph(VANS),
   ].join(""),
 });
+const CLEAN_REPORT = wordFile({
+  body: [
+    paragraph("Harbour summary", { style: "Heading1" }),
+    paragraph(TRIPS_OK),
+    paragraph(VANS_OK),
+  ].join(""),
+});
 const BRIEF_PDF = buildPdf([{ lines: ["Harbour brief", TRIPS] }]);
+
+const KEEP_ARTIFACTS = process.env.INCARNAMIND_KEEP_ARTIFACTS === "1";
+async function snapCard(window: Page, name: string) {
+  if (!KEEP_ARTIFACTS) return;
+  await motionSettled(window);
+  await window.screenshot({ path: test.info().outputPath(`${name}.png`) });
+}
 
 let dataDir: string;
 let sources: string;
@@ -74,6 +90,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(180_000);
     await writeFile(join(sources, "Harbour facts.md"), SOURCE);
     await writeFile(join(sources, "Harbour report.docx"), REPORT);
+    await writeFile(join(sources, "Harbour summary.docx"), CLEAN_REPORT);
     await writeFile(join(sources, "Harbour brief.pdf"), BRIEF_PDF);
     await writeOwnAiCheckConfig(scenario, {
       truth: [
@@ -84,10 +101,20 @@ for (const language of ["en", "zh-CN"] as const) {
           change: { replace: "412,000", with: "214,000" },
         },
         {
-          match: "freight van",
+          match: "north ramp",
           verdict: "contradicted",
           sourceQuote: "Most freight vans use the south ramp",
           change: { replace: "north ramp", with: "south ramp" },
+        },
+        {
+          match: "214,000",
+          verdict: "supported",
+          sourceQuote: "214,000 passengers",
+        },
+        {
+          match: "south ramp",
+          verdict: "supported",
+          sourceQuote: "Most freight vans use the south ramp",
         },
         { match: "", verdict: "nothing to check" },
       ],
@@ -107,6 +134,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await addDocuments(window, [
         join(sources, "Harbour facts.md"),
         join(sources, "Harbour report.docx"),
+        join(sources, "Harbour summary.docx"),
         join(sources, "Harbour brief.pdf"),
       ]);
 
@@ -192,6 +220,9 @@ for (const language of ["en", "zh-CN"] as const) {
       // 4. From the file check card: also replaces the file tab in place.
       await openDocumentFromAll(window, "Harbour report");
       await pointAndClick(window, window.getByTestId("file-check").getByTestId("note-check"));
+      const wrongCard = window.getByTestId("file-check-card");
+      await expect(wrongCard).toBeVisible();
+      await snapCard(window, `file-card-wrong-figures-${language}`);
       await pointAndClick(window, window.getByTestId("file-check-edit-as-note"));
       await expect(tabsNamed(window, "Harbour report")).toHaveCount(1);
       await expect(tabsNamed(window, "Harbour report")).toHaveAttribute("data-kind", "mind");
@@ -204,6 +235,20 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await notesNamed(window, "Harbour report")).toBe(1);
       await window.getByTestId("sidebar-all").click();
       await expect(window.getByTestId("all-page")).toContainText("Harbour report");
+
+      // 6. All-found Word file card: Edit as a note sits beside Check again in one actions row.
+      await openDocumentFromAll(window, "Harbour summary");
+      const cleanCheck = window.getByTestId("file-check").getByTestId("note-check");
+      await pointAndClick(window, cleanCheck);
+      await expect(cleanCheck).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+      const cleanCard = window.getByTestId("file-check-card");
+      if (!(await cleanCard.isVisible())) await pointAndClick(window, cleanCheck);
+      await expect(cleanCard).toBeVisible();
+      await expect(cleanCard.locator(".check-card-actions button")).toHaveText([
+        translate(language, "checks.file.editAsNote"),
+        translate(language, "claim.checkAgain"),
+      ]);
+      await snapCard(window, `file-card-all-found-${language}`);
     } finally {
       await app.close();
     }

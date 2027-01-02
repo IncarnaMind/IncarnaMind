@@ -115,7 +115,7 @@ export function DeletedRow({
         >
           {wasIn}
         </span>
-        <span className="flex w-[170px] shrink-0 items-baseline gap-1 text-ui whitespace-nowrap text-ink-secondary @max-[512px]/all:hidden">
+        <span className="flex w-[196px] shrink-0 items-baseline gap-1 text-ui whitespace-nowrap text-ink-secondary @max-[512px]/all:hidden">
           <span data-testid="deleted-when" className="truncate">
             {when}
           </span>
@@ -126,7 +126,7 @@ export function DeletedRow({
         </span>
         <span className="ml-auto flex shrink-0 items-center justify-end gap-1">
           {!selected && (
-            <span className="flex items-center gap-1 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100">
+            <span className="flex flex-row-reverse items-center gap-1">
               <button
                 type="button"
                 data-testid="deleted-restore"
@@ -138,7 +138,7 @@ export function DeletedRow({
               <button
                 type="button"
                 data-testid="deleted-delete"
-                className={buttonStyle("ghost", "sm")}
+                className={`${buttonStyle("ghost", "sm")} opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100`}
                 onClick={() => onDelete([item])}
               >
                 {t("deleted.deletePermanently")}

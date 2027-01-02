@@ -31,7 +31,7 @@ interface AskedPlace {
 
 /** A result as its viewer has it, in the file's own order. */
 type Result = Pick<FileCheckMark, "checkId" | "state"> &
-  Partial<Pick<FileCheckMark, "text" | "row" | "outdatedLook">>;
+  Partial<Pick<FileCheckMark, "text" | "row" | "outdatedLook" | "notFoundApart">>;
 
 /** By tab: the place last asked for, a new object each time. */
 export const useAskedPlaces = create<{ byTab: Readonly<Record<string, AskedPlace>> }>(() => ({
@@ -52,11 +52,11 @@ export const placeShown = (tab: string) =>
   useAskedPlaces.setState(({ byTab: { [tab]: _, ...byTab } }) => ({ byTab }));
 
 export const needsLook = (mark: Result): boolean =>
-  mark.state === "look" || mark.state === "contradicted";
+  mark.notFoundApart !== true && (mark.state === "look" || mark.state === "contradicted");
 
 /** Whether the card's needs-a-look row counts it: one out of date among them. */
 export const countsAsLook = (mark: Result): boolean =>
-  needsLook(mark) || mark.outdatedLook === true;
+  mark.notFoundApart !== true && (needsLook(mark) || mark.outdatedLook === true);
 
 /** `places` from the one after `at`, round to the one before it. */
 const roundFrom = <Place>(places: readonly Place[], at: number): Place[] => [

@@ -97,6 +97,7 @@ export interface HandedCheck {
   cardWhy?: string | null;
   supported: number;
   needLook: number;
+  notFound?: number;
   claims: FoundClaim[];
   formulas: {
     workedOut: number;
@@ -425,6 +426,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           why: check.why,
           supported: check.supported,
           needLook: check.needLook,
+          ...(check.notFound && { notFound: check.notFound }),
         };
         const handedLeft = (omittedClaims: number, omittedDiffer: number) => {
           const omitted = omittedClaims + omittedDiffer;

@@ -116,6 +116,8 @@ export function doingOf(
     agent: string;
     documentsFound: number;
     stopping?: boolean;
+    asked?: { purpose?: { kind: string } | null } | null;
+    purpose?: { kind: string } | null;
   },
   t: Translate,
 ): string {
@@ -142,14 +144,16 @@ export function doingOf(
     });
   }
   if (doing.kind === "landed") return landedDoingWords(t, doing.what);
-  if (doing.kind === "said") return t("noteAsk.doing.reply");
+  if (doing.kind === "said") {
+    const meeting = (ask.purpose ?? ask.asked?.purpose)?.kind === "meeting-notes";
+    return t(meeting ? "meetings.foot.writingNotes" : "noteAsk.doing.reply");
+  }
   if (doing.tool === "run_analysis" && doing.startingPython)
     return t("noteAsk.doing.startingPython");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];
-  if (doing.tool === "read_passages" && doing.count > 1) {
+  if (doing.tool === "read_passages" && doing.count > 1)
     return t("noteColumn.readingDocs", { count: doing.count });
-  }
   if (doing.summary === "" && started) return t(started);
   return t(key, { summary: doing.summary, agent: ask.agent });
 }

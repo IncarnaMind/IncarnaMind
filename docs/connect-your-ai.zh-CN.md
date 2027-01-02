@@ -6,7 +6,7 @@ IncarnaMind 可以直接连接你电脑上已有的 AI 程序，让你在笔记�
 
 ## 直接在笔记中提问
 
-打开 `设置` › `AI`（首次使用时为 `你的 AI`）。在 `本机已安装` 下打开已安装命令行程序的开关即可（支持 Claude Code、Codex、OpenCode、Antigravity、Gemini CLI、Qwen Code、Kimi Code 和 Goose），不写入配置文件。新安装后点击 `刷新`，或通过 `其他程序…` 添加其他兼容命令行程序。
+打开 `设置` › `AI`（首次使用时为 `你的 AI`）。在 `本机已安装` 下打开已安装命令行程序的开关即可（支持 Claude Code、Codex、OpenCode、Antigravity、Gemini CLI、Qwen Code、Kimi Code 和 Goose），不写入配置文件。新安装后点击 `刷新`，或打开 `连接其他 AI…` 后通过 `其他程序…` 添加其他兼容命令行程序。
 
 ## 也在 AI 自己的窗口中使用 IncarnaMind
 

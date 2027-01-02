@@ -142,6 +142,9 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "readScannedText",
   "readDocumentText",
   "readMindContents",
+  // Card and row previews fail quietly to their kind icon and retry on the next All view or list reload.
+  "readMindPreviews",
+  "listMindSnippets",
   "formatCitations",
   "readScannedQuote",
   "readableQuote",

@@ -1,5 +1,5 @@
 import { EditorContent } from "@tiptap/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import type { SourcesTold } from "../../../core/api";
 import { useReadAgentsToAsk } from "../askYourAi";
 import { ToldSources } from "../components/ToldSources";
@@ -27,6 +27,9 @@ export function FileAskAll({
   neutralCount = false,
   leads = true,
   last = null,
+  editAsNote = null,
+  again = null,
+  againFirst = false,
   onAsked,
 }: {
   file: FileCheckView;
@@ -36,6 +39,12 @@ export function FileAskAll({
   leads?: boolean;
   /** The card's other action, after these. */
   last?: ReactNode;
+  /** Edit as a note button, when offered for this file. */
+  editAsNote?: { working: boolean; run(): void } | null;
+  /** Check again / Check the rest button, rendered inside the same left-aligned actions row. */
+  again?: ReactNode;
+  /** Put `again` first when Check the rest leads. */
+  againFirst?: boolean;
   onAsked(): void;
 }) {
   const t = useT();
@@ -43,8 +52,12 @@ export function FileAskAll({
   const { editor, doc, targetId } = useCheckEditor(file, place, true);
   const mindId = targetId ?? file.checkDoc.targetId;
   useReadAgentsToAsk(mindId);
+  const skipIds = useMemo(() => {
+    const ids = file.marks.filter((mark) => mark.notFoundApart).map((mark) => mark.checkId);
+    return ids.length > 0 ? new Set(ids) : undefined;
+  }, [file.marks]);
   // A file's claim cards are read only, so even one sentence is asked about from here.
-  const ask = useAskAll(editor, mindId, false, 1);
+  const ask = useAskAll(editor, mindId, false, 1, skipIds);
   const isPdf = useAppStore(
     (state) =>
       item.kind === "file" &&
@@ -80,8 +93,9 @@ export function FileAskAll({
       <div hidden>
         <EditorContent editor={editor} />
       </div>
-      {(ask || copy || last) && (
+      {(ask || copy || last || editAsNote || again) && (
         <div className="check-card-actions">
+          {againFirst && again}
           {copyLeads && copy}
           {ask && doc && (
             <AskFileButton
@@ -92,11 +106,24 @@ export function FileAskAll({
               ofFile={item.kind === "file"}
               primary={!copyLeads && leads}
               neutralCount={neutralCount}
+              skipIds={skipIds}
               onAsked={onAsked}
             />
           )}
           {!copyLeads && copy}
           {last}
+          {editAsNote && (
+            <button
+              type="button"
+              data-testid="file-check-edit-as-note"
+              disabled={editAsNote.working}
+              className={buttonStyle("secondary", "sm")}
+              onClick={() => editAsNote.run()}
+            >
+              {t("checks.file.editAsNote")}
+            </button>
+          )}
+          {!againFirst && again}
         </div>
       )}
       {copy && tells && (

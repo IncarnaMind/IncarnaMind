@@ -21,7 +21,7 @@ export const messages = {
   "viewer.deck.ask.copyFailed": "无法将请求复制到剪贴板。",
   "viewer.deck.ask.placeholder": "让 AI 修改第 {slide} 张幻灯片…",
   "viewer.deck.ask.sendLabel": "让 AI 修改",
-  "viewer.deck.ask.shapePlaceholder": "让 AI 修改第 {slide} 张幻灯片的“{shape}”…",
+  "viewer.deck.ask.shapePlaceholder": "描述要做的修改…",
   "viewer.deck.ask.shortenPrompt": "把这段文字精简到文本框能放下、不溢出。",
   "viewer.deck.ask.stopWaiting": "停止等待",
   "viewer.deck.ask.working": "你的 AI（{agent}）正在处理…",

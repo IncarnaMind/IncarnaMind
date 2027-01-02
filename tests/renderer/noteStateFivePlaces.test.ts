@@ -27,6 +27,7 @@ const health = (parts: Partial<NoteHealth>): NoteHealth => ({
   notFound: [],
   lookClaims: [],
   lookNotFound: [],
+  notFoundClaims: [],
   unsupported: [],
   contradicted: [],
   toCheck: [],
@@ -124,7 +125,9 @@ describe.each(["en", "zh-CN"] as const)(
       expect(one.badge).toEqual([waiting]);
       expect(one.home).toBe(waiting);
       expect(one.saved).toEqual([waiting]);
-      expect(one.exportLine?.label).toBe(`${waiting} · ${one.t("export.checkFirstAction")}`);
+      expect(one.exportLine?.label).toBe(
+        `${one.t("checks.row.notChecked.one", { count: "1" })} · ${one.t("export.checkFirstAction")}`,
+      );
       expect(one.exportLine?.action).toBe("check");
       expect(one.rows).toEqual([["toCheck", 1]]);
 

@@ -288,19 +288,26 @@ export async function runTypingDuringCheckStress(dirs: {
       checkDurationMs,
     });
     console.log(
-      `Typing during Check (${process.platform}): rest=${rest.medianMs}/${rest.maxMs}ms, same=${duringCheckSame.medianMs}/${duringCheckSame.maxMs}ms, other=${duringCheckOther.medianMs}/${duringCheckOther.maxMs}ms, ai=${duringAi.medianMs}/${duringAi.maxMs}ms, check=${checkDurationMs}ms`,
+      `Typing during Check (${process.platform}): rest=${rest.medianMs}/${rest.p95Ms}/${rest.maxMs}ms(r${rest.rendererMaxMs}), same=${duringCheckSame.medianMs}/${duringCheckSame.p95Ms}/${duringCheckSame.maxMs}ms(r${duringCheckSame.rendererMaxMs}), other=${duringCheckOther.medianMs}/${duringCheckOther.p95Ms}/${duringCheckOther.maxMs}ms(r${duringCheckOther.rendererMaxMs}), ai=${duringAi.medianMs}/${duringAi.p95Ms}/${duringAi.maxMs}ms(r${duringAi.rendererMaxMs}), check=${checkDurationMs}ms`,
     );
 
-    // Hosted macOS VMs step their virtual display at 30 Hz (stress.yml); Linux enforces the strict 50/200 ms bar.
+    // Hosted macOS VMs step at 30 Hz and have occasional outer single-key pauses of their own
+    // (CDP/scheduling jitter, e.g. 462.5 ms outer max while renderer key-to-paint stayed 94.6 ms);
+    // judge macOS by median, outer p95, and renderer max, and enforce outer max only on Linux.
     const medianLimitMs = process.platform === "linux" ? 50 : 75;
-    const maxLimitMs = process.platform === "linux" ? 200 : 280;
+    const p95LimitMs = process.platform === "linux" ? 150 : 220;
+    const rendererMaxLimitMs = process.platform === "linux" ? 150 : 220;
     for (const [label, stats] of [
       ["during Check (same Note)", duringCheckSame],
       ["during Check (other Note)", duringCheckOther],
       ["during AI writing", duringAi],
     ] as const) {
       expect(stats.medianMs, `${label} median`).toBeLessThanOrEqual(medianLimitMs);
-      expect(stats.maxMs, `${label} max`).toBeLessThanOrEqual(maxLimitMs);
+      expect(stats.p95Ms, `${label} p95`).toBeLessThanOrEqual(p95LimitMs);
+      expect(stats.rendererMaxMs, `${label} renderer max`).toBeLessThanOrEqual(rendererMaxLimitMs);
+      if (process.platform === "linux") {
+        expect(stats.maxMs, `${label} max`).toBeLessThanOrEqual(200);
+      }
     }
   } finally {
     await app.close();

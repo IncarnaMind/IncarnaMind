@@ -9,7 +9,6 @@ import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
 import { useChecks } from "../checks";
 import { UnreadFilesLine } from "../components/UnreadFilesLine";
-import { buttonStyle } from "../components/ui";
 import { returnCheckCardFocus } from "../components/useFocusReturn";
 import {
   addedChecksOf,
@@ -340,6 +339,35 @@ export function ItemCheckButton({
             again={again}
             rest={restLeads}
             onAgain={onAgain}
+            actions={(againButton, againFirst) =>
+              !unreadable && file && !running ? (
+                <FileAskAll
+                  file={file}
+                  place={place}
+                  neutralCount={listKind === "workbook"}
+                  leads={!restLeads}
+                  again={againButton}
+                  againFirst={againFirst}
+                  editAsNote={asNote}
+                  onAsked={() => setOpen(false)}
+                />
+              ) : againButton ? (
+                <div className="check-card-actions">{againButton}</div>
+              ) : null
+            }
+            afterActions={
+              !unreadable && file ? (
+                <ReferencesLine
+                  mindId={file.checkDoc.targetId}
+                  count={file.references.length}
+                  withheld={file.referencesWithheld}
+                  waiting={running}
+                  onShow={({ blockId, reference }) =>
+                    shownAt(file.verification?.pages[blockId] ?? null, reference)
+                  }
+                />
+              ) : null
+            }
           >
             {!unreadable && !running && file && (
               <>
@@ -379,39 +407,6 @@ export function ItemCheckButton({
                 everyResult={everyResult}
                 goTo={shownAt}
                 onShown={() => setOpen(false)}
-              />
-            )}
-            {!unreadable && file && !running && (
-              <FileAskAll
-                file={file}
-                place={place}
-                neutralCount={listKind === "workbook"}
-                leads={!restLeads}
-                last={
-                  asNote && (
-                    <button
-                      type="button"
-                      data-testid="file-check-edit-as-note"
-                      disabled={asNote.working}
-                      className={buttonStyle("secondary", "sm")}
-                      onClick={() => asNote.run()}
-                    >
-                      {t("checks.file.editAsNote")}
-                    </button>
-                  )
-                }
-                onAsked={() => setOpen(false)}
-              />
-            )}
-            {!unreadable && file && (
-              <ReferencesLine
-                mindId={file.checkDoc.targetId}
-                count={file.references.length}
-                withheld={file.referencesWithheld}
-                waiting={running}
-                onShow={({ blockId, reference }) =>
-                  shownAt(file.verification?.pages[blockId] ?? null, reference)
-                }
               />
             )}
           </HealthCardBody>

@@ -435,7 +435,7 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
   await pointAndClick(window, exportButton);
   await expect(exportMenu.getByRole("menuitem")).toHaveText([
     /^Word \(\.docx\)(⇧⌘E|Ctrl\+Shift\+E)$/,
-    "1 sentence not checked yet · Check first",
+    "1 not checked yet · Check first",
     "Word, clean copyNo comments, tracked edits or AI marks",
     "PDF",
     "More formats",

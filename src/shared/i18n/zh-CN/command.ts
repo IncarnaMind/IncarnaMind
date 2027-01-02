@@ -3,9 +3,11 @@ import type { messages as english } from "../en/command";
 export const messages = {
   "command.annotations.collectFolder": "将这个文件夹的高亮收进新笔记",
   "command.annotations.export": "导出这个文档的高亮和批注",
+  "command.annotations.export.menu": "导出高亮和批注",
   "command.annotations.highlight": "高亮所选文字",
   "command.annotations.highlightArea": "高亮一块区域…",
   "command.annotations.list": "显示这个文档的高亮和批注",
+  "command.annotations.list.menu": "显示高亮和批注",
   "command.appearance.dark": "切换到深色",
   "command.appearance.keywords":
     "waiguan zhuti shense qianse 外观 主题 深色模式 深色 浅色 夜间 模式 theme dark light",

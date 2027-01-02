@@ -4,6 +4,11 @@ import { type MessageKey, type MessageParams, translate } from "../../shared/i18
 import { mindScopeOf } from "../../shared/mindScope";
 import { isOutOfDate, outOfDateLook } from "../../shared/outOfDate";
 import { verificationOf } from "../../shared/verification";
+import {
+  headedNotFound,
+  isTabularDocument,
+  mostlyUncoveredCounts,
+} from "../../shared/workbookNotFound";
 import type { HandedMarks } from "../agentFiles/handOver";
 import { placeWords } from "../agents/askWhere";
 import { createFileCiting } from "../agents/citedFiles";
@@ -82,6 +87,7 @@ export function setupAgentPrep(ctx: Stage29) {
     reach: ReadonlySet<string> | null,
   ): Omit<HandedMarks, "needLook" | "left"> & {
     needLook: (FoundClaim & { checkId: string })[];
+    places: ReadonlyMap<string, string | null>;
     supportedIds: string[];
     outdated: { all: number; look: number };
   } {
@@ -90,13 +96,11 @@ export function setupAgentPrep(ctx: Stage29) {
     const handed = handedFiles.ofMind(mindId)?.file.kind;
     return checkTargets.peek(mindId, (fragment) => {
       const verification = fragment.doc ? verificationOf(fragment.doc) : null;
-      const placeOf = filePlacesOf(
-        fragment,
+      const docKind =
         handed ??
-          checkTargets.documentOf(mindId)?.kind ??
-          (verification?.workbook ? "xlsx" : verification?.slides ? "pptx" : undefined),
-        verification,
-      );
+        checkTargets.documentOf(mindId)?.kind ??
+        (verification?.workbook ? "xlsx" : verification?.slides ? "pptx" : undefined);
+      const placeOf = filePlacesOf(fragment, docKind, verification);
       const reading = readingOf(fragment, {
         versions: reach === null ? versionsFor(mindId) : documentVersions(),
         folderId: folderOfNote(mindId),
@@ -120,6 +124,9 @@ export function setupAgentPrep(ctx: Stage29) {
       const supportedIds: string[] = [];
       let checking = 0;
       let judged = 0;
+      let contradictedCount = 0;
+      let unsupportedCount = 0;
+      const notFoundCheckIds = new Set<string>();
       const stale: string[] = [];
       const outdated = { all: 0, look: 0 };
       const needLook: (FoundClaim & { checkId: string })[] = [];
@@ -143,6 +150,11 @@ export function setupAgentPrep(ctx: Stage29) {
           continue;
         }
         if (shown.state === "not-checked" && shown.reason === "assistant-conclusion") continue;
+        if (shown.state === "contradicted") contradictedCount++;
+        else if (shown.state === "unsupported") {
+          unsupportedCount++;
+          if (headedNotFound(shown, check, marked.citations.length)) notFoundCheckIds.add(check.id);
+        }
         const result =
           shown.state === "unsupported"
             ? (check.unsupported?.word ?? "unsupported")
@@ -177,6 +189,15 @@ export function setupAgentPrep(ctx: Stage29) {
         });
       }
       const workbook = verification?.workbook;
+      const splitApart =
+        isTabularDocument(verification, docKind) &&
+        notFoundCheckIds.size > 0 &&
+        mostlyUncoveredCounts(supportedIds.length, contradictedCount, unsupportedCount);
+      const places = new Map(needLook.map((claim) => [claim.checkId, claim.where]));
+      const shownNeedLook = splitApart
+        ? needLook.filter((claim) => !notFoundCheckIds.has(claim.checkId))
+        : needLook;
+      const notFound = splitApart ? notFoundCheckIds.size : 0;
       return {
         supported: supportedIds.length,
         supportedIds,
@@ -184,7 +205,9 @@ export function setupAgentPrep(ctx: Stage29) {
         stale,
         outdated,
         judged,
-        needLook,
+        needLook: shownNeedLook,
+        places,
+        ...(notFound > 0 && { notFound }),
         formulas: workbook
           ? {
               workedOut: workbook.checked + (workbook.unsaved ?? 0),

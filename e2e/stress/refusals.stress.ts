@@ -190,7 +190,7 @@ function installRefusalLook(strings: [string, string, string][]): void {
   const CONTROLS =
     'button, a[href], input, textarea, select, summary, [role="button"], [role^="menuitem"], [role="option"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="treeitem"], [role="link"]';
   const OWN =
-    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"]';
+    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"], [data-testid="version-compare-body"], [data-testid="claim-change-text"], [data-testid="all-preview"], [data-testid="home-recent-snippet"]';
   const RECORDS =
     '[data-testid^="meeting-foot"], [data-testid^="meeting-sheet"], [data-testid^="mind-tab"]';
 

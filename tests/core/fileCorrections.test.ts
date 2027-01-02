@@ -194,8 +194,14 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
       .sheet("Plan")
       .text("A1", words.head[0])
       .text("B1", words.head[1])
+      .text("C1", words.heading)
+      .text("D1", words.heading)
+      .text("E1", words.heading)
       .text("A2", words.row)
       .number("B2", 421000)
+      .text("C2", words.right)
+      .text("D2", words.right)
+      .text("E2", words.right)
       .text("A3", words.total)
       .formula("B3", "SUM(B2:B2)", 423000);
     const text = await correctionsOf("Report.xlsx", book.xlsx());

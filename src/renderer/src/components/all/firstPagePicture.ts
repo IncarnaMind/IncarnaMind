@@ -204,8 +204,12 @@ export function createFirstPagePictureQueue(
       }
       store(job.key, job.documentId, url);
       return url;
-    } catch {
-      if (!job.signal?.aborted) store(job.key, job.documentId, null);
+    } catch (error) {
+      const locked =
+        (error instanceof Error &&
+          (error.name === "PasswordException" || /PasswordException/i.test(error.message))) ||
+        /PasswordException/i.test(String(error));
+      if (!job.signal?.aborted && locked) store(job.key, job.documentId, null);
       return null;
     } finally {
       job.signal?.removeEventListener("abort", destroyTask);

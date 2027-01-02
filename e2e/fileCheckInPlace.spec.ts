@@ -56,6 +56,19 @@ const TRUTH: NonNullable<OwnAiCheckConfig["truth"]> = [
     verdict: "nothing to check",
   })),
 ];
+const PARTLY_TRUTH: NonNullable<OwnAiCheckConfig["truth"]> = [
+  {
+    match: "wrong",
+    verdict: "partly supported",
+    explanation: "Only part is in the harbour log.",
+  },
+  {
+    match: "dry",
+    verdict: "partly supported",
+    explanation: "Only part is in the harbour log.",
+  },
+  { match: FINE, verdict: "supported", sourceQuote: "The harbour master signs the plan." },
+];
 const WORDS = {
   en: { hidden: /B5.*hidden/, notes: "Speaker notes", two: /slide\s2…/, four: /slide\s4…/ },
   "zh-CN": { hidden: /B5.*隐藏/, notes: "演讲者备注", two: /第\s*2\s*张/, four: /第\s*4\s*张/ },
@@ -129,7 +142,7 @@ for (const language of ["en", "zh-CN"] as const) {
   // protects=a workbook's results are marked in their cells without a press, and the card opens beside a cell by press, Space and Next, goes to a hidden row, a merged cell and a far column, and never offers to change the file (#4972); fails_when=a cell isn't marked, the card opens elsewhere or outside the window, Next stops, or Accept or Keep is offered
   test(`a workbook's cells show their results and open the card (${language})`, async () => {
     const words = WORDS[language];
-    const { app, window } = await checked("Berths.xlsx", markedWorkbook(), language);
+    const { app, window } = await checked("Berths.xlsx", markedWorkbook(), language, PARTLY_TRUTH);
     try {
       const cells = window.locator('td[data-check="look"]');
       await expect(cells).toHaveCount(3);
@@ -371,7 +384,10 @@ for (const [name, bytes] of [
         const buttons = checkCard.locator(".check-card-actions button");
         const { ask, copy } = ASKS[language];
         const asNote = language === "en" ? "Edit as a note" : "作为笔记编辑";
-        await expect(buttons).toHaveText(name === "Quays.pdf" ? [copy, ask] : [ask, copy, asNote]);
+        const again = language === "en" ? "Check again" : "重新核对";
+        await expect(buttons).toHaveText(
+          name === "Quays.pdf" ? [copy, ask, again] : [ask, copy, asNote, again],
+        );
         await screenshot(window, `${name.slice(6)}-${language}-check`);
         await catchCopies(window);
         await pointAndClick(window, checkCard.getByTestId("file-check-copy-corrections"));
@@ -511,11 +527,12 @@ test("a workbook changed in Excel keeps the results of its unchanged lines", asy
     "Berths.xlsx",
     berths({ North: kept, South: "The south berth is wrong." }),
     "en",
+    PARTLY_TRUTH,
   );
   try {
     const marked = window.locator('td[data-check="look"]').filter({ hasText: "berth" });
     await expect(marked).toHaveText([kept, "The south berth is wrong."]);
-    await writeOwnAiCheckConfig(scenarioDir, { truth: TRUTH, logFile });
+    await writeOwnAiCheckConfig(scenarioDir, { truth: PARTLY_TRUTH, logFile });
     await writeFile(
       join(sources, "Berths.xlsx"),
       berths({ East: "The east berth is wrong.", North: kept, South: "The south berth is dry." }),

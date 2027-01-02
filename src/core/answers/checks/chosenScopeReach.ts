@@ -1,7 +1,7 @@
 import { isUserLibraryCheck } from "../../../shared/claimChecks";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { mindScopeIn } from "../../../shared/mindScope";
-import type { CheckRow } from "../../../shared/noteHealth";
+import type { SentenceRow } from "../../../shared/workbookNotFound";
 import type { ClaimCheckAttributes, ClaimCheckScope, SearchScope } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
 import type { MindContent } from "../../mindContent";
@@ -238,9 +238,9 @@ export function admitOutsideCheckDocuments<
 
 /** Told as not checked when the mark's scope lies beyond the agent's reach (#4275). */
 export function toldCheckRow(
-  item: { scope: ClaimCheckScope; userLibrary?: true; row: CheckRow | null },
+  item: { scope: ClaimCheckScope; userLibrary?: true; row: SentenceRow | null },
   chosenCovered?: ChosenScopeCovered,
-): CheckRow | null {
+): SentenceRow | null {
   return isMarkScopeBeyondReach(item.scope, item.userLibrary === true, chosenCovered)
     ? "toCheck"
     : item.row;
@@ -249,6 +249,7 @@ export function toldCheckRow(
 export interface CountedCheckSummary {
   supported?: number;
   needLook?: number;
+  notFound?: number;
   notChecked?: number;
   canBeCited?: number;
   ownViews?: number;
@@ -259,7 +260,7 @@ interface CountedItem {
   scope: ClaimCheckScope;
   userLibrary?: true;
   leftOut?: true;
-  row: CheckRow | null;
+  row: SentenceRow | null;
 }
 
 /** What of a Note's check record its counts are made from: its page's card counts the same places (#4138). */
@@ -274,10 +275,11 @@ export function countNoteCheckRows(
   { sentences, notChecked: unmarked = 0, unlisted }: CountedRecord,
   chosenCovered?: ChosenScopeCovered,
 ): CountedCheckSummary {
-  const counted = (row: CheckRow) =>
+  const counted = (row: SentenceRow) =>
     sentences.filter((item) => toldCheckRow(item, chosenCovered) === row).length;
   const supported = counted("supported") + (unlisted?.supported ?? 0);
   const needLook = counted("look") + (unlisted?.look ?? 0);
+  const notFound = counted("notFound");
   const notChecked = counted("toCheck") + counted("cantCheck") + unmarked;
   const canBeCited = counted("notYetCited");
   const ownViews = counted("ownViews");
@@ -285,6 +287,7 @@ export function countNoteCheckRows(
   return {
     ...(supported > 0 && { supported }),
     ...(needLook > 0 && { needLook }),
+    ...(notFound > 0 && { notFound }),
     ...(notChecked > 0 && { notChecked }),
     ...(canBeCited > 0 && { canBeCited }),
     ...(ownViews > 0 && { ownViews }),

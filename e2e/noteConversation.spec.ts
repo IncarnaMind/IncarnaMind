@@ -3690,7 +3690,7 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await expect(summaryCard).toHaveCount(1);
     await expect(summaryCard.locator(".note-column-made-title")).toHaveText("Harbour notes");
     await expect(summaryCard.locator(".note-column-made-kind")).toHaveText("Changed 2 paragraphs");
-    await expect(summaryCard.locator(".note-column-made-open")).toHaveText("Open");
+    await expect(summaryCard.locator(".note-column-made-open")).toHaveText("Show");
     const undoBtn = summaryTurn.getByTestId("note-ask-undo");
     await expect(undoBtn).toBeVisible();
     const [replyWordsBox, cardBox, undoBox] = [
@@ -3767,12 +3767,12 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     const waitingCard = column.getByTestId("note-column-made").last();
     await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("2 changes wait");
-    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
+    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Show");
     await capture(window, "own-note-card-waiting-en");
 
     await setLanguage(window, "zh-CN");
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("2 处修改等你确认");
-    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("打开");
+    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("查看");
     await expect(
       column.getByTestId("note-column-made").first().locator(".note-column-made-kind"),
     ).toHaveText("修改了 2 个段落");
@@ -3788,7 +3788,7 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await pointAndClick(window, group.getByTestId("change-accept"));
     await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("Changed 1 paragraph");
-    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
+    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Show");
 
     // Paragraph-only removal (second turn editing Pier inspection -> Version 2) gets removal wording in EN and zh-CN.
     const beforeRemove = (await outcomesOf(window, pier)).length;

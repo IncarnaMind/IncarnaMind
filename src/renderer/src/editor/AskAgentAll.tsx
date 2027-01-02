@@ -20,6 +20,7 @@ export function useAskAll(
   mindId: string,
   editable: boolean,
   least = 2,
+  skipIds?: ReadonlySet<string>,
 ): { agent: AgentPairing; count: number } | null {
   const [first] = useAgentsToAsk(mindId);
   const noteAgent = useBackgroundAgent(mindId);
@@ -29,7 +30,7 @@ export function useAskAll(
   const total = useEditorState({
     editor,
     selector: ({ editor: current }) =>
-      agent && (!editable || current.isEditable) ? askedSentences(current).length : 0,
+      agent && (!editable || current.isEditable) ? askedSentences(current, skipIds).length : 0,
   });
   const limit = fixAllLimit(path);
   const count = limit === null ? total : Math.min(total, limit);
@@ -48,6 +49,7 @@ export function AskAgentAllButton({
   disabled,
   neutralCount = false,
   corrections = false,
+  skipIds,
   onAsked,
 }: {
   editor: Editor;
@@ -57,6 +59,7 @@ export function AskAgentAllButton({
   disabled: boolean;
   neutralCount?: boolean;
   corrections?: boolean;
+  skipIds?: ReadonlySet<string>;
   onAsked(): void;
 }) {
   const t = useT();
@@ -68,7 +71,7 @@ export function AskAgentAllButton({
       disabled={disabled}
       className={buttonStyle(primary ? "primary" : "secondary", "sm")}
       onClick={() => {
-        const sentences = askedSentences(editor);
+        const sentences = askedSentences(editor, skipIds);
         if (sentences.length === 0) return;
         const send = corrections ? askForCorrections : askToFix;
         void send(ask.agent, mindId, editor.state, sentences);

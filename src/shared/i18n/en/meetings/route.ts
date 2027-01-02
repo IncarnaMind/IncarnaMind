@@ -4,10 +4,10 @@ export const messages = {
   "meetings.route.chooseAgain":
     "Audio now stays on this computer. Choose {provider} again to send it to {region}.",
   "meetings.route.cloudLine":
-    "Audio goes to {provider} while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Audio goes to {provider} while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   "meetings.route.cloudLineAudio": "Audio goes to {provider} while you record.",
   "meetings.route.consent":
-    "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   "meetings.route.deepgram": "Deepgram",
   "meetings.route.elevenlabs": "ElevenLabs",
   "meetings.route.gemini": "Gemini",

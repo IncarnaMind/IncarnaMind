@@ -21,6 +21,8 @@ export const messages = {
   "health.state.needsCheck": "{count} 句未核对",
   "health.state.needsCheck.one": "1 句未核对",
   "health.state.notChecked": "未核对",
+  "health.state.notFound": "{count} 处未找到",
+  "health.state.notFound.one": "1 处未找到",
   "health.state.notRecalculated": "{count} 个数字未重新计算",
   "health.state.notRecalculated.one": "1 个数字未重新计算",
   "health.tableCells": "{count} 个表格单元格",

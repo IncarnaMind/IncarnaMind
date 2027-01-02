@@ -245,7 +245,17 @@
     color: var(--color-ink);
     text-decoration: none;
     border-radius: 3px;
-    padding: 0 2px;
+    padding: 4px 2px;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+
+  .version-compare-legend {
+    margin: 0 0 16px;
+    font-family: var(--font-sans);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
   }
 
   .version-rename-wrap {

@@ -68,7 +68,7 @@ import {
   SHEET_HEADER_HEIGHT,
   SHEET_ROW_HEADER_WIDTH,
 } from "./sheetCaptureSlice";
-import { type CellPlace, cellBox, cellCheckLook } from "./sheetCells";
+import { type CellPlace, cellCheckLook, openCellBox } from "./sheetCells";
 import {
   CellCheckIcon,
   closeCellCard,
@@ -1516,14 +1516,11 @@ function Grid({
           <SheetClaim
             check={check}
             checkId={openCell.checkId}
-            box={cellBox(
-              openCell.at,
-              model.merges.get(cellIndex(openCell.at.row, openCell.at.column)),
-              { rows, columns },
-              model.frozen,
-              view,
-              { width: ROW_HEADER_WIDTH, height: HEADER_HEIGHT },
-            )}
+            showOutline={openCell.at !== null}
+            box={openCellBox(openCell.at, model.merges, { rows, columns }, model.frozen, view, {
+              width: ROW_HEADER_WIDTH,
+              height: HEADER_HEIGHT,
+            })}
             hidden={hiddenBy}
             onClosed={focusGrid}
           />

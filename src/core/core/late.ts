@@ -80,6 +80,7 @@ export interface CoreLate {
     reach: ReadonlySet<string> | null,
   ) => Omit<HandedMarks, "needLook" | "left"> & {
     needLook: (FoundClaim & { checkId: string })[];
+    places: ReadonlyMap<string, string | null>;
     supportedIds: string[];
     outdated: { all: number; look: number };
   };

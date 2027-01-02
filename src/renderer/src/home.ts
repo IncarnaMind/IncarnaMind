@@ -95,7 +95,7 @@ export function useMindSnippets(): ReadonlyMap<string, string> {
       .then((list) => {
         if (current) setSnippets(new Map(list.map((each) => [each.mindId, each.text])));
       })
-      .catch(useAppStore.getState().reportError);
+      .catch(logCaught);
     return () => {
       current = false;
     };

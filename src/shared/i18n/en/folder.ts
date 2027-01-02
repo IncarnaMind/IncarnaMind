@@ -24,6 +24,7 @@ export const messages = {
   "folder.newMindHere": "New note here",
   "folder.newWith": "New Folder with these",
   "folder.newWith.document": "New Folder with this Document",
+  "folder.newWith.document.menu": "New Folder with it",
   "folder.newWith.documents": "New Folder with {count} Documents",
   "folder.newWith.items": "New Folder with {count} items",
   "folder.newWith.mind": "New Folder with this note",

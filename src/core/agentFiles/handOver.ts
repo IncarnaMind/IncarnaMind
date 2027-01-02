@@ -47,6 +47,8 @@ class ItemEnded extends Error {}
 export interface HandedMarks {
   supported: number;
   needLook: FoundClaim[];
+  /** In an uncovered workbook or CSV, cells counted apart as not found in Documents. */
+  notFound?: number;
   formulas: HandedCheck["formulas"];
   /** The claims a check is checking now. */
   checking: number;
@@ -1425,6 +1427,7 @@ export function createHandOver(deps: HandOverDeps) {
         cardWhy: stopped,
         supported: marks.supported,
         needLook: marks.needLook.length,
+        ...(marks.notFound && { notFound: marks.notFound }),
         claims: marks.needLook,
         formulas,
       };
