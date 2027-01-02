@@ -148,10 +148,15 @@ export const PATCHED_UNDO_SELECTION = `prevSel: tr.getMeta('appendedTransaction'
             ? val.prevSel : getRelativeSelection(binding, oldState),`;
 
 export const LIBRARY_RESTORE_HISTORY = "restoreRelativeSelection(tr, this.beforeTransactionSelection, this, oldDoc);";
-export const PATCHED_RESTORE_HISTORY = `const manager = yUndoPluginKey.getState(this.prosemirrorView.state)?.undoManager;
+export const PREVIOUS_RESTORE_HISTORY = `const manager = yUndoPluginKey.getState(this.prosemirrorView.state)?.undoManager;
       const historySelection = transaction.origin === manager
         ? manager.currStackItem?.meta.get(this.type) : null;
       restoreRelativeSelection(tr, historySelection || this.beforeTransactionSelection, this, oldDoc);`;
+export const PATCHED_RESTORE_HISTORY = `const manager = yUndoPluginKey.getState(this.prosemirrorView.state)?.undoManager;
+      const historySelection = transaction.origin === manager
+        ? manager.currStackItem?.meta.get(this.type) : null;
+      restoreRelativeSelection(tr, historySelection || this.beforeTransactionSelection, this,
+        historySelection ? undefined : oldDoc);`;
 
 /** The library's own recoverSelectionEndpoint, the same in both builds. */
 export const LIBRARY_RECOVER_SELECTION_ENDPOINT = `const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
@@ -412,7 +417,7 @@ export const replacementsOf = (parts) => [
   {
     name: "the history selection restore",
     issue: "#3115",
-    variants: [{ library: LIBRARY_RESTORE_HISTORY, ours: PATCHED_RESTORE_HISTORY }],
+    variants: [LIBRARY_RESTORE_HISTORY, PREVIOUS_RESTORE_HISTORY].map((library) => ({ library, ours: PATCHED_RESTORE_HISTORY })),
   },
   {
     name: "recoverSelectionEndpoint",

@@ -1,9 +1,24 @@
 import { realpath } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import { PROPOSAL_ATTRIBUTE } from "../src/core/api";
+import { blockProposal } from "../src/core/proposals/write";
 import { openFromAllByKey } from "./all";
-import { createDataFolder, dismissChatSetup, frontMind, launchApp, removeDataFolder } from "./app";
+import {
+  createDataFolder,
+  dismissChatSetup,
+  frontMind,
+  launchApp,
+  mindNode,
+  removeDataFolder,
+} from "./app";
 import { readContent, seedKeyNote } from "./audit/editorKeyHelpers";
+import {
+  plainParagraph,
+  questionAndAnswerBlocks,
+  seedNote,
+  setProposalRequest,
+} from "./editorActions/fixtures";
 
 test("Redo of Enter keeps the caret in the new paragraph beside a hidden original", async ({
   browserName: _browserName,
@@ -129,5 +144,131 @@ test("Redo of Enter keeps the caret in the new paragraph beside a hidden origina
     });
     await app.close();
     for (const folder of [data, home, sources]) await removeDataFolder(folder);
+  }
+});
+
+test("history keeps the caret beside the change in paragraphs, lists and tables", async () => {
+  test.setTimeout(180_000);
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    const id = await seedNote(window, "History places", (doc, blocks) => {
+      setProposalRequest(doc, "waiting-request");
+      const [question, answer] = questionAndAnswerBlocks("A folded answer?", [
+        plainParagraph("An answer that stays folded.", "folded-answer"),
+      ]);
+      blocks.push([
+        plainParagraph("Ordinary middle words.", "ordinary-middle"),
+        plainParagraph("Ordinary end words.", "ordinary-end"),
+        mindNode("bulletList", {}, [
+          mindNode("listItem", {}, [plainParagraph("List middle words.", "list-middle")]),
+          mindNode("listItem", {}, [plainParagraph("List end words.", "list-end")]),
+        ]),
+        mindNode("table", {}, [
+          mindNode("tableRow", {}, [
+            mindNode("tableCell", {}, [plainParagraph("Cell middle words.", "cell-middle")]),
+            mindNode("tableCell", {}, [plainParagraph("Cell end words.", "cell-end")]),
+          ]),
+        ]),
+        plainParagraph("Beside the folded answer.", "beside-fold"),
+        question,
+        answer,
+        mindNode(
+          "paragraph",
+          {
+            id: "waiting",
+            [PROPOSAL_ATTRIBUTE]: blockProposal(
+              { id: "waiting-change", request: "waiting-request" },
+              "insert",
+              "",
+            ),
+          },
+          ["Waiting words."],
+        ),
+        plainParagraph("Paste here.", "paste"),
+        plainParagraph("Delete this paragraph.", "delete"),
+        plainParagraph("Last paragraph.", "last"),
+      ]);
+    });
+    await openFromAllByKey(window, `mind:${id}`);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await editor.getByTestId("question-fold").click();
+    await expect(editor.locator(".answer-folded")).toHaveCount(1);
+    const cases = [
+      ["ordinary-middle", "middle", "enter"],
+      ["ordinary-end", "end", "enter"],
+      ["list-middle", "middle", "enter"],
+      ["list-end", "end", "enter"],
+      ["cell-middle", "middle", "enter"],
+      ["cell-end", "end", "enter"],
+      ["beside-fold", "end", "enter"],
+      ["waiting", "end", "enter"],
+      ["paste", "end", "paste"],
+      ["delete", "end", "delete"],
+    ] as const;
+    for (const [block, position, action] of cases) {
+      await editor.evaluate((dom) => {
+        const current = (dom as unknown as { editor: Editor }).editor;
+        const history = current.state.plugins.find(
+          (plugin) => (plugin as unknown as { key: string }).key === "y-undo$",
+        );
+        history?.getState(current.state)?.undoManager.clear();
+      });
+      await editor.locator(`[data-id="${block}"]`).click();
+      const edge = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+      await window.keyboard.press(edge);
+      if (position === "middle")
+        for (let n = 0; n < 6; n++) await window.keyboard.press("ArrowLeft");
+      await window.keyboard.type("q");
+      await window.waitForTimeout(650);
+      if (action === "enter") await window.keyboard.press("Enter");
+      if (action === "paste") {
+        await app.evaluate(({ clipboard }) => clipboard.writeText("Pasted one.\nPasted two."));
+        await window.keyboard.press("ControlOrMeta+v");
+      }
+      if (action === "delete") await window.keyboard.press("ControlOrMeta+Shift+Backspace");
+      await window.waitForTimeout(300);
+      const after = await editor.evaluate((dom) => {
+        const current = (dom as unknown as { editor: Editor }).editor;
+        return { doc: current.getJSON(), at: current.state.selection.from };
+      });
+      for (const key of [
+        "ControlOrMeta+z",
+        "ControlOrMeta+z",
+        "ControlOrMeta+Shift+z",
+        "ControlOrMeta+Shift+z",
+      ]) {
+        await window.keyboard.press(key);
+        await window.waitForTimeout(300);
+      }
+      await expect
+        .poll(
+          () => editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
+          { message: block },
+        )
+        .toEqual(after.doc);
+      await expect
+        .poll(
+          () =>
+            editor.evaluate(
+              (dom) => (dom as unknown as { editor: Editor }).editor.state.selection.from,
+            ),
+          { message: block },
+        )
+        .toBe(after.at);
+      await window.keyboard.type("x");
+      const typed = await editor.evaluate((dom) => {
+        const current = (dom as unknown as { editor: Editor }).editor;
+        return { doc: current.getJSON(), text: current.state.selection.$head.parent.textContent };
+      });
+      expect(typed.text, block).toContain("x");
+      await expect.poll(() => readContent(window, id), { message: block }).toEqual(typed.doc);
+      await expect(editor.locator(".answer-folded")).toHaveCount(1);
+    }
+  } finally {
+    await app.close();
+    for (const folder of [data, home]) await removeDataFolder(folder);
   }
 });
