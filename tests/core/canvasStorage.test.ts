@@ -251,7 +251,8 @@ describe("Canvas localStorage in the core", () => {
 
     for (let i = 0; i < 8; i++) {
       clock.advance(1000);
-      const bigKey = `k${i}-${"x".repeat(250_000)}`;
+      // Include leading NUL bytes so SQLite's NUL-terminated length(text) cannot bypass compaction.
+      const bigKey = `${i % 2 === 0 ? "\0" : ""}k${i}-${"x".repeat(250_000)}`;
       expect(
         core.writeCanvasStorage(host, { clear: false, changes: [[bigKey, "v"]] }),
       ).toMatchObject({ ok: true });
@@ -262,14 +263,14 @@ describe("Canvas localStorage in the core", () => {
       });
     }
 
-    const stats = queryDatabase<{ rows: number; keyChars: number }>(
+    const stats = queryDatabase<{ rows: number; keyBytes: number }>(
       dataDir,
-      `SELECT COUNT(*) AS rows, COALESCE(SUM(length(key)), 0) AS keyChars
+      `SELECT COUNT(*) AS rows, COALESCE(SUM(length(CAST(key AS BLOB))), 0) AS keyBytes
        FROM canvas_storage WHERE canvas_id = ? AND deleted_at IS NOT NULL`,
       [canvasId],
     );
     expect(stats[0]?.rows).toBe(8);
-    expect(stats[0]?.keyChars).toBeLessThan(1_000);
+    expect(stats[0]?.keyBytes).toBeLessThan(1_000);
 
     // Tombstone row count is also capped so short-key churn stays bounded.
     const batch: [string, string][] = Array.from({ length: 520 }, (_, i) => [`k${i}`, "v"]);

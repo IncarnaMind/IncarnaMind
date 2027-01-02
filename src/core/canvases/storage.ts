@@ -81,7 +81,7 @@ export function createCanvasStorage(options: CanvasStorageOptions) {
       if (delta.clear) {
         db.run(
           `UPDATE canvas_storage
-           SET key = CASE WHEN length(key) > ? THEN char(0) || id ELSE key END,
+           SET key = CASE WHEN length(CAST(key AS BLOB)) > ? THEN char(0) || id ELSE key END,
                value = '',
                deleted_at = ?,
                updated_at = ?
@@ -96,7 +96,7 @@ export function createCanvasStorage(options: CanvasStorageOptions) {
           if (!delta.clear) {
             db.run(
               `UPDATE canvas_storage
-               SET key = CASE WHEN length(key) > ? THEN char(0) || id ELSE key END,
+               SET key = CASE WHEN length(CAST(key AS BLOB)) > ? THEN char(0) || id ELSE key END,
                    value = '',
                    deleted_at = ?,
                    updated_at = ?
