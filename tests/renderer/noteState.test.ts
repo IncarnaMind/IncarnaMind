@@ -38,6 +38,7 @@ const health = (parts: Partial<NoteHealth>): NoteHealth => ({
   notFound: [],
   lookClaims: [],
   lookNotFound: [],
+  notFoundClaims: [],
   unsupported: [],
   contradicted: [],
   toCheck: [],

@@ -34,6 +34,7 @@ import { versionsNow } from "../../shared/readAlike";
 import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
 import { type WordFileState, wordFileState } from "../../shared/wordFileState";
+import { checkedHeadlineWord, isTabularFile } from "../../shared/workbookNotFound";
 import { claimsOf, figurePlacesOf } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { countedLinesOf } from "./editor/healthInput";
@@ -94,6 +95,8 @@ export interface NoteState {
   outdated?: { all: number; look: number; cited?: number };
   /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
   unsettledFailed?: number;
+  /** In an uncovered workbook/CSV, Not-found cells counted apart from `look`. */
+  notFound?: number;
   /** The places that say something and no check reads (#4978): with one, never the green. */
   unreadPlaces?: readonly UnreadPlace[];
 }
@@ -150,6 +153,7 @@ export function noteStateOf(
     canBeCited: health.notYetCited.length + health.citable.length,
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
+    ...(health.notFoundClaims.length > 0 && { notFound: health.notFoundClaims.length }),
     ...(health.outdated && { outdated: outdatedIn(health, health.outdated) }),
     ...(unsettledFailed > 0 && { unsettledFailed }),
     ...namedUnreadPlaces(health),
@@ -159,7 +163,8 @@ export function noteStateOf(
   const rested = (state: NoteState): NoteState =>
     state.notYetCited > 0
       ? { ...state, kind: "not-yet-cited", tone: "neutral", mark: "notYetCited" }
-      : state.cantCheck + state.notRecalculated + state.notChecked > 0 || state.unreadPlaces
+      : (state.notFound ?? 0) + state.cantCheck + state.notRecalculated + state.notChecked > 0 ||
+          state.unreadPlaces
         ? { ...state, tone: "neutral", mark: waiting }
         : state;
   if (health.contradicted.length > 0) {
@@ -198,7 +203,10 @@ export function noteStateOf(
       health.uncheckable.length + health.edited.length + health.notRecalculated.length;
     // A figure an Analysis gave that couldn't be worked out again is settled as well as it can be,
     // but earns no ✓: only a verdict a check gave does (#2378), as Supported, not yet cited is.
-    if (health.supported + health.notYetCited.length > 0 && settled === health.toCheck.length) {
+    if (
+      health.supported + health.notYetCited.length + health.notFoundClaims.length > 0 &&
+      settled === health.toCheck.length
+    ) {
       // A file a narrow check couldn't read could hold the evidence: the unread reading keeps the Note amber.
       if (unreadMatters) {
         return {
@@ -330,10 +338,7 @@ export function noteStateParts(
   const said =
     state.kind === "not-yet-cited"
       ? citable
-      : [
-          time === "" ? t("health.state.checked.noTime") : t("health.state.checked", { time }),
-          ...citable,
-        ];
+      : [checkedHeadlineWord(state.notFound, time, t, language), ...citable];
   return [
     ...said,
     ...(unread === null ? [] : [unread]),
@@ -500,6 +505,7 @@ function readingFromClaims(
     tableShown: (table) =>
       tableShownIn(parsed.doc, table.toJSON(), "en", versionsOf(documents), keptInside),
     tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+    ...(isTabularFile(parsed.verification, documents) && { tabular: true }),
     ...countedLinesOf(parsed.doc),
   });
   const { unread, narrowUnread } = unreadInChecks(parsed.doc, claims, documents);

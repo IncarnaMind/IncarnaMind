@@ -154,7 +154,9 @@ export function citedTextKept(
 
 /** What a Citation needs of a live Document: whether it is there, its name, and a web page's address. */
 export type LiveDocument = Pick<Document, "id" | "contentHash"> &
-  Partial<Pick<Document, "readAlike" | "name" | "title" | "speakers" | "web" | "notCited">>;
+  Partial<
+    Pick<Document, "kind" | "readAlike" | "name" | "title" | "speakers" | "web" | "notCited">
+  >;
 
 /** A list of Documents by ID, and by content: one of each content's copies, the same each time. */
 interface DocumentIndex {
@@ -179,9 +181,8 @@ function indexOf(documents: readonly LiveDocument[]): DocumentIndex {
       // Of identical copies, the one whose id sorts first, whatever order the list came in, so
       // a Citation whose own copy is gone names the same copy each time.
       const held = document.contentHash ? byContent.get(document.contentHash) : undefined;
-      if (document.contentHash && (!held || document.id < held.id)) {
+      if (document.contentHash && (!held || document.id < held.id))
         byContent.set(document.contentHash, document);
-      }
     }
     index = { byId, byContent };
     indexes.set(documents, index);

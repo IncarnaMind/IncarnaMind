@@ -41,6 +41,7 @@ export interface DocumentSideTables {
 export type CheckRecordDocument = Pick<
   Document,
   | "id"
+  | "kind"
   | "contentHash"
   | "readAlike"
   | "transcript"
@@ -271,6 +272,7 @@ export function listCheckRecordDocuments(
   const restated = restatedQuotes(db);
   return rows.map((row) => ({
     id: row.id,
+    kind: row.kind as Document["kind"],
     contentHash: row.content_hash,
     ...(readAlike.has(row.id) && { readAlike: readAlike.get(row.id) }),
     ...(transcripts.has(row.id) && { transcript: transcripts.get(row.id) }),

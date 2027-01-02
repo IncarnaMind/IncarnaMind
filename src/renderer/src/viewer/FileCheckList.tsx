@@ -5,12 +5,18 @@
  * formulas worked out again follow (#3278).
  */
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { type FormulaResult, formulaResults } from "../../../shared/formulaResults";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { sheetNameOfHeader } from "../../../shared/workbookTable";
-import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
+import {
+  ChevronDownLineIcon,
+  ChevronRightLineIcon,
+  ClaimMarkIcon,
+  type ClaimMarkState,
+} from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
+import { Counted } from "../editor/Counted";
 import { useCardPlace } from "../editor/checkPlace";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
@@ -18,6 +24,8 @@ import { countsAsLook, showClaim } from "./fileClaims";
 import { lookOrder, rememberLooked } from "./lookOrder";
 import { marksBesideText, opensInPlace, useNotDrawn } from "./opensInPlace";
 import { usePrintedPages } from "./usePrintedPages";
+
+const PAGE_SIZE = 50;
 
 export const MARK_ICON = {
   supported: "supported",
@@ -74,9 +82,18 @@ export function FileCheckList({
     onShown();
     showClaim(tab, row.checkId);
   };
+  const [notFoundOpen, setNotFoundOpen] = useState(false);
+  const [notFoundLimit, setNotFoundLimit] = useState(PAGE_SIZE);
+  const notFoundMarks = file.marks.filter((each) => each.notFoundApart === true);
   const shown = file.marks
-    .filter((each) => (everyResult && !marksBesideText(kind)) || countsAsLook(each))
+    .filter(
+      (each) =>
+        each.notFoundApart !== true &&
+        ((everyResult && !marksBesideText(kind)) || countsAsLook(each)),
+    )
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+  const visibleNotFound = notFoundOpen ? notFoundMarks.slice(0, notFoundLimit) : [];
+  const format = (value: number) => new Intl.NumberFormat(language).format(value);
   const sheetOf = ({ page }: { page: number | null }): string | null => {
     const header = verification?.sheets?.[String(page)]?.split("\n", 1)[0] ?? "";
     return sheetNameOfHeader(header) ?? (verification?.workbook?.sheet || null);
@@ -101,36 +118,48 @@ export function FileCheckList({
     if (kind === "deck") return t("viewer.slide.label", { number: String(mark.page) });
     return sheets.size > 1 ? null : sheetOf(mark);
   };
+  const renderRows = (rows: readonly FileCheckMark[], itemTestId: string) =>
+    rows.map((mark, at) => {
+      const place = where(mark);
+      const under = headingOf(mark);
+      const heading = under !== headingOf(rows[at - 1]) ? under : null;
+      return (
+        <Fragment key={mark.checkId}>
+          <RowsHeading words={heading} />
+          <button
+            type="button"
+            data-testid={itemTestId}
+            data-state={mark.state}
+            disabled={notDrawn}
+            className="check-row"
+            onClick={() => press(mark, mark.text)}
+          >
+            <span className="check-row-mark">
+              <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
+            </span>
+            <span className="check-row-text">
+              {place && <span className="file-check-place">{place}</span>}
+              <span className="file-check-words">{mark.shown ?? mark.row ?? mark.text}</span>
+            </span>
+          </button>
+        </Fragment>
+      );
+    });
+  const Chevron = notFoundOpen ? ChevronDownLineIcon : ChevronRightLineIcon;
+  const notFoundWords =
+    notFoundMarks.length > 0
+      ? t(
+          notFoundMarks.length === 1
+            ? "checks.row.notFoundInDocuments.one"
+            : "checks.row.notFoundInDocuments",
+          { count: format(notFoundMarks.length) },
+        )
+      : "";
   return (
     <div className="file-check-places thin-scrollbar">
       {shown.length > 0 && (
         <div className="check-rows" data-testid="file-check-list">
-          {shown.map((mark, at) => {
-            const place = where(mark);
-            const under = headingOf(mark);
-            const heading = under !== headingOf(shown[at - 1]) ? under : null;
-            return (
-              <Fragment key={mark.checkId}>
-                <RowsHeading words={heading} />
-                <button
-                  type="button"
-                  data-testid="file-check-item"
-                  data-state={mark.state}
-                  disabled={notDrawn}
-                  className="check-row"
-                  onClick={() => press(mark, mark.text)}
-                >
-                  <span className="check-row-mark">
-                    <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
-                  </span>
-                  <span className="check-row-text">
-                    {place && <span className="file-check-place">{place}</span>}
-                    <span className="file-check-words">{mark.shown ?? mark.row ?? mark.text}</span>
-                  </span>
-                </button>
-              </Fragment>
-            );
-          })}
+          {renderRows(shown, "file-check-item")}
         </div>
       )}
       {kind === "workbook" && verification?.workbook && (
@@ -140,6 +169,41 @@ export function FileCheckList({
           headingOf={headingOfSheet}
           onPress={notDrawn ? null : (result) => press(result, result.quote)}
         />
+      )}
+      {notFoundMarks.length > 0 && (
+        <div className="check-rows" data-testid="file-check-not-found">
+          <button
+            type="button"
+            data-testid="file-check-not-found-toggle"
+            aria-expanded={notFoundOpen}
+            className="check-row"
+            onClick={() => setNotFoundOpen((was) => !was)}
+          >
+            <span className="check-row-mark">
+              <Chevron className="size-3.5 text-ink-meta" />
+            </span>
+            <span className="check-row-text">
+              <Counted text={notFoundWords} count={format(notFoundMarks.length)} />
+            </span>
+          </button>
+          {notFoundOpen && (
+            <div className="check-rows" data-testid="file-check-not-found-list">
+              {renderRows(visibleNotFound, "file-check-not-found-item")}
+              {notFoundMarks.length > visibleNotFound.length && (
+                <button
+                  type="button"
+                  data-testid="file-check-not-found-more"
+                  className="check-row"
+                  onClick={() => setNotFoundLimit((limit) => limit + PAGE_SIZE)}
+                >
+                  <span className="check-row-text text-ink-secondary">
+                    {t("checks.row.showMore")}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

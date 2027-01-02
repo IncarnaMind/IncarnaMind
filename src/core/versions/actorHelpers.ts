@@ -32,7 +32,9 @@ export function checkStateFromItem(
   if (!state) return includeUnchecked ? { status: "unchecked" } : null;
   if (state.kind === "checked") {
     if (state.look > 0) return { status: "issues", count: state.look };
-    return { status: state.partly ? "partly" : "checked" };
+    if (state.partly) return { status: "partly" };
+    if (state.notFound && state.notFound > 0) return { status: "notFound", count: state.notFound };
+    return { status: "checked" };
   }
   if (state.kind === "checking" && state.look > 0) {
     return { status: "issues", count: state.look };

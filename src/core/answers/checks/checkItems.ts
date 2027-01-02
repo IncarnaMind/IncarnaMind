@@ -196,14 +196,13 @@ export function createCheckItems(options: CheckItemsOptions) {
     if (targetId !== null && item.kind === "file" && !running.has(targetId)) keepResults(item);
     const base = { item, targetId, done: 0, total: 0, look: 0, checkedAt: null };
     if (targetId === null || marks === null) return { ...base, kind: "not-checked" };
-    const look = marks.look;
     if (running.has(targetId) || marks.checking > 0) {
       // Lines no program has been handed yet hold no mark: the run knows them, the marks don't.
       const { done, total } = running.get(targetId) ?? {
         done: marks.judged,
         total: marks.judged + marks.checking,
       };
-      return { ...base, kind: "checking", done, total, look };
+      return { ...base, kind: "checking", done, total, look: marks.look };
     }
     if (marks.judged === 0) return { ...base, kind: "not-checked" };
     return {
@@ -211,8 +210,9 @@ export function createCheckItems(options: CheckItemsOptions) {
       kind: "checked",
       total: marks.judged,
       done: marks.judged,
-      look,
+      look: marks.look,
       checkedAt: marks.at,
+      ...(marks.notFound && { notFound: marks.notFound }),
       ...(marks.partly && { partly: true as const }),
       ...(marks.outdated > 0 && { outdated: marks.outdated }),
     };

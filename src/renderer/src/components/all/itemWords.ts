@@ -240,5 +240,13 @@ export function checkWords(
     };
   }
   if (state.partly) return { tone: "partly", text: t("checks.head.partly") };
+  if (state.notFound && state.notFound > 0) {
+    return {
+      tone: "partly",
+      text: t(state.notFound === 1 ? "health.state.notFound.one" : "health.state.notFound", {
+        count: state.notFound,
+      }),
+    };
+  }
   return { tone: "checked", text: t("all.check.checked") };
 }

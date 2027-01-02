@@ -38,7 +38,9 @@ export function lookOrder(file: FileCheckView, t: Translate, language: Language)
       const rank = state === "recheck" && !outdatedLook ? undefined : RANK[state];
       return rank === undefined ? [] : [{ checkId, rank: first + rank, at, page, words }];
     });
-  const marks = file.marks.map((mark) => ({ ...mark, words: mark.text }));
+  const marks = file.marks
+    .filter((mark) => mark.notFoundApart !== true)
+    .map((mark) => ({ ...mark, words: mark.text }));
   const formulas = formulaResults(file, t, language).map((each) => ({
     ...each,
     words: each.quote,

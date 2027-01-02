@@ -1,4 +1,6 @@
 export const messages = {
+  "corrections.cellsNotFound": "{count} cells weren’t found in the Documents checked against.",
+  "corrections.cellsNotFound.one": "1 cell wasn’t found in the Documents checked against.",
   "corrections.copied": "The copied list {tells}",
   "corrections.copy": "Copy corrections",
   "corrections.notFound": "Not found in the Documents checked",
