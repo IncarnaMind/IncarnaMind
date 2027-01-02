@@ -197,6 +197,8 @@ describe("Settings › AI plain-text secret storage notice", () => {
     ) as HTMLButtonElement;
     expect(claudeToggle.disabled).toBe(false);
 
+    const unfold = container.querySelector('[data-testid="agents-connect-another"]') as HTMLElement;
+    await act(async () => unfold.click());
     const openCustom = container.querySelector('[data-testid="custom-acp-open"]') as HTMLElement;
     await act(async () => openCustom.click());
     const submitCustom = container.querySelector(
@@ -348,6 +350,8 @@ describe("Settings › AI plain-text secret storage notice", () => {
     const { container } = await mount(makeSettings());
     expect(container.querySelectorAll('[data-testid="plain-text-secrets"]')).toHaveLength(0);
 
+    const unfold = container.querySelector('[data-testid="agents-connect-another"]') as HTMLElement;
+    await act(async () => unfold.click());
     const openCustom = container.querySelector('[data-testid="custom-acp-open"]') as HTMLElement;
     await act(async () => openCustom.click());
     setCustomAcpCommand.mockRejectedValueOnce(new SecretStorageError("plain-text"));

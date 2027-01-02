@@ -87,6 +87,10 @@ test("Another program… in Settings › AI probes, shows plain problems, saves,
 
   const settings = await openSettings(window, "ai");
 
+  await expect(settings.getByTestId("custom-acp-row")).toHaveCount(0);
+  await settings.getByTestId("agents-connect-another").click();
+  const list = settings.getByTestId("agents-list");
+  await expect(list.locator("> *").last()).toHaveAttribute("data-testid", "custom-acp-row");
   const customRow = settings.getByTestId("custom-acp-row");
   await expect(customRow).toBeVisible();
   await expect(customRow).toContainText("Another program…");
@@ -112,6 +116,7 @@ test("Another program… in Settings › AI probes, shows plain problems, saves,
 
   await expect(customRow).toHaveAttribute("data-configured", "true");
   await expect(customRow).toHaveAttribute("data-ticked", "true");
+  await expect(list.getByTestId("custom-acp-row")).toHaveCount(0);
   await expect(customRow).toContainText("MyTool ACP");
   await expect(customRow.getByTestId("custom-acp-consent")).toContainText(
     "You chose this program.",

@@ -1104,8 +1104,8 @@ test("All cards show PDF pictures, 4-column sheets, and a Folder carries its tit
     await addDocuments(window, [pdfPath, missingPdfPath, sheetPath, deckPath, wordPath]);
     await rm(missingPdfPath);
 
-    const noteId = await writeNote(window, "Harbour notes", [
-      { heading: "Harbour notes", level: 1 },
+    const noteId = await writeNote(window, "Harbour notes for the autumn dredging plan", [
+      { heading: "Harbour notes for the autumn dredging plan", level: 1 },
       { text: "Q3 berth summary" },
       { text: "High water reached 4.2 metres at the south quay during spring tides." },
       { text: "Dredging resumes in October once the seasonal survey closes." },
@@ -1150,6 +1150,15 @@ test("All cards show PDF pictures, 4-column sheets, and a Folder carries its tit
     expect(cellXs[1] as number).toBeGreaterThan(cellXs[0] as number);
     expect(cellXs[3] as number).toBeGreaterThan(cellXs[2] as number);
 
+    // Every card in a row keeps the picture/name divider level whether its name is 1 or 2 lines.
+    const rowDividerYs = await window.getByTestId("all-card").evaluateAll((cards) =>
+      cards.slice(0, 4).map((card) => {
+        const preview = card.firstElementChild?.getBoundingClientRect();
+        return preview ? Math.round(preview.bottom) : -1;
+      }),
+    );
+    expect(new Set(rowDividerYs).size).toBe(1);
+
     await test.info().attach("all-grid-en-1440.png", {
       body: await window.screenshot(),
       contentType: "image/png",
@@ -1179,12 +1188,28 @@ test("All cards show PDF pictures, 4-column sheets, and a Folder carries its tit
     });
     await showAllAs(window, "grid");
 
-    // Opening a Folder makes its name the page heading (All › Clients) and the tab's title.
+    // Opening a Folder makes its name the page heading (All › Clients) and the tab's title,
+    // without lighting the filter button's blue dot until the User sets a filter.
     await openFolderInAll(window, "Clients");
     await expect(window.getByTestId("all-heading")).toHaveCount(0);
     const folderLine = window.getByTestId("all-folder-line");
     await expect(folderLine.locator("h1")).toHaveText("Clients");
     await expect(selectedTab(window)).toContainText("Clients");
+    await expect(window.getByTestId("all-filter-dot")).toHaveCount(0);
+    await window.getByTestId("all-filter-button").click();
+    await window
+      .getByTestId("all-filter-menu")
+      .locator('[data-testid="all-filter-kind"][data-value="xlsx"]')
+      .click();
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("all-filter-dot")).toHaveCount(1);
+    await window.getByTestId("all-filter-button").click();
+    await window
+      .getByTestId("all-filter-menu")
+      .locator('[data-testid="all-filter-kind"][data-value="xlsx"]')
+      .click();
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("all-filter-dot")).toHaveCount(0);
     await test.info().attach("all-folder-en-1440.png", {
       body: await window.screenshot(),
       contentType: "image/png",

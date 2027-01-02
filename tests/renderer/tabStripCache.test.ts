@@ -121,6 +121,26 @@ describe("tryCachedStripFit", () => {
     ).toBeNull();
   });
 
+  test("invalidates when check mode returns to rest from held or running even with unchanged controls width", () => {
+    for (const previous of ["held", "running"] as const) {
+      const cache = makeCache({ checkMode: previous, stepped: false });
+      const restDom = makeStripDom({ checkMode: "rest" });
+      expect(
+        tryCachedStripFit(
+          cache,
+          restDom.list,
+          restDom.band,
+          restDom.controls,
+          restDom.tabs,
+          0,
+          10,
+          0,
+          0,
+        ),
+      ).toBeNull();
+    }
+  });
+
   test("misses when asked to reveal the shown tab after it was scrolled out of view", () => {
     const { band, list, controls, tabs } = makeStripDom({ checkMode: "rest" });
     const cache = makeCache({

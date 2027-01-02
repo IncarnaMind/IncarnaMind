@@ -180,9 +180,10 @@ export function useTabStripFit(
     resized.observe(element);
     resized.observe(band);
     let observedControls: Element | null = null;
-    const filled = new MutationObserver(() => {
+    const filled = new MutationObserver((records) => {
       watchControls();
-      if (wheelTimer === undefined) placeLater();
+      const bandChanged = records.some((record) => record.target === band);
+      if (wheelTimer === undefined) placeLater(bandChanged);
     });
     const watchControls = () => {
       const next = band.querySelector('[data-testid="note-controls"]');
@@ -196,7 +197,7 @@ export function useTabStripFit(
           subtree: true,
           characterData: true,
           attributes: true,
-          attributeFilter: ["data-words", "data-held"],
+          attributeFilter: ["data-words", "data-held", "data-running"],
         });
       }
     };

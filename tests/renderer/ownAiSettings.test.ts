@@ -232,25 +232,32 @@ describe("Settings › AI leads with Your AI (#3645)", () => {
     return { container, part, listed };
   };
 
-  test("nothing set up: its line and the agents to connect, open, with no switch", async () => {
+  test("nothing set up: its line and the agents to connect, open, ending with Another program… and no switch", async () => {
     const { part, listed } = await yourAi(agents([], false));
     expect(part("ai-lede")?.textContent).toBe("Let the AI tool you use read your Documents.");
     expect(listed()).toEqual(["claude-code", "codex", "cursor", "other"]);
+    const list = part("agents-list");
+    expect(list?.lastElementChild?.getAttribute("data-testid")).toBe("custom-acp-row");
     expect(part("agents-enabled")).toBeNull();
     expect(part("agents-connect-another")).toBeNull();
   });
 
-  test("one connected: its row and Connect another agent…, which lists the rest but not it", async () => {
+  test("one connected: its row and Connect another AI…, which lists the rest ending with Another program…", async () => {
     const { part, listed } = await yourAi(agents([CLAUDE_CODE]));
     expect(part("ai-lede")).toBeNull();
     expect(part("agent-pairing")?.getAttribute("data-name")).toBe("Claude Code");
+    expect(part("agent-pairing-detail")?.textContent).toContain("Reads all your Documents");
     expect(part("agents-enabled")).toBeNull();
     expect(listed()).toEqual([]);
+    expect(part("custom-acp-row")).toBeNull();
     const another = part("agents-connect-another");
-    expect(another?.textContent).toBe("Connect another agent…");
+    expect(another?.textContent).toBe("Connect another AI…");
     await act(async () => (another as unknown as { click(): void }).click());
     expect(listed()).not.toContain("claude-code");
     expect(listed()).toContain("other");
+    expect(part("agents-list")?.lastElementChild?.getAttribute("data-testid")).toBe(
+      "custom-acp-row",
+    );
     expect(part("agents-connect-another")).toBeNull();
   });
 
@@ -267,11 +274,15 @@ describe("Settings › AI leads with Your AI (#3645)", () => {
     expect(outside.part("agent-pairing-missing")).toBeNull();
   });
 
-  test("a model only: its line and Connect an agent…, folded", async () => {
+  test("a model only: its line and Connect an AI…, folded", async () => {
     const { part, listed } = await yourAi(agents([]), MODEL);
     expect(part("ai-lede")).not.toBeNull();
     expect(listed()).toEqual([]);
-    expect(part("agents-connect-another")?.textContent).toBe("Connect an agent…");
+    expect(part("agents-connect-another")?.textContent).toBe("Connect an AI…");
+    await unmount?.();
+    unmount = null;
+    const zh = await yourAi(agents([]), MODEL, "zh-CN");
+    expect(zh.part("agents-connect-another")?.textContent).toBe("连接 AI…");
   });
 
   test("connecting turned off: the switch shows, off, beside the agent it holds back", async () => {
@@ -474,7 +485,7 @@ describe("Settings › AI leads with Your AI (#3645)", () => {
     await unmount?.();
     unmount = null;
     const one = await yourAi(agents([CLAUDE_CODE]), NO_MODEL, "zh-CN");
-    expect(one.part("agents-connect-another")?.textContent).toBe("连接其他智能体…");
+    expect(one.part("agents-connect-another")?.textContent).toBe("连接其他 AI…");
   });
 
   test("a pairing that last connected with a legacy v1 shim says so, with reinstall for bundle clients", async () => {

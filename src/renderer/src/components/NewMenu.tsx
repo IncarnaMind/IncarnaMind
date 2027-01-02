@@ -19,7 +19,7 @@ import {
   RecordingLineIcon,
 } from "./icons";
 import { MenuItemParts } from "./MenuItemParts";
-import { buttonClass, iconButtonClass, menuClass, menuItemClass } from "./ui";
+import { buttonClass, buttonStyle, iconButtonClass, menuClass, menuItemClass } from "./ui";
 import { usePopoverMenu, useSubmenu } from "./usePopoverMenu";
 
 interface NewItem {
@@ -78,12 +78,19 @@ const WINDOW: CommandContext = { selection: [], focus: null, surface: "sidebar" 
  * + (`place`), which holds only New Note, Add files and Link a folder. Each item runs the command
  * ⌘K lists, with its keys, so the two can't drift apart.
  */
-export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" | "all" }) {
+export function NewMenu({
+  place = "sidebar",
+  variant = "secondary",
+}: {
+  place?: "sidebar" | "home" | "all" | "empty";
+  variant?: "primary" | "secondary";
+}) {
   const t = useT();
   const menu = usePopoverMenu(place === "sidebar" ? {} : { align: "end" });
   const more = useSubmenu();
-  // Both can be in the window at once: Home's carry their own names for tests.
-  const testId = (name: string) => (place === "home" ? `home-${name}` : name);
+  // Multiple instances can be in the window at once: Home and the empty page carry their own names.
+  const testId = (name: string) =>
+    place === "home" ? `home-${name}` : place === "empty" ? `empty-page-${name}` : name;
   const picking = useAppStore((state) => state.pickingDocuments);
 
   const entryOf = (each: NewItem) => {
@@ -121,14 +128,18 @@ export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" | "a
 
   return (
     <>
-      {place === "home" ? (
+      {place === "home" || place === "empty" ? (
         <button
           {...menu.buttonProps}
           type="button"
-          data-testid="home-new-menu"
+          data-testid={place === "home" ? "home-new-menu" : "empty-page-new-menu"}
           aria-label={t("home.newMind.more")}
           title={t("home.newMind.more")}
-          className={`${buttonClass} -ml-px w-8 rounded-l-none px-0`}
+          className={
+            variant === "primary"
+              ? `${buttonStyle("primary")} w-8 rounded-l-none border-l border-on-primary/20 px-0`
+              : `${buttonClass} -ml-px w-8 rounded-l-none px-0`
+          }
         >
           <ChevronDownLineIcon />
         </button>

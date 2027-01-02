@@ -11,7 +11,6 @@ import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
-import { SettingsRow } from "../settings/SettingsGroup";
 import { buttonStyle, rowFieldClass } from "../ui";
 import {
   activityWords,
@@ -153,33 +152,62 @@ export function AgentPairingRow({
   const toggle = (what: "folders" | "activity") => setOpen(open === what ? null : what);
 
   return (
-    <SettingsRow
-      data-testid="agent-pairing"
-      data-name={pairing.name}
-      label={
-        renaming ? (
-          <RenameAgent pairing={pairing} onDone={() => setRenaming(false)} />
-        ) : (
+    <div data-testid="agent-pairing" data-name={pairing.name} className="settings-row">
+      <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-2 pb-1.5">
+        <div className="min-w-[min(100%,7rem)] flex-1 text-ui text-ink">
+          {renaming ? (
+            <RenameAgent pairing={pairing} onDone={() => setRenaming(false)} />
+          ) : (
+            <button
+              type="button"
+              data-testid="agent-pairing-name"
+              ref={nameButton}
+              title={pairing.name}
+              onDoubleClick={() => setRenaming(true)}
+              onKeyDown={(event) => {
+                if (event.key === "F2") {
+                  event.preventDefault();
+                  setRenaming(true);
+                }
+              }}
+              className="block max-w-full cursor-default truncate text-left"
+            >
+              {pairing.name}
+            </button>
+          )}
+        </div>
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+          {!hideFolders && (
+            <PairingFoldersButton open={open === "folders"} onToggle={() => toggle("folders")} />
+          )}
           <button
             type="button"
-            data-testid="agent-pairing-name"
-            ref={nameButton}
-            title={pairing.name}
-            onDoubleClick={() => setRenaming(true)}
-            onKeyDown={(event) => {
-              if (event.key === "F2") {
-                event.preventDefault();
-                setRenaming(true);
-              }
-            }}
-            className="block max-w-full cursor-default truncate text-left"
+            data-testid="agent-activity-toggle"
+            aria-expanded={open === "activity"}
+            onClick={() => toggle("activity")}
+            className={buttonStyle("secondary", "sm")}
           >
-            {pairing.name}
+            {t("agents.pairing.activity")}
           </button>
-        )
-      }
-      detail={
-        <>
+          <button
+            type="button"
+            data-testid="agent-disconnect"
+            onClick={() =>
+              core
+                .disconnectAgent(pairing.id)
+                .then((left) => onDisconnected(pairingInSentence(pairing, t), left), reportError)
+            }
+            className={buttonStyle("ghost", "sm")}
+          >
+            {t("agents.pairing.disconnect")}
+          </button>
+        </div>
+      </div>
+      <div className="px-4 pb-3">
+        <div
+          data-testid="agent-pairing-detail"
+          className="mb-2 text-small leading-[18px] text-ink-meta"
+        >
           {!hideFolders && (
             <PairingReadsLines
               all={folderState.all}
@@ -337,111 +365,82 @@ export function AgentPairingRow({
               )}
             </p>
           )}
-        </>
-      }
-      control={
-        <>
-          {!hideFolders && (
-            <PairingFoldersButton open={open === "folders"} onToggle={() => toggle("folders")} />
-          )}
-          <button
-            type="button"
-            data-testid="agent-activity-toggle"
-            aria-expanded={open === "activity"}
-            onClick={() => toggle("activity")}
-            className={buttonStyle("secondary", "sm")}
-          >
-            {t("agents.pairing.activity")}
-          </button>
-          <button
-            type="button"
-            data-testid="agent-disconnect"
-            onClick={() =>
-              core
-                .disconnectAgent(pairing.id)
-                .then((left) => onDisconnected(pairingInSentence(pairing, t), left), reportError)
-            }
-            className={buttonStyle("ghost", "sm")}
-          >
-            {t("agents.pairing.disconnect")}
-          </button>
-        </>
-      }
-    >
-      {!hideFolders && open === "folders" && (
-        <PairingFoldersFieldset pairing={pairing} state={folderState}>
-          <div className="mt-2">
-            <ProposeChoice
-              checked={folderState.propose}
-              onChange={folderState.changePropose}
-              noFolders={folderState.all}
-            />
-          </div>
-        </PairingFoldersFieldset>
-      )}
-      {open === "activity" && (
-        <ol
-          data-testid="agent-activity"
-          className="mb-2 flex max-h-64 flex-col gap-1 overflow-y-auto"
-        >
-          {activity?.length === 0 && (
-            <li className="text-small leading-[18px] text-ink-meta">
-              {t("agents.activity.empty")}
-            </li>
-          )}
-          {activity?.map((call) => (
-            <li
-              key={call.id}
-              data-testid="agent-activity-call"
-              data-outcome={call.outcome}
-              className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-ui leading-5"
-            >
-              <span className="text-ink-meta">{timeWords(call.at, language)}</span>
-              <span className="break-words text-ink-secondary">{activityWords(call, t)}</span>
-              {call.request !== null && (
-                <details data-testid="agent-activity-request" className="col-start-2">
-                  <summary className="cursor-pointer text-small leading-[18px] text-ink-meta">
-                    {t("agents.activity.request")}
-                  </summary>
-                  <p className="mt-1 text-small leading-[18px] whitespace-pre-wrap break-words text-ink-secondary">
-                    {call.request}
-                  </p>
-                </details>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-      <details>
-        <summary className="cursor-pointer text-small leading-[18px] text-ink-meta">
-          {t("agents.pairing.details")}
-        </summary>
-        <button
-          type="button"
-          data-testid="agent-copy-settings"
-          onClick={() => void copySettings("settings")}
-          className={`${buttonStyle("ghost", "sm")} mt-1`}
-        >
-          {copied === "settings" ? t("agents.pairing.copied") : t("agents.pairing.copySettings")}
-        </button>
-        {takesParts(pairing.client) && <LaunchDetails pairingId={pairing.id} />}
-        {!skillInstalled && (
-          <>
-            <button
-              type="button"
-              data-testid="agent-copy-skill"
-              onClick={() => void copySettings("skill")}
-              className={`${buttonStyle("ghost", "sm")} mt-1 ml-2`}
-            >
-              {copied === "skill" ? t("agents.pairing.copied") : t("agents.pairing.copySkill")}
-            </button>
-            <p className="mt-1 text-small leading-[18px] text-ink-meta">
-              {t("agents.pairing.copySkill.hint")}
-            </p>
-          </>
+        </div>
+        {!hideFolders && open === "folders" && (
+          <PairingFoldersFieldset pairing={pairing} state={folderState}>
+            <div className="mt-2">
+              <ProposeChoice
+                checked={folderState.propose}
+                onChange={folderState.changePropose}
+                noFolders={folderState.all}
+              />
+            </div>
+          </PairingFoldersFieldset>
         )}
-      </details>
-    </SettingsRow>
+        {open === "activity" && (
+          <ol
+            data-testid="agent-activity"
+            className="mb-2 flex max-h-64 flex-col gap-1 overflow-y-auto"
+          >
+            {activity?.length === 0 && (
+              <li className="text-small leading-[18px] text-ink-meta">
+                {t("agents.activity.empty")}
+              </li>
+            )}
+            {activity?.map((call) => (
+              <li
+                key={call.id}
+                data-testid="agent-activity-call"
+                data-outcome={call.outcome}
+                className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-ui leading-5"
+              >
+                <span className="text-ink-meta">{timeWords(call.at, language)}</span>
+                <span className="break-words text-ink-secondary">{activityWords(call, t)}</span>
+                {call.request !== null && (
+                  <details data-testid="agent-activity-request" className="col-start-2">
+                    <summary className="cursor-pointer text-small leading-[18px] text-ink-meta">
+                      {t("agents.activity.request")}
+                    </summary>
+                    <p className="mt-1 text-small leading-[18px] whitespace-pre-wrap break-words text-ink-secondary">
+                      {call.request}
+                    </p>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+        <details>
+          <summary className="cursor-pointer text-small leading-[18px] text-ink-meta">
+            {t("agents.pairing.details")}
+          </summary>
+          <button
+            type="button"
+            data-testid="agent-copy-settings"
+            onClick={() => void copySettings("settings")}
+            className={`${buttonStyle("ghost", "sm")} mt-1`}
+          >
+            {copied === "settings" ? t("agents.pairing.copied") : t("agents.pairing.copySettings")}
+          </button>
+          {takesParts(pairing.client) && <LaunchDetails pairingId={pairing.id} />}
+          {!skillInstalled && (
+            <>
+              <button
+                type="button"
+                data-testid="agent-copy-skill"
+                onClick={() => void copySettings("skill")}
+                className={`${buttonStyle("ghost", "sm")} mt-1 ml-2`}
+              >
+                {copied === "skill" ? t("agents.pairing.copied") : t("agents.pairing.copySkill")}
+              </button>
+              <p className="mt-1 text-small leading-[18px] text-ink-meta">
+                {t("agents.pairing.copySkill.hint")}
+              </p>
+            </>
+          )}
+        </details>
+      </div>
+    </div>
   );
 }
 
