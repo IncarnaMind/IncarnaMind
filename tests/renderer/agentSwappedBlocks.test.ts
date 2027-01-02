@@ -1,7 +1,17 @@
 import type { Editor } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
+import { matchSentenceRun } from "../../src/core/agents/droppedSentenceMatch";
+import { POOL_WIN_SHARE } from "../../src/core/agents/movedKeeps";
+import { createMovedSentenceIndex } from "../../src/core/agents/movedSentenceIndex";
+import {
+  type SourceBlock,
+  type SourceSentence,
+  stripMarkdownForMatch,
+} from "../../src/core/agents/swappedBlocks";
 import { CITATION_NODE, FOOTNOTE_NODE, GENERATED_MARK } from "../../src/core/api";
+import { plainWordsOf } from "../../src/core/proposals/diff";
 import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
+import { sentenceSpans } from "../../src/shared/sentences";
 import { harbours } from "../helpers/agentChanges";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { boundEditor } from "../helpers/editor";
@@ -670,5 +680,265 @@ describe("Swapped and moved Blocks keep their own look, sources, and User owners
     } finally {
       await env.close();
     }
+  });
+});
+
+function bruteForceMatchMoved(
+  targetAt: number | null,
+  ownSentences: readonly SourceSentence[],
+  newText: string,
+  allSources: readonly SourceBlock[],
+) {
+  const shareOf = (oldWords: readonly string[], newWords: readonly string[]) => {
+    if (oldWords.length === 0 || newWords.length === 0) return 0;
+    const m = matchSentenceRun(oldWords, {
+      ownerAt: null,
+      words: newWords,
+      used: new Array<boolean>(newWords.length).fill(false),
+    });
+    return m ? m.matchedOutIndices.length / Math.max(oldWords.length, newWords.length) : 0;
+  };
+  const cleaned = stripMarkdownForMatch(newText).trim();
+  const rawSpans = sentenceSpans(cleaned);
+  const spans = rawSpans.length > 0 ? rawSpans : [{ from: 0, to: cleaned.length }];
+  const matchedSet = new Set<SourceBlock>();
+  const usedSentences = new Set<SourceSentence>();
+  const matchedSources: number[] = [];
+  const bySentence: (string | null)[] = [];
+  let nonEmpty = 0;
+  let otherCount = 0;
+  for (const span of spans) {
+    const piece = cleaned.slice(span.from, span.to).trim();
+    const newWords = plainWordsOf(piece);
+    if (newWords.length === 0) continue;
+    nonEmpty += 1;
+    let ownBest = 0;
+    for (const own of ownSentences) {
+      const s = shareOf(own.words, newWords);
+      if (s > ownBest) ownBest = s;
+    }
+    let best: { source: SourceBlock; sentence: SourceSentence; share: number } | null = null;
+    for (const src of allSources) {
+      if (src.at === targetAt) continue;
+      for (const sent of src.sentences) {
+        if (usedSentences.has(sent)) continue;
+        const s = shareOf(sent.words, newWords);
+        if (s >= POOL_WIN_SHARE && s > ownBest && (!best || s > best.share)) {
+          best = { source: src, sentence: sent, share: s };
+        }
+      }
+    }
+    if (best) {
+      otherCount += 1;
+      usedSentences.add(best.sentence);
+      if (!matchedSet.has(best.source)) {
+        matchedSet.add(best.source);
+        matchedSources.push(best.source.at);
+      }
+      bySentence.push(best.sentence.plain);
+    } else {
+      bySentence.push(null);
+    }
+  }
+  return {
+    hasAnyOther: otherCount > 0,
+    allFromOther: nonEmpty > 0 && otherCount === nonEmpty,
+    matchedSources,
+    bySentence,
+  };
+}
+
+function fakeSourceBlock(at: number, texts: readonly string[]): SourceBlock {
+  const sentences: SourceSentence[] = texts.map((plain, idx) => {
+    const words = plainWordsOf(plain);
+    return {
+      plain,
+      words,
+      tokens: [{ key: `b${at}:s${idx}`, text: plain }],
+    };
+  });
+  return {
+    at,
+    element: null as never,
+    kind: "paragraph",
+    selection: { plain: texts.join(" "), segments: [] } as never,
+    keeps: { selection: { citations: [], footnotes: [], figures: [] }, named: new Set() },
+    sentences,
+    allTokens: sentences.flatMap((s) => s.tokens),
+  };
+}
+
+describe("MovedSentenceIndex equivalence and bounded diff work", () => {
+  it("matches the brute-force loop on 240 seeded English and Chinese sentences (exact, edited, swapped, and tied)", () => {
+    let state = 1337;
+    const rnd = (n: number) => {
+      state = (state * 48271) % 2147483647;
+      return state % n;
+    };
+    const enWords =
+      "harbour crane contract supplier delivery june july budget review schedule cost ferry terminal quay engineer survey report risk permit barge steel concrete lighting cable power meter yard crew safety audit invoice payment".split(
+        " ",
+      );
+    const zhWords = [
+      "吊机",
+      "码头",
+      "预算",
+      "合同",
+      "驳船",
+      "工期",
+      "检测",
+      "钢材",
+      "电力",
+      "照明",
+      "安全",
+      "验收",
+      "交付",
+      "审计",
+      "维护",
+      "成本",
+      "船员",
+      "培训",
+      "方案",
+      "计划",
+      "设备",
+      "泊位",
+      "港口",
+      "运输",
+    ];
+    const makeEn = (id: number) => {
+      const len = 8 + rnd(7);
+      const words = Array.from({ length: len }, () => enWords[rnd(enWords.length)] as string);
+      return `${words[0]?.[0]?.toUpperCase()}${words[0]?.slice(1)} ${words.slice(1).join(" ")} ${id}.`;
+    };
+    const makeZh = (id: number) => {
+      const len = 6 + rnd(5);
+      const words = Array.from({ length: len }, () => zhWords[rnd(zhWords.length)] as string);
+      return `${words.join("")}第${id}项。`;
+    };
+
+    const blocks: SourceBlock[] = [];
+    const blockTexts: string[][] = [];
+    for (let b = 0; b < 60; b++) {
+      const isZh = b >= 30;
+      // Intentionally duplicate one sentence across two blocks to exercise tie-breaking order
+      const sents = Array.from({ length: 4 }, (_, j) =>
+        b === 12 && j === 0
+          ? (blockTexts[3]?.[0] ?? makeEn(b * 10 + j))
+          : b === 42 && j === 0
+            ? (blockTexts[33]?.[0] ?? makeZh(b * 10 + j))
+            : isZh
+              ? makeZh(b * 10 + j)
+              : makeEn(b * 10 + j),
+      );
+      blockTexts.push(sents);
+      blocks.push(fakeSourceBlock(b, sents));
+    }
+
+    const mutateEn = (s: string, drops: number) => {
+      const body = s.slice(0, -1).split(" ");
+      for (let d = 0; d < drops && body.length > 3; d++) {
+        const pos = rnd(body.length);
+        if (rnd(2) === 0) body[pos] = enWords[rnd(enWords.length)] as string;
+        else body.splice(pos, 1);
+      }
+      return `${body.join(" ")}.`;
+    };
+    const mutateZh = (s: string, drops: number) => {
+      const chars = [...s.slice(0, -1)];
+      for (let d = 0; d < drops && chars.length > 4; d++) {
+        const pos = rnd(chars.length);
+        if (rnd(2) === 0) chars[pos] = zhWords[rnd(zhWords.length)]?.[0] ?? "新";
+        else chars.splice(pos, 1);
+      }
+      return `${chars.join("")}。`;
+    };
+
+    const index = createMovedSentenceIndex(blocks);
+    for (let b = 0; b < blocks.length; b++) {
+      const isZh = b >= 30;
+      const donorIdx = isZh ? 30 + ((b - 30 + 7) % 30) : (b + 7) % 30;
+      const ownTexts = blockTexts[b] ?? [];
+      const donorTexts = blockTexts[donorIdx] ?? [];
+      const newSents = [0, 1, 2, 3].map((j) => {
+        const mode = (b + j) % 6;
+        if (mode === 0) return ownTexts[j] as string;
+        if (mode === 1) return donorTexts[j] as string;
+        if (mode === 2) {
+          return isZh ? mutateZh(donorTexts[j] as string, 2) : mutateEn(donorTexts[j] as string, 2);
+        }
+        if (mode === 3) {
+          return isZh ? mutateZh(donorTexts[j] as string, 5) : mutateEn(donorTexts[j] as string, 5);
+        }
+        if (mode === 4) {
+          return isZh ? mutateZh(ownTexts[j] as string, 2) : mutateEn(ownTexts[j] as string, 2);
+        }
+        return isZh ? makeZh(9000 + b * 10 + j) : makeEn(9000 + b * 10 + j);
+      });
+      const newText = newSents.join(isZh ? "" : " ");
+      const own = blocks[b]?.sentences ?? [];
+      const expected = bruteForceMatchMoved(b, own, newText, blocks);
+      const actual = index.match(b, own, newText);
+      expect(actual.hasAnyOther).toBe(expected.hasAnyOther);
+      expect(actual.allFromOther).toBe(expected.allFromOther);
+      expect(actual.matchedSources.map((s) => s.at)).toEqual(expected.matchedSources);
+      expect(actual.bySentence.map((entry) => entry.tokens?.[0]?.text ?? null)).toEqual(
+        expected.bySentence,
+      );
+    }
+  });
+
+  it("bounds word-diff calls to a small multiple of sentences on 120-paragraph calls and caches repeats", () => {
+    const vocab =
+      "harbour crane contract supplier delivery June July budget review schedule cost ferry terminal quay engineer survey report change order risk insurance permit noise traffic barge steel concrete paint lighting cable power meter storage yard gate shift crew training safety audit invoice payment penalty warranty spare part repair".split(
+        " ",
+      );
+    let seed = 127;
+    const rnd = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const makeSent = (k: number) => {
+      const n = 12 + rnd(10);
+      const words = Array.from({ length: n }, () => vocab[rnd(vocab.length)] as string);
+      return `${words[0]?.[0]?.toUpperCase()}${words[0]?.slice(1)} ${words.slice(1).join(" ")} ${k}.`;
+    };
+    const count = 120;
+    const paraSents = Array.from({ length: count }, (_, i) =>
+      Array.from({ length: 5 }, (_, j) => makeSent(i * 10 + j)),
+    );
+    const sources = paraSents.map((sents, i) => fakeSourceBlock(i, sents));
+    const totalSentences = count * 5;
+
+    // 1. One word changed in each of 120 paragraphs (600 sentences; brute force would run ~360,000 diffs)
+    const idxWord = createMovedSentenceIndex(sources);
+    const wordTexts = paraSents.map((sents) => sents.join(" ").replace(/^\w+/, "Updated"));
+    for (let i = 0; i < count; i++) {
+      idxWord.match(i, sources[i]?.sentences ?? [], wordTexts[i] as string);
+    }
+    const diffsAfterFirstPass = idxWord.diffCount;
+    expect(diffsAfterFirstPass).toBeLessThanOrEqual(totalSentences * 2);
+
+    // Repeating all 120 queries (e.g. detectSwappedListToPlain -> rewrite -> resolveMovedBlockSources) hits cache with 0 new diffs
+    for (let i = 0; i < count; i++) {
+      idxWord.match(i, sources[i]?.sentences ?? [], wordTexts[i] as string);
+    }
+    expect(idxWord.diffCount).toBe(diffsAfterFirstPass);
+
+    // 2. All 120 paragraphs rewritten with fresh sentences
+    const idxNew = createMovedSentenceIndex(sources);
+    for (let i = 0; i < count; i++) {
+      const fresh = Array.from({ length: 5 }, (_, j) => makeSent((i + 500) * 10 + j)).join(" ");
+      idxNew.match(i, sources[i]?.sentences ?? [], fresh);
+    }
+    expect(idxNew.diffCount).toBeLessThanOrEqual(totalSentences * 2);
+
+    // 3. All 120 paragraphs moved by 7 places (exact-match fast path: 0 diffs)
+    const idxSwap = createMovedSentenceIndex(sources);
+    for (let i = 0; i < count; i++) {
+      const movedText = (paraSents[(i + 7) % count] ?? []).join(" ");
+      const plan = idxSwap.match(i, sources[i]?.sentences ?? [], movedText);
+      expect(plan.allFromOther).toBe(true);
+    }
+    expect(idxSwap.diffCount).toBe(0);
   });
 });

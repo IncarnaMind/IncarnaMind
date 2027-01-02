@@ -125,10 +125,8 @@ import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableD
 import {
   acceptedNode,
   pastAdded,
-  pendingBeside,
   rebuiltPlaceOf,
   replaceEmptyLines,
-  squareUp,
   topIndex,
   wordsAfter,
 } from "./checklistChanges";
@@ -174,6 +172,7 @@ import {
 } from "./movedKeeps";
 import { type RemovedListItem, removedListItemOf, restoreMovedLists } from "./movedLists";
 import { rowsShown } from "./movedNames";
+import { createMovedSentenceIndex } from "./movedSentenceIndex";
 import {
   addingProposal,
   emptyLines,
@@ -212,7 +211,6 @@ import {
 import {
   detectSwappedListToPlain,
   type MovedSentencePlan,
-  matchMovedSentences,
   movedPoolFor,
   type SourceBlock,
   sourceBlockOf,
@@ -239,6 +237,7 @@ import {
   tableTextOf,
   unmadeRows,
 } from "./tableChanges";
+import { pendingBeside, squareUp } from "./tableSquareUp";
 import { emptyTab, holdsTab, openTabs, placeTabs } from "./tabs";
 import { blockedUnkeptOwnIds } from "./unkeptTyped";
 import { withoutStaleCites } from "./updateCitationFiles";
@@ -1794,7 +1793,7 @@ export function newBlocks(
   const placedTabs = placeTabs(nodes);
   const segs = keeps?.replace && keeps.selection.segments ? keeps.selection.segments : [];
   const restored =
-    segs.length > 0 || keeps?.extraFormatTokens?.length || keeps?.movedPool?.allSources.length
+    segs.length > 0 || keeps?.extraFormatTokens?.length || keeps?.movedPool?.index.sources.length
       ? restoreReplacedInline(
           placedTabs,
           segs,
@@ -2444,9 +2443,10 @@ function writeChanges(
     const heldPara = note.paragraphs[listPlan.heldAt];
     if (heldPara) throw new HeldParagraph(heldPara, "waiting");
   }
+  const movedIndex = createMovedSentenceIndex(sourceBlocks);
   const swappedLists = detectSwappedListToPlain(
     pendingRewrites.filter((p) => !listPlan.claimedAt.has(p.at)),
-    sourceBlocks,
+    movedIndex,
     sourceByAt,
   );
   for (const rep of swappedLists.replacements) {
@@ -2464,12 +2464,7 @@ function writeChanges(
     const rawText = pending.inAnyTable ? unescapeTableCell(pending.text) : pending.text;
     const moved =
       !pending.remove && pending.part === "whole" && sourceBlocks.length > 1
-        ? matchMovedSentences(
-            pending.at,
-            sourceByAt.get(pending.at)?.sentences ?? [],
-            rawText,
-            sourceBlocks,
-          )
+        ? movedIndex.match(pending.at, sourceByAt.get(pending.at)?.sentences ?? [], rawText)
         : undefined;
     const written = pending.remove
       ? { text: "", fresh: new Map<number, Attributes>(), kept: [], selection: pending.selection }
@@ -2575,7 +2570,7 @@ function writeChanges(
         targetAt: at,
         text,
         ownSource: sourceByAt.get(at),
-        sourceBlocks,
+        movedIndex,
         removedPool,
         baseKeeps: formats.forReplace(keeps, at),
         attach: attachRemovedPool,
@@ -2617,7 +2612,7 @@ function writeChanges(
           targetAt: null,
           text,
           ownSource: undefined,
-          sourceBlocks,
+          movedIndex,
           removedPool,
           baseKeeps: formats.forAddition(keeps, after, options.newId, emptyKeeps),
           emptyKeeps,
@@ -2663,14 +2658,13 @@ function writeChanges(
             targetAt: item.at,
             text: item.markdown,
             ownSource: sourceByAt.get(item.at),
-            sourceBlocks,
+            movedIndex,
             removedPool,
             baseKeeps: formats.forReplace(k, item.at),
             attach: attachRemovedPool,
             extendPool: movedPoolFor,
           }),
         );
-        if (item.sameWords) return each.nodes;
         citedAnew.push(...each.cited);
         tallyKept(placed, item.paragraph, options.request, each.kept);
         return each.nodes;

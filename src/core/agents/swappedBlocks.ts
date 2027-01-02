@@ -11,11 +11,11 @@ import { kindOf, readBlockMarker } from "../proposals/blockKinds";
 import { plainWordsOf } from "../proposals/diff";
 import { inlineFormulaClose } from "../proposals/inlineFormula";
 import type { Selection } from "../proposals/write";
-import { matchSentenceRun } from "./droppedSentenceMatch";
 import type { FormattingOldToken } from "./keptFormatting";
 import { listItemOf } from "./listKindChanges";
-import { POOL_WIN_SHARE, type RemovedKeepsEntry } from "./movedKeeps";
+import type { RemovedKeepsEntry } from "./movedKeeps";
 import type { KeptSelection } from "./movedKeepsTally";
+import { createMovedSentenceIndex, type MovedSentenceIndex } from "./movedSentenceIndex";
 
 export interface SourceSentence {
   readonly words: readonly string[];
@@ -126,93 +126,19 @@ export function stripMarkdownForMatch(text: string): string {
     .replace(/(\*\*|__|~~|\*|`)/g, "");
 }
 
-function sentenceShare(oldWords: readonly string[], newWords: readonly string[]): number {
-  if (oldWords.length === 0 || newWords.length === 0) return 0;
-  const matched = matchSentenceRun(oldWords, {
-    ownerAt: null,
-    words: newWords,
-    used: new Array<boolean>(newWords.length).fill(false),
-  });
-  if (!matched) return 0;
-  return matched.matchedOutIndices.length / Math.max(oldWords.length, newWords.length);
-}
-
 /**
  * Compares each sentence of `newText` against `ownSentences` and against every other Block in
- * `allSources`. A sentence matching another Block at `>= POOL_WIN_SHARE` (0.6) and better than
- * its own Block takes its look, source, and User ownership from that Block and nothing from its own.
+ * `sources` (accepting a pre-built per-call `MovedSentenceIndex` or raw `SourceBlock[]`).
  */
 export function matchMovedSentences(
   targetAt: number | null,
   ownSentences: readonly SourceSentence[],
   newText: string,
-  allSources: readonly SourceBlock[],
+  sources: MovedSentenceIndex | readonly SourceBlock[],
 ): MovedSentencePlan {
-  const cleaned = stripMarkdownForMatch(newText).trim();
-  if (cleaned === "" || allSources.length === 0) {
-    return {
-      hasAnyOther: false,
-      allFromOther: false,
-      matchedSources: [],
-      otherTokens: [],
-      bySentence: [],
-    };
-  }
-  const rawSpans = sentenceSpans(cleaned);
-  const spans = rawSpans.length > 0 ? rawSpans : [{ from: 0, to: cleaned.length }];
-  const matchedSet = new Set<SourceBlock>();
-  const usedSentences = new Set<SourceSentence>();
-  const matchedSources: SourceBlock[] = [];
-  const otherTokens: FormattingOldToken[] = [];
-  const bySentence: MovedSentenceMatch[] = [];
-  let nonEmpty = 0;
-  let otherCount = 0;
-
-  for (const span of spans) {
-    const piece = cleaned.slice(span.from, span.to).trim();
-    const newWords = plainWordsOf(piece);
-    if (newWords.length === 0) continue;
-    nonEmpty += 1;
-
-    let ownBest = 0;
-    for (const own of ownSentences) {
-      const share = sentenceShare(own.words, newWords);
-      if (share > ownBest) ownBest = share;
-    }
-
-    let best: { source: SourceBlock; sentence: SourceSentence; share: number } | null = null;
-    for (const src of allSources) {
-      if (src.at === targetAt) continue;
-      for (const sent of src.sentences) {
-        if (usedSentences.has(sent)) continue;
-        const share = sentenceShare(sent.words, newWords);
-        if (share >= POOL_WIN_SHARE && share > ownBest && (!best || share > best.share)) {
-          best = { source: src, sentence: sent, share };
-        }
-      }
-    }
-
-    if (best) {
-      otherCount += 1;
-      usedSentences.add(best.sentence);
-      if (!matchedSet.has(best.source)) {
-        matchedSet.add(best.source);
-        matchedSources.push(best.source);
-      }
-      otherTokens.push(...best.sentence.tokens);
-      bySentence.push({ words: newWords, tokens: best.sentence.tokens });
-    } else {
-      bySentence.push({ words: newWords, tokens: null });
-    }
-  }
-
-  return {
-    hasAnyOther: otherCount > 0,
-    allFromOther: nonEmpty > 0 && otherCount === nonEmpty,
-    matchedSources,
-    otherTokens,
-    bySentence,
-  };
+  const index: MovedSentenceIndex =
+    "match" in sources ? sources : createMovedSentenceIndex(sources);
+  return index.match(targetAt, ownSentences, newText);
 }
 
 /** Extends `removedPool` with changed `SourceBlock`s that donated sentences to this target. */
@@ -258,7 +184,7 @@ export function detectSwappedListToPlain(
     readonly remove: boolean;
     readonly part: unknown;
   }[],
-  allSources: readonly SourceBlock[],
+  movedIndex: MovedSentenceIndex,
   sourceByAt: ReadonlyMap<number, SourceBlock>,
 ): { claimedAt: Set<number>; replacements: SwappedListReplacement[] } {
   const byList = new Map<Y.XmlElement, (typeof pending)[number][]>();
@@ -282,7 +208,7 @@ export function detectSwappedListToPlain(
     if (single?.part !== "whole") continue;
     if (readBlockMarker(single.text.trimStart()) !== null) continue;
     const own = sourceByAt.get(single.at);
-    const match = matchMovedSentences(single.at, own?.sentences ?? [], single.text, allSources);
+    const match = movedIndex.match(single.at, own?.sentences ?? [], single.text);
     if (!match.allFromOther || match.matchedSources.length !== 1) continue;
     const donor = match.matchedSources[0];
     if (

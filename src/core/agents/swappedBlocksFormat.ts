@@ -15,17 +15,13 @@ import {
   isWordText,
 } from "./keptFormatting";
 import { POOL_WIN_SHARE } from "./movedKeeps";
-import {
-  type MovedSentencePlan,
-  matchMovedSentences,
-  type SourceBlock,
-  type SourceSentence,
-} from "./swappedBlocks";
+import type { MovedSentenceIndex } from "./movedSentenceIndex";
+import type { MovedSentencePlan, SourceBlock, SourceSentence } from "./swappedBlocks";
 
 export interface MovedBlockPool {
   readonly targetAt: number | null;
   readonly ownSentences: readonly SourceSentence[];
-  readonly allSources: readonly SourceBlock[];
+  readonly index: MovedSentenceIndex;
 }
 
 /** Resolves per-textblock moved source tokens for `carryKeptFormattingInBlocks`. */
@@ -37,7 +33,7 @@ export function resolveMovedBlockSources(
     number,
     { tokens: readonly FormattingOldToken[]; keepEmphasis: boolean }
   >();
-  if (!movedPool || movedPool.allSources.length === 0) return blockMoved;
+  if (!movedPool || movedPool.index.sources.length === 0) return blockMoved;
   for (let b = 0; b < textblocks.length; b++) {
     const tb = textblocks[b];
     if (!tb) continue;
@@ -49,12 +45,7 @@ export function resolveMovedBlockSources(
         if (child.marks?.some((m) => EMPHASIS_MARKS.has(m.type))) hasExplicitEmphasis = true;
       }
     }
-    const match = matchMovedSentences(
-      movedPool.targetAt,
-      movedPool.ownSentences,
-      plain,
-      movedPool.allSources,
-    );
+    const match = movedPool.index.match(movedPool.targetAt, movedPool.ownSentences, plain);
     if (match.allFromOther && match.otherTokens.length > 0) {
       blockMoved.set(b, { tokens: match.otherTokens, keepEmphasis: !hasExplicitEmphasis });
     }
@@ -191,16 +182,16 @@ export function markCopiedFootnotes(node: NodeJSON, proposal: ProposalAttribute)
   return content ? { ...node, content } : node;
 }
 
-/** Attaches `movedPool` to `keeps` when `sourceBlocks` holds changed/removed Blocks. */
+/** Attaches `movedPool` to `keeps` when `index` holds enough changed/removed Blocks. */
 export function withMovedBlockPool<K extends { movedPool?: MovedBlockPool }>(
   keeps: K | undefined,
   targetAt: number | null,
   ownSentences: readonly SourceSentence[],
-  allSources: readonly SourceBlock[],
+  index: MovedSentenceIndex,
   minSources = 1,
 ): K | undefined {
-  if (!keeps || allSources.length < minSources) return keeps;
-  return { ...keeps, movedPool: { targetAt, ownSentences, allSources } };
+  if (!keeps || index.sources.length < minSources) return keeps;
+  return { ...keeps, movedPool: { targetAt, ownSentences, index } };
 }
 
 /** Resolves `movedPool` and extended `removedPool` for a `replace` or `add` in `writeChanges`. */
@@ -213,7 +204,7 @@ export function movedKeepsForWrite<
   targetAt: number | null;
   text: string;
   ownSource: SourceBlock | undefined;
-  sourceBlocks: readonly SourceBlock[];
+  movedIndex: MovedSentenceIndex;
   removedPool: readonly import("./movedKeeps").RemovedKeepsEntry[];
   baseKeeps: K | undefined;
   emptyKeeps?: () => K;
@@ -231,7 +222,7 @@ export function movedKeepsForWrite<
     targetAt,
     text,
     ownSource,
-    sourceBlocks,
+    movedIndex,
     removedPool,
     baseKeeps,
     emptyKeeps,
@@ -241,13 +232,13 @@ export function movedKeepsForWrite<
   const minSources = targetAt === null ? 1 : 2;
   const ownSentences = ownSource?.sentences ?? [];
   const moved =
-    text !== "" && sourceBlocks.length >= minSources
-      ? matchMovedSentences(targetAt, ownSentences, text, sourceBlocks)
+    text !== "" && movedIndex.sources.length >= minSources
+      ? movedIndex.match(targetAt, ownSentences, text)
       : undefined;
   const attached = attach(
     baseKeeps,
     extendPool(removedPool, moved?.matchedSources ?? []),
     emptyKeeps,
   );
-  return withMovedBlockPool(attached, targetAt, ownSentences, sourceBlocks, minSources);
+  return withMovedBlockPool(attached, targetAt, ownSentences, movedIndex, minSources);
 }
