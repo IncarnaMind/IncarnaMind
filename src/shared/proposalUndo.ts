@@ -42,6 +42,8 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
         });
       }
       const open = [...cols.entries()].sort(([a], [b]) => a - b);
+      const coveredColsByRow = new Map<number, Set<number>>();
+      let gridChanged = false;
       for (const [r, rowEl] of rows.entries()) {
         const rowGrid = grid[r];
         if (!rowGrid || !restored.has(rowEl)) continue;
@@ -58,10 +60,14 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
           rowGrid.cells.flatMap((cell, c) => (!drop.includes(c) && cell.ref ? [cell.ref.id] : [])),
         );
         if (rowGrid.ref) present.add(rowGrid.ref.id);
-        const missing = open.filter(([, ref]) => !present.has(ref.id));
+        const covered = coveredColsByRow.get(r);
+        const missing = open.filter(([col, ref]) => !present.has(ref.id) && !covered?.has(col));
+        const liveWidth = gridChanged
+          ? (layoutGrid(gridOf(table)).widths[r] ?? 0)
+          : (widths[r] ?? 0);
         if (
           (drop.length === 0 && missing.length === 0) ||
-          (widths[r] ?? 0) - drop.length + missing.length !== baseWidth
+          liveWidth - drop.length + missing.length !== baseWidth
         )
           continue;
         for (const c of drop.reverse()) {
@@ -69,7 +75,21 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
           if (at >= 0) rowEl.delete(at, 1);
         }
         for (const [col, ref] of missing) {
-          insertCellAtCol(table, rowEl, col, () => emptyCellOf(rowEl, ref));
+          insertCellAtCol(
+            table,
+            rowEl,
+            col,
+            () => emptyCellOf(rowEl, ref),
+            (rowspan) => {
+              if (rowspan <= 1) return;
+              gridChanged = true;
+              for (let rr = r + 1; rr < Math.min(rows.length, r + rowspan); rr++) {
+                const colsSet = coveredColsByRow.get(rr) ?? new Set<number>();
+                colsSet.add(col);
+                coveredColsByRow.set(rr, colsSet);
+              }
+            },
+          );
         }
       }
     }

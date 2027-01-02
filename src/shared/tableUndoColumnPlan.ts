@@ -62,6 +62,7 @@ export function insertCellAtCol(
   row: Y.XmlElement,
   col: number,
   makeCell: () => Y.XmlElement,
+  onExpand?: (rowspan: number) => void,
 ): Y.XmlElement | null {
   const r = xmlChildren(table).indexOf(row);
   if (r < 0) return null;
@@ -75,6 +76,7 @@ export function insertCellAtCol(
     const span = spanOf(prev.getAttribute("colspan"));
     if (span > 1 && prevStart + span > col) {
       (prev as unknown as Y.XmlElement<Record<string, number>>).setAttribute("colspan", span + 1);
+      onExpand?.(spanOf(prev.getAttribute("rowspan")));
       return null;
     }
   }

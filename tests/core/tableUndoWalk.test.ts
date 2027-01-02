@@ -8,7 +8,12 @@
  */
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import {
+  ChangeRefused,
+  HeldParagraph,
+  namedNote,
+  proposeNamed,
+} from "../../src/core/agents/proposals";
 import { COMMENT_MARK, GENERATED_MARK, MIND_PROPOSAL_REQUESTS_FIELD } from "../../src/core/api";
 import { child, descendants, elements, parseXml } from "../../src/core/documents/formats/xml";
 import { markKeyOf } from "../../src/shared/markKeys";
@@ -205,8 +210,12 @@ async function runSeed(
         log.push(`suggest${["Row", "Col", "DelCol", "RowCol"][mode]}`);
         try {
           suggestTable(client, nextRows);
-        } catch {
-          log.push("(refused)");
+        } catch (error) {
+          if (error instanceof ChangeRefused || error instanceof HeldParagraph) {
+            log.push("(refused)");
+          } else {
+            throw error;
+          }
         }
       } else if (k < 6) {
         const waiting = pendingProposals(client.blocks);
@@ -476,6 +485,78 @@ describe("table Undo/Redo uniform rows walk", () => {
         undo.redo();
         expect(layoutGrid(gridOf(tbl)).widths).toEqual([4, 4, 4, 4]);
         expect(tableRows(tbl)[3]?.[3]).toBe("kept-note");
+      }
+
+      // Shape 4: restored rows containing a colspan+rowspan cell do not over-insert into continuation rows
+      for (const addSecondCol of [false, true]) {
+        const { client } = await importWordBytes(
+          core,
+          await createTempDataFolder(),
+          wordFile({
+            body:
+              wordTable([
+                ["Item", "2024"],
+                ["Apples", "10"],
+                ["Pears", "20"],
+                ["Plums", "30"],
+              ]) + paragraph("After."),
+          }),
+          { name: `SpanRestore-${addSecondCol ? "two" : "one"}.docx`, origin: "own" },
+        );
+        await client.settled();
+        const tbl = tableOf(client.blocks);
+        if (!tbl) throw new Error("Expected table");
+        // Merge the last two rows into one colspan=2, rowspan=2 cell and an empty continuation row.
+        client.doc.transact(() => {
+          const r2 = xmlChildren(tbl)[2];
+          const r3 = xmlChildren(tbl)[3];
+          if (!r2 || !r3) throw new Error("Expected merged rows");
+          const c0 = xmlChildren(r2)[0] as unknown as Y.XmlElement<Record<string, number>>;
+          c0.setAttribute("colspan", 2);
+          c0.setAttribute("rowspan", 2);
+          r2.delete(1, 1);
+          r3.delete(0, r3.length);
+        }, "agent");
+        expect(layoutGrid(gridOf(tbl)).widths).toEqual([2, 2, 2, 2]);
+
+        const undo = withProposalUndo(
+          new Y.UndoManager(client.blocks, {
+            trackedOrigins: new Set([null, "editor"]),
+            captureTimeout: 0,
+          }),
+        );
+        // Delete the merged pair in one editor transaction.
+        client.doc.transact(() => {
+          tbl.delete(2, 2);
+        }, "editor");
+        expect(layoutGrid(gridOf(tbl)).widths).toEqual([2, 2]);
+
+        // Suggest one (or two) open columns across the remaining rows.
+        suggestTable(
+          client,
+          addSecondCol
+            ? [
+                ["Item", "Mid", "2024", "End"],
+                ["Apples", "5", "10", "15"],
+              ]
+            : [
+                ["Item", "Mid", "2024"],
+                ["Apples", "5", "10"],
+              ],
+        );
+
+        undo.undo();
+        const expectedWidth = addSecondCol ? 4 : 3;
+        expect(layoutGrid(gridOf(tbl)).widths).toEqual([
+          expectedWidth,
+          expectedWidth,
+          expectedWidth,
+          expectedWidth,
+        ]);
+        const mergedCell = xmlChildren(xmlChildren(tbl)[2] as Y.XmlElement)[0];
+        expect(mergedCell?.getAttribute("colspan")).toBe(3);
+        expect(mergedCell?.getAttribute("rowspan")).toBe(2);
+        expect(xmlChildren(xmlChildren(tbl)[3] as Y.XmlElement).length).toBe(addSecondCol ? 1 : 0);
       }
     } finally {
       core.close();

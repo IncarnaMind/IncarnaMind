@@ -250,13 +250,36 @@ function applyRestorations(
         columnInsertProposalAt(table, plan.editedRows, col),
       );
       const restoredRows = restoredRowsByTable.get(table);
+      const coveredColsByRow = new Map<number, Set<number>>();
+      let gridChanged = false;
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r] as Y.XmlElement;
         if (plan.editedRows.has(row) || restoredRows?.has(row) || !isInsertRow(row)) continue;
-        if ((widths[r] ?? 0) + effectiveCols.length !== baseWidth) continue;
-        effectiveCols.forEach((col, i) => {
-          insertCellAtCol(table, row, col, () => emptyCellOf(row, colRefs[i]));
-        });
+        const covered = coveredColsByRow.get(r);
+        const needed = effectiveCols.flatMap((col, i) =>
+          covered?.has(col) ? [] : [{ col, ref: colRefs[i] }],
+        );
+        const liveWidth = gridChanged
+          ? (layoutGrid(gridOf(table)).widths[r] ?? 0)
+          : (widths[r] ?? 0);
+        if (needed.length === 0 || liveWidth + needed.length !== baseWidth) continue;
+        for (const { col, ref } of needed) {
+          insertCellAtCol(
+            table,
+            row,
+            col,
+            () => emptyCellOf(row, ref),
+            (rowspan) => {
+              if (rowspan <= 1) return;
+              gridChanged = true;
+              for (let rr = r + 1; rr < Math.min(rows.length, r + rowspan); rr++) {
+                const colsSet = coveredColsByRow.get(rr) ?? new Set<number>();
+                colsSet.add(col);
+                coveredColsByRow.set(rr, colsSet);
+              }
+            },
+          );
+        }
       }
     }
   }, "agent");
