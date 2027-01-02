@@ -887,4 +887,319 @@ describe("Undo and Redo caret placement", () => {
     expect(editor.state.selection).toBeInstanceOf(TextSelection);
     expect(editor.state.doc.textContent).toBe("Notice is forty-five days.");
   });
+
+  it("picks the nearest shown inline boundary on Undo/Redo (tie goes left) while keeping directional arrows", () => {
+    const before = "Shown before. ";
+    const hiddenLong = "x".repeat(100);
+    const after = " Shown after.";
+    const { editor, undoManager } = openEditor({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          attrs: { id: "rw-long" },
+          content: [
+            {
+              type: "text",
+              text: before,
+              marks: [
+                {
+                  type: PROPOSAL_INSERT_MARK,
+                  attrs: { id: "chg-long", request: "req-long" },
+                },
+                { type: GENERATED_MARK },
+              ],
+            },
+            {
+              type: "text",
+              text: hiddenLong,
+              marks: [
+                {
+                  type: PROPOSAL_DELETE_MARK,
+                  attrs: { id: "chg-long", request: "req-long" },
+                },
+              ],
+            },
+            {
+              type: "text",
+              text: after,
+              marks: [
+                {
+                  type: PROPOSAL_INSERT_MARK,
+                  attrs: { id: "chg-long", request: "req-long" },
+                },
+                { type: GENERATED_MARK },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const para = findBlock(editor, "rw-long");
+    const leftBound = para.start + before.length;
+    const rightBound = leftBound + hiddenLong.length;
+    expect(hiddenProposalRanges(editor.state)).toContainEqual({
+      from: leftBound,
+      to: rightBound,
+      kind: "inline",
+    });
+
+    // Near left boundary on Undo/Redo -> lands at leftBound (not rightBound 100 chars away).
+    editor.view.dispatch(
+      editor.state.tr
+        .setSelection(TextSelection.create(editor.state.doc, leftBound + 2))
+        .setMeta(ySyncPluginKey, { isUndoRedoOperation: true }),
+    );
+    expect(editor.state.selection.from).toBe(leftBound);
+
+    // Near right boundary on Undo/Redo -> lands at rightBound.
+    editor.view.dispatch(
+      editor.state.tr
+        .setSelection(TextSelection.create(editor.state.doc, rightBound - 2))
+        .setMeta(ySyncPluginKey, { isUndoRedoOperation: true }),
+    );
+    expect(editor.state.selection.from).toBe(rightBound);
+
+    // Exact tie (midpoint) on Undo/Redo -> takes the left boundary.
+    editor.view.dispatch(
+      editor.state.tr
+        .setSelection(TextSelection.create(editor.state.doc, leftBound + 50))
+        .setMeta(ySyncPluginKey, { isUndoRedoOperation: true }),
+    );
+    expect(editor.state.selection.from).toBe(leftBound);
+
+    // Real edit while original shown, then hide original and Undo -> lands at leftBound.
+    setCaret(editor, leftBound);
+    const orig = proposalOriginalAt(editor.state);
+    expect(orig).not.toBeNull();
+    if (orig) toggleProposalOriginal(editor, orig.key);
+    setCaret(editor, leftBound + 1);
+    undoManager.stopCapturing();
+    typeText(editor, "a");
+    if (orig) toggleProposalOriginal(editor, orig.key);
+    undoInNote(editor);
+    expect(editor.state.selection.from).toBe(leftBound);
+
+    // Ordinary directional arrow movement still moves right to rightBound and left to leftBound.
+    setCaret(editor, leftBound);
+    setCaret(editor, leftBound + 1);
+    expect(editor.state.selection.from).toBe(rightBound);
+    setCaret(editor, rightBound - 1);
+    expect(editor.state.selection.from).toBe(leftBound);
+  });
+
+  it("never clamps a folded Answer Undo selection into an adjacent hidden removed paragraph (and vice versa)", () => {
+    const oldHeading = "Old section";
+    const newHeading = "New section";
+    const removedText = "Hidden removed paragraph beside folded answer.";
+    const { editor, undoManager } = openEditor(
+      {
+        type: "doc",
+        content: [
+          {
+            type: QUESTION_BLOCK,
+            attrs: { id: "q-combo", prompt: "Folded question?" },
+            content: [{ type: "text", text: "Folded question?" }],
+          },
+          {
+            type: ANSWER_BLOCK,
+            attrs: { id: "a-combo", questionId: "q-combo" },
+            content: [
+              {
+                type: "paragraph",
+                attrs: { id: "ans-combo" },
+                content: [{ type: "text", text: "Folded answer text." }],
+              },
+            ],
+          },
+          {
+            type: "heading",
+            attrs: { id: "h-combo", level: 2 },
+            content: [
+              {
+                type: "text",
+                text: oldHeading,
+                marks: [{ type: PROPOSAL_DELETE_MARK, attrs: { id: "chg-hc", request: "req-c" } }],
+              },
+              {
+                type: "text",
+                text: newHeading,
+                marks: [
+                  { type: PROPOSAL_INSERT_MARK, attrs: { id: "chg-hc", request: "req-c" } },
+                  { type: GENERATED_MARK },
+                ],
+              },
+            ],
+          },
+          {
+            type: "paragraph",
+            attrs: {
+              id: "rem-combo",
+              [PROPOSAL_ATTRIBUTE]: blockProposal(
+                { id: "chg-remc", request: "req-c" },
+                "delete",
+                removedText,
+              ),
+            },
+            content: [{ type: "text", text: removedText }],
+          },
+          {
+            type: "paragraph",
+            attrs: {
+              id: "new-combo",
+              [PROPOSAL_ATTRIBUTE]: blockProposal(
+                { id: "chg-newc", request: "req-c" },
+                "insert",
+                "Visible after removed.",
+              ),
+            },
+            content: [{ type: "text", text: "Visible after removed." }],
+          },
+        ],
+      },
+      "mind-fold-plus-hidden",
+    );
+
+    // Put the removed paragraph right next to the folded Answer by editing inside the Answer, folding, and also testing a range with one end in folded Answer and the other in the removed paragraph.
+    expect(hiddenProposalRanges(editor.state).some((h) => h.kind === "block")).toBe(true);
+    const ans = findBlock(editor, "ans-combo");
+    setCaret(editor, ans.end);
+    undoManager.stopCapturing();
+    typeText(editor, " edited");
+    toggleFold(editor, "q-combo");
+    expect(isQuestionFolded(editor.state, "q-combo")).toBe(true);
+
+    // Undo while folded: caret lands at a shown place outside both a-combo and rem-combo, and typing lands in the Note.
+    undoInNote(editor);
+    expect(isQuestionFolded(editor.state, "q-combo")).toBe(true);
+    const remRange = findBlock(editor, "rem-combo");
+    const ansNode = findNode(editor, "a-combo");
+    expect(
+      editor.state.selection.from > ansNode.pos && editor.state.selection.from < ansNode.end,
+    ).toBe(false);
+    expect(
+      editor.state.selection.from >= remRange.pos &&
+        editor.state.selection.from <= remRange.end + 1,
+    ).toBe(false);
+    assertNotInHiddenProposal(editor);
+    const beforeType = editor.state.doc.textContent;
+    typeText(editor, "Z");
+    expect(editor.state.doc.textContent).toContain("Z");
+    expect(editor.state.doc.textContent).not.toBe(beforeType);
+
+    // Now put the folded Answer directly BEFORE the removed paragraph (no heading between them)
+    // and test an Undo/Redo range whose head sits inside the folded Answer and anchor sits in the removed paragraph.
+    const { editor: adjEd, undoManager: adjUm } = openEditor(
+      {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { id: "h-adj", level: 2 },
+            content: [
+              {
+                type: "text",
+                text: oldHeading,
+                marks: [{ type: PROPOSAL_DELETE_MARK, attrs: { id: "chg-ha", request: "req-a" } }],
+              },
+              {
+                type: "text",
+                text: newHeading,
+                marks: [
+                  { type: PROPOSAL_INSERT_MARK, attrs: { id: "chg-ha", request: "req-a" } },
+                  { type: GENERATED_MARK },
+                ],
+              },
+            ],
+          },
+          {
+            type: QUESTION_BLOCK,
+            attrs: { id: "q-adj", prompt: "Q?" },
+            content: [{ type: "text", text: "Q?" }],
+          },
+          {
+            type: ANSWER_BLOCK,
+            attrs: { id: "a-adj", questionId: "q-adj" },
+            content: [
+              {
+                type: "paragraph",
+                attrs: { id: "ans-adj" },
+                content: [
+                  {
+                    type: "text",
+                    text: "A very long folded answer so its end is closer to the removed paragraph.",
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: "paragraph",
+            attrs: {
+              id: "rem-adj",
+              [PROPOSAL_ATTRIBUTE]: blockProposal(
+                { id: "chg-rema", request: "req-a" },
+                "delete",
+                removedText,
+              ),
+            },
+            content: [{ type: "text", text: removedText }],
+          },
+          {
+            type: "paragraph",
+            attrs: {
+              id: "new-adj",
+              [PROPOSAL_ATTRIBUTE]: blockProposal(
+                { id: "chg-newa", request: "req-a" },
+                "insert",
+                "Shown after.",
+              ),
+            },
+            content: [{ type: "text", text: "Shown after." }],
+          },
+        ],
+      },
+      "mind-fold-adjacent-hidden",
+    );
+    expect(hiddenProposalRanges(adjEd.state).some((h) => h.kind === "block")).toBe(true);
+    const ansAdj = findBlock(adjEd, "ans-adj");
+    // Edit near the END of ans-adj so right exit (into rem-adj!) is much closer than left exit (q-adj).
+    setCaret(adjEd, ansAdj.end);
+    adjUm.stopCapturing();
+    typeText(adjEd, "!");
+    toggleFold(adjEd, "q-adj");
+    expect(isQuestionFolded(adjEd.state, "q-adj")).toBe(true);
+
+    // Undo: folded Answer's right exit is rem-adj (hidden!), so clamp must skip rem-adj and land in a shown place!
+    undoInNote(adjEd);
+    const remAdj = findBlock(adjEd, "rem-adj");
+    const aAdj = findNode(adjEd, "a-adj");
+    expect(
+      adjEd.state.selection.from >= remAdj.pos && adjEd.state.selection.from <= remAdj.end + 1,
+    ).toBe(false);
+    expect(adjEd.state.selection.from > aAdj.pos && adjEd.state.selection.from < aAdj.end).toBe(
+      false,
+    );
+    assertNotInHiddenProposal(adjEd);
+    typeText(adjEd, "K");
+    expect(adjEd.state.doc.textContent).toContain("K");
+
+    // Non-empty Undo/Redo range: anchor in Q?, head near the end of folded Answer (closest right neighbor is rem-adj!).
+    const qAdj = findBlock(adjEd, "q-adj");
+    const ansAdjNow = findBlock(adjEd, "ans-adj");
+    adjEd.view.dispatch(
+      adjEd.state.tr
+        .setSelection(TextSelection.create(adjEd.state.doc, qAdj.start, ansAdjNow.end - 1))
+        .setMeta(ySyncPluginKey, { isUndoRedoOperation: true }),
+    );
+    const sel = adjEd.state.selection;
+    const remAdjNow = findBlock(adjEd, "rem-adj");
+    const aAdjNow = findNode(adjEd, "a-adj");
+    for (const end of [sel.anchor, sel.head]) {
+      expect(end > aAdjNow.pos && end < aAdjNow.end).toBe(false);
+      expect(end >= remAdjNow.pos && end <= remAdjNow.end + 1).toBe(false);
+    }
+    typeText(adjEd, "M");
+    expect(adjEd.state.doc.textContent).toContain("M");
+  });
 });

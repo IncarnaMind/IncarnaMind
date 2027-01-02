@@ -1,15 +1,10 @@
 import { type Editor, Extension } from "@tiptap/core";
-import {
-  type EditorState,
-  Plugin,
-  PluginKey,
-  Selection,
-  TextSelection,
-  type Transaction,
-} from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, QUESTION_BLOCK } from "../../../core/api";
+import { proposalRewritesKey } from "./changeOriginals";
+import { clampUndoRedoSelection, type FoldedRange } from "./shownCaretClamp";
 
 type Folded = ReadonlySet<string>;
 
@@ -44,73 +39,10 @@ export function questionFoldPlugin(mindId: string): Plugin<Folded> {
     },
     appendTransaction(trs, _before, state) {
       if (!trs.some((tr) => tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation === true)) return null;
-      const folded = questionFoldKey.getState(state);
-      if (!folded || folded.size === 0) return null;
-      const { doc, selection } = state;
-      const foldedRanges: { pos: number; end: number }[] = [];
-      doc.forEach((node, pos) => {
-        if (node.type.name === ANSWER_BLOCK && folded.has(node.attrs.questionId)) {
-          foldedRanges.push({ pos, end: pos + node.nodeSize });
-        }
-      });
+      const foldedRanges = foldedAnswerRanges(state);
       if (foldedRanges.length === 0) return null;
-      const foldedAt = (at: number) => foldedRanges.find((r) => at > r.pos && at < r.end);
-      const scan = (start: number, dir: -1 | 1): Selection | null => {
-        let at = start;
-        while (at >= 0 && at <= doc.content.size) {
-          const found = Selection.findFrom(doc.resolve(at), dir, true);
-          if (!found) return null;
-          const inside = foldedRanges.find((r) => found.from >= r.pos && found.from <= r.end);
-          if (!inside) return found;
-          const next = dir === -1 ? inside.pos : inside.end;
-          if (next === at) return null;
-          at = next;
-        }
-        return null;
-      };
-      const nearestShown = (at: number, hit: { pos: number; end: number }): Selection | null => {
-        const after = scan(hit.end, 1);
-        const before = scan(hit.pos, -1);
-        return after && before
-          ? Math.abs(after.from - at) <= Math.abs(at - before.from)
-            ? after
-            : before
-          : (after ?? before);
-      };
-      if (selection.empty) {
-        const hit = foldedAt(selection.from);
-        const next = hit ? nearestShown(selection.from, hit) : null;
-        return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
-      }
-      const wholeHit = foldedRanges.find((r) => selection.from === r.pos && selection.to === r.end);
-      if (wholeHit) {
-        const next = nearestShown(selection.from, wholeHit);
-        return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
-      }
-      const anchorHit = foldedAt(selection.anchor);
-      const headHit = foldedAt(selection.head);
-      if (!anchorHit && !headHit) return null;
-      if (anchorHit && headHit && anchorHit === headHit) {
-        const next = nearestShown(selection.head, headHit);
-        return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
-      }
-      const nextAnchor = anchorHit
-        ? (nearestShown(selection.anchor, anchorHit)?.from ?? null)
-        : selection.anchor;
-      const nextHead = headHit
-        ? (nearestShown(selection.head, headHit)?.from ?? null)
-        : selection.head;
-      if (nextAnchor === null || nextHead === null) {
-        const fallback = nextHead ?? nextAnchor;
-        return fallback !== null
-          ? state.tr
-              .setSelection(Selection.near(doc.resolve(fallback)))
-              .setMeta("addToHistory", false)
-          : null;
-      }
-      return state.tr
-        .setSelection(TextSelection.between(doc.resolve(nextAnchor), doc.resolve(nextHead)))
-        .setMeta("addToHistory", false);
+      const hidden = proposalRewritesKey.getState(state)?.hidden ?? [];
+      return clampUndoRedoSelection(state, hidden, foldedRanges);
     },
     props: {
       decorations(state) {
@@ -170,3 +102,16 @@ export function toggleFold(editor: Editor, questionId: string): void {
  */
 export const isQuestionFolded = (state: EditorState, questionId: string): boolean =>
   questionFoldKey.getState(state)?.has(questionId) ?? false;
+
+/** Top-level ranges of Answers currently hidden by a folded Question in `state`. */
+export function foldedAnswerRanges(state: EditorState): readonly FoldedRange[] {
+  const folded = questionFoldKey.getState(state);
+  if (!folded || folded.size === 0) return [];
+  const ranges: FoldedRange[] = [];
+  state.doc.forEach((node, pos) => {
+    if (node.type.name === ANSWER_BLOCK && folded.has(node.attrs.questionId)) {
+      ranges.push({ pos, end: pos + node.nodeSize });
+    }
+  });
+  return ranges;
+}
