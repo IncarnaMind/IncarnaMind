@@ -29,6 +29,7 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     why: "Read by a model: an instruction, a command's purpose, or a command's refusal as its Tool result",
     keys: [
+      "agents.pairing.keepHere.line",
       "comments.assistant.instruction",
       "meetings.template.sectionGuidance",
       "mindCheck.command.purpose",
