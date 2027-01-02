@@ -53,6 +53,8 @@ export interface ConversationFilesPromptOptions {
   readonly hasUserName?: boolean;
   /** The conversation's earlier messages, for a program that holds none of them (#5092). */
   readonly saidEarlier?: readonly string[];
+  /** True from the second message of a conversation on (resumed session or earlier turns). */
+  readonly followUp?: boolean;
   /** One short line noting when the selected words come from a waiting change. */
   readonly waitingSelection?: string;
 }
@@ -287,7 +289,11 @@ export function conversationFilesPromptOf(
     ...(empty || wholeNoteCheck || preloadedCheckTask !== undefined
       ? []
       : ["If they ask a question, answer it and leave the note as it is."]),
-    ...(quote !== "" || empty || wholeNoteCheck || preloadedCheckTask !== undefined
+    ...(options?.followUp !== true ||
+    quote !== "" ||
+    empty ||
+    wholeNoteCheck ||
+    preloadedCheckTask !== undefined
       ? []
       : [
           "A follow-up that names no place (“shorter”, “more formal”, “translate it”, “delete it”) is about the piece of text this conversation has been working on: what you added, or the part they last asked you to change. Leave their other text as it is.",

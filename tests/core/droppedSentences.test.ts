@@ -477,6 +477,61 @@ describe("dropped sentences on immediate propose_changes with nothing selected",
         changes: [{ paragraph: "¶1", text: "Bullet rewritten." }],
       },
       {
+        label: "three sentences reworded more formally in English (same sentence count)",
+        initial: [
+          {
+            id: "blk-1",
+            text: "Sales went up a lot this spring. We hired two folks for support. Next month looks busy.",
+          },
+          {
+            id: "blk-2",
+            text: "Background context paragraph kept intact so the note stays well under half rewritten during the formal rewrite test.",
+          },
+        ],
+        changes: [
+          {
+            paragraph: "¶1",
+            text: "Quarterly revenue expanded substantially during the first period. Two additional specialists joined customer operations. Elevated demand is anticipated in the upcoming cycle.",
+          },
+        ],
+      },
+      {
+        label: "three sentences reworded more formally in Chinese (same sentence count)",
+        initial: [
+          {
+            id: "blk-1",
+            text: "今年春天卖得挺好的。客服这边招了两个人。下个月估计会很忙。",
+          },
+          {
+            id: "blk-2",
+            text: "其余背景说明段落保持原样，用于确保整篇笔记的改动比例低于一半并且直接生效。",
+          },
+        ],
+        changes: [
+          {
+            paragraph: "¶1",
+            text: "本年度春季业绩表现亮眼。客户服务团队已扩充两名成员。预计次月业务量将显著攀升。",
+          },
+        ],
+      },
+      {
+        label: "one of three sentences moved to a new paragraph right after",
+        initial: [
+          {
+            id: "blk-1",
+            text: "Revenue for the quarter was about $40 million. Cold-chain freight brought in $19.6 million. Retail stores grew by 8%.",
+          },
+          { id: "blk-2", text: "Notes for the board stay here." },
+        ],
+        changes: [
+          {
+            paragraph: "¶1",
+            text: "Revenue for the quarter was $48.2 million. Retail stores grew by 8%.",
+          },
+          { paragraph: "¶1+", text: "Cold-chain freight brought in $19.6 million." },
+        ],
+      },
+      {
         label: "sentence moved to a new paragraph in the same call",
         initial: [
           {
@@ -512,5 +567,54 @@ describe("dropped sentences on immediate propose_changes with nothing selected",
       expect(body.removed, each.label).toBeUndefined();
       expect(body.done, each.label).toBeDefined();
     }
+  });
+
+  it("still names the gone sentence when three sentences are cut to two", async () => {
+    let result: AgentToolResult | null = null;
+    const { core, mind, askAndWait } = await setupCore(async (agent) => {
+      const read = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: mind.id, named: true },
+      });
+      const { version } = read.structuredContent as { version: string };
+      result = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version,
+          changes: [
+            {
+              paragraph: "¶1",
+              text: "Revenue reached $48.2 million. Retail stores grew by 8%.",
+            },
+          ],
+        },
+      });
+      return { kind: "finished", reply: "Updated revenue." };
+    });
+
+    await core.applyMindUpdate(
+      mind.id,
+      makePlainDoc([
+        {
+          id: "blk-1",
+          text: "Revenue reached $40 million. Cold-chain freight brought in $19.6 million. Retail stores grew by 8%.",
+        },
+        {
+          id: "blk-2",
+          text: "Background context paragraph kept intact so the note stays well under half rewritten.",
+        },
+      ]),
+    );
+    await askAndWait("Correct the revenue figure.");
+
+    const body = structuredOf(result);
+    expect(body.status).toBe("applied");
+    expect(body.removed).toBe(
+      translate("en", "agents.propose.droppedSentence", {
+        quote: "Cold-chain freight brought in $19.6 million.",
+        paragraph: "¶1",
+      }),
+    );
   });
 });

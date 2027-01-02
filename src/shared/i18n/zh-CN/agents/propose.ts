@@ -152,11 +152,11 @@ export const messages = {
   "agents.propose.droppedOutsideSelection.other":
     "它在笔记里等用户确认，并且删掉了用户没有选中的文字：“{quote}”（另有 {count} 句）。如果用户没有要求删掉这些内容，请重新发送完整的 {paragraph}，把这些文字保留在内。",
   "agents.propose.droppedSentence":
-    "这次修改从 {paragraph} 删掉了用户的句子“{quote}”。如果用户没有要求删掉，请立即用 propose_changes 逐字放回；如果用户要求了，请告知用户这句话已删除。",
+    "这次修改从 {paragraph} 删掉了“{quote}”这句话。如果用户没有要求删掉，请立即用 propose_changes 逐字放回；如果用户要求了，请告知用户这句话已删除。",
   "agents.propose.droppedSentence.one":
-    "这次修改从 {paragraph} 删掉了用户的句子“{quote}”（另有 1 句）。如果用户没有要求删掉，请立即用 propose_changes 逐字放回；如果用户要求了，请告知用户这些句子已删除。",
+    "这次修改从 {paragraph} 删掉了“{quote}”这句话（另有 1 句）。如果用户没有要求删掉，请立即用 propose_changes 逐字放回；如果用户要求了，请告知用户这些句子已删除。",
   "agents.propose.droppedSentence.other":
-    "这次修改从 {paragraph} 删掉了用户的句子“{quote}”（另有 {count} 句）。如果用户没有要求删掉，请立即用 propose_changes 逐字放回；如果用户要求了，请告知用户这些句子已删除。",
+    "这次修改从 {paragraph} 删掉了“{quote}”这句话（另有 {count} 句）。如果用户没有要求删掉，请立即用 propose_changes 逐字放回；如果用户要求了，请告知用户这些句子已删除。",
   "agents.propose.revisesWaiting": "它替换了所选的那条建议，和原来一样，等待用户确认。",
   "agents.propose.outsideSelection":
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",

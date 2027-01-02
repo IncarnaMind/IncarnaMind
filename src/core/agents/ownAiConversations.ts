@@ -1814,7 +1814,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             sealed,
             checkTask,
             s.searchScope,
-            { ...promptOpts, ...(entryTellsUserName && { hasUserName: true }) },
+            { ...promptOpts, followUp: true, ...(entryTellsUserName && { hasUserName: true }) },
             isCheck,
             deliveredNote,
             places ? formatClosestPlacesLines(places, promptOpts.libraryDir) : undefined,
@@ -3718,6 +3718,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           selection: turn.selection,
           hasUserName: tellsUserName,
           saidEarlier: said?.lines,
+          followUp: resume || (said?.lines.length ?? 0) > 0,
         });
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,

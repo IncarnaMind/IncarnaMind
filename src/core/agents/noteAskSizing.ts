@@ -27,6 +27,7 @@ import {
 } from "./noteRequestGates";
 import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
 import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
+import { hasEarlierTurn } from "./saidEarlier";
 
 export type BoundPairing = Pick<AgentPairing, "id" | "name" | "client">;
 
@@ -68,9 +69,12 @@ export function createNoteRequestSizing(
         ? (files.libraryDir(ctx.conversationId) ?? undefined)
         : undefined;
     const hasUserName = ctx?.isMeetingNotes === true && (deps.authorName?.()?.trim() ?? "") !== "";
+    const followUp =
+      ctx?.conversationId !== undefined && hasEarlierTurn(deps.db, ctx.conversationId);
     const filesOpts = {
       ...(files && libraryDir ? { libraryDir } : {}),
       ...(hasUserName ? { hasUserName: true } : {}),
+      ...(followUp ? { followUp: true } : {}),
     };
     const instructions = conversationInstructions(files, filesOpts);
     const meeting = withMeetingTemplate(

@@ -119,6 +119,16 @@ export function droppedSentences(
     }
   }
 
+  const addedAfterCounts = new Map<number, number>();
+  for (const change of placed) {
+    if (change.kind !== "add" || change.after === null) continue;
+    let added = 0;
+    for (const part of change.text.split(/\n+/)) {
+      added += sentencePieces(comparableSentence(plainWords(part))).length;
+    }
+    addedAfterCounts.set(change.after, (addedAfterCounts.get(change.after) ?? 0) + added);
+  }
+
   const missing: string[] = [];
   const paragraphs: string[] = [];
   for (const change of placed) {
@@ -138,8 +148,9 @@ export function droppedSentences(
     const now = comparableSentence(plainChangeText(change, inTable));
     if (was === "" || inDifferentLanguages(was, now)) continue;
     const pieces = sentencePieces(was);
-    // Rewriting a single-sentence paragraph in place is a reword, not a dropped sibling sentence.
-    if (pieces.length < 2) continue;
+    const inPlaceCount = sentencePieces(now).length + (addedAfterCounts.get(change.at) ?? 0);
+    // Rewording into the same or more sentences (including splits right after) dropped no sentence.
+    if (inPlaceCount >= pieces.length) continue;
     let missedHere = false;
     for (const piece of pieces) {
       const words = plainWordsOf(piece.display);

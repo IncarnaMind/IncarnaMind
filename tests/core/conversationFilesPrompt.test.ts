@@ -599,15 +599,30 @@ describe("short conversation-files request text (#4392)", () => {
     expect(lastLine("この段落の数字を確認してください。")).toBe(`Reply in Japanese. ${tail}`);
   });
 
-  it("includes the follow-up scope line only on non-empty, unselected, non-check requests", () => {
+  it("includes the follow-up scope line only on follow-up non-empty, unselected, non-check requests", () => {
     const line =
       "A follow-up that names no place (“shorter”, “more formal”, “translate it”, “delete it”) is about the piece of text this conversation has been working on: what you added, or the part they last asked you to change. Leave their other text as it is.";
-    expect(plainPrompt({ empty: false, quote: "" })).toContain(line);
-    expect(plainPrompt({ empty: false, quote: "Revenue was $40 million." })).not.toContain(line);
-    expect(plainPrompt({ empty: true, quote: "" })).not.toContain(line);
-    expect(plainPrompt({ empty: false, quote: "", wholeNoteCheck: true })).not.toContain(line);
+    expect(plainPrompt({ empty: false, quote: "" })).not.toContain(line);
+    expect(plainPrompt({ empty: false, quote: "", options: { followUp: false } })).not.toContain(
+      line,
+    );
+    expect(plainPrompt({ empty: false, quote: "", options: { followUp: true } })).toContain(line);
     expect(
-      plainPrompt({ empty: false, quote: "", preloadedCheckTask: '{"task":"t1"}' }),
+      plainPrompt({ empty: false, quote: "Revenue was $40 million.", options: { followUp: true } }),
+    ).not.toContain(line);
+    expect(plainPrompt({ empty: true, quote: "", options: { followUp: true } })).not.toContain(
+      line,
+    );
+    expect(
+      plainPrompt({ empty: false, quote: "", wholeNoteCheck: true, options: { followUp: true } }),
+    ).not.toContain(line);
+    expect(
+      plainPrompt({
+        empty: false,
+        quote: "",
+        preloadedCheckTask: '{"task":"t1"}',
+        options: { followUp: true },
+      }),
     ).not.toContain(line);
   });
 });
