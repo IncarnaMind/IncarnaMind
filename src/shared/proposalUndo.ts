@@ -249,13 +249,14 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
-    const nextStep = stack.at(-1);
     const prevOppositeTop = isUndo ? manager.redoStack.at(-1) : manager.undoStack.at(-1);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
     const columnPlans = new Map<Y.XmlElement, ColumnStepPlan>();
     const onAfter = (tr: Y.Transaction) => {
-      if (tr.origin === manager) recordColumnStep(tr, nextStep, columnPlans);
+      if (tr.origin === manager) {
+        recordColumnStep(tr, manager.currStackItem ?? undefined, columnPlans);
+      }
       for (const target of tr.changed.keys()) {
         if (target instanceof Y.XmlText) {
           const spans = restoredSpansOf(target, tr.beforeState);

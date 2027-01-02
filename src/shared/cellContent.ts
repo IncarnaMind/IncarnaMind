@@ -52,6 +52,20 @@ function proposalKindOf(value: unknown): "insert" | "delete" | null {
 export const isPendingAiInsertedRow = (rowRef: ProposalAttribute | null | undefined): boolean =>
   Boolean(rowRef && rowRef.kind === "insert" && !rowRef.id.startsWith(WORD_CHANGE_ID));
 
+/** Whether a single child node inside a cell holds User content (text or non-inserted inline/block). */
+export function isUserContentNodeIn<N>(
+  node: N,
+  reading: CellNodeReading<N>,
+  includeInline = true,
+): boolean {
+  const runs = reading.textRuns(node);
+  if (runs !== null) return runs.some((run) => run.text !== "" && !run.generated);
+  if (CELL_CONTAINERS.has(reading.name(node))) {
+    return hasUserContentIn(node, reading, includeInline);
+  }
+  return includeInline && reading.proposalKind(node) !== "insert";
+}
+
 /**
  * Whether `node` holds User content: non-empty text without `GENERATED_MARK`, or
  * (when `includeInline` is true) an inline node not inserted by a pending Proposal.
@@ -62,16 +76,7 @@ export function hasUserContentIn<N>(
   includeInline = true,
 ): boolean {
   for (const child of reading.children(node)) {
-    const runs = reading.textRuns(child);
-    if (runs !== null) {
-      if (runs.some((run) => run.text !== "" && !run.generated)) return true;
-      continue;
-    }
-    if (CELL_CONTAINERS.has(reading.name(child))) {
-      if (hasUserContentIn(child, reading, includeInline)) return true;
-    } else if (includeInline && reading.proposalKind(child) !== "insert") {
-      return true;
-    }
+    if (isUserContentNodeIn(child, reading, includeInline)) return true;
   }
   return false;
 }
@@ -162,6 +167,10 @@ export function hasUserCellContent(node: Y.XmlElement, includeInline = true): bo
 
 export function isUserFilledYCell(cell: Y.XmlElement, pendingAiRow: boolean): boolean {
   return isUserFilledCell(cell, pendingAiRow, Y_CELL_READING);
+}
+
+export function isUserContentYNode(node: Y.XmlElement): boolean {
+  return isUserContentNodeIn(node, Y_CELL_READING, true);
 }
 
 export function isUserFilledJsonCell(cell: JsonCellNode, pendingAiRow: boolean): boolean {

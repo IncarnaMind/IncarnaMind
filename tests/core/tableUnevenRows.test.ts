@@ -959,4 +959,127 @@ describe("Undo/Redo of a refused column beside an AI waiting row", () => {
       ctx.core.close();
     }
   }, 30_000);
+
+  test("partial multi-column Undo/Redo restores trimmed AI cells and handles typing in a padded cell", async () => {
+    for (const protectFirst of [true, false]) {
+      for (const typeInPad of [false, true]) {
+        const ctx = await openWordTable(wordTable(BASE_ROWS) + paragraph("After."));
+        try {
+          // Add two columns in one tracked edit.
+          editMind(ctx.client, (blocks) => {
+            const tbl = blocks.find((b) => b.type === "table");
+            const vals = [
+              ["C4", "C5"],
+              ["14", "15"],
+              ["24", "25"],
+            ];
+            tbl?.content?.forEach((row, r) => {
+              const header = row.content?.[0]?.type === "tableHeader";
+              row.content = [
+                ...(row.content ?? []),
+                makeCell(vals[r]?.[0] ?? "", header),
+                makeCell(vals[r]?.[1] ?? "", header),
+              ];
+            });
+            return blocks;
+          });
+          suggestTable(ctx.client, [
+            ["Item", "2024", "2025", "C4", "C5"],
+            ["North", "10", "12", "14", "15"],
+            ["South", "20", "24", "24", "25"],
+            ["East", "30", "36", "44", "45"],
+          ]);
+          // Put User words in one of the two new cells on the AI row.
+          ctx.client.doc.transact(() => {
+            const sugRow = atIndex(yRows(yTable(ctx.client)), 3, "suggested row");
+            const cell = atIndex(yCells(sugRow), protectFirst ? 3 : 4, "protected cell");
+            const para = cell.toArray()[0] as Y.XmlElement;
+            const text = para.toArray()[0] as Y.XmlText;
+            text.insert(text.length, " mine", { [GENERATED_MARK]: null });
+          }, "agent");
+
+          ctx.undo.undo();
+          expect(noteTableWidths(ctx.client)).toEqual([4, 4, 4, 4]);
+          expect(noteTableRows(ctx.client)[3]?.[3]).toBe(protectFirst ? "44 mine" : "45 mine");
+
+          if (typeInPad) {
+            ctx.client.doc.transact(() => {
+              const row0 = atIndex(yRows(yTable(ctx.client)), 0, "row 0");
+              const pad = atIndex(yCells(row0), 3, "pad cell");
+              const para = pad.toArray()[0] as Y.XmlElement;
+              const text = new Y.XmlText();
+              para.insert(0, [text]);
+              text.insert(0, "pad-note");
+            }, "agent");
+          }
+
+          ctx.undo.redo();
+          const expectedWidth = typeInPad ? 6 : 5;
+          expect(
+            noteTableWidths(ctx.client),
+            `protectFirst=${protectFirst} typeInPad=${typeInPad}`,
+          ).toEqual([expectedWidth, expectedWidth, expectedWidth, expectedWidth]);
+          const row3 = noteTableRows(ctx.client)[3] ?? [];
+          expect(row3.join(" ")).toContain(protectFirst ? "44 mine" : "45 mine");
+          expect(row3.join(" ")).toContain(protectFirst ? "45" : "44");
+          if (typeInPad) {
+            expect(noteTableRows(ctx.client)[0]?.join(" ")).toContain("pad-note");
+          } else {
+            ctx.undo.undo();
+            expect(noteTableWidths(ctx.client)).toEqual([4, 4, 4, 4]);
+            ctx.undo.redo();
+            expect(noteTableWidths(ctx.client)).toEqual([5, 5, 5, 5]);
+          }
+        } finally {
+          ctx.core.close();
+        }
+      }
+    }
+  }, 45_000);
+
+  test("Redo skipping an obsolete stack item still pads an accepted AI row", async () => {
+    const ctx = await openWordTable(
+      wordTable([
+        ["Item", "2024"],
+        ["North", "10"],
+      ]) + paragraph("Tail."),
+    );
+    try {
+      // Step 1: edit paragraph.
+      editMind(ctx.client, (blocks) => {
+        const tail = blocks.find((b) => b.type === "paragraph");
+        if (tail?.content?.[0]) tail.content[0].text = "Tail edited.";
+        return blocks;
+      });
+      // Step 2: add a column.
+      addColumnAt(ctx.client, 2, ["2025", "12"]);
+      // AI suggests row 3.
+      suggestTable(ctx.client, [
+        ["Item", "2024", "2025"],
+        ["North", "10", "12"],
+        ["East", "30", "36"],
+      ]);
+      // Undo column, then undo paragraph edit.
+      ctx.undo.undo();
+      ctx.undo.undo();
+      expect(noteTableWidths(ctx.client)).toEqual([2, 2, 2]);
+
+      // Another client accepts the AI row and deletes the tail paragraph.
+      ctx.client.doc.transact(() => {
+        resolveProposals(ctx.client.blocks, () => true, "accept");
+        const arr = ctx.client.blocks.toArray();
+        const pIdx = arr.findIndex(
+          (el) => el instanceof Y.XmlElement && el.nodeName === "paragraph",
+        );
+        if (pIdx >= 0) ctx.client.blocks.delete(pIdx, 1);
+      }, "agent");
+
+      // Redo skips the deleted paragraph step and restores the column step.
+      ctx.undo.redo();
+      expect(noteTableWidths(ctx.client)).toEqual([3, 3, 3]);
+      expect(noteTableRows(ctx.client)[2]).toEqual(["East", "30", ""]);
+    } finally {
+      ctx.core.close();
+    }
+  }, 20_000);
 });

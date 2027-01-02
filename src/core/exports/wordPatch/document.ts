@@ -100,6 +100,8 @@ export interface DocumentPatchInput {
   currentKey(node: NodeJSON): string | null;
   /** Whether a node imported from the document was edited since. */
   edited(node: NodeJSON): boolean;
+  /** Whether a child Block inside a pending AI cell holds User content (read from Yjs directly). */
+  userContentNode?: (node: NodeJSON) => boolean;
   /** A paragraph's text now, Citations written in the Mind's style. */
   tokensOf(node: NodeJSON): Token[];
   /** What the native writer writes for a Block the document didn't have. */
@@ -569,6 +571,7 @@ export class DocumentPatch {
         const based = this.based.get(key);
         return based ? this.baseTokensOf(based, false) : [];
       },
+      userContentNode: this.input.userContentNode,
     });
   }
 

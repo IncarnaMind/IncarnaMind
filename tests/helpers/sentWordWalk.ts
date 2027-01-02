@@ -99,22 +99,51 @@ const ownTextsIn = (blocks: readonly JSONContent[]) =>
     ({ node }) => !markOf(node, "proposalInsert") && !markOf(node, "proposalDelete"),
   );
 
-/** Words typed over a stretch of text, which in an AI's words are the User's. */
-function typeOver(block: JSONContent, node: JSONContent, from: number, to: number, typed: string) {
+/** Words typed over a stretch of text, which in an AI's words or a Word-tracked table are the User's. */
+function typeOver(
+  block: JSONContent,
+  node: JSONContent,
+  from: number,
+  to: number,
+  typed: string,
+  parents?: readonly JSONContent[],
+) {
   const text = node.text ?? "";
-  if (!markOf(node, GENERATED_MARK)) {
+  let enclosing: { table: JSONContent; row: JSONContent; cell: JSONContent } | null = null;
+  if (parents) {
+    let cell: JSONContent | null = null;
+    let row: JSONContent | null = null;
+    let table: JSONContent | null = null;
+    for (let i = parents.length - 1; i >= 0; i--) {
+      const p = parents[i] as JSONContent;
+      if ((p.type === "tableCell" || p.type === "tableHeader") && !cell) cell = p;
+      else if (p.type === "tableRow" && !row) row = p;
+      else if (p.type === "table") {
+        table = p;
+        break;
+      }
+    }
+    const isWord = (n: JSONContent | null) =>
+      Boolean(readProposalAttribute(n?.attrs?.[PROPOSAL_ATTRIBUTE])?.id.startsWith(WORD_CHANGE_ID));
+    if (table && row && cell && (isWord(table) || isWord(row) || isWord(cell))) {
+      enclosing = { table, row, cell };
+    }
+  }
+  if (!markOf(node, GENERATED_MARK) && !enclosing) {
     node.text = text.slice(0, from) + typed + text.slice(to);
     return;
   }
   const marks = node.marks?.filter(({ type }) => type !== GENERATED_MARK);
+  const typedNode: JSONContent = { ...node, text: typed, marks };
   const pieces = [
     { ...node, text: text.slice(0, from) },
-    { ...node, text: typed, marks },
+    typedNode,
     { ...node, text: text.slice(to) },
   ];
   block.content = block.content?.flatMap((each) =>
     each === node ? pieces.filter((piece) => piece.text) : [each],
   );
+  if (enclosing) demoteWordTableJson(enclosing.table, enclosing.row, enclosing.cell, typedNode);
 }
 
 /** Mirrors `demoteWordTableProposals` on walk JSON edits when typing into a Word-tracked table/row/cell. */
@@ -143,7 +172,11 @@ function demoteWordTableJson(
     const walk = (node: JSONContent) => {
       if (node === editedParagraph || node.type === "table") return;
       if (node.type === "text") {
-        if (!markOf(node, PROPOSAL_INSERT_MARK) && !markOf(node, PROPOSAL_DELETE_MARK)) {
+        if (
+          !markOf(node, PROPOSAL_INSERT_MARK) &&
+          !markOf(node, PROPOSAL_DELETE_MARK) &&
+          !markOf(node, GENERATED_MARK)
+        ) {
           node.marks = [...(node.marks ?? []), mark];
         }
         return;
@@ -521,19 +554,19 @@ export class WordWalk {
           ({ node }) => figuresIn(node.text ?? "").length > 0,
         );
         if (texts.length === 0) return;
-        const { node, block } = this.rng.pick(texts);
+        const { node, block, parents } = this.rng.pick(texts);
         const text = node.text ?? "";
         const [figure = ""] = text.match(FIGURE) ?? [];
         const at = text.indexOf(figure);
-        typeOver(block, node, at, at + figure.length, this.write("figure"));
+        typeOver(block, node, at, at + figure.length, this.write("figure"), parents);
       }),
     "words typed": () =>
       this.edit((blocks) => {
         const texts = ownTextsIn(blocks);
         if (texts.length === 0) return;
-        const { node, block } = this.rng.pick(texts);
+        const { node, block, parents } = this.rng.pick(texts);
         const at = this.rng.next() < 0.5 ? (node.text?.length ?? 0) : 0;
-        typeOver(block, node, at, at, ` ${this.write("sentence")} `);
+        typeOver(block, node, at, at, ` ${this.write("sentence")} `, parents);
       }),
     "words taken out": () =>
       this.edit((blocks) => {
@@ -696,7 +729,7 @@ export class WordWalk {
         const text = this.rng.pick(texts);
         if (!text) return;
         const at = this.rng.pick([0, text.node.text?.length ?? 0]);
-        typeOver(text.block, text.node, at, at, ` ${this.write("sentence")} `);
+        typeOver(text.block, text.node, at, at, ` ${this.write("sentence")} `, text.parents);
       });
     },
     "a change accepted": () => this.decide("accept"),
@@ -1389,13 +1422,20 @@ export class WordWalk {
     const tableFaults: string[] = [];
     this.checkTables(now, (line) => tableFaults.push(line));
     if (tableFaults.length > 0) return false;
+    // Only word/document.xml (and package thumbnail/rels when rebuilt) may differ.
+    const allowedPart = /^(?:word\/document\.xml|_rels\/\.rels|docProps\/.*)$/;
+    for (const [name, each] of this.original) {
+      if (!allowedPart.test(name) && !now.get(name)?.equals(each)) return false;
+    }
     const origXml = this.original.get("word/document.xml")?.toString("utf8") ?? "";
     const nowXml = now.get("word/document.xml")?.toString("utf8") ?? "";
-    const origAcc = figuresIn(acceptedParagraphs(unfielded(origXml)).join(" "));
-    const nowAcc = new Set(figuresIn(acceptedParagraphs(unfielded(nowXml)).join(" ")));
-    const origRej = figuresIn(rejectedParagraphs(unfielded(origXml)).join(" "));
-    const nowRej = new Set(figuresIn(rejectedParagraphs(unfielded(nowXml)).join(" ")));
-    return origAcc.every((fig) => nowAcc.has(fig)) && origRej.every((fig) => nowRej.has(fig));
+    const nonEmpty = (list: readonly string[]) => list.filter((p) => p !== "");
+    return (
+      JSON.stringify(nonEmpty(acceptedParagraphs(unfielded(nowXml)))) ===
+        JSON.stringify(nonEmpty(acceptedParagraphs(unfielded(origXml)))) &&
+      JSON.stringify(nonEmpty(rejectedParagraphs(unfielded(nowXml)))) ===
+        JSON.stringify(nonEmpty(rejectedParagraphs(unfielded(origXml))))
+    );
   }
 
   /**

@@ -278,10 +278,12 @@ export function absorbTableChanges(input: {
       }
     }
     if (covered.size !== liveRows) continue;
-    const extra = slot.absorbedRowCells
-      .filter((entry) => entry.kind === first.kind && entry.req.author === first.req.author)
+    const extra = slot.absorbedRowCells.filter(
+      (entry) => entry.kind === first.kind && entry.req.author === first.req.author,
+    );
+    const cells = [...slot.entries, ...extra]
+      .sort((a, b) => a.row - b.row)
       .map((entry) => entry.cellNode);
-    const cells = [...slot.entries.map((entry) => entry.cellNode), ...extra];
     attach(
       cells,
       cells.flatMap((cell) => cell.content ?? []),

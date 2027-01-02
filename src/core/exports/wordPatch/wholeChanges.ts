@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
-import { isUserFilledJsonCell } from "../../../shared/cellContent";
+import { isUserContentYNode, isUserFilledJsonCell } from "../../../shared/cellContent";
 import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
 import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../../api";
 import { isWordChange, type Pendings, type ReviewReading } from "../../mindText";
@@ -197,6 +197,16 @@ export function withWordChanges(
   return wordChangeTokens(tokens, pending, base, pushDown).tokens;
 }
 
+/** Reads whether a child node inside a pending AI cell holds User content from its Yjs element. */
+export const userContentNodeOf =
+  (yOf: ReadonlyMap<NodeJSON, Y.XmlElement>) =>
+  (node: NodeJSON): boolean => {
+    const element = yOf.get(node);
+    return element
+      ? isUserContentYNode(element)
+      : isUserFilledJsonCell({ type: "tableCell", content: [node] }, true);
+  };
+
 /**
  * Whether any User-typed token stands in `cell` (recursing into nested tables, and pairing any
  * unbased paragraph split out of a preceding imported paragraph with that base paragraph so
@@ -211,6 +221,7 @@ export function cellHasTyped(
     basedOf: (key: string) => boolean;
     rawTokensOf: (node: NodeJSON) => Token[];
     baseTokensOf: (key: string) => Token[];
+    userContentNode?: (node: NodeJSON) => boolean;
   },
 ): boolean {
   const cellPending = { ...enclosing, ...nodePendings(cell, host.reading) };
@@ -229,7 +240,12 @@ export function cellHasTyped(
     const key = inner.key && host.basedOf(inner.key) ? inner.key : null;
     if (!key) {
       if (cellPending.inserted && !isWordChange(cellPending.inserted)) {
-        if (isUserFilledJsonCell(inner.node, true)) return true;
+        if (
+          host.userContentNode
+            ? host.userContentNode(inner.node)
+            : isUserFilledJsonCell({ type: "tableCell", content: [inner.node] }, true)
+        )
+          return true;
         continue;
       }
       if (

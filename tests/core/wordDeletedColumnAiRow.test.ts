@@ -382,8 +382,94 @@ describe("deleted column beside an AI waiting row (19000806)", () => {
     }
   }, 60_000);
 
-  test("regression seeds 19000603, 19000806, 19000940, and 19001399 pass the Word walk", async () => {
-    for (const seed of [19000603, 19000806, 19000940, 19001399]) {
+  test("re-importing a table with an inserted row above ordinary rows keeps the column deletion current in document order", async () => {
+    const bob = 'w:author="Bob Ray" w:date="2026-10-03T09:00:00Z"';
+    const tc = (text: string, delId?: number, insByBob = false) => {
+      const run = `<w:r><w:t>${text}</w:t></w:r>`;
+      const body = delId
+        ? insByBob
+          ? `<w:ins w:id="${delId + 200}" ${bob}>${run}</w:ins>`
+          : `<w:del w:id="${delId + 100}" ${DANA}><w:r><w:delText>${text}</w:delText></w:r></w:del>`
+        : insByBob
+          ? `<w:ins w:id="${delId ?? 300}" ${bob}>${run}</w:ins>`
+          : run;
+      return `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${delId ? `<w:cellDel w:id="${delId}" ${DANA}/>` : ""}</w:tcPr><w:p>${body}</w:p></w:tc>`;
+    };
+    const body =
+      `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>` +
+      `<w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>` +
+      `<w:tr><w:trPr><w:ins w:id="20" ${bob}/></w:trPr>${tc("InsertedFirst", undefined, true)}${tc("11,111", undefined, true)}${tc("22,222", 10, true)}</w:tr>` +
+      `<w:tr>${tc("Outlook")}${tc("67,844")}${tc("94,614", 11)}</w:tr>` +
+      `<w:tr>${tc("Harbour")}${tc("41,992")}${tc("98,014", 12)}</w:tr>` +
+      `</w:tbl>${paragraph("After.")}`;
+    for (const rejectRowFirst of [false, true]) {
+      const core = startCore(await createTempDataFolder());
+      try {
+        const { client } = await importWordBytes(
+          core,
+          await createTempDataFolder(),
+          wordFile({ body }),
+          {
+            name: "TopInserted.docx",
+            origin: "own",
+          },
+        );
+        await client.settled();
+        expect([...outOfDateProposals(client.blocks)]).toEqual([]);
+        const proposals = pendingProposals(client.blocks);
+        const colProp = proposals.find((p) => p.id.includes("cellDel")) as { id: string };
+        const rowProp = proposals.find((p) => p.id.includes("ins")) as { id: string };
+        if (rejectRowFirst) {
+          client.doc.transact(() =>
+            resolveProposals(client.blocks, (p) => p.id === rowProp.id, "reject"),
+          );
+          expect([...outOfDateProposals(client.blocks)]).toEqual([]);
+        }
+        client.doc.transact(() =>
+          resolveProposals(client.blocks, (p) => p.id === colProp.id, "accept"),
+        );
+        const rows = noteRows(client);
+        expect(rows.every((r) => r.length === 2)).toBe(true);
+        expect(rows).toHaveLength(rejectRowFirst ? 2 : 3);
+      } finally {
+        core.close();
+      }
+    }
+  }, 20_000);
+
+  test("unmarked blockMath directly inside the AI row deleted-column cell is protected in Note and Word export", async () => {
+    const ctx = await setupDeletedColumnAndAiRow();
+    try {
+      ctx.client.doc.transact(() => {
+        const rows = yTable(ctx.client)
+          .toArray()
+          .filter((el): el is Y.XmlElement => el instanceof Y.XmlElement);
+        const aiRow = rows[3] as Y.XmlElement;
+        const col3Cell = aiRow
+          .toArray()
+          .filter((el): el is Y.XmlElement => el instanceof Y.XmlElement)[2] as Y.XmlElement;
+        const math = new Y.XmlElement("blockMath");
+        (math as unknown as Y.XmlElement<Record<string, string>>).setAttribute("latex", "x+1");
+        col3Cell.insert(col3Cell.length, [math]);
+      }, "editor");
+      await ctx.client.settled();
+
+      expect(outOfDateProposals(ctx.client.blocks).has(ctx.colId)).toBe(true);
+      const { data } = await ctx.core.exportMind(ctx.mindId, {
+        format: "docx",
+        trackChanges: true,
+      });
+      assertUniformWordExport(data);
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(xml).not.toContain("<w:cellDel");
+      expect(xml).toContain("m:oMath");
+    } finally {
+      ctx.core.close();
+    }
+  }, 20_000);
+
+  test("regression seeds 19000603, 19000806, 19000940, 19001399, and 23001231 pass the Word walk", async () => {
+    for (const seed of [19000603, 19000806, 19000940, 19001399, 23001231]) {
       const result = await walkWordFile(seed);
       expect(result.faults, `seed ${seed}: ${result.steps.join(" > ")}`).toEqual([]);
     }

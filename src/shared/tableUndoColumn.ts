@@ -24,6 +24,7 @@ interface StashedCell {
   table: Y.XmlElement;
   row: Y.XmlElement;
   col: number;
+  colIndex: number;
   snapshot: XmlElementSnapshot;
 }
 
@@ -125,7 +126,8 @@ function applyRemovals(
     if (insertRows.length === 0) continue;
     const trimmedCols: number[] = [];
     const keptCols: number[] = [];
-    for (const col of plan.cols) {
+    for (let colIndex = 0; colIndex < plan.cols.length; colIndex++) {
+      const col = plan.cols[colIndex] as number;
       const hits: { row: Y.XmlElement; cell: Y.XmlElement }[] = [];
       let merged = false;
       for (const row of insertRows) {
@@ -150,7 +152,7 @@ function applyRemovals(
         trimmedCols.push(col);
         for (const each of snaps) {
           if (!each.snapshot) continue;
-          stashed.push({ table, row: each.row, col, snapshot: each.snapshot });
+          stashed.push({ table, row: each.row, col, colIndex, snapshot: each.snapshot });
           toDelete.push({ row: each.row, cell: each.cell });
         }
       }
@@ -205,6 +207,7 @@ function applyRestorations(
         if (idx >= 0) row.delete(idx, 1);
       }
     }
+    const restoredIndicesByRow = new Map<Y.XmlElement, Set<number>>();
     for (const [row, items] of byRow) {
       const table = items[0]?.table;
       const plan = table ? plans.get(table) : undefined;
@@ -216,20 +219,22 @@ function applyRestorations(
         row.parent !== table
       )
         continue;
-      if (plan.editedRows.has(row) || plan.cols.length !== items.length) continue;
+      if (plan.editedRows.has(row) || items.length > plan.cols.length) continue;
       const ordered = [...items].sort((a, b) => a.col - b.col);
-      for (let i = 0; i < ordered.length; i++) {
-        const each = ordered[i] as StashedCell;
+      const restoredIndices = new Set<number>();
+      for (const each of ordered) {
         const r = xmlChildren(table).indexOf(row);
         if (r < 0) break;
         const { widths } = layoutGrid(gridOf(table));
         if ((widths[r] ?? 0) >= Math.max(...widths)) break;
-        const col = plan.cols[i] as number;
+        const col = plan.cols[each.colIndex] ?? each.col;
         const created = insertCellAtCol(table, row, col, () =>
           isInsertRow(row) ? new Y.XmlElement(each.snapshot.name) : emptyCellOf(row),
         );
         if (created && isInsertRow(row)) populateXmlElement(created, each.snapshot);
+        restoredIndices.add(each.colIndex);
       }
+      restoredIndicesByRow.set(row, restoredIndices);
     }
     for (const [table, plan] of restorePlans) {
       const rows = xmlChildren(table);
@@ -242,8 +247,11 @@ function applyRestorations(
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r] as Y.XmlElement;
         if (plan.editedRows.has(row) || !isInsertRow(row)) continue;
-        if ((widths[r] ?? 0) + plan.cols.length !== baseWidth) continue;
-        for (const col of plan.cols) insertCellAtCol(table, row, col, () => emptyCellOf(row));
+        const done = restoredIndicesByRow.get(row);
+        const missingCols = done ? plan.cols.filter((_, idx) => !done.has(idx)) : plan.cols;
+        if (missingCols.length === 0 || (widths[r] ?? 0) + missingCols.length !== baseWidth)
+          continue;
+        for (const col of missingCols) insertCellAtCol(table, row, col, () => emptyCellOf(row));
       }
     }
   }, "agent");
