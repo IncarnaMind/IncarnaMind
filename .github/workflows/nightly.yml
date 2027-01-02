@@ -727,6 +727,9 @@ jobs:
           START=$((BASE + (SHARD - 1) * COUNT))
           echo "Running AI_EDIT_WALK=${START}:${COUNT}"
           AI_EDIT_WALK="${START}:${COUNT}" npx vitest run tests/renderer/aiEditWalk.test.ts
+          if [ "$SHARD" = "1" ]; then
+            npx vitest run tests/renderer/aiEditSpeed.test.ts
+          fi
         env:
           SHARD: ${{ matrix.shard }}
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}

@@ -360,21 +360,31 @@ export function assertOnScreenFileDomMarks(
   ).toEqual([]);
 }
 
+export interface FileListRowPlacement {
+  index: number;
+  expected: TruthSentence["expected"];
+  location: "flagged" | "not-found" | "both" | "missing";
+  actualState: string | null;
+}
+
 /**
- * Asserts on-screen rows in a Deck or Workbook File Check card (`[data-testid="file-check-item"]`)
- * match every truth sentence in both rendered text and `data-state` verdict.
+ * Asserts on-screen rows in a Deck or Workbook File Check card match every truth sentence in both
+ * rendered text, `data-state` verdict, and list placement (`[data-testid="file-check-item"]` vs
+ * the separated `[data-testid="file-check-not-found-item"]` list for mostly-uncovered workbooks).
  */
 export async function assertOnScreenFileListMarks(
   window: Page,
   truth: readonly TruthSentence[],
   label: string,
-): Promise<void> {
+  options?: { notFoundApart?: boolean },
+): Promise<FileListRowPlacement[]> {
+  const notFoundApart = options?.notFoundApart ?? false;
   const card = window.getByTestId("file-check-card");
   await expect(card).toBeVisible();
-  const readRows = () =>
-    card.evaluate((root) =>
-      Array.from(root.querySelectorAll<HTMLElement>('[data-testid="file-check-item"]')).map(
-        (el) => {
+  const readRowsFrom = (selector: string) =>
+    card.evaluate(
+      (root, sel) =>
+        Array.from(root.querySelectorAll<HTMLElement>(sel)).map((el) => {
           const placeEl = el.querySelector<HTMLElement>(".file-check-place");
           const place = (placeEl?.textContent ?? "").replace(/\s+/g, " ").trim();
           const textEl = el.querySelector<HTMLElement>(".check-row-text");
@@ -387,9 +397,33 @@ export async function assertOnScreenFileListMarks(
             text: place ? `${place.replace(" · ", " — ")}: ${body}` : body,
             raw: full,
           };
-        },
-      ),
+        }),
+      selector,
     );
+
+  const readNotFoundRows = async () => {
+    const toggle = card.getByTestId("file-check-not-found-toggle");
+    if (!notFoundApart) {
+      await expect(toggle, `${label} unexpected separated not-found section`).toHaveCount(0);
+      return [];
+    }
+    await expect(toggle, `${label} missing separated not-found toggle`).toBeVisible();
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+      await toggle.click();
+      await expect(card.getByTestId("file-check-not-found-list")).toBeVisible();
+    }
+    const more = card.getByTestId("file-check-not-found-more");
+    for (let page = 0; page < 200; page++) {
+      if (!(await more.isVisible().catch(() => false))) break;
+      const before = await card.getByTestId("file-check-not-found-item").count();
+      await more.click();
+      await expect
+        .poll(async () => card.getByTestId("file-check-not-found-item").count())
+        .toBeGreaterThan(before);
+    }
+    await expect(more, `${label} not-found list still has unloaded pages`).toHaveCount(0);
+    return readRowsFrom('[data-testid="file-check-not-found-item"]');
+  };
 
   const rowMatches = (
     r: { text: string; body: string; raw: string },
@@ -408,58 +442,107 @@ export async function assertOnScreenFileListMarks(
     return "supported";
   };
 
-  // First check default (flagged-only) list matches every contradicted / not-found sentence on screen
-  const flaggedRows = await readRows();
+  const checkRows = (
+    items: readonly TruthSentence[],
+    flaggedRows: Awaited<ReturnType<typeof readRowsFrom>>,
+    notFoundRows: Awaited<ReturnType<typeof readRowsFrom>>,
+    phase: string,
+  ): { placements: FileListRowPlacement[]; mismatches: string[] } => {
+    const placements: FileListRowPlacement[] = [];
+    const mismatches: string[] = [];
+    for (const item of items) {
+      const needle = normalize(item.text);
+      const shortNeedle = needle.slice(0, Math.min(needle.length, 32));
+      const expectedState = listStateOf(item.expected);
+      const expectedInNotFound = notFoundApart && item.expected === "not-found";
+      const flaggedHit = flaggedRows.find((r) => rowMatches(r, needle, shortNeedle));
+      const notFoundHit = notFoundRows.find((r) => rowMatches(r, needle, shortNeedle));
+      const location: FileListRowPlacement["location"] =
+        flaggedHit && notFoundHit
+          ? "both"
+          : flaggedHit
+            ? "flagged"
+            : notFoundHit
+              ? "not-found"
+              : "missing";
+      const actualState =
+        (expectedInNotFound ? notFoundHit : flaggedHit)?.state ??
+        flaggedHit?.state ??
+        notFoundHit?.state ??
+        null;
+      placements.push({ index: item.index, expected: item.expected, location, actualState });
+
+      if (expectedInNotFound) {
+        if (flaggedHit) {
+          mismatches.push(
+            `${phase} NOT-FOUND ROW IN FLAGGED LIST [${item.index}]: "${needle.slice(0, 60)}"`,
+          );
+        }
+        if (!notFoundHit) {
+          mismatches.push(
+            `${phase} MISSING NOT-FOUND ROW [${item.index}] (location=${location}): "${needle.slice(0, 60)}"`,
+          );
+        } else if (notFoundHit.state !== expectedState) {
+          mismatches.push(
+            `${phase} WRONG NOT-FOUND ROW [${item.index}] expected=${expectedState} actual=${notFoundHit.state} text="${notFoundHit.text.slice(0, 60)}"`,
+          );
+        }
+      } else {
+        if (notFoundHit) {
+          mismatches.push(
+            `${phase} ${item.expected.toUpperCase()} ROW IN NOT-FOUND LIST [${item.index}]: "${needle.slice(0, 60)}"`,
+          );
+        }
+        if (!flaggedHit) {
+          mismatches.push(
+            `${phase} MISSING FLAGGED ROW [${item.index}] (location=${location}): "${needle.slice(0, 60)}"`,
+          );
+        } else if (flaggedHit.state !== expectedState) {
+          mismatches.push(
+            `${phase} WRONG FLAGGED ROW [${item.index}] expected=${expectedState} actual=${flaggedHit.state} text="${flaggedHit.text.slice(0, 60)}"`,
+          );
+        }
+      }
+    }
+    return { placements, mismatches };
+  };
+
+  // First check default (flagged-only) list + separated not-found list match every contradicted / not-found sentence
+  const flaggedRows = await readRowsFrom('[data-testid="file-check-item"]');
+  const notFoundRows = await readNotFoundRows();
   const flaggedTruth = truth.filter(
     (t) => t.expected === "contradicted" || t.expected === "not-found",
   );
-  const flaggedMismatches: string[] = [];
-  for (const item of flaggedTruth) {
-    const needle = normalize(item.text);
-    const shortNeedle = needle.slice(0, Math.min(needle.length, 32));
-    const expected = listStateOf(item.expected);
-    const hit = flaggedRows.find((r) => rowMatches(r, needle, shortNeedle));
-    if (!hit) {
-      flaggedMismatches.push(`MISSING FLAGGED ROW [${item.index}]: "${needle.slice(0, 60)}"`);
-    } else if (hit.state !== expected) {
-      flaggedMismatches.push(
-        `WRONG FLAGGED ROW [${item.index}] expected=${expected} actual=${hit.state} text="${hit.text.slice(0, 60)}"`,
-      );
-    }
-  }
+  const defaultCheck = checkRows(flaggedTruth, flaggedRows, notFoundRows, "DEFAULT");
   expect(
-    flaggedMismatches,
-    `${label} flagged card rows mismatch:\n${flaggedMismatches.slice(0, 10).join("\n")}`,
+    defaultCheck.mismatches,
+    `${label} flagged/not-found card rows mismatch (flagged=${flaggedRows.length}, notFound=${notFoundRows.length}):\n${defaultCheck.mismatches.slice(0, 10).join("\n")}`,
   ).toEqual([]);
 
-  // Toggle "Show every check result" and verify EVERY truth sentence is drawn in the list
+  // Toggle "Show every check result" and verify EVERY truth sentence is drawn in its expected list
   const toggle = card.getByRole("switch").first();
   if (await toggle.isVisible()) {
     const checked = await toggle.getAttribute("aria-checked");
     if (checked !== "true") {
       await toggle.click();
     }
-    await expect.poll(async () => (await readRows()).length).toBeGreaterThanOrEqual(truth.length);
-    const allRows = await readRows();
-    const allMismatches: string[] = [];
-    for (const item of truth) {
-      const needle = normalize(item.text);
-      const shortNeedle = needle.slice(0, Math.min(needle.length, 32));
-      const expected = listStateOf(item.expected);
-      const hit = allRows.find((r) => rowMatches(r, needle, shortNeedle));
-      if (!hit) {
-        allMismatches.push(`MISSING ALL ROW [${item.index}]: "${needle.slice(0, 60)}"`);
-      } else if (hit.state !== expected) {
-        allMismatches.push(
-          `WRONG ALL ROW [${item.index}] expected=${expected} actual=${hit.state} text="${hit.text.slice(0, 60)}"`,
-        );
-      }
-    }
+    await expect
+      .poll(
+        async () =>
+          (await readRowsFrom('[data-testid="file-check-item"]')).length +
+          (notFoundApart ? (await readNotFoundRows()).length : 0),
+      )
+      .toBeGreaterThanOrEqual(truth.length);
+    const allFlaggedRows = await readRowsFrom('[data-testid="file-check-item"]');
+    const allNotFoundRows = await readNotFoundRows();
+    const allCheck = checkRows(truth, allFlaggedRows, allNotFoundRows, "ALL");
     expect(
-      allMismatches,
-      `${label} all-results card rows mismatch:\n${allMismatches.slice(0, 10).join("\n")}`,
+      allCheck.mismatches,
+      `${label} all-results card rows mismatch (flagged=${allFlaggedRows.length}, notFound=${allNotFoundRows.length}):\n${allCheck.mismatches.slice(0, 10).join("\n")}`,
     ).toEqual([]);
+    return allCheck.placements;
   }
+  return defaultCheck.placements;
 }
 
 export interface DocxCommentAnchor {

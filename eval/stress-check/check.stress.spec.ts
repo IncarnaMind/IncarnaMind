@@ -686,7 +686,17 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
 
         const marks = await readMindSentenceMarks(window, `file:${target.id}`);
         assertTruthSentenceBySentence(marks, truth, "case-10-file-1200-row-xlsx");
-        await assertOnScreenFileListMarks(window, truth, "case-10-file-1200-row-xlsx");
+        const placements = await assertOnScreenFileListMarks(
+          window,
+          truth,
+          "case-10-file-1200-row-xlsx",
+          { notFoundApart: true },
+        );
+        const placedInFlagged = placements.filter((p) => p.location === "flagged").length;
+        const placedInNotFound = placements.filter((p) => p.location === "not-found").length;
+        console.log(
+          `[case-10] card placements: flagged=${placedInFlagged}, not-found=${placedInNotFound}`,
+        );
 
         const sentencesPerSecond =
           Math.round((marks.length / Math.max(totalMs / 1000, 0.001)) * 100) / 100;
