@@ -73,8 +73,9 @@ const formOf = (input: Electron.Input) =>
 const policy = (host: string) => {
   const own = `${CANVAS_SCHEME}://${host}`;
   return [
-    // Scripts, and new windows only so that their addresses reach the handler that refuses them.
-    "sandbox allow-scripts allow-popups",
+    // Scripts, forms (stopped from leaving by form-action 'none'), and new windows so their
+    // addresses reach the handler that refuses them.
+    "sandbox allow-scripts allow-forms allow-popups",
     "default-src 'none'",
     `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${own}`,
     `style-src 'unsafe-inline' ${own}`,

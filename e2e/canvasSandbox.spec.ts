@@ -18,7 +18,13 @@ import {
   removeDataFolder,
   urlsOpened,
 } from "./app";
-import { connectCanvasAgent, inCanvas, publishCanvas, showCanvasTab } from "./canvases";
+import {
+  connectCanvasAgent,
+  inCanvas,
+  pointInCanvas,
+  publishCanvas,
+  showCanvasTab,
+} from "./canvases";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -306,6 +312,83 @@ setTimeout(() => { window.tried = true; }, 150 * (steps.length + 2));
     await window.getByTestId("canvas-link-open").click();
     await expect.poll(() => urlsOpened(app)).toEqual([`${web}/link`]);
     await expect(offer).toHaveCount(0);
+    expect(network.heard).toEqual([]);
+    await agent.close();
+  } finally {
+    await app.close();
+    network.close();
+  }
+});
+
+test("a Canvas form runs its own submit handler, while real submissions reach nothing, navigate nowhere and offer no link", async () => {
+  test.setTimeout(90_000);
+  const network = await standIns();
+  const { app, window } = await launchApp(dataDir, { home, sandboxed: true });
+  try {
+    await dismissChatSetup(window);
+    const agent = await connectCanvasAgent(window);
+    const other = await publishCanvas(agent, "Other", "<p>Other Canvas</p>");
+    const otherUrl = (
+      await window.evaluate(
+        (id) => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.showCanvas(id),
+        other,
+      )
+    ).url;
+    const { web } = network;
+    const canvasId = await publishCanvas(
+      agent,
+      "Forms",
+      `<!doctype html><meta charset="utf-8"><p id="here">Forms</p>
+<form id="get-web" method="get" action="${web}/get"><input name="q" value="1"><button id="btn-get-web" type="submit">GET web</button></form>
+<form id="post-web" method="post" action="${web}/post"><input name="q" value="2"><button id="btn-post-web" type="submit">POST web</button></form>
+<form id="get-other" method="get" action="${otherUrl}form"><input name="q" value="3"><button id="btn-get-other" type="submit">GET other</button></form>
+<form id="post-other" method="post" action="${otherUrl}form"><input name="q" value="4"><button id="btn-post-other" type="submit">POST other</button></form>
+<form id="handled"><input id="entry" name="entry" value="bread"><button id="btn-handled" type="submit">Add</button></form>
+<script>
+window.handled = [];
+document.getElementById("handled").addEventListener("submit", (event) => {
+  event.preventDefault();
+  window.handled.push(document.getElementById("entry").value);
+});
+window.tryScriptSubmissions = () => {
+  const ids = ["get-web", "post-web", "get-other", "post-other"];
+  for (const id of ids) {
+    const form = document.getElementById(id);
+    form.submit();
+    form.requestSubmit();
+  }
+  document.getElementById("handled").requestSubmit();
+  return window.handled.slice();
+};
+</script>`,
+    );
+    const url = await showCanvasTab(window, canvasId);
+    await expect
+      .poll(() => inCanvas(app, url, "typeof window.tryScriptSubmissions"))
+      .toBe("function");
+
+    // Click each real submit button (GET/POST to a website and to another Canvas) and the handled form.
+    for (const selector of [
+      "#btn-get-web",
+      "#btn-post-web",
+      "#btn-get-other",
+      "#btn-post-other",
+      "#btn-handled",
+    ]) {
+      const point = await pointInCanvas(app, window, canvasId, url, selector);
+      await window.mouse.click(point.x, point.y);
+    }
+
+    // Trigger form.submit() and form.requestSubmit() on all four external/cross-Canvas forms plus handled.
+    const handled = await inCanvas(app, url, "window.tryScriptSubmissions()");
+    expect(handled).toEqual(["bread", "bread"]);
+
+    // Wait briefly so any attempted navigation or link offer would surface.
+    await window.waitForTimeout(300);
+    expect(await inCanvas(app, url, "location.href")).toBe(url);
+    expect(await inCanvas(app, url, "document.getElementById('here')?.textContent")).toBe("Forms");
+    await expect(window.getByTestId("canvas-link")).toHaveCount(0);
+    expect(await urlsOpened(app)).toEqual([]);
     expect(network.heard).toEqual([]);
     await agent.close();
   } finally {
