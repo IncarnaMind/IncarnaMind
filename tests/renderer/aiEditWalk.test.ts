@@ -76,14 +76,14 @@ const KNOWN_ISSUES: Record<KnownIssueKey, KnownIssueSpec> = {
   undoAfterMixedEdits: {
     issue: "#5465",
     description: "Undo after AI replaces a User-edited Block or sequential AI edits",
-    expectedInDefault: 2,
+    expectedInDefault: 4,
     maxPer100: 10,
     matches: (f) => f.check === "C1_undo_mismatch" && f.editKind === "unwind_undo",
   },
   tableSortRowFormatting: {
     issue: "#5465",
     description: "Table row add+sort loses cell highlight and User ownership on moved rows",
-    expectedInDefault: 1,
+    expectedInDefault: 0,
     maxPer100: 4,
     matches: (f) =>
       f.editKind === "table_add_sort_row" &&

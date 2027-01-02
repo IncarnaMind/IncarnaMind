@@ -195,8 +195,8 @@ interface FlatPiece {
   origNode?: NodeJSON;
 }
 
-function restoreComments(
-  nodes: NodeJSON[],
+function restoreCommentsOnBlocks(
+  textblocks: readonly NodeJSON[],
   oldTokens: readonly ReplacedToken[],
   skipComments?: ReadonlySet<string>,
 ): void {
@@ -205,9 +205,7 @@ function restoreComments(
       (key) => keyedMarkOf(key) === COMMENT_MARK && !skipComments?.has(key),
     ),
   );
-  if (!hasComment) return;
-  const textblocks = collectTextblocks(nodes, true);
-  if (textblocks.length === 0) return;
+  if (!hasComment || textblocks.length === 0) return;
 
   const flat: FlatPiece[] = [];
   for (let b = 0; b < textblocks.length; b++) {
@@ -266,13 +264,25 @@ export function restoreReplacedInline(
   }
   const cloned = cloneNodes(nodes);
   const stayed = oldTokens.length > 0 ? restoreInlineNodes(cloned, oldTokens, heldKeys) : [];
+  const movedBlocks = new Map<number, readonly ReplacedToken[]>();
   const restoredComments = carryKeptFormattingInBlocks(
     cloned,
     formatTokens,
     splitWords,
     used,
     movedPool,
+    movedBlocks,
   );
-  restoreComments(cloned, formatTokens, restoredComments);
+  if (movedBlocks.size === 0) {
+    restoreCommentsOnBlocks(collectTextblocks(cloned, true), formatTokens, restoredComments);
+  } else {
+    const allBlocks = collectTextblocks(cloned, true);
+    const unmoved = allBlocks.filter((_, index) => !movedBlocks.has(index));
+    restoreCommentsOnBlocks(unmoved, formatTokens, restoredComments);
+    for (const [index, tokens] of movedBlocks) {
+      const block = allBlocks[index];
+      if (block) restoreCommentsOnBlocks([block], tokens, restoredComments);
+    }
+  }
   return { nodes: cloned, stayed };
 }

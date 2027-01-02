@@ -541,4 +541,134 @@ describe("Swapped and moved Blocks keep their own look, sources, and User owners
       await env.close();
     }
   });
+
+  it("consumes moved source tokens only once when a removed paragraph is duplicated twice", async () => {
+    const env = await setupNote([
+      {
+        type: "paragraph",
+        attrs: { id: "dup-1" },
+        content: [
+          {
+            type: "text",
+            text: "Harbour crane contract signed in March.",
+            marks: [{ type: "highlight" }],
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "dup-2" },
+        content: [{ type: "text", text: "Baseline line kept untouched." }],
+      },
+    ]);
+    try {
+      const read = await env.read();
+      const res = await env.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", remove: true },
+        {
+          paragraph: "¶2+",
+          text: "Harbour crane contract signed in March.\n\nHarbour crane contract signed in March.",
+        },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env.client.settled();
+
+      const firstCopy = runsInBlock(env.editor, 1);
+      const secondCopy = runsInBlock(env.editor, 2);
+      expect(firstCopy.some((r) => r.marks.includes("highlight"))).toBe(true);
+      expect(firstCopy.some((r) => r.marks.includes(GENERATED_MARK))).toBe(false);
+      expect(secondCopy.some((r) => r.marks.includes("highlight"))).toBe(false);
+      expect(secondCopy.some((r) => r.marks.includes(GENERATED_MARK))).toBe(true);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("does not copy replaced-target comments onto a heading sourced from another paragraph", async () => {
+    const env = await setupNote([
+      {
+        type: "paragraph",
+        attrs: { id: "cm-1" },
+        content: [
+          {
+            type: "text",
+            text: "First crane arrives in March.",
+            marks: [{ type: "comment", attrs: { id: "c-1" } }],
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "cm-2" },
+        content: [{ type: "text", text: "Barge removes the old crane." }],
+      },
+    ]);
+    try {
+      const read = await env.read();
+      const res = await env.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", text: "## Barge removes the old crane." },
+        { paragraph: "¶2", text: "First crane arrives in March." },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env.client.settled();
+
+      expect(runsInBlock(env.editor, 0).some((r) => r.marks.includes("comment"))).toBe(false);
+      expect(runsInBlock(env.editor, 1).some((r) => r.marks.includes("comment"))).toBe(true);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("preserves untouched nested lists when swapping a paragraph with a one-item list lead", async () => {
+    const env = await setupNote([
+      {
+        type: "paragraph",
+        attrs: { id: "np-1" },
+        content: [{ type: "text", text: "Summary paragraph text." }],
+      },
+      {
+        type: "bulletList",
+        content: [
+          {
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                attrs: { id: "nl-1" },
+                content: [{ type: "text", text: "Lead bullet item." }],
+              },
+              {
+                type: "bulletList",
+                content: [
+                  {
+                    type: "listItem",
+                    content: [
+                      {
+                        type: "paragraph",
+                        attrs: { id: "nl-child" },
+                        content: [{ type: "text", text: "Untouched nested detail." }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    try {
+      const read = await env.read();
+      const res = await env.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", text: "Lead bullet item." },
+        { paragraph: "¶2", text: "Summary paragraph text." },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env.client.settled();
+
+      expect(env.editor.state.doc.textContent).toContain("Untouched nested detail.");
+    } finally {
+      await env.close();
+    }
+  });
 });

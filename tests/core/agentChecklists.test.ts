@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
+  HeldParagraph,
   type NamedChange,
   namedNote,
   proposeNamed,
@@ -13,7 +14,7 @@ import {
 import { createElement, type NodeJSON, nodeOf } from "../../src/core/answers/blocks";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
-import { decideProposals } from "../../src/shared/proposals";
+import { decideProposals, pendingProposals } from "../../src/shared/proposals";
 import { harbours, optionsWith } from "../helpers/agentChanges";
 
 let ids = 0;
@@ -245,6 +246,26 @@ describe("a checklist, as an AI reads and changes it (#3602)", () => {
     expect(
       change(made(), [rewrite(0, "- \\[ ] typed by me"), rewrite(1, "- Send the rota on Friday")]),
     ).toEqual(["- [ ] typed by me", "- Send the rota on Friday"]);
+  });
+
+  // protects=rebuilding a list never strips another request's waiting Proposal on an untouched sibling; fails_when=a second request duplicates or clears a pending sibling tick
+  it("holds a list conversion when an untouched sibling already has another request's waiting change", () => {
+    const { doc, blocks } = noteOf(tasks(task("Send the rota"), task("Book the room")));
+    doc.transact(() =>
+      proposeNamed(blocks, read(blocks), [rewrite(0, "- [x] Send the rota")], {
+        ...optionsWith(nextId),
+        request: "req-first",
+      }),
+    );
+    expect(() =>
+      doc.transact(() =>
+        proposeNamed(blocks, read(blocks), [rewrite(1, "1. Book the room")], {
+          ...optionsWith(nextId),
+          request: "req-second",
+        }),
+      ),
+    ).toThrow(HeldParagraph);
+    expect(pendingProposals(blocks).every((p) => p.request === "req-first")).toBe(true);
   });
 
   // protects=an AI writing on an older reading can't undo a tick the User has just made; fails_when=the Note reads as the same version after a tick

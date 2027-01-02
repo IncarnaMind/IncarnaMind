@@ -31,7 +31,7 @@ import { REFUSAL_WORDS } from "../../shared/changeRefusals";
 import { gridOfTable, readChart, redrawnData } from "../../shared/charts";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationAttributesOf } from "../../shared/citations";
-import { LIST_ITEMS } from "../../shared/emptiedLists";
+import { LIST_ITEMS, LISTS } from "../../shared/emptiedLists";
 import { INERT_BRACKET, inertBrackets } from "../../shared/inertBrackets";
 import type { Translate } from "../../shared/locations";
 import {
@@ -125,8 +125,10 @@ import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableD
 import {
   acceptedNode,
   pastAdded,
+  pendingBeside,
   rebuiltPlaceOf,
   replaceEmptyLines,
+  squareUp,
   topIndex,
   wordsAfter,
 } from "./checklistChanges";
@@ -2425,7 +2427,23 @@ function writeChanges(
       remove: change.kind === "remove",
     });
   }
-  const listPlan = planListKindChanges(listRewriteInputs, listRemoves);
+  const listAdds = [...adds.keys()]
+    .filter((after): after is number => after !== null)
+    .map((after) => ({ at: after, paragraph: elementAt(after).element }))
+    .filter(({ paragraph }) => {
+      const item = paragraph.parent instanceof Y.XmlElement ? paragraph.parent : null;
+      const list = item?.parent instanceof Y.XmlElement ? item.parent : null;
+      return Boolean(list && !isLeftOut(list));
+    });
+  const listPlan = planListKindChanges(listRewriteInputs, listRemoves, listAdds, (el) =>
+    pendingProposals(el).some(
+      (ref) => ref.request !== options.request && !matchesOwnProposal(ref, options.own),
+    ),
+  );
+  if (listPlan.heldAt !== undefined) {
+    const heldPara = note.paragraphs[listPlan.heldAt];
+    if (heldPara) throw new HeldParagraph(heldPara, "waiting");
+  }
   const swappedLists = detectSwappedListToPlain(
     pendingRewrites.filter((p) => !listPlan.claimedAt.has(p.at)),
     sourceBlocks,
@@ -2575,15 +2593,90 @@ function writeChanges(
     if (made.stayed.length > 0) stayed.push(...made.stayed);
     replaceWhole(element, builtNodes);
   }
-  for (const { target, nodes } of listPlan.targets) {
-    const made = nodes(acceptedNode(target, options.request), (item) => {
-      const k = keepsAt.get(item.at);
-      const each = newBlocks(item.markdown, item.name, options, null, k && { ...k, replace: true });
-      if (item.sameWords) return each.nodes;
-      citedAnew.push(...each.cited);
-      tallyKept(placed, item.paragraph, options.request, each.kept);
-      return each.nodes;
+  const buildAddition = (after: number | null, texts: readonly string[]) => {
+    const anchor = after === null ? null : elementAt(after);
+    const inTable =
+      anchor && (anchor.paragraph.table ? anchor.element : namedTableOf(anchor.element));
+    const keeps = after === null ? undefined : inTable ? keepsOfTable(inTable) : keepsAt.get(after);
+    const name = `${anchor?.paragraph.name ?? "¶0"}+`;
+    if (texts.some((text) => unmadeRows(withoutName(text)))) {
+      throw new ChangeRefused("agents.propose.table", name);
+    }
+    const emptyKeeps = (): Keeps => ({
+      selection: { citations: [], footnotes: [], figures: [] },
+      named: new Set<string>(),
     });
+    const markdowns: string[] = [];
+    const rawNodes = texts.flatMap((text, index) => {
+      const made = newBlocks(
+        text,
+        name,
+        options,
+        index === 0 ? tableAbove(anchor?.element ?? null) : null,
+        movedKeepsForWrite({
+          targetAt: null,
+          text,
+          ownSource: undefined,
+          sourceBlocks,
+          removedPool,
+          baseKeeps: formats.forAddition(keeps, after, options.newId, emptyKeeps),
+          emptyKeeps,
+          attach: attachRemovedPool,
+          extendPool: movedPoolFor,
+        }),
+      );
+      citedAnew.push(...made.cited);
+      tallyBack(placed, made.kept, options.request);
+      leftOut.push(...made.refused);
+      markdowns.push(made.markdown);
+      return made.nodes;
+    });
+    const nodes = restoreMovedLists(rawNodes, markdowns, removedLists, usedMovedLists);
+    if (!options.checkpoint && !options.allowEmptyTab && emptyTab(nodes)) {
+      throw new ChangeRefused("agents.propose.emptyTab", name);
+    }
+    return { element: anchor?.element ?? null, nodes };
+  };
+  const splicedAdds = new Map<number, NodeJSON[]>();
+  const deferredAdds = new Map<number, { element: Y.XmlElement | null; nodes: NodeJSON[] }>();
+  for (const after of listPlan.addAts) {
+    const texts = adds.get(after);
+    if (!texts) continue;
+    const built = buildAddition(after, texts);
+    if (built.nodes.length > 0 && built.nodes.every((n) => LISTS.has(n.type))) {
+      splicedAdds.set(after, built.nodes);
+    } else {
+      deferredAdds.set(after, built);
+    }
+  }
+  for (const { target, nodes } of listPlan.targets) {
+    const made = nodes(
+      acceptedNode(target, options.request),
+      (item) => {
+        const k = keepsAt.get(item.at);
+        const each = newBlocks(
+          item.markdown,
+          item.name,
+          options,
+          null,
+          movedKeepsForWrite({
+            targetAt: item.at,
+            text: item.markdown,
+            ownSource: sourceByAt.get(item.at),
+            sourceBlocks,
+            removedPool,
+            baseKeeps: formats.forReplace(k, item.at),
+            attach: attachRemovedPool,
+            extendPool: movedPoolFor,
+          }),
+        );
+        if (item.sameWords) return each.nodes;
+        citedAnew.push(...each.cited);
+        tallyKept(placed, item.paragraph, options.request, each.kept);
+        return each.nodes;
+      },
+      (at) => splicedAdds.get(at),
+    );
     replaceWhole(target, made, [], true);
   }
   // A table's new cells are made from their words, keeping by handle what the table holds, with
@@ -2667,53 +2760,13 @@ function writeChanges(
       follows,
     );
   }
-  const additions = [...adds.entries()].map(([after, texts]) => {
-    const anchor = after === null ? null : elementAt(after);
-    const inTable =
-      anchor && (anchor.paragraph.table ? anchor.element : namedTableOf(anchor.element));
-    const keeps = after === null ? undefined : inTable ? keepsOfTable(inTable) : keepsAt.get(after);
-    const name = `${anchor?.paragraph.name ?? "¶0"}+`;
-    // Rows that make no table would land as words: a table's rows go after one of its cells.
-    if (texts.some((text) => unmadeRows(withoutName(text)))) {
-      throw new ChangeRefused("agents.propose.table", name);
-    }
-    // What is added first after a table's paragraph follows the table: a chart there draws it.
-    const emptyKeeps = (): Keeps => ({
-      selection: { citations: [], footnotes: [], figures: [] },
-      named: new Set<string>(),
-    });
-    const markdowns: string[] = [];
-    const rawNodes = texts.flatMap((text, index) => {
-      const made = newBlocks(
-        text,
-        name,
-        options,
-        index === 0 ? tableAbove(anchor?.element ?? null) : null,
-        movedKeepsForWrite({
-          targetAt: null,
-          text,
-          ownSource: undefined,
-          sourceBlocks,
-          removedPool,
-          baseKeeps: formats.forAddition(keeps, after, options.newId, emptyKeeps),
-          emptyKeeps,
-          attach: attachRemovedPool,
-          extendPool: movedPoolFor,
-        }),
-      );
-      citedAnew.push(...made.cited);
-      tallyBack(placed, made.kept, options.request);
-      leftOut.push(...made.refused);
-      markdowns.push(made.markdown);
-      return made.nodes;
-    });
-    const nodes = restoreMovedLists(rawNodes, markdowns, removedLists, usedMovedLists);
-    // A tab is decided with the first Block it holds: an empty one would wait unseen.
-    if (!options.checkpoint && !options.allowEmptyTab && emptyTab(nodes)) {
-      throw new ChangeRefused("agents.propose.emptyTab", name);
-    }
-    return { element: anchor?.element ?? null, nodes };
-  });
+  const additions = [...adds.entries()]
+    .filter(([after]) => after === null || !splicedAdds.has(after))
+    .map(([after, texts]) =>
+      after !== null
+        ? (deferredAdds.get(after) ?? buildAddition(after, texts))
+        : buildAddition(after, texts),
+    );
   for (const attributes of citedAnew) tally(placed, citationKey(attributes), 1);
   const empty = note.paragraphs.length === 0 ? emptyLines(blocks) : null;
   for (const { element, nodes } of additions) {
@@ -3965,84 +4018,11 @@ function writeTableRows(
       rows: new Set(rowElements.filter((row): row is Y.XmlElement => row !== null)),
       heading: new Set((grid[0] ?? []).filter((cell): cell is Y.XmlElement => cell !== null)),
     };
-    squareUp(table, heading, shown, headingAdded, rowsAdded, options.request);
+    squareUp(table, heading, shown, headingAdded, rowsAdded, options.request, (from) =>
+      movedCell(from, "tableCell"),
+    );
   }
   return table;
-}
-
-/** The Proposals in a table outside some of its rows and cells, by id. */
-function pendingBeside(table: Y.XmlElement, parts: ReadonlySet<Y.XmlElement>): Set<string> {
-  const ids = new Set<string>();
-  const visit = (parent: Y.XmlElement) => {
-    for (const child of parent.toArray()) {
-      if (!(child instanceof Y.XmlElement) || parts.has(child)) continue;
-      const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
-      if (proposal) ids.add(proposal.id);
-      if (child.nodeName === "tableRow") visit(child);
-      else for (const ref of pendingProposals(child)) ids.add(ref.id);
-    }
-  };
-  visit(table);
-  return ids;
-}
-
-/**
- * Rows and cells this run took out read as gone, but wait in the Note until it ends (#3958). A
- * row of them gets the cells of the columns `request` adds, and the marks of those it takes out,
- * and a row it adds gets a cell, waiting with theirs, in each column of them: every row stays as
- * wide as the others whichever change is decided first, and the editor puts in no cells of its
- * own. `headingAdded` and `rowsAdded` are what `request` put in, each with the cell or row it
- * moved there; the cells of a row that moved go with it.
- */
-function squareUp(
-  table: Y.XmlElement,
-  heading: Y.XmlElement,
-  shown: { rows: ReadonlySet<Y.XmlElement>; heading: ReadonlySet<Y.XmlElement> },
-  headingAdded: ReadonlyMap<Y.XmlElement, Y.XmlElement | null>,
-  rowsAdded: ReadonlyMap<Y.XmlElement, Y.XmlElement | null>,
-  request: string,
-): void {
-  const elementsIn = (parent: Y.XmlElement) =>
-    parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
-  const proposalOf = (element: Y.XmlElement) =>
-    readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
-  const columns = elementsIn(heading);
-  let count = 0;
-  // Each heading cell's place among those there before `request`, null for one it put in.
-  const before = columns.map((cell) => (headingAdded.has(cell) ? null : count++));
-  const cellWith = (proposal: ProposalAttribute, from: Y.XmlElement | undefined) => {
-    const node: NodeJSON = from
-      ? movedCell(from, "tableCell")
-      : { type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content: [{ type: "paragraph" }] };
-    return createElement({ ...node, attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal } });
-  };
-  for (const row of elementsIn(table)) {
-    if (row === heading || shown.rows.has(row)) continue;
-    if (rowsAdded.has(row)) {
-      const moved = rowsAdded.get(row);
-      const from = moved ? elementsIn(moved) : [];
-      for (const [at, cell] of columns.entries()) {
-        const proposal = proposalOf(cell);
-        if (before[at] === null || shown.heading.has(cell) || !proposal) continue;
-        row.insert(Math.min(at, row.length), [cellWith(proposal, from[at])]);
-      }
-      continue;
-    }
-    const cells = elementsIn(row);
-    for (const [at, cell] of columns.entries()) {
-      const proposal = proposalOf(cell);
-      const place = before[at];
-      if (proposal?.request !== request) continue;
-      if (place === null) {
-        const moved = headingAdded.get(cell);
-        const from = moved ? cells[before[columns.indexOf(moved)] ?? -1] : undefined;
-        row.insert(Math.min(at, row.length), [cellWith(proposal, from)]);
-      } else if (proposal.kind === "delete" && place !== undefined) {
-        const own = cells[place];
-        if (own && !proposalOf(own)) setProposal(own, proposal);
-      }
-    }
-  }
 }
 
 /** Whether a plan adds or takes out both rows and columns, which are then one change. */

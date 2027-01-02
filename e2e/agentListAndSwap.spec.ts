@@ -85,7 +85,7 @@ test("bullets converted to a numbered list render 1. 2. 3., partial splits conti
     const dialog = window.getByTestId("connect-agent-dialog");
     await dialog.getByTestId("connect-agent-name").fill("List agent");
     await dialog.getByTestId("agent-share-folders").check();
-    await dialog.getByTestId("agent-folder").check();
+    await dialog.locator(`[data-testid="agent-folder"][data-folder="${folderId}"]`).check();
     await dialog.getByTestId("agent-propose").check();
     await dialog.getByTestId("connect-agent-allow").click();
     const settings = JSON.parse(await copied(window)) as {

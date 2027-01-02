@@ -536,4 +536,292 @@ describe("Manual editor list commands match partial numbering continuation", () 
       editor.destroy();
     }
   });
+
+  it("handles ordered items with nested lists, joins compatible sibling lists, keeps intact outer start, and normalizes mixed-depth selections", () => {
+    const toBullets = TURN_INTO.find((entry) => entry.id === "bullet-list");
+    const toOrdered = TURN_INTO.find((entry) => entry.id === "ordered-list");
+
+    // 1. Ordered item with nested list under it converts cleanly without reparenting
+    const ed1 = headlessEditor();
+    try {
+      ed1.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "orderedList",
+            content: [
+              item("u1", "Outer one", {
+                type: "bulletList",
+                content: [item("u1a", "Child one")],
+              }),
+              item("u2", "Outer two", {
+                type: "bulletList",
+                content: [item("u2a", "Child two")],
+              }),
+            ],
+          },
+        ],
+      });
+      caretIn(ed1, "Outer two");
+      toBullets?.run(ed1);
+      expect(ed1.getJSON().content?.map((n) => n.type)).toEqual(["bulletList"]);
+      expect(ed1.getJSON().content?.[0]?.content?.length).toBe(2);
+    } finally {
+      ed1.destroy();
+    }
+
+    // 2. Plain paragraph between two ordered lists joins into one 1. 2. 3. list
+    const ed2 = headlessEditor();
+    try {
+      ed2.commands.setContent({
+        type: "doc",
+        content: [
+          { type: "orderedList", content: [item("j1", "Alpha")] },
+          { type: "paragraph", attrs: { id: "j2" }, content: [{ type: "text", text: "Bravo" }] },
+          { type: "orderedList", content: [item("j3", "Charlie")] },
+        ],
+      });
+      caretIn(ed2, "Bravo");
+      toOrdered?.run(ed2);
+      expect(ed2.getJSON().content?.map((n) => n.type)).toEqual(["orderedList"]);
+      expect(markersOf(ed2)).toEqual(["1.", "2.", "3."]);
+    } finally {
+      ed2.destroy();
+    }
+
+    // 3. Converting a nested item leaves an intact outer ordered list (start: 5) untouched
+    const ed3 = headlessEditor();
+    try {
+      ed3.commands.setContent({
+        type: "doc",
+        content: [
+          { type: "orderedList", content: [item("prev1", "Earlier")] },
+          {
+            type: "paragraph",
+            attrs: { id: "sep" },
+            content: [{ type: "text", text: "Separator" }],
+          },
+          {
+            type: "orderedList",
+            attrs: { start: 5 },
+            content: [
+              item("o5", "Five"),
+              item("o6", "Six", {
+                type: "orderedList",
+                content: [item("n1", "Sub one"), item("n2", "Sub two"), item("n3", "Sub three")],
+              }),
+              item("o7", "Seven"),
+            ],
+          },
+        ],
+      });
+      caretIn(ed3, "Sub two");
+      toBullets?.run(ed3);
+      expect(markersOf(ed3)).toEqual(["1.", "5.", "6.", "a.", "b.", "7."]);
+    } finally {
+      ed3.destroy();
+    }
+
+    // 4. Mixed-depth selection across nested bullets and an outer ordered item wraps all cleanly
+    const ed4 = headlessEditor();
+    try {
+      ed4.commands.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "orderedList",
+            content: [
+              item("mx1", "Outer A", {
+                type: "bulletList",
+                content: [item("mx2", "Nested B"), item("mx3", "Nested C")],
+              }),
+              item("mx4", "Outer D"),
+            ],
+          },
+        ],
+      });
+      let from = -1;
+      let to = -1;
+      ed4.state.doc.descendants((node, pos) => {
+        if (node.isTextblock && node.textContent === "Nested B") from = pos + 1;
+        if (node.isTextblock && node.textContent === "Outer D")
+          to = pos + 1 + node.textContent.length;
+        return true;
+      });
+      ed4.commands.setTextSelection({ from, to });
+      toBullets?.run(ed4);
+      const top = ed4.getJSON().content ?? [];
+      expect(top.some((n) => n.type === "bulletList")).toBe(true);
+      const bulletTexts: string[] = [];
+      ed4.state.doc.descendants((node) => {
+        if (node.type.name === "bulletList") {
+          node.descendants((c) => {
+            if (c.isTextblock) bulletTexts.push(c.textContent);
+            return true;
+          });
+          return false;
+        }
+        return true;
+      });
+      expect(bulletTexts).toEqual(["Nested B", "Nested C", "Outer D"]);
+    } finally {
+      ed4.destroy();
+    }
+  });
+});
+
+describe("AI list rebuild edge cases", () => {
+  it("preserves nested children on removed parent, applies nested edits in unchanged sublists, preserves start/continues on unnumbered edits, splices list additions, and carries moved-item formatting", async () => {
+    // 1. Removing Outer while converting sibling preserves nested Inner
+    const env1 = await setupNote([
+      {
+        type: "bulletList",
+        content: [
+          item("p-out", "Outer", {
+            type: "bulletList",
+            content: [item("p-in", "Inner")],
+          }),
+          item("p-sib", "Sibling"),
+        ],
+      },
+    ]);
+    try {
+      const read = await env1.read();
+      const res = await env1.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", remove: true },
+        { paragraph: "¶3", text: "1. Sibling" },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env1.client.settled();
+      expect(env1.editor.state.doc.textContent).toContain("Inner");
+      expect(markersOf(env1.editor)).toEqual(["1."]);
+    } finally {
+      await env1.close();
+    }
+
+    // 2. Nested text rewrite inside an unchanged intermediate sublist is applied when outer list converts
+    const env2 = await setupNote([
+      {
+        type: "bulletList",
+        content: [
+          item("o1", "Outer one", {
+            type: "bulletList",
+            content: [item("i1", "Inner original"), item("i2", "Inner drop")],
+          }),
+          item("o2", "Outer two"),
+        ],
+      },
+    ]);
+    try {
+      const read = await env2.read();
+      const res = await env2.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", text: "1. Outer one" },
+        { paragraph: "¶2", text: "- Inner updated" },
+        { paragraph: "¶3", remove: true },
+        { paragraph: "¶4", text: "2. Outer two" },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env2.client.settled();
+      expect(env2.editor.state.doc.textContent).toContain("Inner updated");
+      expect(env2.editor.state.doc.textContent).not.toContain("Inner drop");
+      expect(markersOf(env2.editor)).toEqual(["1.", "2."]);
+    } finally {
+      await env2.close();
+    }
+
+    // 3. Rewriting a start:5 single-item ordered list without a number preserves start:5,
+    //    and splitting an ordered list while editing C without a number preserves continues
+    const env3 = await setupNote([
+      { type: "orderedList", attrs: { start: 5 }, content: [item("st1", "Only item")] },
+      {
+        type: "orderedList",
+        content: [item("c1", "Alpha"), item("c2", "Beta"), item("c3", "Gamma")],
+      },
+    ]);
+    try {
+      let read = await env3.read();
+      let res = await env3.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", text: "Only item edited" },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env3.client.settled();
+      expect(markersOf(env3.editor).slice(0, 1)).toEqual(["5."]);
+
+      read = await env3.read();
+      res = await env3.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶3", text: "- Beta" },
+        { paragraph: "¶4", text: "Gamma edited" },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env3.client.settled();
+      expect(markersOf(env3.editor)).toEqual(["5.", "1.", "2."]);
+    } finally {
+      await env3.close();
+    }
+
+    // 4. Adding a list item to a list being split in the same call lands cleanly in the rebuilt list
+    const env4 = await setupNote([
+      {
+        type: "orderedList",
+        content: [item("a1", "Alpha"), item("a2", "Beta"), item("a3", "Gamma")],
+      },
+    ]);
+    try {
+      const read = await env4.read();
+      const res = await env4.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶2", text: "- Beta" },
+        { paragraph: "¶3+", text: "4. New item" },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env4.client.settled();
+      expect(markersOf(env4.editor)).toEqual(["1.", "2.", "3."]);
+      expect(env4.editor.state.doc.textContent).toContain("New item");
+      expect(env4.editor.state.doc.textContent.match(/Alpha/g)?.length).toBe(1);
+    } finally {
+      await env4.close();
+    }
+
+    // 5. Swapping highlighted Alpha and plain Bravo while converting bullets to numbered keeps Alpha's highlight and User ownership
+    const env5 = await setupNote([
+      {
+        type: "bulletList",
+        content: [
+          {
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                attrs: { id: "sw1" },
+                content: [
+                  { type: "text", text: "Alpha sentence.", marks: [{ type: "highlight" }] },
+                ],
+              },
+            ],
+          },
+          item("sw2", "Bravo sentence."),
+        ],
+      },
+    ]);
+    try {
+      const read = await env5.read();
+      const res = await env5.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", text: "1. Bravo sentence." },
+        { paragraph: "¶2", text: "2. Alpha sentence." },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env5.client.settled();
+      expect(markersOf(env5.editor)).toEqual(["1.", "2."]);
+      expect(generatedTexts(env5.editor)).toEqual([]);
+      const highlights: string[] = [];
+      env5.editor.state.doc.descendants((node) => {
+        if (node.isText && node.marks.some((m) => m.type.name === "highlight")) {
+          highlights.push(node.text ?? "");
+        }
+        return true;
+      });
+      expect(highlights).toEqual(["Alpha sentence."]);
+    } finally {
+      await env5.close();
+    }
+  });
 });

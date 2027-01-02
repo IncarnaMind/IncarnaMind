@@ -273,6 +273,9 @@ export function detectSwappedListToPlain(
   const replacements: SwappedListReplacement[] = [];
   for (const [list, entries] of byList) {
     if (entries.length !== list.length) continue;
+    if (list.toArray().some((child) => child instanceof Y.XmlElement && child.length > 1)) {
+      continue;
+    }
     const rewrites = entries.filter((e) => !e.remove);
     if (rewrites.length !== 1) continue;
     const single = rewrites[0];

@@ -17,7 +17,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { touchesPendingDeletion } from "./findInMindReplace";
 import { focusNow } from "./footnoteSchema";
-import { turnBlocks } from "./turnBlocks";
+import { turnBlocks, turnIntoList } from "./turnBlocks";
 
 /** What the selection menu's "Text ›" turns the selected Blocks into. */
 export interface TurnInto {
@@ -43,15 +43,13 @@ const BLOCK_KINDS: readonly TurnInto[] = [
     id: "bullet-list",
     label: "editor.turnInto.bulletList",
     active: (editor) => editor.isActive("bulletList"),
-    run: (editor) =>
-      turnBlocks(editor, (chain) => chain.wrapInList("bulletList"), { keepOuterLists: true }),
+    run: (editor) => turnIntoList(editor, "bulletList"),
   },
   {
     id: "ordered-list",
     label: "editor.turnInto.orderedList",
     active: (editor) => editor.isActive("orderedList"),
-    run: (editor) =>
-      turnBlocks(editor, (chain) => chain.wrapInList("orderedList"), { keepOuterLists: true }),
+    run: (editor) => turnIntoList(editor, "orderedList"),
   },
   {
     id: "quote",

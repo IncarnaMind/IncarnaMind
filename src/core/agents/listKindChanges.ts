@@ -6,15 +6,23 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { LIST_ITEMS, LISTS } from "../../shared/emptiedLists";
 import { isTicked, kindOf, readBlockMarker, taskOf } from "../proposals/blockKinds";
-import {
-  buildRebuiltList,
-  copyKeepingUser,
-  markdownForItem,
-  parsedItemsFrom,
-  wordsAfterMarker,
-} from "./listKindBuild";
+import { buildRebuiltList, copyKeepingUser, parsedItemsFrom } from "./listKindBuild";
 
 export type ListType = "bulletList" | "orderedList" | "taskList";
+
+export const wordsAfterMarker = (text: string): string =>
+  text.slice(readBlockMarker(text)?.length ?? 0);
+
+export const markdownForItem = (
+  targetList: ListType,
+  checked: boolean | undefined,
+  writtenNumber: number | undefined,
+  body: string,
+): string => {
+  if (targetList === "taskList") return `${checked ? "- [x] " : "- [ ] "}${body}`;
+  if (targetList === "orderedList") return `${writtenNumber ?? 1}. ${body}`;
+  return `- ${body}`;
+};
 
 export interface ListRewriteInput {
   readonly paragraph: Y.XmlElement;
@@ -40,11 +48,17 @@ export interface ListItemChange {
 
 export interface RebuiltListTarget {
   readonly target: Y.XmlElement;
-  nodes(was: NodeJSON, make: (item: ListItemChange) => readonly NodeJSON[]): NodeJSON[];
+  nodes(
+    was: NodeJSON,
+    make: (item: ListItemChange) => readonly NodeJSON[],
+    addedAfter?: (at: number) => readonly NodeJSON[] | undefined,
+  ): NodeJSON[];
 }
 
 export interface ListKindPlan {
   readonly claimedAt: ReadonlySet<number>;
+  readonly addAts: ReadonlySet<number>;
+  readonly heldAt?: number;
   readonly targets: readonly RebuiltListTarget[];
 }
 
@@ -85,6 +99,7 @@ function orderedStartChanged(list: Y.XmlElement, items: readonly ListItemChange[
     return false;
   }
   const sorted = [...items].sort((a, b) => a.at - b.at);
+  if (sorted.some((it) => it.writtenNumber === undefined)) return false;
   const nums = sorted.map((it) => it.writtenNumber ?? 1);
   const firstNum = nums[0] ?? 1;
   const currentStart = Math.max(1, Number(list.getAttribute("start")) || 1);
@@ -93,14 +108,22 @@ function orderedStartChanged(list: Y.XmlElement, items: readonly ListItemChange[
   return true;
 }
 
+const markAncestorLists = (start: Y.XmlElement, active: Set<Y.XmlElement>) => {
+  for (let at: unknown = start; at instanceof Y.XmlElement; at = at.parent) {
+    if (LISTS.has(at.nodeName)) active.add(at);
+  }
+};
+
 /**
  * Plans all list kind conversions, checklist tick changes, partial list splits, and nested list
- * conversions in one `propose_changes` call, folding inner list conversions and sibling edits
- * inside rebuilt lists so no two proposals ever overlap on the same list tree.
+ * conversions in one `propose_changes` call, folding inner list conversions, sibling edits, and
+ * list-anchored additions inside rebuilt lists so no two proposals ever overlap on the same tree.
  */
 export function planListKindChanges(
   rewrites: readonly ListRewriteInput[],
   removedParagraphs: readonly { paragraph: Y.XmlElement; at: number }[],
+  addedAfterParagraphs: readonly { paragraph: Y.XmlElement; at: number }[] = [],
+  hasOtherProposal?: (element: Y.XmlElement) => boolean,
 ): ListKindPlan {
   const byList = new Map<Y.XmlElement, ListItemChange[]>();
   const allByItem = new Map<Y.XmlElement, ListItemChange>();
@@ -178,12 +201,30 @@ export function planListKindChanges(
   }
 
   if (rebuiltLists.size === 0 && tickOnlyItems.size === 0) {
-    return { claimedAt: new Set(), targets: [] };
+    return { claimedAt: new Set(), addAts: new Set(), targets: [] };
+  }
+
+  const topLists = [...rebuiltLists]
+    .filter((list) => !hasAncestorIn(list, rebuiltLists))
+    .sort((a, b) => depthOf(b) - depthOf(a));
+
+  if (hasOtherProposal) {
+    for (const list of topLists) {
+      if (!hasOtherProposal(list)) continue;
+      const first = [...allByItem.values()].find(
+        (ch) => ch.list === list || hasAncestorIn(ch.list, new Set([list])),
+      );
+      if (first) return { claimedAt: new Set(), addAts: new Set(), heldAt: first.at, targets: [] };
+    }
   }
 
   const claimedAt = new Set<number>();
   const removedItems = new Set<Y.XmlElement>();
+  const addsByItem = new Map<Y.XmlElement, number>();
+  const addAts = new Set<number>();
+  const activeLists = new Set<Y.XmlElement>(rebuiltLists);
 
+  for (const list of rebuiltLists) markAncestorLists(list, activeLists);
   for (const [item, change] of allByItem) {
     if (
       rebuiltLists.has(change.list) ||
@@ -191,6 +232,7 @@ export function planListKindChanges(
       tickOnlyItems.has(item)
     ) {
       claimedAt.add(change.at);
+      markAncestorLists(change.list, activeLists);
     }
   }
   for (const rem of removedParagraphs) {
@@ -199,21 +241,31 @@ export function planListKindChanges(
     if (item && list && (rebuiltLists.has(list) || hasAncestorIn(list, rebuiltLists))) {
       removedItems.add(item);
       claimedAt.add(rem.at);
+      markAncestorLists(list, activeLists);
+    }
+  }
+  for (const add of addedAfterParagraphs) {
+    const item = listItemOf(add.paragraph);
+    const list = item && listOfItem(item);
+    if (item && list && (rebuiltLists.has(list) || hasAncestorIn(list, rebuiltLists))) {
+      addsByItem.set(item, add.at);
+      addAts.add(add.at);
+      markAncestorLists(list, activeLists);
     }
   }
 
-  const ctx = { byList, allByItem, rebuiltLists, removedItems };
-  const targets: RebuiltListTarget[] = [...rebuiltLists]
-    .filter((list) => !hasAncestorIn(list, rebuiltLists))
-    .sort((a, b) => depthOf(b) - depthOf(a))
-    .map((list) => ({
-      target: list,
-      nodes: (was, make) => buildRebuiltList(list, was, make, ctx),
-    }));
+  const ctx = { byList, allByItem, activeLists, removedItems, addsByItem };
+  const targets: RebuiltListTarget[] = topLists.map((list) => ({
+    target: list,
+    nodes: (was, make, addedAfter) => buildRebuiltList(list, was, make, ctx, addedAfter),
+  }));
 
   for (const it of [...tickOnlyItems.values()]
     .filter((entry) => !rebuiltLists.has(entry.list) && !hasAncestorIn(entry.list, rebuiltLists))
     .sort((a, b) => depthOf(b.item) - depthOf(a.item))) {
+    if (hasOtherProposal?.(it.item)) {
+      return { claimedAt: new Set(), addAts: new Set(), heldAt: it.at, targets: [] };
+    }
     targets.push({
       target: it.item,
       nodes: (was, make) => {
@@ -224,5 +276,5 @@ export function planListKindChanges(
     });
   }
 
-  return { claimedAt, targets };
+  return { claimedAt, addAts, targets };
 }

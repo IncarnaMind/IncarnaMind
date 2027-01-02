@@ -75,17 +75,23 @@ export function carryKeptFormattingInBlocks(
   splitWords: (text: string) => string[],
   used?: Set<FormattingOldToken>,
   movedPool?: MovedBlockPool,
+  movedBlocksOut?: Map<number, readonly FormattingOldToken[]>,
 ): Set<string> {
   const restoredComments = new Set<string>();
   const available = used ? oldTokens.filter((t) => !used.has(t)) : oldTokens;
   const textblocks = collectTextblocks(nodes, true);
   if (textblocks.length === 0) return restoredComments;
   const blockMoved = resolveMovedBlockSources(textblocks, movedPool);
+  if (movedBlocksOut) {
+    for (const [b, entry] of blockMoved) movedBlocksOut.set(b, entry.tokens);
+  }
   if (available.length === 0 && blockMoved.size === 0) return restoredComments;
 
   const flat: BlockWordPiece[] = [];
   const perBlock: GroupSlot[][] = textblocks.map(() => []);
-  const perBlockAvailable: (readonly FormattingOldToken[])[] = [];
+  const resolvedByBlock: (Attributes | null)[][] = textblocks.map(() => []);
+  const sharedIndices: number[] = [];
+
   for (let b = 0; b < textblocks.length; b++) {
     const moved = blockMoved.get(b);
     const sourceTokens = moved
@@ -93,7 +99,6 @@ export function carryKeptFormattingInBlocks(
         ? moved.tokens.filter((t) => !used.has(t))
         : moved.tokens
       : available;
-    perBlockAvailable.push(sourceTokens);
     const slots = perBlock[b] ?? [];
     const rawPieces: { key: string; text?: string; marks?: Attributes; origNode?: NodeJSON }[] = [];
     for (const child of textblocks[b]?.content ?? []) {
@@ -125,33 +130,29 @@ export function carryKeptFormattingInBlocks(
         flat.push({ block: b, slotIndex, key: piece.key, text: piece.text, marks: piece.marks });
       }
     }
-  }
-
-  const sharedIndices: number[] = [];
-  for (let b = 0; b < textblocks.length; b++) {
-    const moved = blockMoved.get(b);
     if (moved) {
-      matchWordSlots(perBlockAvailable[b] ?? [], [perBlock[b] ?? []]);
+      matchWordSlots(sourceTokens, [slots]);
+      resolvedByBlock[b] = resolveGroupMatches(
+        slots,
+        sourceTokens,
+        moved.keepEmphasis === true,
+        false,
+        used,
+      );
     } else {
       sharedIndices.push(b);
     }
   }
+
   if (sharedIndices.length > 0 && available.length > 0) {
     matchWordSlots(
       available,
       sharedIndices.map((b) => perBlock[b] ?? []),
     );
+    for (const b of sharedIndices) {
+      resolvedByBlock[b] = resolveGroupMatches(perBlock[b] ?? [], available, false, false, used);
+    }
   }
-  const resolvedByBlock = perBlock.map((slots, b) => {
-    const moved = blockMoved.get(b);
-    return resolveGroupMatches(
-      slots,
-      perBlockAvailable[b] ?? available,
-      moved?.keepEmphasis === true,
-      false,
-      used,
-    );
-  });
   const byBlock: NodeJSON[][] = textblocks.map(() => []);
   for (const piece of flat) {
     if (piece.block < 0) continue;

@@ -1,88 +1,15 @@
 import type { ChainedCommands, Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import type { Selection, Transaction } from "@tiptap/pm/state";
+import type { Transaction } from "@tiptap/pm/state";
 import { liftTarget } from "@tiptap/pm/transform";
 import { PROPOSAL_ATTRIBUTE } from "../../../core/api";
 import { readProposalAttribute } from "../../../shared/proposals";
-import { CONTINUES_ATTRIBUTE } from "./numberingMarkers";
-
-/**
- * Records a position inside the first item strictly after `selection` in every `orderedList`
- * that has items both before and after the selected items, so splitting the list can mark the
- * trailing half with `continues: true` (matching Word: 1 A, • B, 2 C, 3 D).
- */
-export function splitOrderedAfterPositions(selection: Selection): number[] {
-  const afterPositions: number[] = [];
-  const seenLists = new Set<number>();
-  for (const { $from, $to } of selection.ranges) {
-    for (let d = $from.depth; d >= 1; d--) {
-      if ($from.node(d).type.name !== "orderedList") continue;
-      const listPos = $from.before(d);
-      if (seenLists.has(listPos)) continue;
-      seenLists.add(listPos);
-      const list = $from.node(d);
-      let firstSelected = -1;
-      let lastSelected = -1;
-      let offset = listPos + 1;
-      const itemOffsets: number[] = [];
-      for (let i = 0; i < list.childCount; i++) {
-        const item = list.child(i);
-        itemOffsets.push(offset);
-        const itemEnd = offset + item.nodeSize;
-        if (itemEnd > $from.pos && offset < $to.pos) {
-          if (firstSelected < 0) firstSelected = i;
-          lastSelected = i;
-        }
-        offset = itemEnd;
-      }
-      if (firstSelected > 0 && lastSelected >= 0 && lastSelected + 1 < list.childCount) {
-        const nextOffset = itemOffsets[lastSelected + 1];
-        if (nextOffset !== undefined) afterPositions.push(nextOffset + 2);
-      }
-    }
-  }
-  return afterPositions;
-}
-
-/**
- * Marks each trailing `orderedList` split from an earlier sibling `orderedList` with
- * `continues: true`, using positions recorded before the split by `splitOrderedAfterPositions`.
- */
-export function continueSplitOrderedLists(
-  tr: Transaction,
-  afterPositions: readonly number[],
-  mapFrom = 0,
-): void {
-  if (afterPositions.length === 0) return;
-  const mapping = tr.mapping.slice(mapFrom);
-  const marked = new Set<number>();
-  for (const rawPos of afterPositions) {
-    const mapped = mapping.map(rawPos, 1);
-    if (mapped < 0 || mapped > tr.doc.content.size) continue;
-    const $pos = tr.doc.resolve(mapped);
-    for (let d = $pos.depth; d >= 1; d--) {
-      const node = $pos.node(d);
-      if (node.type.name !== "orderedList") continue;
-      const listPos = $pos.before(d);
-      if (marked.has(listPos)) break;
-      const parent = $pos.node(d - 1);
-      const idx = $pos.index(d - 1);
-      let hasEarlierOrdered = false;
-      for (let i = idx - 1; i >= 0; i--) {
-        if (parent.child(i).type.name === "orderedList") {
-          hasEarlierOrdered = true;
-          break;
-        }
-      }
-      if (hasEarlierOrdered && node.attrs[CONTINUES_ATTRIBUTE] !== true) {
-        tr.setNodeAttribute(listPos, CONTINUES_ATTRIBUTE, true);
-        if (Number(node.attrs.start) !== 1) tr.setNodeAttribute(listPos, "start", 1);
-        marked.add(listPos);
-      }
-      break;
-    }
-  }
-}
+import {
+  continueSplitOrderedLists,
+  joinAdjacentLists,
+  sharedNestedItemFloor,
+  splitOrderedAfterPositions,
+} from "./turnListHelpers";
 
 const TURN_WRAPPERS: ReadonlySet<string> = new Set([
   "bulletList",
@@ -126,21 +53,18 @@ function wholeNodeOwnedBy(
 }
 
 /**
- * Lifts every selected textblock out of lists (including nested lists) and quotes bottom-up,
- * then turns them into plain paragraphs. Lifting deepest-last avoids Tiptap's `clearNodes()`
- * crash when a selected `listItem` holds a nested list.
+ * Lifts every selected textblock out of lists (including nested lists) and quotes strictly deeper
+ * than `floorDepth` bottom-up, then turns them into plain paragraphs.
  */
-function resetBlocksToParagraphs(tr: Transaction, keepOuterLists = false): boolean {
-  const liftedOnce = new Set<number>();
+function resetBlocksToParagraphs(tr: Transaction, floorDepth = 0): boolean {
   for (let guard = 0; guard < 64; guard++) {
     let pick: { pos: number; depth: number } | null = null;
     for (const { $from, $to } of tr.selection.ranges) {
       tr.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
         if (!node.isTextblock) return true;
-        if (keepOuterLists && liftedOnce.has(pos)) return false;
         const $at = tr.doc.resolve(pos + 1);
         let inWrapper = false;
-        for (let d = $at.depth - 1; d >= 1; d--) {
+        for (let d = $at.depth - 1; d > floorDepth; d--) {
           const name = $at.node(d).type.name;
           if (TURN_WRAPPERS.has(name)) {
             inWrapper = true;
@@ -162,18 +86,8 @@ function resetBlocksToParagraphs(tr: Transaction, keepOuterLists = false): boole
     const range = tr.doc.resolve(chosen.pos + 1).blockRange();
     if (!range) break;
     const target = liftTarget(range);
-    if (target === null) break;
-    const stepFrom = tr.steps.length;
+    if (target === null || target < floorDepth) break;
     tr.lift(range, target);
-    if (keepOuterLists) {
-      const mapping = tr.mapping.slice(stepFrom);
-      const next = new Set<number>();
-      for (const prev of liftedOnce) next.add(mapping.map(prev, 1));
-      const $mapped = tr.doc.resolve(mapping.map(chosen.pos + 1, 1));
-      next.add($mapped.before());
-      liftedOnce.clear();
-      for (const p of next) liftedOnce.add(p);
-    }
   }
   const paragraph = tr.doc.type.schema.nodes.paragraph;
   if (paragraph) {
@@ -184,6 +98,39 @@ function resetBlocksToParagraphs(tr: Transaction, keepOuterLists = false): boole
   return true;
 }
 
+/** Turns the selection into a bulleted or numbered list, keeping nested selections inside their outer list item. */
+export function turnIntoList(editor: Editor, listName: "bulletList" | "orderedList"): boolean {
+  const floorDepth = sharedNestedItemFloor(editor.state.doc, editor.state.selection);
+  if (floorDepth === 0) {
+    return turnBlocks(editor, (chain) =>
+      listName === "bulletList" ? chain.toggleBulletList() : chain.toggleOrderedList(),
+    );
+  }
+  return turnBlocks(
+    editor,
+    (chain) =>
+      chain
+        .command(({ tr, commands }) => {
+          const $from = tr.selection.$from;
+          const targetType = tr.doc.type.schema.nodes[listName];
+          if (!targetType) return false;
+          for (let d = $from.depth; d > floorDepth; d--) {
+            const name = $from.node(d).type.name;
+            if (name === "bulletList" || name === "orderedList" || name === "taskList") {
+              if (name !== listName) tr.setNodeMarkup($from.before(d), targetType);
+              return true;
+            }
+          }
+          return commands.wrapInList(listName);
+        })
+        .command(({ tr }) => {
+          joinAdjacentLists(tr, listName);
+          return true;
+        }),
+    { floorDepth },
+  );
+}
+
 /**
  * Lifts the selection out of lists and quotes first, then applies `apply`, preserving any block
  * `PROPOSAL_ATTRIBUTE` that lifting or `setBlockType()` would otherwise drop, placed on
@@ -192,7 +139,7 @@ function resetBlocksToParagraphs(tr: Transaction, keepOuterLists = false): boole
 export function turnBlocks(
   editor: Editor,
   apply: (chain: ChainedCommands) => ChainedCommands = (chain) => chain,
-  options?: { keepOuterLists?: boolean },
+  options?: { floorDepth?: number },
 ): boolean {
   const saved: { inside: number; id: string; proposal: unknown }[] = [];
   const seen = new Set<number>();
@@ -230,11 +177,12 @@ export function turnBlocks(
     });
   }
   const splitAfter = splitOrderedAfterPositions(editor.state.selection);
+  const floorDepth = options?.floorDepth ?? 0;
   const chain = apply(
     editor
       .chain()
       .focus()
-      .command(({ tr }) => resetBlocksToParagraphs(tr, options?.keepOuterLists === true)),
+      .command(({ tr }) => resetBlocksToParagraphs(tr, floorDepth)),
   ).command(({ tr }) => {
     continueSplitOrderedLists(tr, splitAfter);
     return true;

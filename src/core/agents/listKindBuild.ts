@@ -7,25 +7,16 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { LISTS } from "../../shared/emptiedLists";
 import { BLOCK_ID_ATTRIBUTE, GENERATED_MARK, KEPT_USER_MARK, PROPOSAL_ATTRIBUTE } from "../api";
-import { isTicked, readBlockMarker } from "../proposals/blockKinds";
-import type { ListItemChange, ListType } from "./listKindChanges";
+import { isTicked } from "../proposals/blockKinds";
+import {
+  type ListItemChange,
+  type ListType,
+  markdownForItem,
+  wordsAfterMarker,
+} from "./listKindChanges";
 
 const CONTINUES_ATTRIBUTE = "continues";
 const PRESERVED_PARA_ATTRS = [BLOCK_ID_ATTRIBUTE, "wordLook", "paragraphFormat"] as const;
-
-export const wordsAfterMarker = (text: string): string =>
-  text.slice(readBlockMarker(text)?.length ?? 0);
-
-export const markdownForItem = (
-  targetList: ListType,
-  checked: boolean | undefined,
-  writtenNumber: number | undefined,
-  body: string,
-): string => {
-  if (targetList === "taskList") return `${checked ? "- [x] " : "- [ ] "}${body}`;
-  if (targetList === "orderedList") return `${writtenNumber ?? 1}. ${body}`;
-  return `- ${body}`;
-};
 
 /**
  * Copies `node`, keeping paragraph/citing IDs (stripping list wrapper IDs when `stripListId`)
@@ -136,16 +127,26 @@ interface BuiltEntry {
 export interface BuildListContext {
   readonly byList: ReadonlyMap<Y.XmlElement, readonly ListItemChange[]>;
   readonly allByItem: ReadonlyMap<Y.XmlElement, ListItemChange>;
-  readonly rebuiltLists: ReadonlySet<Y.XmlElement>;
+  readonly activeLists: ReadonlySet<Y.XmlElement>;
   readonly removedItems: ReadonlySet<Y.XmlElement>;
+  readonly addsByItem: ReadonlyMap<Y.XmlElement, number>;
 }
 
-/** Recursively rebuilds `listEl` and any nested rebuilt lists into grouped `NodeJSON` list runs. */
+const spliceAdded = (entries: BuiltEntry[], nodes: readonly NodeJSON[] | undefined) => {
+  if (!nodes || nodes.length === 0) return;
+  for (const node of nodes) {
+    if (!LISTS.has(node.type) || !node.content?.length) continue;
+    entries.push({ targetList: node.type as ListType, untouched: false, items: node.content });
+  }
+};
+
+/** Recursively rebuilds `listEl` and any nested active lists into grouped `NodeJSON` list runs. */
 export function buildRebuiltList(
   listEl: Y.XmlElement,
   wasList: NodeJSON,
   make: (item: ListItemChange) => readonly NodeJSON[],
   ctx: BuildListContext,
+  addedAfter?: (at: number) => readonly NodeJSON[] | undefined,
 ): NodeJSON[] {
   const origType = listEl.nodeName as ListType;
   const origAttrs = cleanListAttrs(wasList.attrs);
@@ -157,8 +158,6 @@ export function buildRebuiltList(
   for (let i = 0; i < childElements.length; i++) {
     const itemEl = childElements[i] as Y.XmlElement;
     const wasItem = wasList.content?.[i];
-    if (ctx.removedItems.has(itemEl)) continue;
-
     const itemChildren = itemEl
       .toArray()
       .filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
@@ -167,8 +166,32 @@ export function buildRebuiltList(
       const subEl = itemChildren[c] as Y.XmlElement;
       const wasSub = wasItem?.content?.[c];
       if (!wasSub) continue;
-      if (ctx.rebuiltLists.has(subEl)) held.push(...buildRebuiltList(subEl, wasSub, make, ctx));
-      else held.push(copyKeepingUser(wasSub, false));
+      if (ctx.activeLists.has(subEl)) {
+        held.push(...buildRebuiltList(subEl, wasSub, make, ctx, addedAfter));
+      } else {
+        held.push(copyKeepingUser(wasSub, false));
+      }
+    }
+
+    const addAt = ctx.addsByItem.get(itemEl);
+    if (ctx.removedItems.has(itemEl)) {
+      for (const child of held) {
+        if (LISTS.has(child.type) && child.content?.length) {
+          entries.push({
+            targetList: child.type as ListType,
+            untouched: true,
+            items: child.content,
+          });
+        } else {
+          entries.push({
+            targetList: origType,
+            untouched: true,
+            items: [{ type: origType === "taskList" ? "taskItem" : "listItem", content: [child] }],
+          });
+        }
+      }
+      if (addAt !== undefined) spliceAdded(entries, addedAfter?.(addAt));
+      continue;
     }
 
     const change = ctx.allByItem.get(itemEl);
@@ -180,6 +203,7 @@ export function buildRebuiltList(
         content: [...(wasLead ? [copyKeepingUser(wasLead, false)] : []), ...held],
       };
       entries.push({ targetList: origType, untouched: true, items: [copiedItem] });
+      if (addAt !== undefined) spliceAdded(entries, addedAfter?.(addAt));
       continue;
     }
 
@@ -224,6 +248,7 @@ export function buildRebuiltList(
         items: builtItems,
       });
     }
+    if (addAt !== undefined) spliceAdded(entries, addedAfter?.(addAt));
   }
 
   return groupListEntries(entries, origType, origAttrs);
@@ -267,7 +292,7 @@ function groupListEntries(
       flush();
       currentType = entry.targetList;
       if (entry.targetList === "orderedList") {
-        if (entry.untouched && origType === "orderedList") {
+        if (origType === "orderedList" && (entry.untouched || num === undefined)) {
           const base = { ...origAttrs };
           if (seenOrdered) {
             base[CONTINUES_ATTRIBUTE] = true;
