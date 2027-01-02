@@ -3,11 +3,17 @@
  * program's output stays open on Windows for seconds after being told to stop (Seed 167), and
  * reconnecting the same program right after must work and never meet the old process.
  */
+import { existsSync } from "node:fs";
+import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import type { NoteTurnEvent } from "../../src/core/api";
+import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
+import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { agentsAdapter, buildAgentShim } from "../helpers/agents";
+import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
 describe("fast Disconnect and immediate reconnect with a slow-draining process (Seed 167)", () => {
@@ -123,6 +129,169 @@ describe("fast Disconnect and immediate reconnect with a slow-draining process (
       holdDrain = false;
       for (const release of slowDrainReleases) release();
       await core.close();
+    }
+  });
+
+  // protects=when Disconnect returns while a slow-closing program still locks its conversation folders (as on Windows), both saved-row and typed-only conversations are marked pending clear so the next start's sweep removes their copied files once the program has closed; fails_when=clearOwnedByPairing skips markPendingClearMany or a locked folder's files remain on disk after the program exits and the next sweep runs
+  test("sweeps copied files for both saved-row and typed-only conversations on next start after a slow-closing program unlocks them", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const conversationsDir = await createTempDataFolder();
+    const stateFile = join(await createTempDataFolder(), "conversation-files-dirs.json");
+    const shim = await buildAgentShim();
+
+    const folderOf = async (key: string) => {
+      const dir = join(conversationsDir, key);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    };
+    const copiesRemaining = async () => {
+      const names = await readdir(conversationsDir);
+      const left: string[] = [];
+      for (const name of names) {
+        const dir = join(conversationsDir, name);
+        if (existsSync(join(dir, CONVERSATION_INDEX_REL)) || (await readdir(dir)).length > 0) {
+          left.push(name);
+        }
+      }
+      return left;
+    };
+
+    let programAlive = false;
+    let programClosed = false;
+    const slowDrainStarted = Promise.withResolvers<void>();
+    const slowDrainReleases: Array<() => void> = [];
+
+    const baseStore = createConversationFilesStore({
+      folderOf,
+      conversationsRoot: () => conversationsDir,
+      stateFile,
+    });
+    const lockingStore: ConversationFilesAdapter = {
+      ...baseStore,
+      clear: async (conversationKey) => {
+        if (!programClosed) {
+          throw Object.assign(
+            new Error(`EBUSY: resource busy or locked, rmdir '${conversationKey}'`),
+            { code: "EBUSY" },
+          );
+        }
+        return baseStore.clear(conversationKey);
+      },
+    };
+
+    const runner: OwnAiRunner = {
+      choosesModes: () => true,
+      installed: async () => true,
+      preflightFresh: async () => true,
+      status: async () => ({ kind: "ready" }),
+      folder: folderOf,
+      hasWarm: () => programAlive,
+      run: async (request) => {
+        programAlive = true;
+        request.started?.();
+        return { kind: "finished", reply: "Read." };
+      },
+      closeWarm: async () => {
+        programAlive = false;
+        if (!programClosed) {
+          slowDrainStarted.resolve();
+          await new Promise<void>((resolve) => {
+            slowDrainReleases.push(resolve);
+          });
+          programClosed = true;
+        }
+      },
+      purge: async () => true,
+    };
+
+    const agents = {
+      ...(await agentsAdapter(dataDir)),
+      shimScript: shim,
+      applications: [applications],
+      commandFolders: async () => [commands],
+      openLink: async () => undefined,
+    };
+
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi: runner,
+      agents,
+      conversationFilesStore: lockingStore,
+    });
+    const events: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => events.push(event));
+
+    try {
+      await buildSyntheticLibrary(core, dataDir, await createTempDataFolder(), 4, 1);
+      await core.setAgentsEnabled(true);
+      const { pairing } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+
+      // 1. Conversation with saved rows.
+      const savedNote = await core.createMind({ title: "Saved Conversation Note" });
+      const ask = await core.askInNote({
+        mindId: savedNote.id,
+        pairingId: pairing.id,
+        words: "Read the shared documents.",
+      });
+      expect(ask.kind).toBe("started");
+      if (ask.kind !== "started") throw new Error("Expected started");
+      await expect
+        .poll(() => events.find((e) => e.turnId === ask.turnId && e.state === "landed"))
+        .toBeTruthy();
+
+      // 2. Typed-only conversation (no saved row in own_ai_conversations).
+      const typedNote = await core.createMind({ title: "Typed Only Note" });
+      await core.typedInNote({ mindId: typedNote.id, pairingId: pairing.id });
+      expect(await core.latestNoteConversation(typedNote.id)).toBeNull();
+
+      // Both conversations laid out copied files on disk.
+      const beforeDisconnect = await copiesRemaining();
+      expect(beforeDisconnect).toHaveLength(2);
+
+      // Disconnect returns immediately while the program still locks both folders (EBUSY).
+      const started = performance.now();
+      await core.disconnectAgent(pairing.id);
+      expect(performance.now() - started).toBeLessThan(1_000);
+      await slowDrainStarted.promise;
+
+      // Folders could not be deleted yet because the program had not finished closing.
+      expect(await copiesRemaining()).toEqual(beforeDisconnect);
+
+      // Now the slow-closing program finishes exiting and releases its folder locks.
+      programClosed = true;
+      for (const release of slowDrainReleases.splice(0)) release();
+      await core.close();
+
+      // Starting again runs the startup sweep, which removes every pending-clear folder's files.
+      const nextStore = createConversationFilesStore({
+        folderOf,
+        conversationsRoot: () => conversationsDir,
+        stateFile,
+      });
+      const restarted = startCore(dataDir, {
+        paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+        ownAi: runner,
+        agents,
+        conversationFilesStore: nextStore,
+      });
+      try {
+        await expect.poll(() => copiesRemaining(), { timeout: 10_000 }).toEqual([]);
+      } finally {
+        await restarted.close();
+      }
+    } finally {
+      programClosed = true;
+      for (const release of slowDrainReleases.splice(0)) release();
+      await core.close().catch(() => undefined);
     }
   });
 });
