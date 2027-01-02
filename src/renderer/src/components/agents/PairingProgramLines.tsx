@@ -79,7 +79,7 @@ export function PairingKeepHereLine() {
   const [copied, setCopied] = useState(false);
   return (
     <span data-testid="agent-pairing-keep-here" className="block">
-      {t("agents.pairing.keepHere")}
+      {t(copied ? "agents.pairing.keepHere.paste" : "agents.pairing.keepHere")}
       <span aria-hidden="true"> · </span>
       <button
         type="button"

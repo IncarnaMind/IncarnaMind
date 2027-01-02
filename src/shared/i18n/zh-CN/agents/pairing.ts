@@ -16,10 +16,11 @@ export const messages = {
   "agents.pairing.foldersTitle": "{agent}可以读取的内容",
   "agents.pairing.inside": "也读取其中的文件夹：{folders}",
   "agents.pairing.installAgain": "在 Claude 中重新打开安装",
-  "agents.pairing.keepHere": "想让 Claude 把成品存到这里，在它的“Settings › Your Claude”里加一句话",
+  "agents.pairing.keepHere": "想让 Claude 把成品存到这里，给它加一句话",
   "agents.pairing.keepHere.copy": "复制这句话",
   "agents.pairing.keepHere.line":
     "为我做好成品时（报告、文章、计划、信件、网页或图表），用 IncarnaMind 的工具存进 IncarnaMind，不要放进你自己的文档或 Artifact。如果 IncarnaMind 没有连接，就照常做。",
+  "agents.pairing.keepHere.paste": "粘贴到 Claude 的“Settings › Your Claude”里",
   "agents.pairing.lastUsed": "上次使用：{when}",
   "agents.pairing.notUsed": "尚未使用",
   "agents.pairing.proposes": "可新建和修改笔记、发布页面、提交文件，对演示文稿提出修改",
