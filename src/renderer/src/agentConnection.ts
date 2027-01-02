@@ -105,27 +105,3 @@ export function createAgentConnectors(
     });
   return { connectOne, connectMany };
 }
-
-/**
- * `enable` turns connecting agents on first, for a place with no switch of its own. It goes back
- * off only when the last attempt under way has settled with no agent connected, so a failed
- * attempt never turns agents off under one that connected or is still connecting.
- */
-export function agentConnector(
-  bridge: AgentBridge,
-  rollbackFailed: (error: unknown) => void,
-): ConnectAgent {
-  return createAgentConnectors(bridge, rollbackFailed).connectOne;
-}
-
-/**
- * Connects several apps one after another under one choice of folders and write grant (#3644).
- * Sequential because two apps can share a Skill folder; one failure never stops the others, and
- * shares the `going` rollback guard across batches and concurrent retries.
- */
-export function manyAgentsConnector(
-  bridge: AgentBridge,
-  rollbackFailed: (error: unknown) => void,
-): ConnectManyAgents {
-  return createAgentConnectors(bridge, rollbackFailed).connectMany;
-}

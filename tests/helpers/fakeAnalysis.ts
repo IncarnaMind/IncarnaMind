@@ -4,6 +4,8 @@
  * never ends, which the job's time limit or its signal stops, as in the real
  * one. Jobs run one at a time, as there.
  */
+
+import type { AnalysisRuntime } from "../../src/core/adapters";
 import {
   ANALYSIS_TIME_LIMIT_MS,
   type AnalysisEnd,
@@ -13,8 +15,7 @@ import {
   type AnalysisVersions,
   endedBefore,
   noAnalysisOutput,
-} from "../../shared/analysis";
-import type { AnalysisRuntime } from "../adapters";
+} from "../../src/shared/analysis";
 
 export type FakeAnswer = { end?: AnalysisEnd; output?: Partial<AnalysisOutput> } | "hang";
 

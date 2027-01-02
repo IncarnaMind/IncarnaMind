@@ -4,10 +4,10 @@
  */
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { buildAgentShim } from "../helpers/agents";
 import { grouped, monthFile, sumOf, wordOf, yearFiles, yearNames } from "../helpers/annualReports";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { givenFor } from "../helpers/givenPassages";
 import { note } from "../helpers/minds";
 import { figuresOf, type MonthlyLanguage, monthlyWorkbook } from "../helpers/monthlyReports";

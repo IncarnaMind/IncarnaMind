@@ -7,11 +7,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { structured } from "../helpers/handedFiles";
 
 const FIXTURES = join(import.meta.dirname, "../fixtures/workbooks");

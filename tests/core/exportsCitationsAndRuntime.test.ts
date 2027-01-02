@@ -1,13 +1,12 @@
 /**
  * Line-based `unitLocation` (`shared/locations.ts`), source-pack `quoteBoxes` and
  * `sameLine` (`shared/citedPage.ts`), slide `coversLocation` / `dedupeCoveredCitations`
- * (`shared/citationStop.ts`), `projectedContent` hard-break and calculated-figure atoms
- * (`shared/inlineText.ts`), and `createMeters` interval lifecycle (`main/programMeter.ts`).
+ * (`shared/citationStop.ts`), and `projectedContent` hard-break and calculated-figure atoms
+ * (`shared/inlineText.ts`).
  */
-import { describe, expect, onTestFinished, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import type { CapturePage } from "../../src/core";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
-import { createMeters } from "../../src/main/programMeter";
 import { answerBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { projectedContent } from "../../src/shared/inlineText";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
@@ -21,32 +20,6 @@ import { scriptedModel } from "../helpers/models";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 import { fakePrinter } from "../helpers/printer";
 import { inProcessTranscriber, NO_TRANSCRIPTION_FILES, until } from "../helpers/transcription";
-
-describe("programMeter timer lifecycle", () => {
-  test("starts and clears the polling interval in createMeters when a process is watched and unwatched", async () => {
-    const setSpy = vi.spyOn(globalThis, "setInterval");
-    const clearSpy = vi.spyOn(globalThis, "clearInterval");
-    try {
-      const dir = await createTempDataFolder();
-      const meters = createMeters();
-      const meter = meters.meter(async () => []);
-      const beforeSet = setSpy.mock.calls.length;
-      const beforeClear = clearSpy.mock.calls.length;
-      const stop = meter.watch(
-        process.pid,
-        dir,
-        () => undefined,
-        () => undefined,
-      );
-      expect(setSpy.mock.calls.length).toBeGreaterThan(beforeSet);
-      stop();
-      expect(clearSpy.mock.calls.length).toBeGreaterThan(beforeClear);
-    } finally {
-      setSpy.mockRestore();
-      clearSpy.mockRestore();
-    }
-  });
-});
 
 describe("plain-text line locations, slide citation deduplication and projectedContent", () => {
   test("resolves line locations and unit marks on plain-text Documents through core.checkClaim (unitLocation lines)", async () => {

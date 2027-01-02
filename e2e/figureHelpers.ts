@@ -11,7 +11,6 @@ import { extractXlsx } from "../src/core/documents/formats/xlsx";
 import type { Language } from "../src/core/language";
 import { nameFormula, type WorkbookModel, workbookModel } from "../src/core/workbooks/model";
 import { placeKey, WorkbookEngine } from "../src/core/workbooks/recalculate";
-import { type ChainCell, traceChain, whatIf } from "../src/core/workbooks/trace";
 import { calculatedFigureNode } from "../src/shared/calculatedFigures";
 import { FORMULA_VERSION } from "../src/shared/formula";
 import { plainNumber } from "../src/shared/plainFigures";
@@ -19,6 +18,7 @@ import { parseCellRef } from "../src/shared/units";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
+import { type ChainCell, traceChain, whatIf } from "../tests/helpers/workbookTrace";
 import { addDocuments, documentIdOf, newMind, pointAndClick } from "./app";
 import { askNoteOwnAi, writeOwnAiScenario } from "./ownAiStandIn";
 

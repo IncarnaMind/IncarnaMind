@@ -7,7 +7,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { ConversationAnswer } from "../../src/core";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { answerBlocks } from "../../src/shared/answerBlocks";
@@ -15,6 +14,7 @@ import { inputInWorking } from "../../src/shared/calculatedFigures";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { judgesNothing, scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { sheetWithRows } from "../helpers/sheetRows";

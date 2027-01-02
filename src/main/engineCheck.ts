@@ -1,16 +1,15 @@
 /**
  * The packaged app's engine check (#1239). Started with `--check-engines=<file>`, the app opens no
  * window of its own and uses a data folder of its own. It starts each engine process as the app
- * does and has it load its modules through the engine's own loaders (../core/engineModules), loads
- * the OS sandbox's module here, asks the Mac's calendar helper whether it may read (never asking
- * the User), and runs a regression, a forecast, a clustering and a plot with a
- * Chinese title in the hidden Analyses window, with every package Analyses bring (ADR-0025). It
- * writes what it found to <file> as JSON and exits, with 1 when anything didn't load. No model is
- * downloaded. e2e/packaged/engines.packaged.ts runs it, and the release runs that before it
- * uploads anything.
+ * does and has it load its modules through the engine's own loaders (../core/engineModules), asks
+ * the Mac's calendar helper whether it may read (never asking the User), and runs a regression, a
+ * forecast, a clustering and a plot with a Chinese title in the hidden Analyses window, with every
+ * package Analyses bring (ADR-0025). It writes what it found to <file> as JSON and exits, with 1
+ * when anything didn't load. No model is downloaded. e2e/packaged/engines.packaged.ts runs it, and
+ * the release runs that before it uploads anything.
  */
-import { constants, existsSync, mkdirSync, rmSync } from "node:fs";
-import { access, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app } from "electron";
@@ -26,9 +25,8 @@ import { callWatcherCheck, callWatcherPath } from "./calls/helper";
 import { EMBEDDING_PROCESS } from "./embedder";
 import { type EngineProcess, startEngineProcess } from "./engineProcess";
 import type { FileLogger } from "./log";
-import { analysisRuntime, seccompHelper } from "./platform";
+import { analysisRuntime } from "./platform";
 import { RERANKING_PROCESS } from "./reranker";
-import { SANDBOX_RUNTIME } from "./sandbox";
 import { TEXT_RECOGNITION_PROCESS } from "./scanReader";
 import { SPEAKER_PROCESS } from "./speakerSeparator";
 import { calendarHelperCheck } from "./systemCalendar";
@@ -90,29 +88,16 @@ function checkProcess(engine: EngineProcess): Promise<EngineCheck[]> {
 }
 
 /**
- * What the main process loads itself: the OS sandbox, where there is one (./platform), and on
- * macOS the calendar helper (#190) and the call watcher (#208) it runs.
+ * What the main process loads itself: on macOS the calendar helper (#190) and the call watcher
+ * (#208), and on Windows the call watcher when bundled.
  */
 function mainModules(log: FileLogger): EngineModule[] {
   const watcher = callWatcherPath();
   if (process.platform === "win32")
     return watcher && existsSync(watcher) ? [callWatcherCheck(watcher)] : [];
-  if (process.platform !== "darwin" && process.platform !== "linux") return [];
-  const helper = seccompHelper();
-  return [
-    SANDBOX_RUNTIME,
-    ...(process.platform === "darwin" && watcher
-      ? [calendarHelperCheck(log), callWatcherCheck(watcher)]
-      : []),
-    ...(helper === undefined
-      ? []
-      : [
-          {
-            name: "sandbox-runtime's seccomp helper",
-            load: () => access(helper, constants.X_OK),
-          },
-        ]),
-  ];
+  if (process.platform === "darwin" && watcher)
+    return [calendarHelperCheck(log), callWatcherCheck(watcher)];
+  return [];
 }
 
 function problemOf(end: AnalysisEnd): string | null {

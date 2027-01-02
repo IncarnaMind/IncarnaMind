@@ -143,13 +143,49 @@ const { wayBackRun } = await import("../../src/renderer/src/routeSignIn");
 
 const editStatusPath = "../../src/renderer/src/editor/EditStatus.tsx";
 const {
-  EditProblemLine,
+  editProblemParts,
 }: {
-  EditProblemLine: ComponentType<{
-    problem: { kind: "local-mode" } | { kind: "block-too-long"; cause: "model"; model: string };
-    mindId: string;
-  }>;
+  editProblemParts: typeof import("../../src/renderer/src/editor/EditStatus").editProblemParts;
 } = await import(editStatusPath);
+const i18nPath = "../../src/renderer/src/i18n.ts";
+const {
+  useLanguage,
+  useT,
+}: {
+  useLanguage: typeof import("../../src/renderer/src/i18n").useLanguage;
+  useT: typeof import("../../src/renderer/src/i18n").useT;
+} = await import(i18nPath);
+const problemLinePath = "../../src/renderer/src/components/ProblemLine.tsx";
+const {
+  ProblemLine,
+}: {
+  ProblemLine: typeof import("../../src/renderer/src/components/ProblemLine").ProblemLine;
+} = await import(problemLinePath);
+
+function EditProblem({
+  mindId,
+  problem,
+}: {
+  mindId: string;
+  problem: { kind: "local-mode" } | { kind: "block-too-long"; cause: "model"; model: string };
+}) {
+  const t = useT();
+  const language = useLanguage();
+  const openSettings = useAppStore((state) => state.openSettings);
+  const parts = editProblemParts(problem, t, language, openSettings, mindId);
+  const Line = ProblemLine as (
+    props: Omit<Parameters<typeof ProblemLine>[0], "children">,
+  ) => ReturnType<typeof ProblemLine>;
+  return createElement(
+    Line,
+    {
+      role: parts.role,
+      ...(parts.action && { action: { label: parts.action.label, onClick: parts.action.run } }),
+      ...(parts.also && { also: { label: parts.also.label, onClick: parts.also.run } }),
+    },
+    parts.text,
+  );
+}
 
 const answerViewPath = "../../src/renderer/src/editor/AnswerView.tsx";
 const {
@@ -320,7 +356,7 @@ describe("Use another model opens Settings › AI and focuses the model picker (
       createElement(
         "div",
         null,
-        createElement(EditProblemLine, {
+        createElement(EditProblem, {
           mindId: "mind-1",
           problem: { kind: "local-mode" },
         }),
@@ -347,7 +383,7 @@ describe("Use another model opens Settings › AI and focuses the model picker (
       createElement(
         "div",
         null,
-        createElement(EditProblemLine, {
+        createElement(EditProblem, {
           mindId: "mind-1",
           problem: { kind: "block-too-long", cause: "model", model: "Claude Sonnet 5.5" },
         }),

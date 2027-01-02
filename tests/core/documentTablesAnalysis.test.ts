@@ -10,7 +10,6 @@ import { createInterface } from "node:readline";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
-import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import type { AgentLaunch } from "../../src/core/api";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { openDatabase } from "../../src/core/storage";
@@ -27,6 +26,7 @@ import type {
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime, type FakeAnswer } from "../helpers/fakeAnalysis";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf, type PdfPage } from "../helpers/pdf";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";

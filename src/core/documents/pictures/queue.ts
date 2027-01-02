@@ -239,5 +239,3 @@ export function createPictureQueue(options: PictureQueueOptions) {
     },
   };
 }
-
-export type PictureQueue = ReturnType<typeof createPictureQueue>;

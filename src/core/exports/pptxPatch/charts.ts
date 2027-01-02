@@ -17,7 +17,7 @@ import { writeCells } from "./chartFormulas";
 import { type PointWrite, pointSplices } from "./chartLabels";
 import { type Deck, PRESENTATION_RELATIONSHIPS } from "./deck";
 import { shapeById } from "./shapes";
-import { formulaCells, Workbook } from "./workbook";
+import { formulaCells } from "./workbook";
 
 /** One series' values: its index, name, categories, number format, formula, and cached points. */
 export interface ChartSeries {
@@ -134,10 +134,6 @@ function seriesElements(root: XmlElement): { series: XmlElement; values: XmlElem
   });
 }
 
-function valueElements(root: XmlElement): XmlElement[] {
-  return seriesElements(root).map((each) => each.values);
-}
-
 /** The chart's embedded workbook part, if its data is embedded (not linked to a file). */
 export async function workbookPart(deck: Deck, chartPart: string): Promise<string | null> {
   const relationships = await deck.pkg.relationshipsOf(chartPart);
@@ -147,84 +143,6 @@ export async function workbookPart(deck: Deck, chartPart: string): Promise<strin
   const target = relationships.existing.find((each) => each.id === id);
   if (!target || target.external || target.type !== PRESENTATION_RELATIONSHIPS.package) return null;
   return /\.xlsx$/i.test(target.target) ? target.target : null;
-}
-
-export interface Agreement {
-  /** Points compared: each cached point against its cell. */
-  points: number;
-  /** Points whose cell holds the same number. */
-  agreeing: number;
-  /** "Sheet1!B3: cache 4.2, workbook 4.0" for each that doesn't. */
-  differences: string[];
-}
-
-/** Whether the chart's cache and its workbook hold the same numbers. */
-export async function chartAgreement(deck: Deck, chartPart: string): Promise<Agreement> {
-  const embedded = await workbookPart(deck, chartPart);
-  if (!embedded) throw new PackagePartError(chartPart, "has no embedded workbook.");
-  const bytes = await deck.pkg.bytes(embedded);
-  if (!bytes) throw new PackagePartError(embedded, "is missing.");
-  const workbook = Workbook.open(bytes);
-  const result: Agreement = { points: 0, agreeing: 0, differences: [] };
-  for (const series of await chartSeries(deck, chartPart)) {
-    if (!series.formula) continue;
-    const { sheet, cells } = formulaCells(series.formula);
-    const values = await workbook.read(sheet, cells);
-    for (const point of series.points) {
-      result.points++;
-      const cell = values[point.idx];
-      if (typeof cell === "number" && point.value !== null && Math.abs(cell - point.value) < 1e-9) {
-        result.agreeing++;
-      } else {
-        result.differences.push(
-          `${sheet}!${cells[point.idx] ?? `#${point.idx}`}: cache ${point.value}, workbook ${cell}`,
-        );
-      }
-    }
-  }
-  return result;
-}
-
-/**
- * Sets each series' values, point by point, in the chart's cache and in its
- * embedded workbook. `values[s][i]` is series s's point i; the number of
- * points stays as it is. Refused for a chart without an embedded workbook.
- */
-export async function setChartValues(
-  deck: Deck,
-  chartPart: string,
-  values: readonly (readonly number[])[],
-): Promise<void> {
-  const embedded = await workbookPart(deck, chartPart);
-  if (!embedded) throw new PackagePartError(chartPart, "has no embedded workbook to keep in step.");
-  const bytes = await deck.pkg.bytes(embedded);
-  if (!bytes) throw new PackagePartError(embedded, "is missing.");
-  const part = await deck.pkg.part(chartPart);
-  if (!part) throw new PackagePartError(chartPart, "is missing.");
-  const writes: PointWrite[] = [];
-  const cells = new Map<string, Map<string, number>>();
-  valueElements(part.root).forEach((element, index) => {
-    const wanted = values[index];
-    const numRef = child(element, "c:numRef");
-    const cache = numRef && child(numRef, "c:numCache");
-    const formula = numRef && child(numRef, "c:f");
-    if (!wanted || !cache || !formula) return;
-    const { sheet, cells: refs } = formulaCells(textOf(formula).trim());
-    const points = elements(cache).filter((each) => local(each.name) === "pt");
-    for (const point of points) {
-      const idx = Number(point.attrs.idx);
-      const value = wanted[idx];
-      const v = child(point, "c:v");
-      const ref = refs[idx];
-      if (value === undefined || !v || !ref) continue;
-      writes.push({ shown: v, value });
-      const sheetCells = cells.get(sheet) ?? new Map<string, number>();
-      sheetCells.set(ref, value);
-      cells.set(sheet, sheetCells);
-    }
-  });
-  writes.push(...(await writeCells(deck, { chartPart, root: part.root, embedded }, bytes, cells)));
-  deck.pkg.set(chartPart, applySplices(part.text, pointSplices(part.root, writes)));
 }
 
 /**

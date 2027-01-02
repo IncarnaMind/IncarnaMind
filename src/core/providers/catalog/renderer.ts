@@ -6,11 +6,10 @@
 import { buildCatalog, catalogLookup, type LoadedCatalog } from "./lookup";
 import type { GeneratedProviderModels } from "./types";
 
-export { LOCAL_MODEL_TIERS, LOCAL_MODELS, recommendedLocalModels } from "./local";
+export { LOCAL_MODELS } from "./local";
 export { MAX_MENU_MODELS, withoutDateSuffix, withRolesFirst } from "./lookup";
 export {
   CATALOG_PROVIDERS,
-  type CatalogProviderId,
   CHATGPT_PLAN_ROLES,
   catalogProvider,
   catalogProviderOf,
@@ -19,7 +18,6 @@ export {
   endpointOf,
   isPreset,
   kindOfCatalogId,
-  untestedForCitations,
 } from "./providers";
 export type * from "./types";
 
