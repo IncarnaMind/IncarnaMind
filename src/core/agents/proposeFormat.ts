@@ -1,7 +1,11 @@
 import type { ProposalSummary } from "../../shared/changeSummary";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { AgentProposed, AgentToldCitations } from "./access";
-import { type DroppedOutsideSelection, formatProposeWhy } from "./droppedOutsideSelection";
+import {
+  type DroppedSentences,
+  formatDroppedSentences,
+  formatProposeWhy,
+} from "./droppedSentences";
 import type { ChangedElsewhere } from "./noteWriteVersion";
 import { formatStayedInPlace } from "./stayedInPlace";
 
@@ -46,12 +50,14 @@ export const proposeDoneField = (
   hasNeedsLookCitation: boolean,
   unreadDocuments: string | undefined,
   doneText: string,
+  hasDroppedSentence = false,
 ): { done?: string } =>
   isConversation &&
   nextToCheck === null &&
   refusedCount === 0 &&
   uncitedCount === 0 &&
   !hasNeedsLookCitation &&
+  !hasDroppedSentence &&
   unreadDocuments === undefined
     ? { done: doneText }
     : {};
@@ -63,7 +69,7 @@ export function buildProposeResultBody(params: {
   hasFront: boolean;
   askedHere: boolean;
   revisesSelection: boolean;
-  droppedOutside?: DroppedOutsideSelection | null;
+  dropped?: DroppedSentences | null;
   isConversation: boolean;
   removed: string | null;
   removedShown?: string;
@@ -105,7 +111,8 @@ export function buildProposeResultBody(params: {
       : t("agents.propose.wroteWaiting", { names: params.wroteText })
     : undefined;
   const placed = formatProposePlaced(written, applied, t);
-  const removed = [params.removed, params.removedShown].filter(Boolean).join(" ");
+  const droppedRemoved = applied ? formatDroppedSentences(params.dropped, t) : undefined;
+  const removed = [params.removed, params.removedShown, droppedRemoved].filter(Boolean).join(" ");
   const paragraphByBlock = new Map(
     written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
   );
@@ -140,7 +147,7 @@ export function buildProposeResultBody(params: {
         params.hasFront,
         params.askedHere,
         params.revisesSelection,
-        params.droppedOutside,
+        params.dropped,
         t,
       ),
       waitingInNote: written.waitingInNote,
@@ -165,6 +172,7 @@ export function buildProposeResultBody(params: {
         params.hasNeedsLookCitation,
         params.unreadDocuments,
         t(applied ? "agents.propose.doneApplied" : "agents.propose.doneWaiting"),
+        applied && droppedRemoved !== undefined,
       ),
     }),
     uncitedLeft,

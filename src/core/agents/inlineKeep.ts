@@ -11,6 +11,7 @@ import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
 import { agentImageMarkdown } from "../exports/markdown";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { readImage } from "../mindText";
+import { alignRunBoundaries } from "../proposals/inlineFormula";
 import { diffWithHeldPairs, type HeldPair, resolveInlineMatches } from "./heldInlineDiff";
 import { holdPictures } from "./pictures";
 
@@ -18,6 +19,7 @@ export { diffWithHeldPairs, type HeldPair };
 
 export interface InlineOldToken {
   key: string;
+  text?: string;
   inlineShown?: string;
   keep?: true;
   anchor?: true;
@@ -242,7 +244,8 @@ export function prepareRewriteTokens<T extends InlineNewToken>(
   written: readonly T[],
   tokenize: (text: string) => string[],
 ): { tokens: T[]; looked: boolean; heldPairs: HeldPair[] } {
-  const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, written, tokenize);
+  const reconciled = alignRunBoundaries(oldTokens, written, tokenize);
+  const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, reconciled, tokenize);
   const looked = aligned.some((token) => token.look);
   if (!looked) return { tokens: aligned, looked: false, heldPairs };
   const steps = diffWithHeldPairs(

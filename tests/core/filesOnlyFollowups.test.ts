@@ -598,7 +598,7 @@ describe("#4392 files-only follow-ups (CodeRabbit #4792)", () => {
 
   // protects=files-unavailable instructions still allow marker writes for new text while keeping read_mind then propose_changes for edits (#4392); fails_when=filesUnavailable instructions forbid marker writes for new text or drop read_mind/propose_changes for edits
   it("allows marker writes for new text when files are unavailable while keeping read_mind then propose_changes for edits", () => {
-    const unavailable = conversationFilesInstructionsOf("English", { filesUnavailable: true });
+    const unavailable = conversationFilesInstructionsOf({ filesUnavailable: true });
     expect(unavailable).toContain("files are unavailable right now");
     expect(unavailable).toContain("<<note ¶0+>>");
     expect(unavailable).toContain("<<note ¶end+>>");
