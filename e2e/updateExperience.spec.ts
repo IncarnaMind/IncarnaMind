@@ -60,9 +60,13 @@ async function stepsClosed(window: Page): Promise<void> {
   });
 }
 
-async function openSecondWindow(app: ElectronApplication, window: Page): Promise<Page> {
+async function openSecondWindow(
+  app: ElectronApplication,
+  window: Page,
+  language: "en" | "zh-CN",
+): Promise<Page> {
   const created = app.waitForEvent("window");
-  await runCommand(window, "window.new", "New Window");
+  await runCommand(window, "window.new", translate(language, "menu.newWindow"));
   const next = await created;
   await expect(next.getByTestId("sidebar")).toBeVisible({ timeout: 20_000 });
   return next;
@@ -138,9 +142,20 @@ for (const language of LANGUAGES) {
       await core.addToNote({ mindId: id, blocks, origin: null, model: null });
     }, noteAId);
 
-    // Open a second tab in Window 1 (another Note) then switch back to Note A
+    // Open a second tab in Window 1 (another non-empty Note so it stays open across restart), then switch back to Note A
     await newMind(w1);
     const noteTab2Id = (await frontMind(w1).getAttribute("data-mind-id")) ?? "";
+    await w1.evaluate(async (id) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await core.addToNote({
+        mindId: id,
+        blocks: [
+          { type: "paragraph", content: [{ type: "text", text: "Second tab stays open." }] },
+        ],
+        origin: null,
+        model: null,
+      });
+    }, noteTab2Id);
     await pointAndClick(w1, w1.locator('[role="tab"]').first());
     const editor1 = frontMind(w1).locator(".ProseMirror");
     await expect(editor1).toBeVisible();
@@ -182,7 +197,7 @@ for (const language of LANGUAGES) {
     }, imePreedit);
 
     // Open Window 2, create Note B, type last-second words immediately before clicking Restart in Window 1
-    const w2 = await openSecondWindow(first.app, w1);
+    const w2 = await openSecondWindow(first.app, w1, language);
     await newMind(w2);
     const noteBId = (await frontMind(w2).getAttribute("data-mind-id")) ?? "";
     const editor2 = frontMind(w2).locator(".ProseMirror");
@@ -465,12 +480,14 @@ for (const language of LANGUAGES) {
 
         // Check what the Note that was being checked shows after restart
         await openFromAllByKey(run2.window, `mind:${checkNoteId}`);
-        const checkBtnText = await run2.window
-          .locator('[data-testid="check-note-button"], [data-testid="note-check-button"]')
-          .first()
-          .innerText()
-          .catch(() => "");
-        observations.checkButtonAfterRestart = checkBtnText;
+        const checkBtn = run2.window.locator(".note-check").first();
+        await expect(checkBtn).toBeVisible({ timeout: 10_000 });
+        observations.checkButtonAfterRestart = {
+          text: (await checkBtn.innerText()).trim(),
+          running: await checkBtn.getAttribute("data-running"),
+        };
+        const checkNoteBody = await frontMind(run2.window).innerText();
+        observations.checkNoteBodyAfterRestart = checkNoteBody.slice(0, 300);
 
         // Check whether update-card is held back while the resumed meeting fill is still running!
         const card2 = run2.window.getByTestId("update-card");
@@ -481,7 +498,7 @@ for (const language of LANGUAGES) {
           if (m.fill?.state === "filling" || m.fill?.state === "waiting") {
             await run2.window.evaluate(async (id) => {
               const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-              await core.stopMeetingFill(id);
+              await core.stopMeetingNotes(id);
             }, m.id);
           }
         }
