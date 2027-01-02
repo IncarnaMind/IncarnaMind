@@ -390,9 +390,7 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
   });
 
   test("MiniSlide shows first line and PdfPagePicture stays paper-white without competing bg-sheet", () => {
-    const slide = renderHtml(
-      createElement(MiniSlide, { name: "Deck", text: "\nQ4 Board Review\nSlide two" }),
-    );
+    const slide = renderHtml(createElement(MiniSlide, { text: "\nQ4 Board Review\nSlide two" }));
     expect(slide).toContain("Q4 Board Review");
 
     const pic = renderHtml(createElement(PdfPagePicture, { src: "blob:page-1" }));
@@ -414,29 +412,24 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
     expect(emptySheet).toContain('data-testid="all-preview-icon"');
     expect(emptySheet).toContain("<svg");
 
-    const emptySlide = renderHtml(
-      createElement(MiniSlide, { name: "Deck", text: "", kind: "pptx" }),
-    );
+    const emptySlide = renderHtml(createElement(MiniSlide, { text: "", kind: "pptx" }));
     expect(emptySlide).toContain('data-testid="all-preview-icon"');
     expect(emptySlide).toContain("<svg");
   });
 
-  test("refused readMindPreviews and readVersionText stay quiet with an icon, then retry on remount or list reload", async () => {
+  test("refused readMindPreviews and readVersionText stay quiet with an icon, then retry when All opens again", async () => {
     await withDomAsync(async (container) => {
       const [
         { useMindPreviews, clearMindPreviewCache },
         { AllPreview, clearFirstWordsCache },
-        { useAppStore },
         { useNotices },
       ] = await Promise.all([
         import("../../src/renderer/src/components/all/useMindPreviews"),
         import("../../src/renderer/src/components/all/AllPreview"),
-        import("../../src/renderer/src/store"),
         import("../../src/renderer/src/notices"),
       ]);
       clearMindPreviewCache();
       clearFirstWordsCache();
-      const prevState = useAppStore.getState();
       const prevErrors = useNotices.getState().errors;
       useNotices.setState({ errors: [] });
 
@@ -517,55 +510,38 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
           await new Promise((resolve) => setTimeout(resolve, 200));
         });
 
-      const root = createRoot(container);
+      const root1 = createRoot(container);
       try {
         // First mount: both reads are refused, cards show their icons and no error banner.
         await act(async () => {
-          root.render(createElement(Probe));
+          root1.render(createElement(Probe));
         });
         await flush();
         expect(mindCalls).toBe(1);
         expect(docCalls).toBe(1);
         expect(container.querySelectorAll('[data-testid="all-preview-icon"]')).toHaveLength(2);
         expect(useNotices.getState().errors).toEqual([]);
+        await act(async () => root1.unmount());
 
-        // List reloaded in store: both refused previews ask again and render their content.
-        await act(async () => {
-          useAppStore.setState({ minds: [], documents: [] });
-        });
-        await flush();
-        expect(mindCalls).toBe(2);
-        expect(docCalls).toBe(2);
-        expect(container.innerHTML).toContain("Recovered note preview line");
-        expect(container.innerHTML).toContain("Region");
-        expect(container.querySelectorAll('[data-testid="all-preview-icon"]')).toHaveLength(0);
-
-        // Another list reload reuses the cached previews without extra IPC calls.
-        await act(async () => {
-          useAppStore.setState({ minds: [], documents: [] });
-        });
-        await flush();
-        expect(mindCalls).toBe(2);
-        expect(docCalls).toBe(2);
-
-        // Refusal followed by All closing and opening again (remount) also asks again.
-        clearMindPreviewCache();
-        mindCalls = 0;
-        await act(async () => root.unmount());
+        // Next time All opens (remount): both refused previews ask again and render their content.
         const root2 = createRoot(container);
         try {
           await act(async () => root2.render(createElement(Probe)));
           await flush();
-          expect(mindCalls).toBe(1);
-          expect(container.querySelectorAll('[data-testid="all-preview-icon"]')).toHaveLength(1);
+          expect(mindCalls).toBe(2);
+          expect(docCalls).toBe(2);
+          expect(container.innerHTML).toContain("Recovered note preview line");
+          expect(container.innerHTML).toContain("Region");
+          expect(container.querySelectorAll('[data-testid="all-preview-icon"]')).toHaveLength(0);
           await act(async () => root2.unmount());
 
+          // A third open reuses the cached previews without extra IPC calls.
           const root3 = createRoot(container);
           try {
             await act(async () => root3.render(createElement(Probe)));
             await flush();
             expect(mindCalls).toBe(2);
-            expect(container.innerHTML).toContain("Recovered note preview line");
+            expect(docCalls).toBe(2);
           } finally {
             await act(async () => root3.unmount());
           }
@@ -577,8 +553,82 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
         delete bridgeOverrides.readVersionText;
         clearMindPreviewCache();
         clearFirstWordsCache();
-        useAppStore.setState(prevState, true);
         useNotices.setState({ errors: prevErrors });
+        await act(async () => root1.unmount());
+      }
+    });
+  });
+
+  test("an in-flight PDF picture is not aborted when the store receives a new documents array", async () => {
+    await withDomAsync(async (container) => {
+      const [firstPageModule, { AllPreview, clearFirstWordsCache }, { useAppStore }] =
+        await Promise.all([
+          import("../../src/renderer/src/components/all/firstPagePicture"),
+          import("../../src/renderer/src/components/all/AllPreview"),
+          import("../../src/renderer/src/store"),
+        ]);
+      clearFirstWordsCache();
+      const prevState = useAppStore.getState();
+
+      let capturedSignal: AbortSignal | undefined;
+      let finishRender: ((url: string | null) => void) | undefined;
+      const pictureSpy = vi
+        .spyOn(firstPageModule, "firstPagePicture")
+        .mockImplementation((_id, _hash, _width, signal) => {
+          capturedSignal = signal;
+          return new Promise<string | null>((resolve) => {
+            finishRender = resolve;
+          });
+        });
+
+      const pdfItem = {
+        key: "document:pdf-1",
+        ref: { kind: "document" as const, id: "pdf-1" },
+        kind: "pdf" as const,
+        name: "Annual report",
+        changedAt: "2026-12-01T10:00:00Z",
+        added: true,
+        madeBy: null,
+        folderId: null,
+        linkedFolderId: null,
+        placeId: null,
+        status: "ready" as const,
+        contentHash: "hash-pdf-1",
+        canvasVersion: null,
+        addedAt: "2026-12-01T10:00:00Z",
+        meetingMs: null,
+      };
+
+      const root = createRoot(container);
+      try {
+        await act(async () => {
+          root.render(
+            createElement(AllPreview, { item: pdfItem, snippet: undefined, scroller: null }),
+          );
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        });
+        expect(pictureSpy).toHaveBeenCalledTimes(1);
+        expect(capturedSignal?.aborted).toBe(false);
+
+        // Simulate store file events replacing `documents` while the PDF page is still drawing.
+        await act(async () => {
+          useAppStore.setState({ documents: [] });
+          useAppStore.setState({ documents: [] });
+        });
+        expect(capturedSignal?.aborted).toBe(false);
+        expect(pictureSpy).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          finishRender?.("blob:pdf-drawn");
+          await Promise.resolve();
+        });
+        expect(container.innerHTML).toContain("blob:pdf-drawn");
+      } finally {
+        pictureSpy.mockRestore();
+        clearFirstWordsCache();
+        useAppStore.setState(prevState, true);
         await act(async () => root.unmount());
       }
     });

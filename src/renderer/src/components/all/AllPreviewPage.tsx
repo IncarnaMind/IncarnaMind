@@ -27,14 +27,7 @@ export function PdfPagePicture({ src }: { src: string }) {
 }
 
 /** A small slide showing a deck's first line, or its icon when no preview text is available. */
-export function MiniSlide({
-  text,
-  kind = "pptx",
-}: {
-  text: string;
-  name?: string;
-  kind?: AllKind;
-}) {
+export function MiniSlide({ text, kind = "pptx" }: { text: string; kind?: AllKind }) {
   const first = text.split("\n").find((line) => line.trim() !== "");
   return (
     <div
