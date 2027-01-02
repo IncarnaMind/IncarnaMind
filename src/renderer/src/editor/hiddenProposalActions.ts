@@ -20,6 +20,7 @@ import {
   visibleMap,
 } from "./hiddenProposalRanges";
 import { PROPOSAL_CARRIED_META } from "./proposalTyping";
+import { selectBeside } from "./selectContentBlock";
 
 export const HIDDEN_EDIT_META = "hiddenProposalEdit";
 
@@ -101,6 +102,7 @@ export function applyVisibleDelete(
   dir: -1 | 1,
   unit: DeleteUnit,
   uiEvent?: string,
+  rendered = false,
 ): boolean {
   const { state } = view;
   const { selection, doc } = state;
@@ -136,6 +138,13 @@ export function applyVisibleDelete(
       (adj.crossedHiddenBlock ||
         (adj.sibling !== null && inlineIn(hidden, adj.sibling.start, adj.sibling.end).length > 0)));
   if (!touches) return false;
+  if (
+    atEdge &&
+    unit !== "line" &&
+    inline.length > 0 &&
+    selectBeside(view, dir === -1 ? "before" : "after", rendered, true)
+  )
+    return true;
   if (atEdge) return unit === "line" ? true : joinVisibleBlocks(view, cur, hidden, dir);
 
   const [delStart, delEnd] = visibleDeleteRange(text, visIdx, dir, unit);
@@ -150,41 +159,6 @@ export function applyVisibleDelete(
   );
   view.dispatch(tr.scrollIntoView());
   return true;
-}
-
-/** Handles a `beforeinput` deletion using the browser's exact `getTargetRanges()` range when available. */
-export function applyTargetRangeDelete(
-  view: EditorView,
-  hidden: readonly HiddenProposalRange[],
-  target: { from: number; to: number } | null,
-  dir: -1 | 1,
-  unit: DeleteUnit,
-): boolean {
-  if (!target || target.from === target.to) {
-    return applyVisibleDelete(view, hidden, dir, unit);
-  }
-  const { state } = view;
-  const { doc, selection } = state;
-  const $from = doc.resolve(target.from);
-  const $to = doc.resolve(target.to);
-  if ($from.sameParent($to)) {
-    const cur = textblockAt(doc, target.from);
-    if (!cur) return false;
-    const inline = inlineIn(hidden, cur.start, cur.end);
-    if (!inline.some((h) => h.from < target.to && h.to > target.from)) return false;
-    const tr = state.tr;
-    if (!deleteVisibleBetween(tr, target.from, target.to, inline)) {
-      return applyVisibleDelete(view, hidden, dir, unit);
-    }
-    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(target.from))).setMeta(
-      HIDDEN_EDIT_META,
-      true,
-    );
-    view.dispatch(tr.scrollIntoView());
-    return true;
-  }
-  if (!hidden.some((h) => h.from < target.to && h.to > target.from)) return false;
-  return selection.empty ? applyVisibleDelete(view, hidden, dir, unit) : false;
 }
 
 export function pasteIntoVisibleSelection(

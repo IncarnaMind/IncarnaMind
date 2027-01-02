@@ -14,13 +14,13 @@ import {
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
-  applyTargetRangeDelete,
   applyVisibleDelete,
   enterAtHidden,
   HIDDEN_EDIT_META,
   insertVisibleText,
   pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
+import { applyTargetRangeDelete } from "./hiddenProposalBeforeInput";
 import { moveVisibleSelection } from "./hiddenProposalDrag";
 import {
   type DeleteUnit,
@@ -191,6 +191,7 @@ export function cutVisibleSelectionPlugin(
 /** Plugin enforcing zero-width hidden Proposal editing across `beforeinput`, `keydown`, and IME. */
 export function hiddenProposalEditPlugin(
   getHidden: (state: EditorState) => readonly HiddenProposalRange[],
+  isRendered: () => boolean,
 ): Plugin {
   return new Plugin({
     key: KEY,
@@ -234,7 +235,7 @@ export function hiddenProposalEditPlugin(
           !event.shiftKey &&
           event.key.toLowerCase() === "h"
         ) {
-          if (!applyVisibleDelete(view, hidden, -1, "char")) return false;
+          if (!applyVisibleDelete(view, hidden, -1, "char", undefined, isRendered())) return false;
           event.preventDefault();
           return true;
         }
@@ -244,7 +245,7 @@ export function hiddenProposalEditPlugin(
           // Collapsed word/line deletes fall through to beforeinput for getTargetRanges();
           // nonempty overlapping selections run here before Tiptap's Mod-Backspace keymap.
           if (modified && view.state.selection.empty) return false;
-          if (!applyVisibleDelete(view, hidden, dir, "char")) return false;
+          if (!applyVisibleDelete(view, hidden, dir, "char", undefined, isRendered())) return false;
           event.preventDefault();
           return true;
         }
@@ -269,7 +270,8 @@ export function hiddenProposalEditPlugin(
           const spec = INPUT_DELETES[event.inputType];
           if (spec) {
             const target = readTargetRange(view, event);
-            if (!applyTargetRangeDelete(view, hidden, target, spec[0], spec[1])) return false;
+            if (!applyTargetRangeDelete(view, hidden, target, spec[0], spec[1], isRendered()))
+              return false;
             event.preventDefault();
             return true;
           }
