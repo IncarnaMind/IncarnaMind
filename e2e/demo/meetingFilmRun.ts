@@ -28,6 +28,7 @@ import {
   liveOwnAiEnv,
   pointer,
   seedModels,
+  selectAppModel,
   sleep,
 } from "./agentTake";
 import { connectCall, learnLines, sayLine, speech } from "./call";
@@ -111,7 +112,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   const language = options.language ?? "en";
   const outDir = options.outDir ?? "";
   const rehearse = options.rehearse ?? true;
-  const writer = options.writer ?? "claude-haiku-5-5";
+  const writer = options.writer;
   const recordFilm = options.recordFilm ?? Boolean(outDir);
   if (recordFilm && !outDir) throw new Error("Set DEMO_OUT to the folder the take goes in.");
 
@@ -131,7 +132,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   const take: Record<string, unknown> = {
     language,
     part: "meeting",
-    writer: rehearse ? "rehearsal" : writer,
+    ...(rehearse ? { mode: "rehearsal" } : {}),
     surface: FULL_SURFACE,
     started,
     outcome: "unfinished",
@@ -140,42 +141,48 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   const myLines = words.call.filter((line) => line.side === "me").map((line) => line.text);
   const theirLines = words.call.filter((line) => line.side === "them").map((line) => line.text);
 
-  let liveAudio: number[][] = [];
-  if (!rehearse) {
-    const seeded = await seedModels(dataDir);
-    if (!seeded) {
-      throw new Error(
-        "Live meeting takes need local speech models: set INCARNAMIND_MODEL_CACHE to the folder holding models/.",
-      );
-    }
-    for (let i = 0; i < words.call.length; i++) {
-      const line = words.call[i];
-      if (!line) continue;
-      liveAudio.push(await speech(audioDir, `line-${i}`, words.voices[line.side], line.text));
-    }
-  }
-
-  const { app, window } = rehearse
-    ? await launchWithOwnAi(dataDir, {
-        home,
-        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-        transcriber: { lines: myLines, theirLines },
-      })
-    : await launchApp(dataDir, {
-        home,
-        fakeChat: false,
-        real: ["embedder", "transcriber"],
-        sandboxed: true,
-        ownAi: process.env.DEMO_CLAUDE_BIN || "claude",
-        extraEnv: liveOwnAiEnv(),
-      });
-
-  const shot = (name: string) =>
-    recordFilm
-      ? window.screenshot({ path: join(outDir, "shots", `${name}.png`) }).catch(() => undefined)
-      : Promise.resolve();
+  let app: Awaited<ReturnType<typeof launchApp>>["app"] | undefined;
   let stopFilm: (() => Promise<void>) | undefined;
+  let cancelCall = false;
+  let spokenCall: Promise<void> | undefined;
+  let spokenError: unknown = null;
   try {
+    let liveAudio: number[][] = [];
+    if (!rehearse) {
+      const seeded = await seedModels(dataDir);
+      if (!seeded) {
+        throw new Error(
+          "Live meeting takes need local speech models: set INCARNAMIND_MODEL_CACHE to the folder holding models/.",
+        );
+      }
+      for (let i = 0; i < words.call.length; i++) {
+        const line = words.call[i];
+        if (!line) continue;
+        liveAudio.push(await speech(audioDir, `line-${i}`, words.voices[line.side], line.text));
+      }
+    }
+
+    const launched = rehearse
+      ? await launchWithOwnAi(dataDir, {
+          home,
+          extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+          transcriber: { lines: myLines, theirLines },
+        })
+      : await launchApp(dataDir, {
+          home,
+          fakeChat: false,
+          real: ["embedder", "transcriber"],
+          sandboxed: true,
+          ownAi: process.env.DEMO_CLAUDE_BIN || "claude",
+          extraEnv: liveOwnAiEnv(),
+        });
+    app = launched.app;
+    const { window } = launched;
+
+    const shot = (name: string) =>
+      recordFilm
+        ? window.screenshot({ path: join(outDir, "shots", `${name}.png`) }).catch(() => undefined)
+        : Promise.resolve();
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
     if (language !== "en") await setLanguage(window, language);
@@ -255,6 +262,10 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await expect(editor.locator(":scope > p").filter({ hasText: /\S/ })).toHaveText(
       words.questions,
     );
+    if (!rehearse) {
+      const appModel = await selectAppModel(window, writer ?? "");
+      if (appModel) take.appModel = appModel;
+    }
     await pause(600);
 
     const ptr = await pointer(window, rects, FULL_SURFACE);
@@ -290,17 +301,22 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await pause(800);
     await shot("03-recording");
 
-    const spokenCall = rehearse
+    const liveApp = app;
+    spokenCall = rehearse
       ? Promise.resolve()
       : (async () => {
           await sleep(1200);
           for (let i = 0; i < words.call.length; i++) {
+            if (cancelCall) return;
             const line = words.call[i];
             if (!line) continue;
-            await sayLine(app, line.side === "me" ? "microphone" : "system", i);
+            await sayLine(liveApp, line.side === "me" ? "microphone" : "system", i);
+            if (cancelCall) return;
             await sleep(700);
           }
-        })();
+        })().catch((err: unknown) => {
+          spokenError = err;
+        });
 
     await pause(1200);
     mark("to-transcript");
@@ -311,10 +327,11 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     if (recordFilm) await ptr.leave();
     const lines = sheet.getByTestId("transcript-line");
     await expect
-      .poll(() => lines.count(), { timeout: 120_000 })
-      .toBeGreaterThanOrEqual(2)
+      .poll(() => (spokenError ? -1 : lines.count()), { timeout: 120_000 })
+      .not.toBe(0)
       .catch(() => undefined);
     await spokenCall;
+    if (spokenError) throw spokenError;
     mark("transcript-shown");
     await pause(2400);
     take.heardLive = await lines.allInnerTexts().catch(() => []);
@@ -394,6 +411,19 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
       await keepApplied.click();
       await pause(300);
     }
+    // Scroll so the "Meeting notes" heading sits cleanly below the top edge (not clipped).
+    await window.evaluate(() => {
+      const editorEl = document.querySelector('[data-testid="mind-editor"]');
+      if (!editorEl) return;
+      const heading = [...editorEl.querySelectorAll("h1, h2, h3")].find((el) =>
+        /Meeting notes|会议纪要/i.test(el.textContent ?? ""),
+      );
+      if (heading) heading.scrollIntoView({ block: "start" });
+      const scroller = editorEl.closest(".overflow-y-auto, [data-testid='mind-scroll']");
+      if (scroller && scroller.scrollTop > 24)
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - 28);
+    });
+    await pause(400);
     mark("cited");
     await pause(1000);
     await shot("08-notes");
@@ -401,14 +431,46 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
 
     const quotes = editor.getByTestId("citation");
     if ((await quotes.count()) === 0) return finish("notes written, no quote");
-    let quote = quotes.first();
-    for (const each of await quotes.all()) {
-      const box = await each.boundingBox();
-      if (box && box.y > 180 && box.y < FULL_SURFACE.height - 220) {
+    // Pick the Citation on the forecast (2.9x) or compliance certificate (15 January) sentence, never the opening greeting.
+    const preferred = /2\.9|二点九|15\s*Jan|fifteenth|January|certificate|合规证明|一月十五|预计/i;
+    const greeting = /Thanks for making the time|谢谢你抽出时间/i;
+    let quote = quotes.last();
+    const allQuotes = await quotes.all();
+    let foundPreferred = false;
+    for (const each of allQuotes) {
+      const text = await each.evaluate(
+        (el) => el.closest("li, p")?.textContent ?? el.parentElement?.textContent ?? "",
+      );
+      if (preferred.test(text)) {
         quote = each;
+        foundPreferred = true;
         break;
       }
     }
+    if (!foundPreferred) {
+      for (const each of allQuotes) {
+        const text = await each.evaluate(
+          (el) => el.closest("li, p")?.textContent ?? el.parentElement?.textContent ?? "",
+        );
+        if (!greeting.test(text)) {
+          quote = each;
+          break;
+        }
+      }
+    }
+    await quote.scrollIntoViewIfNeeded();
+    // Re-ensure "Meeting notes" heading stays unclipped if still near the top.
+    await window.evaluate(() => {
+      const editorEl = document.querySelector('[data-testid="mind-editor"]');
+      const heading = [...(editorEl?.querySelectorAll("h1, h2, h3") ?? [])].find((el) =>
+        /Meeting notes|会议纪要/i.test(el.textContent ?? ""),
+      );
+      const rect = heading?.getBoundingClientRect();
+      if (heading && rect && rect.top < 72 && rect.top > -40) {
+        heading.scrollIntoView({ block: "start" });
+      }
+    });
+    await pause(300);
     mark("quote");
     await pressTarget(quote, "quote");
     const card = window.getByTestId("citation-card");
@@ -423,6 +485,8 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await shot("09-quote");
     return finish("notes written, quote opened");
   } finally {
+    cancelCall = true;
+    await spokenCall?.catch(() => undefined);
     if (marks.end === undefined) mark("end");
     await stopFilm?.().catch(() => undefined);
     take.marks = marks;
@@ -433,7 +497,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
         () => undefined,
       );
     }
-    await app.close().catch(() => undefined);
+    await app?.close().catch(() => undefined);
     for (const folder of [home, papers, scenarioDir, audioDir]) {
       await rm(folder, { recursive: true, force: true });
     }

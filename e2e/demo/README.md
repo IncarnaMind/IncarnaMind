@@ -12,12 +12,16 @@ cannot rot as screens evolve.
 
 ## Recording a real take
 
-Build the test app first (`npx electron-vite build --mode test`). Make sure local speech and
-search models are cached in `models/` under `INCARNAMIND_MODEL_CACHE` (defaults to
-`~/.cache/incarnamind-eval`), and either set `ANTHROPIC_API_KEY` or sign in to Claude Code
-(`CLAUDE_CONFIG_DIR`, defaults to `~/.claude`). Live meeting takes also require macOS `say` and
-`ffmpeg` on `PATH` for synthetic call audio. Optional: `DEMO_WRITER` (default `claude-haiku-5-5`)
-and `DEMO_CLAUDE_BIN` (default `claude`).
+Build the test app first (`npx electron-vite build --mode test`). Set `INCARNAMIND_MODEL_CACHE`
+to the parent directory holding `models/` (defaults to `~/.cache/incarnamind-eval`, so models live
+at `$INCARNAMIND_MODEL_CACHE/models/`), and either set `ANTHROPIC_API_KEY` or sign in to Claude
+Code (`CLAUDE_CONFIG_DIR`, defaults to `~/.claude`). Optional: `DEMO_WRITER` (default
+`claude-haiku-5-5`) and `DEMO_CLAUDE_BIN` (default `claude`).
+
+Live meeting takes (`meetingFilm`) generate synthetic call audio with macOS `say` and `ffmpeg` on
+`PATH`, and require the selected voices (`Daniel` and `Samantha` for English; `Tingting` and
+`Meijia` for Simplified Chinese) to be installed. Note that `FFMPEG_BIN` applies only to cutting,
+not speech generation.
 
 English take:
 

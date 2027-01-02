@@ -32,6 +32,7 @@ import {
   pointer,
   type StreamEvent,
   seedModels,
+  selectAppModel,
   sleep,
   type Turn,
 } from "./agentTake";
@@ -161,7 +162,13 @@ interface SearchPassage {
 
 function buildRehearsedMarkdown(
   copy: RehearsedCopy,
-  cites: { h1?: string; q3?: string; amendment?: string; presentation?: string },
+  cites: {
+    h1?: string;
+    q3?: string;
+    limit35?: string;
+    limit325?: string;
+    presentation?: string;
+  },
 ): string {
   const tag = (handle?: string) => (handle ? ` ${handle}` : "");
   const [h0, h1, h2] = copy.tableHeading;
@@ -169,9 +176,9 @@ function buildRehearsedMarkdown(
   const table = [
     `| ${h0} | ${h1} | ${h2} |`,
     "| --- | --- | --- |",
-    `| ${r0[0]} | ${r0[1]}${tag(cites.h1)} | ${r0[2]}${tag(cites.amendment)} |`,
-    `| ${r1[0]} | ${r1[1]}${tag(cites.q3)} | ${r1[2]}${tag(cites.amendment)} |`,
-    `| ${r2[0]} | ${r2[1]}${tag(cites.presentation)} | ${r2[2]}${tag(cites.amendment)} |`,
+    `| ${r0[0]} | ${r0[1]}${tag(cites.h1)} | ${r0[2]}${tag(cites.limit35)} |`,
+    `| ${r1[0]} | ${r1[1]}${tag(cites.q3)} | ${r1[2]}${tag(cites.limit35)} |`,
+    `| ${r2[0]} | ${r2[1]}${tag(cites.presentation)} | ${r2[2]}${tag(cites.limit325)} |`,
   ];
   return [
     copy.intro,
@@ -182,10 +189,41 @@ function buildRehearsedMarkdown(
   ].join("\n\n");
 }
 
-function handleFromPassage(passage?: SearchPassage): string | undefined {
+function handleForClause(passage: SearchPassage | undefined, pattern: RegExp): string | undefined {
   const text = passage?.text ?? "";
-  const match = /\[:\d+\.\d+[a-z]{2}\]/.exec(text);
-  return match?.[0];
+  const matches = [...text.matchAll(/(\[:\d+\.\d+[a-z]{2}\])\s*([^[]*)/gu)];
+  const matched = matches.find(([, , clause]) => pattern.test(clause ?? ""));
+  return matched?.[1] ?? matches[0]?.[1];
+}
+
+async function waitForAllPreviewsSettled(window: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        window.evaluate(() => {
+          const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="all-item"]')];
+          if (cards.length === 0) return false;
+          const visible = cards.filter((card) => {
+            const rect = card.getBoundingClientRect();
+            return (
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.top < globalThis.innerHeight &&
+              rect.bottom > 0
+            );
+          });
+          if (visible.length === 0) return false;
+          const imgs = visible.flatMap((card) => [
+            ...card.querySelectorAll<HTMLImageElement>("img"),
+          ]);
+          const allImgsLoaded = imgs.every((img) => img.complete && img.naturalWidth > 0);
+          return imgs.length > 0 && allImgsLoaded;
+        }),
+      { timeout: 20_000, intervals: [250] },
+    )
+    .toBe(true)
+    .catch(() => undefined);
+  await sleep(600);
 }
 
 async function scrollSmoothly(window: Page, deltaY: number): Promise<void> {
@@ -254,30 +292,33 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   };
   const pause = (ms: number) => (recordFilm ? sleep(ms) : Promise.resolve());
 
-  let hasLocalModels = false;
-  if (!rehearse) {
-    hasLocalModels = await seedModels(dataDir);
-  }
-  const { app, window } = rehearse
-    ? await launchWithOwnAi(dataDir, {
-        home,
-        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-      })
-    : await launchApp(dataDir, {
-        home,
-        fakeChat: false,
-        real: hasLocalModels ? ["embedder"] : [],
-        sandboxed: true,
-        ownAi: process.env.DEMO_CLAUDE_BIN || "claude",
-        extraEnv: liveOwnAiEnv(),
-      });
-
-  const shot = (name: string) =>
-    recordFilm
-      ? window.screenshot({ path: join(outDir, "shots", `${name}.png`) }).catch(() => undefined)
-      : Promise.resolve();
+  let app: Awaited<ReturnType<typeof launchApp>>["app"] | undefined;
   let stopFilm: (() => Promise<void>) | undefined;
   try {
+    let hasLocalModels = false;
+    if (!rehearse) {
+      hasLocalModels = await seedModels(dataDir);
+    }
+    const launched = rehearse
+      ? await launchWithOwnAi(dataDir, {
+          home,
+          extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+        })
+      : await launchApp(dataDir, {
+          home,
+          fakeChat: false,
+          real: hasLocalModels ? ["embedder"] : [],
+          sandboxed: true,
+          ownAi: process.env.DEMO_CLAUDE_BIN || "claude",
+          extraEnv: liveOwnAiEnv(),
+        });
+    app = launched.app;
+    const { window } = launched;
+
+    const shot = (name: string) =>
+      recordFilm
+        ? window.screenshot({ path: join(outDir, "shots", `${name}.png`) }).catch(() => undefined)
+        : Promise.resolve();
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
     if (language !== "en") await setLanguage(window, language);
@@ -409,7 +450,8 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
       .toBe("");
     await window.getByTestId("sidebar-all").click();
     await window.getByTestId("sidebar-toggle").first().click();
-    await pause(1400);
+    if (recordFilm) await waitForAllPreviewsSettled(window);
+    await pause(800);
 
     const ptr = await pointer(window, rects, HALF_SURFACE);
     const pressTarget = async (target: Parameters<typeof ptr.click>[0], label: string) => {
@@ -461,10 +503,11 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
             await call("read_passages", { passageIds: toRead.slice(0, 3), cited: true });
           }
           const cites = {
-            h1: handleFromPassage(matched.h1),
-            q3: handleFromPassage(matched.q3),
-            amendment: handleFromPassage(matched.amendment),
-            presentation: handleFromPassage(matched.presentation),
+            h1: handleForClause(matched.h1, /2\.7|2\.7\s*times|2\.7\s*倍/),
+            q3: handleForClause(matched.q3, /3\.1|3\.1\s*times|3\.1\s*倍/),
+            limit35: handleForClause(matched.amendment, /3\.5/),
+            limit325: handleForClause(matched.amendment, /3\.25/),
+            presentation: handleForClause(matched.presentation, /2\.9/),
           };
           await call("create_mind", {
             title: words.rehearsed.title,
@@ -481,6 +524,7 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
           out: recordFilm ? outDir : "",
         })(request, "turn-1");
     mark("turn-1-end");
+    if (!rehearse && first.model) take.writer = first.model;
     take.turn1 = first;
     await pause(1600);
     take.minds = await minds();
@@ -501,7 +545,11 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     await shot("02-note-side");
     mark("side-end");
 
-    // --- Stretch (b): The app alone (Check -> mark -> source -> return -> fix) ---
+    // --- Stretch (b): The app alone (Check -> mark -> source -> return -> fix -> recheck) ---
+    if (!rehearse) {
+      const appModel = await selectAppModel(window, writer);
+      if (appModel) take.appModel = appModel;
+    }
     if (recordFilm) {
       await stopFilm?.();
       stopFilm = undefined;
@@ -602,9 +650,26 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     mark("source-reach");
     await pressTarget(sourceTarget, "open-source");
     mark("source-click");
-    await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 30_000 });
-    await pause(600);
     if (recordFilm) await ptr.leave();
+    await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 30_000 });
+    // Wait for the PDF page canvas to finish rendering so "Opening the Document..." never shows.
+    await expect
+      .poll(
+        () =>
+          window.evaluate(() => {
+            const viewer = document.querySelector('[data-testid="viewer"]');
+            if (!viewer) return false;
+            const text = viewer.textContent ?? "";
+            if (/Opening the Document|正在打开文档/.test(text)) return false;
+            const canvases = [...viewer.querySelectorAll("canvas")];
+            return canvases.some((c) => c.width > 0 && c.height > 0);
+          }),
+        { timeout: 20_000, intervals: [150] },
+      )
+      .toBe(true)
+      .catch(() => undefined);
+    await pause(350);
+    mark("source-ready");
     mark("source-open");
     await pause(2400);
     await shot("06-source");
@@ -668,10 +733,42 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
       })
       .toBeLessThan(marked.length);
     mark("fixed");
-    await pause(2000);
+    await pause(1200);
     await shot("07-fixed");
     take.labelsAfterFix = await labels();
     take.noteAfterFix = (await window.getByTestId("mind-editor").textContent())?.slice(0, 4000);
+
+    // Press Check again after the fix and wait for "Checked" before saving as Word.
+    if (rehearse) {
+      const r = words.rehearsed;
+      await writeOwnAiCheckConfig(scenarioDir, {
+        truth: [
+          { match: r.title, verdict: "nothing to check" },
+          { match: r.intro, verdict: "supported", sourceQuote: r.introQuote },
+          { match: r.fixed, verdict: "supported", sourceQuote: r.sourceQuote },
+          { match: "2.7", verdict: "supported", sourceQuote: r.h1Quote },
+          { match: "3.1", verdict: "supported", sourceQuote: r.sourceQuote },
+          { match: "2.9", verdict: "supported", sourceQuote: r.presentationQuote },
+          { match: "3.5", verdict: "supported", sourceQuote: r.amendmentQuote },
+          { match: "3.25", verdict: "supported", sourceQuote: r.amendmentQuote },
+          { match: r.rows[0][0], verdict: "nothing to check" },
+          { match: r.rows[1][0], verdict: "nothing to check" },
+          { match: r.rows[2][0], verdict: "nothing to check" },
+          { match: r.after[0] ?? "", verdict: "supported", sourceQuote: r.amendmentQuote },
+          { match: r.after[1] ?? "", verdict: "supported", sourceQuote: r.leedsQuote },
+        ],
+      });
+    }
+    mark("recheck-reach");
+    await pressTarget(checkBtn, "recheck");
+    mark("recheck-click");
+    if (recordFilm) await ptr.leave();
+    mark("recheck-wait");
+    await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 180_000 });
+    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
+    mark("recheck-done");
+    await pause(1200);
+    await shot("07b-rechecked");
 
     // --- Stretch (c): Save as Word and show where it is ---
     mark("export-reach");
@@ -704,7 +801,7 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
         () => undefined,
       );
     }
-    await app.close().catch(() => undefined);
+    await app?.close().catch(() => undefined);
     for (const folder of [home, papers, scenarioDir, exportBase]) {
       await rm(folder, { recursive: true, force: true });
     }

@@ -42,8 +42,39 @@ export function compressIdleSpans(
   options: { maxGapSeconds: number; keepGapSeconds: number },
 ): [number, number][];
 
+export interface TakeInput {
+  language?: string;
+  outcome?: string;
+  started?: number;
+  marks?: Record<string, number>;
+}
+
+export function validateTakeMarks(
+  take: TakeInput | null | undefined,
+  label: string,
+  expectedOutcome: string,
+  parts: readonly string[],
+): void;
+
 export function resolveCutPlan(
-  agentTake: { language?: string; started?: number; marks?: Record<string, number> } | null,
-  meetingTake: { language?: string; started?: number; marks?: Record<string, number> } | null,
+  agentTake: TakeInput | null,
+  meetingTake: TakeInput | null,
   streamEvents?: readonly ParsedStreamEvent[],
 ): ResolvedCutPlan;
+
+export function cutLanguageTake(options: {
+  takeDir: string;
+  outDir?: string;
+  prefix?: string;
+  ffmpeg?: string;
+}): Promise<{
+  language: string;
+  totalSeconds: number;
+  segments: number;
+  mp4Path: string;
+  mp4Bytes: number;
+  gifPath: string;
+  gifBytes: number;
+  gifColors: number;
+  planPath: string;
+}>;

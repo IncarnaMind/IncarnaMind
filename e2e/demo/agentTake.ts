@@ -9,6 +9,7 @@ import { cp, mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ElectronApplication, Locator, Page } from "@playwright/test";
+import { setWindowSize } from "../app";
 
 export interface Surface {
   width: number;
@@ -34,6 +35,8 @@ export interface StreamEvent {
 
 export interface Turn {
   prompt: string;
+  /** Model reported by the CLI stream when live; null when unknown or rehearsed. */
+  model?: string | null;
   /** When the turn started, on the computer's clock; `at` and `seconds` count from it. */
   started: number;
   events: StreamEvent[];
@@ -108,6 +111,8 @@ export async function atSurface(
   window: Page,
   surface: Surface = HALF_SURFACE,
 ): Promise<void> {
+  // Match the native window content size on macOS/Linux before overriding CDP metrics.
+  await setWindowSize(app, window, surface.width, surface.height).catch(() => undefined);
   const metrics = await window.context().newCDPSession(window);
   await metrics.send("Emulation.setDeviceMetricsOverride", {
     width: surface.width,
@@ -117,6 +122,40 @@ export async function atSurface(
   });
   await window.emulateMedia({ colorScheme: "light" });
   await app.evaluate(({ session }) => session.defaultSession.setSpellCheckerEnabled(false));
+}
+
+/**
+ * Selects a model matching `requested` in the Note's model picker the way a User does, and returns
+ * the model label shown by the app (or null if the picker is absent).
+ */
+export async function selectAppModel(window: Page, requested: string): Promise<string | null> {
+  const picker = window.getByTestId("note-ask-model").first();
+  const only = window.getByTestId("note-ask-model-only").first();
+  if ((await picker.count()) === 0) {
+    return (await only.count()) > 0 ? ((await only.textContent())?.trim() ?? null) : null;
+  }
+  const current = ((await picker.textContent()) ?? "").trim();
+  const family = /haiku/i.test(requested)
+    ? /haiku/i
+    : /opus/i.test(requested)
+      ? /opus/i
+      : /sonnet/i.test(requested)
+        ? /sonnet/i
+        : null;
+  if (!family || family.test(current)) return current || null;
+  await picker.click();
+  const menu = window.getByTestId("note-ask-models");
+  if ((await menu.count()) > 0) {
+    const option = menu.locator("button, [role='menuitem'], [role='menuitemradio']").filter({
+      hasText: family,
+    });
+    if ((await option.count()) > 0) {
+      await option.first().click();
+      return ((await picker.textContent()) ?? "").trim() || null;
+    }
+    await window.keyboard.press("Escape");
+  }
+  return current || null;
 }
 
 /** A page's frames as Chromium paints them, each with the time it arrived on this clock. */
@@ -210,6 +249,7 @@ export function claudeCode({
       const child = spawn(claudeBin, args, { env, cwd: work, stdio: ["ignore", "pipe", "pipe"] });
       const result: Turn = {
         prompt,
+        model: null,
         started: began,
         events: [],
         checks: [],
@@ -234,7 +274,8 @@ export function claudeCode({
           times.push(at);
           let event: {
             type?: string;
-            message?: { content?: StreamPart[] };
+            model?: string;
+            message?: { model?: string; content?: StreamPart[] };
             total_cost_usd?: number;
             num_turns?: number;
           };
@@ -242,6 +283,12 @@ export function claudeCode({
             event = JSON.parse(line);
           } catch {
             continue;
+          }
+          if (typeof event.model === "string" && event.model.trim()) {
+            result.model = event.model.trim();
+          }
+          if (typeof event.message?.model === "string" && event.message.model.trim()) {
+            result.model = event.message.model.trim();
           }
           if (event.type === "assistant") {
             for (const part of event.message?.content ?? []) {

@@ -73,12 +73,20 @@ export const CUT_SEGMENTS = [
     maxDuration: 5.4,
   },
   {
-    id: "b3-open-source",
-    label: "b. App alone: open the quoted source PDF highlighted at its place",
+    id: "b3a-click-source",
+    label: "b. App alone: press the quoted source link (loading frame cut while pointer rests)",
     part: "agent-main",
     from: { mark: "source-reach", offset: -0.15 },
+    to: { mark: "source-click", offset: 0.15 },
+    maxDuration: 1.6,
+  },
+  {
+    id: "b3b-source-open",
+    label: "b. App alone: source PDF painted and highlighted at its quoted place",
+    part: "agent-main",
+    from: { mark: "source-ready", offset: 0 },
     to: { mark: "source-open", offset: 2.1 },
-    maxDuration: 4.4,
+    maxDuration: 2.8,
   },
   {
     id: "b4-return-and-fix",
@@ -86,23 +94,39 @@ export const CUT_SEGMENTS = [
     part: "agent-main",
     from: { mark: "return-reach", offset: -0.15 },
     to: { mark: "fix-wait", offset: 0.3 },
-    maxDuration: 4.2,
+    maxDuration: 3.8,
   },
   {
     id: "b5-mark-cleared",
     label: "b. App alone: corrected sentence lands in place and the mark clears",
     part: "agent-main",
     from: { mark: "fixed", offset: 0 },
-    to: { mark: "fixed", offset: 1.9 },
-    maxDuration: 2.1,
+    to: { mark: "fixed", offset: 1.2 },
+    maxDuration: 1.4,
+  },
+  {
+    id: "b6-recheck",
+    label: "b. App alone: press Check again after the fix (wait cut while pointer rests)",
+    part: "agent-main",
+    from: { mark: "recheck-reach", offset: -0.15 },
+    to: { mark: "recheck-wait", offset: 0.25 },
+    maxDuration: 1.8,
+  },
+  {
+    id: "b7-recheck-done",
+    label: "b. App alone: memo reaches Checked with no unchecked rows left",
+    part: "agent-main",
+    from: { mark: "recheck-done", offset: 0.05 },
+    to: { mark: "recheck-done", offset: 1.2 },
+    maxDuration: 1.4,
   },
   {
     id: "c1-export-word",
-    label: "c. App alone: save the memo as a Word file and show where it landed",
+    label: "c. App alone: save the checked memo as a Word file and show where it landed",
     part: "agent-main",
     from: { mark: "export-reach", offset: -0.15 },
-    to: { mark: "exported", offset: 2.2 },
-    maxDuration: 5.8,
+    to: { mark: "exported", offset: 2.1 },
+    maxDuration: 5.2,
   },
   {
     id: "d1-start-meeting",
@@ -195,11 +219,40 @@ function mergeAdjacentSpans(spans) {
   return merged;
 }
 
+/** Validates that a take finished with its expected outcome and every mark required by `CUT_SEGMENTS`. */
+export function validateTakeMarks(take, label, expectedOutcome, parts) {
+  if (!take || typeof take !== "object") {
+    throw new Error(`Missing ${label} take.`);
+  }
+  if (typeof take.outcome === "string" && take.outcome !== expectedOutcome) {
+    throw new Error(
+      `Incomplete ${label} take: expected outcome "${expectedOutcome}", got "${take.outcome}".`,
+    );
+  }
+  const required = new Set();
+  for (const segment of CUT_SEGMENTS) {
+    if (!parts.includes(segment.part)) continue;
+    required.add(segment.from.mark);
+    required.add(segment.to.mark);
+  }
+  const missing = [...required].filter(
+    (name) => typeof take.marks?.[name] !== "number" || !Number.isFinite(take.marks[name]),
+  );
+  if (missing.length > 0) {
+    throw new Error(`Incomplete ${label} take: missing required mark(s): ${missing.join(", ")}.`);
+  }
+}
+
 /**
  * Resolves `CUT_SEGMENTS` against actual `agentTake` and `meetingTake` marks and stream events.
  * Returns the exact list of timeline segments with source spans and cumulative output times.
+ * Throws if a supplied take is missing required marks or failed before finishing.
  */
 export function resolveCutPlan(agentTake, meetingTake, streamEvents = []) {
+  validateTakeMarks(agentTake, "agent", "exported", ["agent-side", "agent-main"]);
+  if (meetingTake !== null && meetingTake !== undefined) {
+    validateTakeMarks(meetingTake, "meeting", "notes written, quote opened", ["meeting"]);
+  }
   const turn1Mark = agentTake?.marks?.["turn-1"] ?? 0;
   const promptTypingEnd = turn1Mark + 2.2;
   const streamActivity = [
@@ -365,34 +418,77 @@ async function writeRawFramesToMp4(ffmpeg, mp4Path, frameGenerator) {
   });
 }
 
-async function encodeGifUnderLimit(ffmpeg, mp4Path, gifPath) {
+async function encodeGifUnderLimit(ffmpeg, mp4Path, gifPath, openerPngPath = null) {
   const workDir = await mkdtemp(join(tmpdir(), "incarnamind-gif-"));
   const palettePath = join(workDir, "palette.png");
   const colorSteps = [256, 192, 160, 128, 96, 64];
   try {
     for (const maxColors of colorSteps) {
-      await execFileAsync(ffmpeg, [
-        "-y",
-        "-loglevel",
-        "error",
-        "-i",
-        mp4Path,
-        "-vf",
-        `fps=${GIF_FPS},scale=${GIF_WIDTH}:-1:flags=lanczos,palettegen=max_colors=${maxColors}:stats_mode=diff`,
-        palettePath,
-      ]);
-      await execFileAsync(ffmpeg, [
-        "-y",
-        "-loglevel",
-        "error",
-        "-i",
-        mp4Path,
-        "-i",
-        palettePath,
-        "-lavfi",
-        `fps=${GIF_FPS},scale=${GIF_WIDTH}:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`,
-        gifPath,
-      ]);
+      if (openerPngPath) {
+        // Open the README GIF on the contradicted sentence with its card open (frame 0 on GitHub),
+        // then play the full story from the start.
+        const prep =
+          `[0:v]fps=${GIF_FPS},scale=${GIF_WIDTH}:${Math.round((GIF_WIDTH * OUT_HEIGHT) / OUT_WIDTH)}:flags=lanczos,setsar=1[open];` +
+          `[1:v]fps=${GIF_FPS},scale=${GIF_WIDTH}:${Math.round((GIF_WIDTH * OUT_HEIGHT) / OUT_WIDTH)}:flags=lanczos,setsar=1[story];` +
+          `[open][story]concat=n=2:v=1:a=0[v]`;
+        await execFileAsync(ffmpeg, [
+          "-y",
+          "-loglevel",
+          "error",
+          "-loop",
+          "1",
+          "-t",
+          "0.5",
+          "-i",
+          openerPngPath,
+          "-i",
+          mp4Path,
+          "-filter_complex",
+          `${prep};[v]palettegen=max_colors=${maxColors}:stats_mode=diff`,
+          palettePath,
+        ]);
+        await execFileAsync(ffmpeg, [
+          "-y",
+          "-loglevel",
+          "error",
+          "-loop",
+          "1",
+          "-t",
+          "0.5",
+          "-i",
+          openerPngPath,
+          "-i",
+          mp4Path,
+          "-i",
+          palettePath,
+          "-filter_complex",
+          `${prep};[v][2:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`,
+          gifPath,
+        ]);
+      } else {
+        await execFileAsync(ffmpeg, [
+          "-y",
+          "-loglevel",
+          "error",
+          "-i",
+          mp4Path,
+          "-vf",
+          `fps=${GIF_FPS},scale=${GIF_WIDTH}:-1:flags=lanczos,palettegen=max_colors=${maxColors}:stats_mode=diff`,
+          palettePath,
+        ]);
+        await execFileAsync(ffmpeg, [
+          "-y",
+          "-loglevel",
+          "error",
+          "-i",
+          mp4Path,
+          "-i",
+          palettePath,
+          "-lavfi",
+          `fps=${GIF_FPS},scale=${GIF_WIDTH}:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`,
+          gifPath,
+        ]);
+      }
       const info = await stat(gifPath);
       if (info.size < MAX_GIF_BYTES) {
         return { bytes: info.size, maxColors };
@@ -460,6 +556,14 @@ export async function cutLanguageTake({
   const plan = resolveCutPlan(agentTake, meetingTake, streamEvents);
   if (plan.segments.length === 0) {
     throw new Error(`No cut segments resolved from ${takeDir}.`);
+  }
+  // Fail before encoding if any planned recording has no captured frames.
+  const plannedParts = [...new Set(plan.segments.map((seg) => seg.part))];
+  for (const part of plannedParts) {
+    const source = sources[part];
+    if (!source || source.frames.length === 0) {
+      throw new Error(`Planned recording "${part}" has no frames in ${source?.dir ?? takeDir}.`);
+    }
   }
 
   await mkdir(outDir, { recursive: true });
@@ -530,18 +634,37 @@ export async function cutLanguageTake({
 
   await writeRawFramesToMp4(ffmpeg, mp4Path, generateFrames);
   const mp4Bytes = (await stat(mp4Path)).size;
-  const gif = await encodeGifUnderLimit(ffmpeg, mp4Path, gifPath);
-  return {
-    language,
-    totalSeconds: plan.totalSeconds,
-    segments: plan.segments.length,
-    mp4Path,
-    mp4Bytes,
-    gifPath,
-    gifBytes: gif.bytes,
-    gifColors: gif.maxColors,
-    planPath,
-  };
+
+  // Render the contradicted sentence with its card open as the GIF's opening frame.
+  let openerPngPath = null;
+  const openerWork = await mkdtemp(join(tmpdir(), "incarnamind-gif-open-"));
+  try {
+    const cardAt = agentTake.marks?.["card-open"];
+    const mainSource = sources["agent-main"];
+    if (typeof cardAt === "number" && mainSource?.frames.length > 0) {
+      const cardFrame = findFrameAt(mainSource.frames, mainSource.started, cardAt + 0.5);
+      if (cardFrame) {
+        const img = await loadFrameImage(mainSource.dir, cardFrame.file);
+        ctx.drawImage(img, 0, 0, OUT_WIDTH, OUT_HEIGHT);
+        openerPngPath = join(openerWork, "opener.png");
+        await writeFile(openerPngPath, composite.toBuffer("image/png"));
+      }
+    }
+    const gif = await encodeGifUnderLimit(ffmpeg, mp4Path, gifPath, openerPngPath);
+    return {
+      language,
+      totalSeconds: plan.totalSeconds,
+      segments: plan.segments.length,
+      mp4Path,
+      mp4Bytes,
+      gifPath,
+      gifBytes: gif.bytes,
+      gifColors: gif.maxColors,
+      planPath,
+    };
+  } finally {
+    await rm(openerWork, { recursive: true, force: true });
+  }
 }
 
 async function main() {
