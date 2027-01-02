@@ -177,7 +177,12 @@ export function AllHeader({
         </div>
         <div className="ml-auto flex items-center justify-end gap-1 py-1 has-[input]:min-w-56 has-[input]:flex-1">
           <SearchField />
-          <AllFilterMenu folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
+          <AllFilterMenu
+            folders={folders}
+            hasUnfiled={hasUnfiled}
+            kinds={kinds}
+            folderTitle={place !== null}
+          />
           <button
             type="button"
             data-testid="all-view-toggle"
