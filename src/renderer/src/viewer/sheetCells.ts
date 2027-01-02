@@ -3,6 +3,7 @@ import { cellIndex } from "../../../core/documents/formats/sheetLayout";
 import type { FormulaResult } from "../../../shared/formulaResults";
 import type { MessageKey } from "../../../shared/i18n";
 import { parseCellRef } from "../../../shared/units";
+import { sheetNameOfHeader } from "../../../shared/workbookTable";
 import type { FileCheckMark, FileCheckView, FileMarkState } from "../fileCheck";
 import type { Axis } from "./sheetGeometry";
 import type { Merge } from "./sheetModel";
@@ -176,6 +177,29 @@ export function cellBox(
     header: headers.width,
   });
   return x && y ? { top: y.start, left: x.start, height: y.size, width: x.size } : null;
+}
+
+/** Which sheet a workbook mark stands on, for a non-cell line such as a sheet heading. */
+export function sheetOfMark(file: FileCheckView, checkId: string): string | null {
+  const mark = file.marks.find((each) => each.checkId === checkId);
+  if (!mark) return null;
+  const header = file.verification?.sheets?.[String(mark.page)]?.split("\n", 1)[0] ?? "";
+  return sheetNameOfHeader(header) ?? (file.verification?.workbook?.sheet || null);
+}
+
+/** Where the open result's card anchors: its cell box, or the top-left of the sheet for a non-cell mark. */
+export function openCellBox(
+  at: CellPlace | null,
+  merges: ReadonlyMap<number, Merge>,
+  axes: Axes,
+  frozen: { rows: number; columns: number },
+  view: { top: number; left: number; width: number; height: number },
+  headers: { width: number; height: number },
+): { top: number; left: number; width: number; height: number } | null {
+  if (!at) {
+    return { top: view.top + headers.height, left: view.left + headers.width, width: 0, height: 0 };
+  }
+  return cellBox(at, merges.get(cellIndex(at.row, at.column)), axes, frozen, view, headers);
 }
 
 /** What a mark's icon takes of its cell: 11px, and 3px each side. */

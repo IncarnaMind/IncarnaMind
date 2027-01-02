@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
-import { openDocumentFromAll } from "./all";
+import { allItem, openAll, openDocumentFromAll } from "./all";
 import {
   addDocuments,
   catchCopies,
@@ -87,7 +87,7 @@ const COPY = {
     source: "项目核对底稿.md",
     facts:
       "华东一期预算为1200万元，结算为月结。华南二期预算为1500万元，结算为月结。华北三期预算为1800万元，结算为月结。",
-    sheet: "项目",
+    sheet: "汇总表",
     headers: ["项目", "预算", "结算", "地区"],
     rows: (i: number) =>
       i === 1
@@ -101,7 +101,7 @@ const COPY = {
     allNf: "6 处未找到",
     allNfAll: "6 处未找到",
     threeLookAll: "3 处需要留意",
-    uncovered: "你的文档未覆盖这里的大部分内容",
+    uncovered: "你的文档基本没有涉及这些内容",
     notFoundRow: /处在文档里未找到/,
     showMore: "显示更多",
     everyResult: "file-every-result",
@@ -129,12 +129,13 @@ function registerXlsx(lang: "en" | "zh-CN", rowCount = 24): Buffer {
 
 function allNotFoundXlsx(): Buffer {
   const book = new WorkbookBuilder();
-  const sheet = book.sheet("Log").text("A1", "Item").text("B1", "Value").text("C1", "Owner");
-  for (let i = 1; i <= 3; i++) {
+  const sheet = book.sheet("Uncovered").text("A1", "Item").text("B1", "Value").text("C1", "Owner");
+  for (const [index, label] of ["Alpha", "Beta", "Gamma"].entries()) {
+    const row = index + 2;
     sheet
-      .text(`A${i + 1}`, `Entry ${i}`)
-      .text(`B${i + 1}`, `Unknown-${i}`)
-      .text(`C${i + 1}`, `Owner-${i}`);
+      .text(`A${row}`, label)
+      .text(`B${row}`, `Unknown-${index + 1}`)
+      .text(`C${row}`, `Owner-${index + 1}`);
   }
   return book.xlsx();
 }
@@ -152,6 +153,8 @@ for (const language of ["en", "zh-CN"] as const) {
     const [dataDir = "", sources = "", ownBin = "", scenarioDir = ""] = folders;
     const c = COPY[language];
     const truth: NonNullable<OwnAiCheckConfig["truth"]> = [
+      { match: c.sheet, verdict: "nothing to check" },
+      { match: "Uncovered", verdict: "nothing to check" },
       ...c.contradicted.map((match) => ({
         match,
         verdict: "contradicted",
@@ -300,20 +303,14 @@ for (const language of ["en", "zh-CN"] as const) {
       await dismissChatSetup(restarted.window);
       await setWindowSize(restarted.app, restarted.window, 1440, 900);
       // Open All and verify both files' states.
-      await pointAndClick(restarted.window, restarted.window.getByTestId("nav-all"));
-      const regCard = restarted.window
-        .getByTestId("all-item")
-        .filter({ hasText: c.file.replace(/\.xlsx$/, "") })
-        .first();
+      await openAll(restarted.window);
+      const regCard = allItem(restarted.window, c.file.replace(/\.xlsx$/, "")).first();
       await expect(regCard).toContainText(c.threeLookAll, { timeout: 15_000 });
-      const nfCard = restarted.window
-        .getByTestId("all-item")
-        .filter({ hasText: c.allNfFile.replace(/\.xlsx$/, "") })
-        .first();
+      const nfCard = allItem(restarted.window, c.allNfFile.replace(/\.xlsx$/, "")).first();
       await expect(nfCard).toContainText(c.allNfAll, { timeout: 15_000 });
 
       // Reopen the all-not-found file tab and verify its button still says "<N> not found".
-      await pointAndClick(restarted.window, nfCard);
+      await pointAndClick(restarted.window, nfCard.getByTestId("all-open"));
       const tabButton = restarted.window.getByTestId("file-check").getByTestId("note-check");
       await expect(tabButton).toContainText(c.allNf, { timeout: 15_000 });
     } finally {

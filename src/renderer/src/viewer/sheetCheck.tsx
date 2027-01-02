@@ -28,7 +28,13 @@ import { FileCheckCards, FileClaimMark } from "./FileCheckCards";
 import { MARK_ICON } from "./FileCheckList";
 import { FormulaCellCard } from "./FormulaCellCard";
 import { placeShown, useAskedPlaces, useFileCard } from "./fileClaims";
-import { type CellIconPlace, type CellMark, type CellPlace, cellMarksOf } from "./sheetCells";
+import {
+  type CellIconPlace,
+  type CellMark,
+  type CellPlace,
+  cellMarksOf,
+  sheetOfMark,
+} from "./sheetCells";
 import { useVersionContentHash } from "./useDocumentFile";
 
 export interface SheetCheck extends ReturnType<typeof cellMarksOf> {
@@ -75,7 +81,12 @@ export function useAskedCell(check: SheetCheck | null, show: (at: CellPlace) => 
     if (!check || !asked) return;
     placeShown(check.tab);
     const at = check.cells.get(asked.checkId);
-    if (at) show(at);
+    if (at) {
+      show(at);
+      return;
+    }
+    const sheet = sheetOfMark(check.file, asked.checkId);
+    if (sheet) show({ sheet, row: 1, column: 0 });
   }, [check, asked, show]);
 }
 
@@ -105,13 +116,15 @@ export function CellCheckIcon({ mark, at }: { mark: CellMark; at: CellIconPlace 
   );
 }
 
-/** The open result's id on this sheet, its cell and what the card is headed with. */
+/** The open result's id on this sheet and its cell, or null `at` for a sheet-level heading mark. */
 export function useOpenCell(check: SheetCheck | null, sheet: string) {
   const checkId = useChecks((state) =>
     check ? (state.openClaim[check.tab] ?? state.peekingClaim[check.tab] ?? null) : null,
   );
-  const at = checkId === null ? undefined : check?.cells.get(checkId);
-  return checkId !== null && at?.sheet === sheet ? { checkId, at } : null;
+  if (checkId === null || !check) return null;
+  const at = check.cells.get(checkId);
+  if (at) return at.sheet === sheet ? { checkId, at } : null;
+  return sheetOfMark(check.file, checkId) === sheet ? { checkId, at: null } : null;
 }
 
 /** The open cell's outline and its sentence's card, the one a Word file's sentence has. */
@@ -119,6 +132,7 @@ export function SheetClaim({
   check,
   checkId,
   box,
+  showOutline = true,
   hidden,
   onClosed,
 }: {
@@ -126,6 +140,8 @@ export function SheetClaim({
   checkId: string;
   /** Where the cell shows; null while it is scrolled away, and the card with it. */
   box: CSSProperties | null;
+  /** False for a non-cell sheet mark so no empty outline box is drawn on the grid. */
+  showOutline?: boolean;
   /** What hides the cell itself, where the card stands at the nearest one shown. */
   hidden(at: CellPlace): "row" | "column" | null;
   /** The card went and left the focus nowhere. */
@@ -158,7 +174,7 @@ export function SheetClaim({
   const placeOf = useCallback(
     (id: string) => {
       const at = cells.get(id);
-      if (!at) return null;
+      if (!at) return sheetOfMark(file, id);
       const blockId = file.marks.find((each) => each.checkId === id)?.blockId ?? "";
       // A formula's card names its cell in its own line.
       const place = [`${columnName(at.column)}${at.row}`, file.cellNames[blockId]]
@@ -170,7 +186,7 @@ export function SheetClaim({
     [cells, file, hidden, t],
   );
   const card = useFileCard(document, tab, file, results, placeOf);
-  const outline = box && (
+  const outline = showOutline && box && (
     <div
       data-testid="viewer-cell-open"
       className="claim-outline"

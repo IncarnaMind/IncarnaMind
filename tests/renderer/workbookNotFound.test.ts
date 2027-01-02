@@ -12,7 +12,7 @@ import { cardStageOf } from "../../src/renderer/src/editor/checkCardStage";
 import type { FileCheckMark, FileCheckView } from "../../src/renderer/src/fileCheck";
 import { chooseHomeNextStep, type HomeFile } from "../../src/renderer/src/homeNextStep";
 import { noteStateOf, noteStateParts } from "../../src/renderer/src/noteState";
-import { cellMarksOf } from "../../src/renderer/src/viewer/sheetCells";
+import { cellMarksOf, openCellBox, sheetOfMark } from "../../src/renderer/src/viewer/sheetCells";
 import { type ClaimCheckShown, checkedSentence } from "../../src/shared/claimChecks";
 import { emptyHealth } from "../../src/shared/emptyHealth";
 import { translate } from "../../src/shared/i18n";
@@ -589,5 +589,41 @@ describe("FileCheckList folded not-found disclosure and 1,000-row pagination", (
     );
     expect(dom.container.querySelectorAll('[data-testid="file-check-item"]')).toHaveLength(60);
     expect(dom.container.querySelector('[data-testid="file-check-show-more"]')).toBeNull();
+  });
+
+  test("resolves a non-cell workbook sheet-heading mark so clicking its row opens its card on that sheet", () => {
+    const file = {
+      marks: [
+        {
+          checkId: "heading-1",
+          blockId: "h-block",
+          text: "Suppliers",
+          state: "look",
+          notFoundApart: true,
+          page: 1,
+          heading: "claim.state.notFound",
+          quiet: true,
+          wash: "unsupported",
+        },
+      ],
+      verification: {
+        pages: { "h-block": 1 },
+        sheets: { "1": "Sheet: Suppliers\n" },
+        workbook: { sheet: "Suppliers", cells: {} },
+      },
+    } as unknown as FileCheckView;
+
+    expect(sheetOfMark(file, "heading-1")).toBe("Suppliers");
+    expect(sheetOfMark(file, "missing")).toBeNull();
+    expect(
+      openCellBox(
+        null,
+        new Map(),
+        {} as Parameters<typeof openCellBox>[2],
+        { rows: 0, columns: 0 },
+        { top: 10, left: 20, width: 600, height: 400 },
+        { width: 40, height: 24 },
+      ),
+    ).toEqual({ top: 34, left: 60, width: 0, height: 0 });
   });
 });
