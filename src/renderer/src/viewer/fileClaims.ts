@@ -7,6 +7,7 @@ import { create } from "zustand";
 import type { Document, LookedPlace } from "../../../core/api";
 import { isOffList, listAt } from "../../../shared/cellLists";
 import { displayName } from "../../../shared/documentNames";
+import { useAskedAgent } from "../askedAgent";
 import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { commands } from "../commands/registry";
 import type { FileCard } from "../editor/fileCardContext";
@@ -109,9 +110,19 @@ export function useFileCard(
   const language = useLanguage();
   const item = useMemo(() => fileItem(document.id, versionHash), [document.id, versionHash]);
   const running = useItemChecks((state) => state.running[itemKey(item)] === true);
+  const targetId = file?.checkDoc.targetId ?? null;
+  const asked = useAskedAgent(targetId ? { kind: "check", mindId: targetId } : null, {
+    item: true,
+  });
+  const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";
   const editAsNote = useEditAsNote(
     item,
-    document.kind === "docx" && !oldVersion && file !== null && file.marks.length > 0 && !running
+    document.kind === "docx" &&
+      !oldVersion &&
+      file !== null &&
+      file.marks.length > 0 &&
+      !running &&
+      !backgroundRun
       ? document.contentHash
       : null,
     {

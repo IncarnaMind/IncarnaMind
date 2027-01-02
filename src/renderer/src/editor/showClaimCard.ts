@@ -42,8 +42,7 @@ export function useOpenPendingClaim(
     const match = marks.find((each) => each.claim?.check.id === checkId)?.claim;
     if (match) {
       clearPendingClaimInMind(mindId);
-      goToSentence({ editor, mindId, place }, match.sentence.from);
-      setClaimFocus(place, markKeyOf(editor.state, match));
+      goToSentence({ editor, mindId, place }, match.sentence.from, { walk: "card" });
       return;
     }
     if (

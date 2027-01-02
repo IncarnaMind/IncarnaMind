@@ -1198,14 +1198,13 @@ test("the Figure schedule opens beside its Note, is retained in layout and close
   expect((await core.getLayout(WINDOW)).groups.flatMap((group) => group.tabs)).toEqual([]);
 });
 
-test("opening with in: replace swaps the file tab in place for the Note, or reveals an open Note and drops the file tab", async () => {
-  const { mind, change } = await setUp();
+test("opening with in: replace swaps the file tab in place for the Note, remembers it for reopen, or reveals an open Note and drops the file tab", async () => {
+  const { mind, report, change } = await setUp();
   const other = await mind("Other");
   const made = await mind("From word");
-  const file = { kind: "document", documentId: "doc-word" } as const;
   let layout = await change({ type: "open", item: other });
-  layout = await change({ type: "open", item: file, where: { in: "group" } });
-  const fileTab = tabOf(layout, file).tab;
+  layout = await change({ type: "open", item: report, where: { in: "group" } });
+  const fileTab = tabOf(layout, report).tab;
 
   layout = await change({
     type: "open",
@@ -1216,18 +1215,27 @@ test("opening with in: replace swaps the file tab in place for the Note, or reve
   const noteTab = tabOf(layout, made).tab;
   expect(noteTab.id).not.toBe(fileTab.id);
   expect(layout.groups[0]?.activeTabId).toBe(noteTab.id);
+  expect(layout.reopenable).toBe(1);
 
-  // Open the file again beside the Note, then replace the file tab with the same Note: reveals the existing Note tab and drops the file tab.
-  layout = await change({ type: "open", item: file, where: { in: "group" } });
-  const fileTabAgain = tabOf(layout, file).tab;
-  expect(layout.groups[0]?.tabs).toHaveLength(3);
+  // Reopen closed tab (⇧⌘T) brings the replaced file back beside the Note.
+  layout = await change({ type: "reopen" });
+  expect(layout.groups[0]?.tabs.map((tab) => tab.item)).toEqual([other, report, made]);
+  const reopenedFileTab = tabOf(layout, report).tab;
+  expect(layout.groups[0]?.activeTabId).toBe(reopenedFileTab.id);
+
+  // Replacing the reopened file tab when the Note is already open reveals the Note, drops the file tab,
+  // and remembers the dropped file tab for reopen too.
   layout = await change({
     type: "open",
     item: made,
-    where: { in: "replace", tabId: fileTabAgain.id },
+    where: { in: "replace", tabId: reopenedFileTab.id },
   });
   expect(layout.groups[0]?.tabs.map((tab) => tab.item)).toEqual([other, made]);
   expect(layout.groups[0]?.activeTabId).toBe(noteTab.id);
+  expect(layout.reopenable).toBe(1);
+
+  layout = await change({ type: "reopen" });
+  expect(layout.groups[0]?.tabs.map((tab) => tab.item)).toEqual([other, report, made]);
 });
 
 test("a Figure schedule behind the Note is moved beside it rather than replacing the Note", async () => {

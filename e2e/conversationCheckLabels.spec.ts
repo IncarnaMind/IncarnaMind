@@ -310,7 +310,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
 
     const replyZh = column.getByTestId("note-column-reply").last();
     await expect(replyZh).toContainText("2 句可添加引用");
-    await expect(replyZh).toContainText("1 处需要留意");
+    await expect(replyZh).toContainText("1 句需要留意");
     await expect(replyZh).not.toContainText("0 句已核实");
 
     const foldZh = column.getByTestId("note-column-steps-toggle").last();

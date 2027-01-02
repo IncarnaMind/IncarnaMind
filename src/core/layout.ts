@@ -553,6 +553,7 @@ function open(
   change: Extract<LayoutChange, { type: "open" }>,
   newId: () => string,
   openedBehind: OpenedBehind | null,
+  onClosed?: (place: TabPlace) => void,
 ): OpenedBehind | null {
   const { item, place } = change;
   const where = change.where ?? { in: "place" };
@@ -580,6 +581,7 @@ function open(
       newId,
     );
     if (hit) {
+      if (hit.replaced) onClosed?.(hit.replaced);
       if (hit.existed) reveal(hit.group, hit.tab);
       else if (!behind) show(layout, hit.group, hit.tab, focus);
       return null;
@@ -687,11 +689,15 @@ class WindowState {
 
   private openedBehind: OpenedBehind | null = null;
 
+  private rememberClosed(place: TabPlace): void {
+    this.closed.push(place);
+    if (this.closed.length > MAX_CLOSED) this.closed.shift();
+  }
+
   private close(group: LayoutGroup, tab: LayoutTab): void {
     const groupIndex = this.layout.groups.indexOf(group);
     const index = takeOut(group, tab);
-    this.closed.push({ tab, groupId: group.id, groupIndex, index });
-    if (this.closed.length > MAX_CLOSED) this.closed.shift();
+    this.rememberClosed({ tab, groupId: group.id, groupIndex, index });
   }
 
   /** Closes tabs right to left, so ⇧⌘T brings them back where they were. */
@@ -707,7 +713,8 @@ class WindowState {
       case "open":
         // One already open, opened behind again, leaves the run of tabs opened behind as it was.
         this.openedBehind =
-          open(layout, change, newId, openedBehind) ?? (change.behind ? openedBehind : null);
+          open(layout, change, newId, openedBehind, (place) => this.rememberClosed(place)) ??
+          (change.behind ? openedBehind : null);
         break;
       case "show": {
         const { group, tab } = requireTab(layout, change.tabId);

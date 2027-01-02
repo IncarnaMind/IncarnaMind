@@ -87,6 +87,13 @@ export function takeOut(group: LayoutGroup, tab: LayoutTab): number {
   return index;
 }
 
+export interface ReplacedTab {
+  tab: LayoutTab;
+  groupId: string;
+  groupIndex: number;
+  index: number;
+}
+
 /** Replaces `tabId` in place with a fresh tab for `item`, or drops it when `existing` already holds `item`. */
 export function replaceTabInLayout(
   layout: Pick<WindowLayout, "groups">,
@@ -95,14 +102,24 @@ export function replaceTabInLayout(
   place: DocumentPlace | undefined,
   existing: { group: LayoutGroup; tab: LayoutTab } | null,
   newId: () => string,
-): { group: LayoutGroup; tab: LayoutTab; existed: boolean } | null {
-  for (const group of layout.groups) {
+): { group: LayoutGroup; tab: LayoutTab; existed: boolean; replaced?: ReplacedTab } | null {
+  for (let groupIndex = 0; groupIndex < layout.groups.length; groupIndex += 1) {
+    const group = layout.groups[groupIndex];
+    if (!group) continue;
     const at = group.tabs.findIndex((each) => each.id === tabId);
     if (at < 0) continue;
     const oldTab = group.tabs[at];
     if (!oldTab) return null;
     if (existing) {
-      if (existing.tab !== oldTab) takeOut(group, oldTab);
+      if (existing.tab !== oldTab) {
+        const index = takeOut(group, oldTab);
+        return {
+          group: existing.group,
+          tab: existing.tab,
+          existed: true,
+          replaced: { tab: oldTab, groupId: group.id, groupIndex, index },
+        };
+      }
       return { group: existing.group, tab: existing.tab, existed: true };
     }
     const tab: LayoutTab = {
@@ -114,7 +131,12 @@ export function replaceTabInLayout(
       opened: place ? 1 : 0,
     };
     group.tabs.splice(at, 1, tab);
-    return { group, tab, existed: false };
+    return {
+      group,
+      tab,
+      existed: false,
+      replaced: { tab: oldTab, groupId: group.id, groupIndex, index: at },
+    };
   }
   return null;
 }

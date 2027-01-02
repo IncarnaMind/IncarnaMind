@@ -248,13 +248,38 @@ async function runFullMainPath(options: {
     await expect(addDocsOnHome).toBeVisible({ timeout: 15_000 });
     await recorder.snap(window, "02a-home-before-add", "Home screen before adding files");
 
-    // STEP 2a: Add the draft + 3 source files all in one go via the real file dialog.
-    await interceptOpenDialog(app, fixtures.allPaths);
-    await pointAndClick(window, addDocsOnHome);
-
-    // Home shows the just-added row: "Added 4 Documents", "Check a file…", and "Show them".
+    // STEP 2a: Add 1 file, then 2 more (3 total), then the 4th so Home shows 1-file, 3-file and 4-file rows.
     const homeAddedRow = window.getByTestId("home-just-added");
+    await interceptOpenDialog(app, [fixtures.draftPath]);
+    await pointAndClick(window, addDocsOnHome);
     await expect(homeAddedRow).toBeVisible({ timeout: 20_000 });
+    await expect(homeAddedRow.getByTestId("home-just-added-count")).toHaveText(
+      say(language, "undo.documentAdded.one"),
+    );
+    await recorder.snap(
+      window,
+      "02b1-home-added-one",
+      "Added 1 file: Home shows Added 1 Document, Check draft, and Show them",
+    );
+
+    await interceptOpenDialog(app, fixtures.sourcePaths.slice(0, 2));
+    await pointAndClick(window, addDocsOnHome);
+    await expect(homeAddedRow.getByTestId("home-just-added-count")).toHaveText(
+      say(language, "undo.documentsAdded", { count: "3" }),
+      { timeout: 20_000 },
+    );
+    await recorder.snap(
+      window,
+      "02b2-home-added-three",
+      "Added 3 files: Home shows Added 3 Documents, Check a file…, and Show them",
+    );
+
+    await interceptOpenDialog(app, fixtures.sourcePaths.slice(2));
+    await pointAndClick(window, addDocsOnHome);
+    await expect(homeAddedRow.getByTestId("home-just-added-count")).toHaveText(
+      say(language, "undo.documentsAdded", { count: "4" }),
+      { timeout: 20_000 },
+    );
     const pickAddedBtn = homeAddedRow.getByRole("button", {
       name: say(language, "undo.checkOneAdded"),
     });
@@ -265,7 +290,7 @@ async function runFullMainPath(options: {
     await recorder.snap(
       window,
       "02b-added-all-at-once",
-      "Added 4 files in one go: Home shows Added 4 Documents, Check a file…, and Show them",
+      "Added 4 files (only files, no note yet): Home shows Added 4 Documents, Check a file…, and Show them",
     );
 
     // STEP 3: Pick the draft from Home's "Check a file…" menu -> capture while running -> release -> capture when done.
@@ -359,6 +384,57 @@ async function runFullMainPath(options: {
     ).toBeVisible({ timeout: 1_000 });
     await window.keyboard.press("Escape");
     await recorder.snap(window, "05a-corrected-offered", "First error corrected via Accept change");
+
+    // Word-look Note with the ask box focused (especially for dark mode inspection).
+    const noteAskInput = window.getByTestId("note-ask-input").first();
+    if (await noteAskInput.isVisible().catch(() => false)) {
+      await pointAndClick(window, noteAskInput);
+      await expect(noteAskInput).toBeFocused();
+      await recorder.snap(
+        window,
+        "05a1-note-ask-focused",
+        "Word-look Note with the ask box focused",
+      );
+      await window.keyboard.press("Escape");
+    }
+
+    // Tab strip Export progressive collapse: icon-only, then behind ⋯, then restore 1280 × 800.
+    const strip = window.getByTestId("tab-strip").first();
+    let snappedIcon = false;
+    let snappedTight = false;
+    for (const width of [840, 760, 700, 650, 610, 570, 530, 490, 450, 410]) {
+      await setWindowSize(app, window, width, 800);
+      await motionSettled(window);
+      const state = await strip.evaluate((el) => {
+        const exp = el.querySelector<HTMLElement>('[data-testid="export-mind"]');
+        const word = el.querySelector<HTMLElement>(".tab-export-word");
+        return {
+          exportVisible: exp?.checkVisibility() ?? false,
+          wordVisible: word?.checkVisibility() ?? false,
+          tight: el.hasAttribute("data-tight"),
+        };
+      });
+      if (!snappedIcon && state.exportVisible && !state.wordVisible && !state.tight) {
+        snappedIcon = true;
+        await recorder.snap(
+          window,
+          "05a2-tab-export-icon",
+          `Tab strip with Export as an icon (${width}px)`,
+        );
+      }
+      if (!snappedTight && state.tight) {
+        snappedTight = true;
+        await recorder.snap(
+          window,
+          "05a3-tab-export-overflow",
+          `Tab strip with Export behind ⋯ (${width}px)`,
+        );
+        break;
+      }
+    }
+    await setWindowSize(app, window, 1280, 800);
+    await expect(strip).not.toHaveAttribute("data-export-icon");
+    await expect(strip).not.toHaveAttribute("data-tight");
 
     // STEP 5b: Open the wrong date sentence (against PDF page 2), inspect PDF source, then correct BY TYPING.
     const wrongDatePara = window
@@ -562,23 +638,24 @@ async function runFullMainPath(options: {
     await reopened.window.waitForTimeout(300);
     await recorder.snap(reopened.window, "07a-home-few-notes", "Home with a few notes");
 
-    await reopened.window.keyboard.press("ControlOrMeta+Backslash");
-    await expect(reopened.window.getByTestId("sidebar")).toBeHidden({ timeout: 10_000 });
-    await reopened.window.waitForTimeout(300);
+    const sidebarToggle = reopened.window.getByTestId("sidebar-toggle").first();
+    await pointAndClick(reopened.window, sidebarToggle);
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "false", { timeout: 10_000 });
     await recorder.snap(
       reopened.window,
       "07b-home-sidebar-folded",
       "Home with a few notes and the sidebar folded",
     );
-    await reopened.window.keyboard.press("ControlOrMeta+Backslash");
+    await pointAndClick(reopened.window, sidebarToggle);
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
   } finally {
     await recorder.flush();
   }
 }
 
-async function runNoAiAndDraftFirstPath(language: AuditLanguage): Promise<void> {
+async function runNoAiAndDraftFirstPath(language: AuditLanguage, dark = false): Promise<void> {
   const langTag = language === "zh-CN" ? "zh" : "en";
-  const prefix = `${langTag}-${OS_TAG}`;
+  const prefix = dark ? `${langTag}-${OS_TAG}-dark` : `${langTag}-${OS_TAG}`;
   const recorder = new PathRecorder(prefix, "noai");
 
   try {
@@ -598,6 +675,11 @@ async function runNoAiAndDraftFirstPath(language: AuditLanguage): Promise<void> 
       agentApps: [],
       installer,
     });
+    if (dark) {
+      await app.evaluate(({ nativeTheme }) => {
+        nativeTheme.themeSource = "dark";
+      });
+    }
     await expect(
       window.getByRole("heading", { name: say(language, "setupPage.work.title") }),
     ).toBeVisible({ timeout: 25_000 });
@@ -754,8 +836,16 @@ for (const language of LANGUAGES) {
   });
 }
 
-test("testers path: dark mode walkthrough (en, macOS only)", async () => {
+test("testers path: dark mode walkthrough (en and zh-CN, macOS only)", async () => {
   test.skip(process.platform !== "darwin", "Dark mode runs once on one system only.");
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   await runFullMainPath({ language: "en", dark: true });
+  await closeRunning();
+  await removeDataFolder(dataDir);
+  dataDir = await createDataFolder();
+  await runFullMainPath({ language: "zh-CN", dark: true });
+  await closeRunning();
+  await removeDataFolder(dataDir);
+  dataDir = await createDataFolder();
+  await runNoAiAndDraftFirstPath("zh-CN", true);
 });

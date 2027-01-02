@@ -301,8 +301,16 @@ describe("Settings › AI switched-on program Folders control", () => {
     ) as HTMLElement;
     expect(row.querySelectorAll('[data-testid="agent-pairing-reads"]')).toHaveLength(1);
     expect(row.querySelectorAll('[data-testid="agent-folders"]')).toHaveLength(1);
-    // The external pairing card stays shown underneath, without duplicating Folders…
+    // The external pairing starts folded; expanding it shows the pairing card without duplicating Folders…
+    const toggle = row.querySelector('[data-testid="agent-external-toggle"]') as HTMLButtonElement;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(row.querySelector('[data-testid="agent-pairing"]')).toBeNull();
+    await act(async () => {
+      toggle.click();
+    });
     expect(row.querySelector('[data-testid="agent-pairing"]')).not.toBeNull();
+    expect(row.querySelectorAll('[data-testid="agent-pairing-reads"]')).toHaveLength(1);
+    expect(row.querySelectorAll('[data-testid="agent-folders"]')).toHaveLength(1);
   });
 
   test("unticking Not in a Folder keeps its row visible under the pointer while the picker stays open", async () => {

@@ -343,6 +343,7 @@ export interface Planned extends CheckToRun {
  * place if it can't or another window checks it.
  */
 async function start(mindId: string, planned: () => Promise<Planned>): Promise<CheckOutcome> {
+  clearJustAdded();
   const { openMind } = useAppStore.getState();
   await openMind(mindId);
   // The check already running there, such as one of what the assistant wrote (#2830), is the one
@@ -467,7 +468,6 @@ export function startMindCheck(
   mode: CheckMindMode,
   { allDocuments = false }: { allDocuments?: boolean } = {},
 ): Promise<CheckOutcome> {
-  clearJustAdded();
   return start(
     mindId,
     async (): Promise<Planned> => ({

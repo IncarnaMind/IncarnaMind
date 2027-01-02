@@ -86,7 +86,19 @@ export function useEditAsNote(
           now.onOpened();
           const targetCheck = typeof checkId === "string" && checkId !== "" ? checkId : undefined;
           if (targetCheck) requestOpenClaimInMind(made.mind.id, targetCheck);
-          const shown = await store.showNewMind(made.mind, undefined, now.tabId);
+          const sameTab =
+            now.tabId &&
+            store.layout?.groups.some((group) =>
+              group.tabs.some(
+                (tab) =>
+                  tab.id === now.tabId &&
+                  tab.item.kind === "document" &&
+                  tab.item.documentId === checked.documentId,
+              ),
+            )
+              ? now.tabId
+              : undefined;
+          const shown = await store.showNewMind(made.mind, undefined, sameTab);
           if (!shown && targetCheck) clearPendingClaimInMind(made.mind.id);
           if (shown && now.check) await checkIfWaiting(made.mind.id);
         }
@@ -106,5 +118,5 @@ export function useEditAsNote(
       [registerHandle, offered, working, run],
     ),
   );
-  return offered ? { run, working } : null;
+  return useMemo(() => (offered ? { run, working } : null), [offered, run, working]);
 }

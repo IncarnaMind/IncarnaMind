@@ -159,10 +159,17 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(noteCard.getByTestId("claim-change")).toContainText("214,000");
       const acceptBtn = noteCard.getByTestId("claim-accept-change");
       await expect(acceptBtn).toBeVisible();
-      await expect(acceptBtn).toBeFocused();
       await pointAndClick(window, acceptBtn);
       await expect(note.getByTestId("mind-editor")).toContainText("214,000 passengers");
       expect(await notesNamed(window, "Harbour report")).toBe(1);
+
+      // Reopen closed tab (⇧⌘T / Ctrl+Shift+T) brings the replaced Word file tab back beside the Note.
+      await window.keyboard.press("ControlOrMeta+Shift+t");
+      await expect(tabsNamed(window, "Harbour report")).toHaveCount(2, { timeout: 10_000 });
+      await expect(tabsNamed(window, "Harbour report").first()).toHaveAttribute(
+        "data-kind",
+        "document",
+      );
 
       // 3. Second press from the file's second sentence opens the SAME Note at that second sentence
       // and replaces the file tab (no duplicate tab).

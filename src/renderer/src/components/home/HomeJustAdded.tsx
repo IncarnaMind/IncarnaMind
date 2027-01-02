@@ -1,6 +1,9 @@
+import { useCallback, useMemo, useState } from "react";
 import { nameInLine } from "../../../../shared/naming";
 import { useAllView } from "../../allView";
+import { homeNextHandle, useHandle } from "../../commands/handles";
 import { useLanguage, useT } from "../../i18n";
+import { clearJustAdded } from "../../justAdded";
 import { useAppStore } from "../../store";
 import { checkAdded, useAddedDraft, usePickAdded } from "../AddedFileActions";
 import { buttonStyle } from "../ui";
@@ -20,6 +23,7 @@ export function HomeJustAdded({
 }) {
   const t = useT();
   const language = useLanguage();
+  const [busy, setBusy] = useState(false);
   const draft = useAddedDraft(ids, adds);
   const pick = usePickAdded(ids, buttonStyle("secondary"), adds);
   const whole = draft && t("undo.checkAdded", { name: draft.name });
@@ -27,10 +31,26 @@ export function HomeJustAdded({
     count === 1
       ? t("undo.documentAdded.one")
       : t("undo.documentsAdded", { count: new Intl.NumberFormat(language).format(count) });
+  const runDraft = useCallback(async () => {
+    if (!draft) return;
+    setBusy(true);
+    try {
+      await checkAdded(draft, ids);
+    } catch (error: unknown) {
+      useAppStore.getState().reportError(error);
+    } finally {
+      setBusy(false);
+    }
+  }, [draft, ids]);
+  useHandle(
+    homeNextHandle,
+    useMemo(() => (whole ? { label: whole, busy, run: runDraft } : null), [whole, busy, runDraft]),
+  );
   const showThem = () => {
-    const store = useAppStore.getState();
-    store.openLibrary("all");
-    useAllView.setState({ batchIds: ids });
+    const batch = new Set(ids);
+    clearJustAdded();
+    useAppStore.getState().openLibrary("all");
+    useAllView.setState({ batchIds: batch });
   };
 
   return (
@@ -42,13 +62,10 @@ export function HomeJustAdded({
         <button
           type="button"
           data-testid="home-just-added-check"
+          disabled={busy}
           aria-label={whole}
           title={whole}
-          onClick={() =>
-            void checkAdded(draft, ids).catch((error: unknown) =>
-              useAppStore.getState().reportError(error),
-            )
-          }
+          onClick={() => void runDraft()}
           className={`${buttonStyle("secondary")} max-w-full`}
         >
           <span className="min-w-0 truncate">

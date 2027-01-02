@@ -193,6 +193,12 @@ export function fitStripLayout(
     return whole.hiding > 0 ? fitWith(SHOW_ALL_PX) : whole;
   };
   let outcome = fitted();
+  // A full strip drops Export's word before hiding tabs (#3794).
+  if (outcome.hiding > 0 && !("exportIcon" in band.dataset) && takes("exportIcon")) {
+    band.dataset.exportIcon = "";
+    stepped = true;
+    outcome = fitted();
+  }
   const controlsRoom = Number.parseFloat(
     controls?.style.getPropertyValue("--note-controls-room") ?? "",
   );

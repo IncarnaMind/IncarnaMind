@@ -1238,6 +1238,20 @@
   .tab-strip[data-export-icon] .tab-export-word {
     display: none;
   }
+  @container group (width < 420px) {
+    .tab-export {
+      width: 28px;
+      padding: 0;
+      background: transparent;
+      color: var(--color-ink-strong);
+    }
+    .tab-export-icon {
+      display: block;
+    }
+    .tab-export-word {
+      display: none;
+    }
+  }
   /* Waiting for a Note to export: the same button, quiet and inert. */
   .tab-export[aria-disabled="true"] {
     color: var(--color-ink-placeholder);

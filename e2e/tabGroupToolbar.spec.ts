@@ -92,17 +92,13 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // Narrow groups hide Export and Version chip under data-tight.
       await resize(window, 0.25);
-      await expect
-        .poll(async () => {
-          [left, right] = await strips(window);
-          return left?.width ?? 999;
-        })
-        .toBeLessThan(420);
-      expect(left?.label).toBe(false);
       const narrow = window.getByTestId("tab-strip").first();
       await expect(narrow).toHaveAttribute("data-tight", "");
       await expect(narrow.getByTestId("export-mind")).toBeHidden();
       await expect(narrow.getByTestId("version-chip")).toBeHidden();
+      [left, right] = await strips(window);
+      expect(left?.width ?? 999).toBeLessThan(420);
+      expect(left?.label).toBe(false);
 
       await resize(window, 0.75);
       await expect
