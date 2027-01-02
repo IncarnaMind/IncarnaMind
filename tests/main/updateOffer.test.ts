@@ -27,10 +27,12 @@ function offers() {
   };
   const sent: (UpdateOffer | null)[] = [];
   const card = createUpdateOffers(core, (offer) => sent.push(offer));
-  const meetings = (...statuses: string[]) =>
+  const meetings = (...statuses: (string | { status: string; fill?: { state: string } })[]) =>
     events.emit(
       "meetings.changed",
-      statuses.map((status, index) => ({ id: `m${index}`, status })),
+      statuses.map((item, index) =>
+        typeof item === "string" ? { id: `m${index}`, status: item } : { id: `m${index}`, ...item },
+      ),
     );
   const turn = (turnId: string, state: string) => events.emit("agents.noteTurn", { turnId, state });
   return { events, card, sent, meetings, turn };
@@ -86,6 +88,50 @@ test("a request running in a Note's conversation holds the card back until it en
     null,
     { kind: "download", version: "1.2.0" },
   ]);
+});
+
+test("while a Meeting's notes are being written the card waits, and comes back when done", () => {
+  const { card, sent, meetings } = offers();
+  card.set(READY);
+  expect(sent).toEqual([READY]);
+  meetings({ status: "stopped", fill: { state: "waiting" } });
+  expect(sent).toEqual([READY, null]);
+  meetings({ status: "stopped", fill: { state: "filling" } });
+  expect(sent).toEqual([READY, null]);
+  meetings({ status: "stopped", fill: { state: "filled" } });
+  expect(sent).toEqual([READY, null, READY]);
+});
+
+test("while a built-in Check or an own-AI Check runs the card waits, and comes back when every one ends", () => {
+  const { card, sent, events } = offers();
+  card.set(READY);
+  expect(sent).toEqual([READY]);
+  events.emit("check.running", {
+    mindId: "m1",
+    requestId: "r1",
+    action: "whole-mind",
+    running: true,
+  });
+  expect(sent).toEqual([READY, null]);
+  events.emit("agents.ownCheckStarted", {
+    mindId: "m2",
+    pairing: { id: "p1" },
+    at: "2027-01-01T00:00:00.000Z",
+  });
+  events.emit("check.running", {
+    mindId: "m1",
+    requestId: "r1",
+    action: "whole-mind",
+    running: false,
+  });
+  expect(card.shown()).toBeNull();
+  events.emit("agents.ownCheck", {
+    mindId: "m2",
+    pairingId: "p1",
+    outcome: "landed",
+    problem: null,
+  });
+  expect(sent).toEqual([READY, null, READY]);
 });
 
 test("Restart pressed on a card whose version is no longer the one ready restarts nothing and shows the new one", () => {

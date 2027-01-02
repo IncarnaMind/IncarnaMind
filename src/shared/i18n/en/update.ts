@@ -6,6 +6,7 @@ export const messages = {
   "update.card.restart": "Restart",
   "update.failed.detail":
     "IncarnaMind will reopen when you close this message. You can install the update later.",
+  "update.failed.download": "Download update",
   "update.failed.reopen": "Reopen IncarnaMind",
   "update.failed.title": "The update couldn’t be installed",
   "update.pending.detail": "The update will finish the next time you quit IncarnaMind.",

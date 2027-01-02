@@ -3,6 +3,7 @@ export const messages = {
   "settings.about.citationLicences": "Citation style licenses",
   "settings.about.repository": "IncarnaMind on GitHub",
   "settings.about.title": "About",
+  "settings.about.version": "Version",
   "settings.advanced": "Advanced",
   "settings.appearance": "Appearance",
   "settings.appearance.dark": "Dark",

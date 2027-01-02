@@ -7,6 +7,7 @@ export const messages = {
   "update.card.ready": "IncarnaMind {version} 已就绪",
   "update.card.restart": "重启",
   "update.failed.detail": "关闭此提示后，IncarnaMind 会重新打开。之后可以再安装更新。",
+  "update.failed.download": "下载更新",
   "update.failed.reopen": "重新打开 IncarnaMind",
   "update.failed.title": "未能安装更新",
   "update.pending.detail": "下次退出 IncarnaMind 时将完成更新。",

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -22,6 +22,10 @@ const fixture = vi.hoisted(() => ({
   checkVersion: "0.1.0-test",
   updateData: "",
   updateCheckSafe: true,
+  dfOut: "",
+  mountOut: "",
+  dfError: null as Error | null,
+  sdkInstallerPath: () => null as string | null,
 }));
 
 vi.mock("electron", async () => {
@@ -39,9 +43,17 @@ vi.mock("electron", async () => {
 vi.mock("../../src/main/platform", () => ({ systemBrowser: { open: fixture.openBrowser } }));
 vi.mock("../../src/main/systemDialogs", () => ({ showMessageBox: fixture.showMessageBox }));
 vi.mock("node:child_process", () => ({
-  execFile: (...args: unknown[]) => {
-    const callback = args.at(-1);
+  execFile: (file: string, ...rest: unknown[]) => {
+    const callback = rest.at(-1);
     if (typeof callback === "function") {
+      if (file === "/bin/df") {
+        callback(fixture.dfError, fixture.dfOut, "");
+        return;
+      }
+      if (file === "/sbin/mount") {
+        callback(fixture.dfError, fixture.mountOut, "");
+        return;
+      }
       callback(
         null,
         "",
@@ -65,7 +77,7 @@ beforeEach(async () => {
   const { UpdaterAppFixture, UpdaterSdkFixture } = await import("../helpers/updaterSdk");
   const sdk = Object.assign(
     new UpdaterSdkFixture(
-      new UpdaterAppFixture(join(tmpdir(), "incarnamind-updater-unit"), app),
+      new UpdaterAppFixture(join(fixture.updateData, "unit"), app),
       () => fixture.quitAndInstall(),
       "0.1.0-test",
     ),
@@ -88,6 +100,10 @@ beforeEach(async () => {
   fixture.autoInstallAtCheck = true;
   fixture.quitListenersAtCheck = 0;
   fixture.updateCheckSafe = true;
+  fixture.dfOut = "";
+  fixture.mountOut = "";
+  fixture.dfError = null;
+  fixture.sdkInstallerPath = () => sdk.downloadedEvent.downloadedFile;
   fixture.checkForUpdates.mockImplementation(async () => {
     fixture.autoInstallAtCheck = sdk.autoInstallOnAppQuit;
     fixture.quitListenersAtCheck = app.listenerCount("quit");
@@ -358,6 +374,7 @@ test("a native preparation error is reported in the background and leaves the or
   expect(native.listenerCount("error")).toBe(0);
   expect(await run.core.getSettings()).toEqual({ language: "en" });
   expect(run.updater.canReopenAfterUpdate()).toBe(true);
+  expect(run.updater.updateInstallsAtQuit()).toBe(false);
 });
 
 test("an unsigned Mac offers its download without waiting for native preparation", async () => {
@@ -686,4 +703,115 @@ test("Restart pressed for a version that isn't the one ready restarts nothing", 
   await run.updates?.restart("0.0.9-test");
   expect(run.settleQuit).not.toHaveBeenCalled();
   expect(fixture.quitAndInstall).not.toHaveBeenCalled();
+});
+
+test("when a newer download fails while an older one waits, nothing installs on ordinary quit", async () => {
+  const time = fakeClock();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const run = await start({ response: 1, clock: time.clock });
+  await run.asked;
+  await checkpoint();
+  expect(run.updater.updateInstallsAtQuit()).toBe(true);
+  fixture.checkVersion = "0.2.0-test";
+  fixture.downloadUpdate.mockRejectedValueOnce(new Error("sha512 checksum mismatch"));
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+  expect(run.offer.mock.calls).toEqual([[{ kind: "ready", version: "0.1.0-test" }], [null]]);
+  expect(run.updater.updateInstallsAtQuit()).toBe(false);
+  const { autoUpdater: sdk } = await import("../../src/main/autoUpdater");
+  await quitWithLateSdkListener();
+  expect(sdk.autoInstallOnAppQuit).toBe(false);
+  expect(run.prepared).not.toHaveBeenCalled();
+  expect(fixture.quitAndInstall).not.toHaveBeenCalled();
+});
+
+test("a Linux AppImage in a read-only folder offers Download instead of Restart", async () => {
+  const roDir = join(fixture.updateData, "ro-app");
+  mkdirSync(roDir, { recursive: true });
+  const appImage = join(roDir, "IncarnaMind.AppImage");
+  writeFileSync(appImage, "fixture");
+  chmodSync(roDir, 0o555);
+  try {
+    vi.stubGlobal("process", { ...process, platform: "linux" });
+    vi.stubEnv("APPIMAGE", appImage);
+    const run = await downloaded(1);
+    expect(run.offer).toHaveBeenCalledExactlyOnceWith({ kind: "download", version: "0.1.0-test" });
+    expect(fixture.downloadUpdate).not.toHaveBeenCalled();
+  } finally {
+    chmodSync(roDir, 0o755);
+  }
+});
+
+test("a macOS app under /AppTranslocation/ or on a read-only volume offers Download instead of Restart", async () => {
+  vi.stubGlobal("process", {
+    ...process,
+    platform: "darwin",
+    execPath:
+      "/private/var/folders/xx/T/AppTranslocation/UUID/d/IncarnaMind.app/Contents/MacOS/IncarnaMind",
+  });
+  const translocated = await downloaded(1);
+  expect(translocated.offer).toHaveBeenCalledExactlyOnceWith({
+    kind: "download",
+    version: "0.1.0-test",
+  });
+  expect(fixture.downloadUpdate).not.toHaveBeenCalled();
+});
+
+test("a signed macOS app on a read-only mounted DMG offers Download, while /Applications on writable Data volume offers Restart", async () => {
+  vi.stubGlobal("process", {
+    ...process,
+    platform: "darwin",
+    execPath: "/Volumes/IncarnaMind 0.1.0/IncarnaMind.app/Contents/MacOS/IncarnaMind",
+  });
+  fixture.dfOut =
+    "Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk6s1 100 100 0 100% /Volumes/IncarnaMind 0.1.0\n";
+  fixture.mountOut =
+    "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n/dev/disk6s1 on /Volumes/IncarnaMind 0.1.0 (hfs, local, nodev, nosuid, read-only)\n";
+  const dmgRun = await downloaded(1);
+  expect(dmgRun.offer).toHaveBeenCalledExactlyOnceWith({ kind: "download", version: "0.1.0-test" });
+  expect(fixture.downloadUpdate).not.toHaveBeenCalled();
+
+  vi.resetModules();
+  vi.stubGlobal("process", {
+    ...process,
+    platform: "darwin",
+    execPath: "/Applications/IncarnaMind.app/Contents/MacOS/IncarnaMind",
+  });
+  fixture.dfOut =
+    "Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk3s5 100 50 50 50% /System/Volumes/Data\n";
+  fixture.mountOut =
+    "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)\n";
+  const appsRun = await downloaded(1);
+  expect(appsRun.offer).toHaveBeenCalledExactlyOnceWith({ kind: "ready", version: "0.1.0-test" });
+
+  vi.resetModules();
+  fixture.dfError = new Error("df failed");
+  const fallbackRun = await downloaded(1);
+  expect(fallbackRun.offer).toHaveBeenCalledExactlyOnceWith({
+    kind: "ready",
+    version: "0.1.0-test",
+  });
+});
+
+test("when a newer download fails while the older file is still intact on disk, the older offer is kept", async () => {
+  const time = fakeClock();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const run = await start({ response: 1, clock: time.clock });
+  await run.asked;
+  await checkpoint();
+  const existingPath = fixture.sdkInstallerPath();
+  expect(existingPath).toBeTruthy();
+  if (!existingPath) throw new Error("expected installerPath");
+  mkdirSync(join(existingPath, ".."), { recursive: true });
+  writeFileSync(existingPath, "valid-old-installer");
+  fixture.checkVersion = "0.2.0-test";
+  fixture.downloadUpdate.mockRejectedValueOnce(new Error("network failed before clearing cache"));
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+  expect(run.offer.mock.calls).toEqual([
+    [{ kind: "ready", version: "0.1.0-test" }],
+    [null],
+    [{ kind: "ready", version: "0.1.0-test" }],
+  ]);
+  expect(run.updater.updateInstallsAtQuit()).toBe(true);
 });

@@ -97,18 +97,28 @@ export async function runReadyUpdates(params: CoreUpdateParams): Promise<void> {
         .finally(() =>
           restartAfterFailedUpdate(
             app,
-            () => {
+            async () => {
               for (const window of BrowserWindow.getAllWindows()) window.hide();
-              dialog.showMessageBoxSync({
+              const response = dialog.showMessageBoxSync({
                 type: "error",
                 title: translate(language, "update.failed.title"),
                 message: translate(language, "update.failed.title"),
                 detail: translate(language, "update.failed.detail"),
-                buttons: [translate(language, "update.failed.reopen")],
+                buttons: [
+                  translate(language, "update.failed.reopen"),
+                  translate(language, "update.failed.download"),
+                ],
                 defaultId: 0,
                 cancelId: 0,
                 noLink: true,
               });
+              if (response === 1) {
+                const target = handoff?.targetVersion;
+                const url = target ? `${RELEASES_PAGE}/tag/v${target}` : RELEASES_PAGE;
+                await systemBrowser.open(url).catch((openError: unknown) => {
+                  logger.exception("app.updateDownloadFailed", openError);
+                });
+              }
             },
             () => quitWait.closeBeforeOwnExit(),
             recoveryId,

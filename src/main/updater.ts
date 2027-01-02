@@ -17,12 +17,12 @@
  * The check sends nothing of the User's, so it needs no consent; the Privacy page lists
  * it, and the User can turn automatic checks off there. They are on by default.
  */
-import { execFile } from "node:child_process";
-import { unlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { app, autoUpdater as nativeUpdater } from "electron";
 import type { Core, ExternalService, Language, PrivacySettings, Settings } from "../core";
 import type { UpdateOffer } from "../shared/bridge";
+import { canInstallUpdates } from "./updateInstallable";
 import { restartToInstall } from "./updateRestart";
 import { type ScheduleClock, scheduleUpdateChecks } from "./updateSchedule";
 
@@ -76,6 +76,10 @@ function removeOldInstallId(): void {
 /** What the checks use of electron-updater's `autoUpdater`. */
 export interface Updater {
   autoDownload: boolean;
+  autoInstallOnAppQuit?: boolean;
+  disableDifferentialDownload?: boolean;
+  readonly installerPath?: string | null;
+  readonly netSession?: Pick<Electron.Session, "webRequest">;
   checkForUpdates(): Promise<{
     isUpdateAvailable: boolean;
     updateInfo: { version: string };
@@ -152,9 +156,13 @@ export function startAutoUpdates(
     loading ??= (async () => {
       const { autoUpdater, updateCheckSendsNoInstallId } = await source.load();
       if (!updateCheckSendsNoInstallId) return null;
+      autoUpdater.disableDifferentialDownload = true;
       app.on("quit", () => {
         const update = downloaded;
-        if (!update) return;
+        if (!update) {
+          autoUpdater.autoInstallOnAppQuit = false;
+          return;
+        }
         const reopens = reopening;
         try {
           if (prepare(update.version, reopens)) {
@@ -187,7 +195,6 @@ export function startAutoUpdates(
     let fetched: { version: string; language: Language } | undefined;
     const onDownloaded = (info: { version: string }) => {
       fetched = { version: info.version, language };
-      downloadedUpdate = true;
     };
     if (installable) autoUpdater.on("update-downloaded", onDownloaded);
     try {
@@ -202,21 +209,40 @@ export function startAutoUpdates(
         return;
       }
       if (downloaded?.version === version) return;
-      // A newer version replaces the one waiting: its file goes as the new one downloads.
-      if (downloaded) {
+      // A newer version replaces the one waiting; if its download fails while the older file is
+      // still intact on disk, restore the older offer, else leave nothing marked as downloaded.
+      const previous = downloaded;
+      const previousPath = previous ? (autoUpdater.installerPath ?? null) : null;
+      if (previous) {
         downloaded = undefined;
+        downloadedUpdate = false;
         offer(null);
       }
-      await Promise.all([
-        autoUpdater.downloadUpdate(),
-        preparing?.result.then((failure) => {
-          if (failure) {
-            throw failure.error;
-          }
-        }),
-      ]);
+      try {
+        await Promise.all([
+          autoUpdater.downloadUpdate(),
+          preparing?.result.then((failure) => {
+            if (failure) {
+              throw failure.error;
+            }
+          }),
+        ]);
+      } catch (error) {
+        if (
+          previous &&
+          previousPath &&
+          autoUpdater.installerPath === previousPath &&
+          existsSync(previousPath)
+        ) {
+          downloaded = previous;
+          downloadedUpdate = true;
+          offer({ kind: "ready", version: previous.version });
+        }
+        throw error;
+      }
       if (!fetched) throw new Error("The update download completed without its target version.");
       downloaded = fetched;
+      downloadedUpdate = true;
       offer({ kind: "ready", version: fetched.version });
     } finally {
       autoUpdater.removeListener("update-downloaded", onDownloaded);
@@ -289,20 +315,4 @@ function nativePreparation() {
   nativeUpdater.once("update-downloaded", downloaded);
   nativeUpdater.once("error", failed);
   return { result: prepared.promise, close };
-}
-
-/**
- * Squirrel.Mac only installs updates into an app signed with a Developer ID, and on Linux only
- * an AppImage replaces itself (the AppImage runtime sets APPIMAGE).
- */
-function canInstallUpdates(): Promise<boolean> {
-  if (process.platform === "linux") return Promise.resolve(Boolean(process.env.APPIMAGE));
-  if (process.platform !== "darwin") return Promise.resolve(true);
-  // …/IncarnaMind.app/Contents/MacOS/IncarnaMind → …/IncarnaMind.app
-  const bundle = resolve(process.execPath, "../../..");
-  return new Promise((done) => {
-    execFile("/usr/bin/codesign", ["--display", "--verbose=2", bundle], (error, _out, details) => {
-      done(!error && /^Authority=Developer ID Application:/m.test(details));
-    });
-  });
 }

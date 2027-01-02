@@ -924,7 +924,10 @@ for (const { language, succeeds, quitDelay } of [
                     language === "en"
                       ? "IncarnaMind will reopen when you close this message. You can install the update later."
                       : "关闭此提示后，IncarnaMind 会重新打开。之后可以再安装更新。",
-                  buttons: [language === "en" ? "Reopen IncarnaMind" : "重新打开 IncarnaMind"],
+                  buttons:
+                    language === "en"
+                      ? ["Reopen IncarnaMind", "Download update"]
+                      : ["重新打开 IncarnaMind", "下载更新"],
                 }),
               }),
             ],
