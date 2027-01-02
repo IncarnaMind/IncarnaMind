@@ -29,7 +29,7 @@
 
 **哪些内容会离开你的电脑。** 智能体读到的内容会发送给它所用的 AI 模型，适用该服务的条款，而非 IncarnaMind 的条款。某些套餐可能会用这些内容训练模型，请查看你的智能体的隐私设置。开启“所有内容都留在这台电脑上”（在“设置 → AI”中）时，所有智能体都会暂停。页面不联网：它不从互联网或这台电脑加载任何内容，也不保存任何内容；它链接的网站只有在你点击“在浏览器中打开”时才会在浏览器中打开。智能体的其他工具和权限仍由它自己管理。
 
-**停止使用。** 在“设置 → AI”中点击“断开连接”。它会立即撤销该智能体的密钥并关闭已有连接，此后它将无法读取任何内容。每个智能体的“活动”会列出它做过的每一件事。断开连接的智能体的活动，以及你为它发出的请求，会在 30 天后、IncarnaMind 下次启动时从数据库中彻底删除。
+**停止使用。** 在“设置 → AI”中点击“断开连接”。它会立即撤销该智能体的密钥并关闭已有连接，此后它将无法读取任何内容。每个智能体的“活动”会列出它做过的每一件事。断开连接的智能体的活动，以及你为它发出的请求，会在 30 天后从数据库中彻底删除。
 
 ## 在智能体中提问
 
@@ -86,7 +86,7 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 <a id="opencode"></a>
 ### OpenCode
 
-点击“连接”：IncarnaMind 会复制一行命令 `opencode mcp add incarnamind --global …`（[文档](https://opencode.ai/docs/mcp-servers/)）。把它粘贴到终端（Windows 中为 PowerShell）中运行，然后重新启动 OpenCode。这行命令适用于 OpenCode 2；OpenCode 1 的 `mcp add` 会逐项提问，请改用“其他智能体”。
+在“本机已安装”下打开 OpenCode 开关即可在笔记中提问，再用“在 OpenCode 中配置…”（未检测到时点“连接”）：IncarnaMind 会复制一行命令 `opencode mcp add incarnamind --global …`（[文档](https://opencode.ai/docs/mcp-servers/)）。把它粘贴到终端（Windows 中为 PowerShell）中运行，然后重新启动 OpenCode。这行命令适用于 OpenCode 2；OpenCode 1 的 `mcp add` 会逐项提问，请改用“其他智能体”。
 
 <a id="openclaw"></a>
 ### OpenClaw
@@ -96,14 +96,14 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 <a id="antigravity"></a>
 ### Antigravity
 
-Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：IncarnaMind 会把自己添加到 Antigravity 的 MCP 设置 `~/.gemini/config/mcp_config.json` 中（路径见 Google 的 [MCP 说明页](https://www.antigravity.google/docs/mcp/)），并先让你看到要添加的内容。在 Antigravity 中打开智能体面板的 MCP Servers 菜单，确认 IncarnaMind 已列出，然后新开一个对话。
+Google AI Pro 和 Ultra 订阅用户的接入方式。已安装 `agy` 时，在“本机已安装”下打开 Antigravity 开关即可在笔记中提问，再用“在 Antigravity 中配置…”（否则点“连接”）：IncarnaMind 会把自己添加到 Antigravity 的 MCP 设置 `~/.gemini/config/mcp_config.json` 中（路径见 Google 的 [MCP 说明页](https://www.antigravity.google/docs/mcp/)），并先让你看到要添加的内容。在 Antigravity 中打开智能体面板的 MCP Servers 菜单，确认 IncarnaMind 已列出，然后新开一个对话。
 
 如果这台电脑上安装了 Antigravity 命令行程序（`agy` 1.5.20 或更高版本），你也可以直接在笔记底部向 Antigravity 提问。IncarnaMind 会在对话自己的文件夹里运行 `agy acp`，只附加本次会话的服务（运行期间会停用常驻的 `incarnamind` 条目），并在它在笔记和资料库之外操作前先向你询问。只安装了 Antigravity IDE 桌面应用、没有 `agy` 命令行时，只能在它自己的窗口中使用，不会在笔记中提供。Antigravity 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。Word 文件可以在卡片上点击“作为笔记核对”，用同样的方式核对。
 
 <a id="gemini-cli"></a>
 ### Gemini CLI
 
-适用于 Gemini Code Assist 标准版和企业版；Google AI Pro 和 Ultra 订阅用户请用上面的 Antigravity。点击“连接”：IncarnaMind 会复制一行命令 `gemini mcp add -s user …`（[文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)）。把它粘贴到终端（Windows 上用 PowerShell）中运行，然后重新启动 Gemini CLI；输入 `/mcp` 即可看到 IncarnaMind。
+适用于 Gemini Code Assist 标准版和企业版；Google AI Pro 和 Ultra 订阅用户请用上面的 Antigravity。在“本机已安装”下打开 Gemini CLI 开关即可在笔记中提问，再用“在 Gemini CLI 中配置…”（未检测到时点“连接”）：IncarnaMind 会复制一行命令 `gemini mcp add -s user …`（[文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)）。把它粘贴到终端（Windows 上用 PowerShell）中运行，然后重新启动 Gemini CLI；输入 `/mcp` 即可看到 IncarnaMind。
 
 安装了 Gemini CLI `0.71.1` 或更高版本时，你也可以直接在笔记底部向 Gemini CLI 提问。IncarnaMind 会在对话自己的文件夹里运行 `gemini --acp`，通过 `--allowed-mcp-server-names incarnamind_note`（以及 `INCARNAMIND_HOSTED_RUN=1`）只启动本次会话的服务而不写入工作区 `.gemini/settings.json`，附加本次会话的服务（`incarnamind_note`），并在它在笔记和资料库之外操作前先向你询问。Gemini CLI 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。Word 文件可以在卡片上点击“作为笔记核对”，用同样的方式核对。
 
@@ -145,12 +145,12 @@ Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：Incar
 <a id="qwen-code"></a>
 ### Qwen Code
 
-点击“连接”：IncarnaMind 会复制一行命令 `qwen mcp add --scope user …`（[文档](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)）。把它粘贴到终端（Windows 上用 PowerShell）中运行，然后重新启动 Qwen Code。
+在“本机已安装”下打开 Qwen Code 开关即可在笔记中提问，再用“在 Qwen Code 中配置…”（未检测到时点“连接”）：IncarnaMind 会复制一行命令 `qwen mcp add --scope user …`（[文档](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)）。把它粘贴到终端（Windows 上用 PowerShell）中运行，然后重新启动 Qwen Code。
 
 <a id="kimi-code"></a>
 ### Kimi Code
 
-点击“连接”：IncarnaMind 会把自己添加到 Kimi Code 的 MCP 设置 `~/.kimi-code/mcp.json` 中（[文档](https://www.kimi.com/code/docs/kimi-code-cli/customization/mcp.html)），并先让你看到要添加的内容。然后重新启动 Kimi Code。连接后可立即点击“撤销”恢复原样。
+在“本机已安装”下打开 Kimi Code 开关即可在笔记中提问，再用“在 Kimi Code 中配置…”（未检测到时点“连接”）：IncarnaMind 会把自己添加到 Kimi Code 的 MCP 设置 `~/.kimi-code/mcp.json` 中（[文档](https://www.kimi.com/code/docs/kimi-code-cli/customization/mcp.html)），并先让你看到要添加的内容。然后重新启动 Kimi Code。连接后可立即点击“撤销”恢复原样。
 
 <a id="goose"></a>
 ### Goose

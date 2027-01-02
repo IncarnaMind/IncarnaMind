@@ -27,7 +27,7 @@ Keep IncarnaMind open while you use your agent: the agent talks to it.
 
 **What leaves your computer.** What the agent reads goes to the AI model the agent uses, under that service's terms, not IncarnaMind's. Some plans may use it to train their models; check your agent's privacy settings. While **Keep everything on this computer** is on (Settings → AI), every agent is paused. A Canvas runs with no network: it loads nothing from the internet or from this computer and keeps nothing, and a website it links to opens in your browser only when you press **Open in Browser**. The agent's other tools and permissions stay under its own control.
 
-**To stop.** Settings → AI → **Disconnect**. It revokes the agent's key at once and closes its open connections, so the agent can't read anything from then on. Each agent's **Activity** lists everything it did; a disconnected agent's Activity, and the requests you made for it, leave IncarnaMind's database for good 30 days later, when it next starts.
+**To stop.** Settings → AI → **Disconnect**. It revokes the agent's key at once and closes its open connections, so the agent can't read anything from then on. Each agent's **Activity** lists everything it did; a disconnected agent's Activity, and the requests you made for it, leave IncarnaMind's database for good 30 days later.
 
 ## Ask in your agent
 
@@ -84,7 +84,7 @@ With GitHub Copilot. Click **Connect**: IncarnaMind adds itself to Copilot's own
 <a id="opencode"></a>
 ### OpenCode
 
-Click **Connect**: IncarnaMind copies one line, `opencode mcp add incarnamind --global …` ([docs](https://opencode.ai/docs/mcp-servers/)). Paste it into Terminal (Windows: PowerShell) and press Return, then start OpenCode again. The line is OpenCode 2's; with OpenCode 1, whose `mcp add` asks its questions one by one, use **Other agent**.
+Turn on OpenCode under **On this computer** to ask in Notes, and use **Set up in OpenCode…** (or click **Connect** if not found): IncarnaMind copies one line, `opencode mcp add incarnamind --global …` ([docs](https://opencode.ai/docs/mcp-servers/)). Paste it into Terminal (Windows: PowerShell) and press Return, then start OpenCode again. The line is OpenCode 2's; with OpenCode 1, whose `mcp add` asks its questions one by one, use **Other agent**.
 
 <a id="openclaw"></a>
 ### OpenClaw
@@ -94,14 +94,14 @@ Click **Connect**: IncarnaMind copies one line, `openclaw mcp add incarnamind --
 <a id="antigravity"></a>
 ### Antigravity
 
-The way in for Google AI Pro and Ultra subscribers. Click **Connect**: IncarnaMind adds itself to Antigravity's MCP settings, `~/.gemini/config/mcp_config.json` (Google's [MCP page](https://www.antigravity.google/docs/mcp/) gives this path), and shows you first what it adds. In Antigravity, open the agent panel's **MCP Servers** menu to check that IncarnaMind is listed, and start a new conversation.
+The way in for Google AI Pro and Ultra subscribers. With `agy` installed, turn on Antigravity under **On this computer** to ask in Notes, and use **Set up in Antigravity…** (otherwise click **Connect**): IncarnaMind adds itself to Antigravity's MCP settings, `~/.gemini/config/mcp_config.json` (Google's [MCP page](https://www.antigravity.google/docs/mcp/) gives this path), and shows you first what it adds. In Antigravity, open the agent panel's **MCP Servers** menu to check that IncarnaMind is listed, and start a new conversation.
 
 When Antigravity's command-line program (`agy` 1.5.20 or later) is installed on this computer, you can also ask Antigravity directly at the foot of a Note. IncarnaMind runs `agy acp` in the conversation's own folder with a per-session server (suppressing any standing `incarnamind` entry during the run) and shows Antigravity's asks before it acts outside your Notes and Library. Antigravity IDE alone, without the `agy` CLI, connects from its own window and is not offered in Notes. Sealed background Checks are not offered on Antigravity; pressing **Check** asks in the Note's conversation instead. A Word file is checked the same way, with **Check it as a note** on its card.
 
 <a id="gemini-cli"></a>
 ### Gemini CLI
 
-For Gemini Code Assist Standard and Enterprise; Google AI Pro and Ultra subscribers use Antigravity, above. Click **Connect**: IncarnaMind copies one line, `gemini mcp add -s user …` ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Paste it into Terminal (or PowerShell on Windows) and press Return, then start Gemini CLI again; `/mcp` lists IncarnaMind.
+For Gemini Code Assist Standard and Enterprise; Google AI Pro and Ultra subscribers use Antigravity, above. Turn on Gemini CLI under **On this computer** to ask in Notes, and use **Set up in Gemini CLI…** (or click **Connect** if not found): IncarnaMind copies one line, `gemini mcp add -s user …` ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Paste it into Terminal (or PowerShell on Windows) and press Return, then start Gemini CLI again; `/mcp` lists IncarnaMind.
 
 With Gemini CLI `0.71.1` or later installed, you can also ask Gemini CLI directly at the foot of a Note. IncarnaMind runs `gemini --acp` in the conversation's own folder with `--allowed-mcp-server-names incarnamind_note` (and `INCARNAMIND_HOSTED_RUN=1`) so only IncarnaMind's per-session server starts without writing a workspace `.gemini/settings.json`, attaches that per-session server (`incarnamind_note`), and shows Gemini CLI's asks before it acts outside your Notes and Library. Sealed background Checks are not offered on Gemini CLI; pressing **Check** asks in the Note's conversation instead. A Word file is checked the same way, with **Check it as a note** on its card.
 
@@ -143,12 +143,12 @@ Click **Connect**: IncarnaMind copies its settings. In CodeBuddy, open **CodeBud
 <a id="qwen-code"></a>
 ### Qwen Code
 
-Click **Connect**: IncarnaMind copies one line, `qwen mcp add --scope user …` ([docs](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)). Paste it into Terminal (or PowerShell on Windows) and press Return, then start Qwen Code again.
+Turn on Qwen Code under **On this computer** to ask in Notes, and use **Set up in Qwen Code…** (or click **Connect** if not found): IncarnaMind copies one line, `qwen mcp add --scope user …` ([docs](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)). Paste it into Terminal (or PowerShell on Windows) and press Return, then start Qwen Code again.
 
 <a id="kimi-code"></a>
 ### Kimi Code
 
-Click **Connect**: IncarnaMind adds itself to Kimi Code's MCP settings, `~/.kimi-code/mcp.json` ([docs](https://www.kimi.com/code/docs/kimi-code-cli/customization/mcp.html)), and shows you first what it adds. Start Kimi Code again. Right after connecting, **Undo** takes the change back.
+Turn on Kimi Code under **On this computer** to ask in Notes, and use **Set up in Kimi Code…** (or click **Connect** if not found): IncarnaMind adds itself to Kimi Code's MCP settings, `~/.kimi-code/mcp.json` ([docs](https://www.kimi.com/code/docs/kimi-code-cli/customization/mcp.html)), and shows you first what it adds. Start Kimi Code again. Right after connecting, **Undo** takes the change back.
 
 <a id="goose"></a>
 ### Goose

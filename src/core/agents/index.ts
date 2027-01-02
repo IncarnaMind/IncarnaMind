@@ -1973,6 +1973,9 @@ export function createAgents(options: AgentsOptions) {
     /** Tells the windows the settings changed, e.g. after a Skill was written. */
     announce: changed,
 
+    /** Deletes for good calls and requests soft-deleted more than 30 days ago. */
+    forgetGone,
+
     /** Starts listening, if connecting agents was left on. */
     start: () => {
       try {

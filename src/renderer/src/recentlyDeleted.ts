@@ -227,6 +227,7 @@ export function watchDeleted(onChange: () => void): () => void {
     core.on("conversations.changed", onChange),
     core.on("library.changed", onChange),
     core.on("documents.removed", onChange),
+    core.on("deleted.changed", onChange),
     // A Document's restore is told only as its status, as every step of reading one is.
     core.on("document.status", ({ id }) => {
       if (useDeleted.getState().items?.some((item) => item.id === id)) onChange();
