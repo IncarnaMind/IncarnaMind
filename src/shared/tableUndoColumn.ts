@@ -1,48 +1,45 @@
 import * as Y from "yjs";
-import { COMMENT_MARK, PROPOSAL_ATTRIBUTE } from "../core/api";
+import { COMMENT_MARK } from "../core/api";
+import { hasUserCellContent } from "./cellContent";
 import { keyedMarkOf } from "./markKeys";
-import { hasUserCellContent } from "./omittedColumns";
-import { gridOf, readProposalAttribute } from "./proposals";
+import { gridOf } from "./proposals";
 import { layoutGrid, spanOf } from "./tableRows";
+import {
+  type ColumnStepPlan,
+  collectColumnStepPlans,
+  isInsertRow,
+  xmlChildren,
+} from "./tableUndoColumnPlan";
 import {
   populateXmlElement,
   snapshotXmlElement,
   type XmlElementSnapshot,
 } from "./xmlBlockSnapshot";
 
+export type { ColumnStepPlan };
+
 type StackItem = Y.UndoManager["undoStack"][number];
-type PreCell = { cell: Y.XmlElement; col: number; span: number; rowspan: number };
-type ColHit = { col: number; span: number; rowspan: number };
 
 interface StashedCell {
   table: Y.XmlElement;
   row: Y.XmlElement;
   col: number;
+  colIndex: number;
   snapshot: XmlElementSnapshot;
 }
 
-export interface ColumnStepPlan {
-  cols: number[];
-  editedRows: Set<Y.XmlElement>;
-  preStarts: Map<Y.XmlElement, PreCell[]>;
+interface PadColumn {
+  table: Y.XmlElement;
+  cells: { row: Y.XmlElement; cell: Y.XmlElement }[];
 }
 
-const stashedByRedo = new WeakMap<StackItem, StashedCell[]>();
-const xmlChildren = (el: Y.XmlElement) =>
-  el.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-const itemXml = (item: Y.Item): Y.XmlElement | null =>
-  item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlElement
-    ? item.content.type
-    : null;
-const isInsertRow = (row: Y.XmlElement) =>
-  readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert";
-const existedBefore = (tr: Y.Transaction, item: Y.Item) =>
-  item.id.clock < (tr.beforeState.get(item.id.client) ?? 0);
+interface StackMemory {
+  stashed: StashedCell[];
+  pads: PadColumn[];
+}
+
+const memoryByStep = new WeakMap<StackItem, StackMemory>();
 const isLive = (doc: Y.Doc, el: Y.XmlElement) => el.doc === doc && !el._item?.deleted;
-const cellSpan = (el: Y.XmlElement) => ({
-  span: spanOf(el.getAttribute("colspan")),
-  rowspan: spanOf(el.getAttribute("rowspan")),
-});
 
 function hasCommentMark(el: Y.XmlElement): boolean {
   for (const child of el.toArray()) {
@@ -60,6 +57,9 @@ function hasCommentMark(el: Y.XmlElement): boolean {
   return false;
 }
 
+const cellProtected = (cell: Y.XmlElement) =>
+  hasUserCellContent(cell, true) || hasCommentMark(cell);
+
 function emptyCellOf(row: Y.XmlElement): Y.XmlElement {
   const cell = new Y.XmlElement(
     xmlChildren(row)[0]?.nodeName === "tableHeader" ? "tableHeader" : "tableCell",
@@ -71,243 +71,250 @@ function emptyCellOf(row: Y.XmlElement): Y.XmlElement {
   return cell;
 }
 
-function touchedTablesOf(tr: Y.Transaction): Set<Y.XmlElement> {
-  const tables = new Set<Y.XmlElement>();
-  const spanChanged = new Set<Y.XmlElement>();
-  for (const [target, keys] of tr.changed) {
-    if (!(target instanceof Y.XmlElement) || !(target.parent instanceof Y.XmlElement)) continue;
-    const parent = target.parent;
-    const grand = parent.parent instanceof Y.XmlElement ? parent.parent : null;
-    if (
-      (keys.has("colspan") || keys.has("rowspan")) &&
-      parent.nodeName === "tableRow" &&
-      grand?.nodeName === "table"
-    ) {
-      spanChanged.add(grand);
-    }
-    if (
-      target.nodeName === "tableRow" &&
-      keys.has(null) &&
-      !target._item?.deleted &&
-      parent.nodeName === "table" &&
-      !parent._item?.deleted
-    ) {
-      tables.add(parent);
+function insertCellAtCol(
+  table: Y.XmlElement,
+  row: Y.XmlElement,
+  col: number,
+  makeCell: () => Y.XmlElement,
+): Y.XmlElement | null {
+  const r = xmlChildren(table).indexOf(row);
+  if (r < 0) return null;
+  const rowStarts = layoutGrid(gridOf(table)).starts[r] ?? [];
+  const cells = xmlChildren(row);
+  const at = rowStarts.findIndex((s) => s >= col);
+  const prevIdx = at === -1 ? cells.length - 1 : at - 1;
+  const prev = prevIdx >= 0 ? cells[prevIdx] : undefined;
+  const prevStart = prevIdx >= 0 ? rowStarts[prevIdx] : undefined;
+  if (prev && prevStart !== undefined) {
+    const span = spanOf(prev.getAttribute("colspan"));
+    if (span > 1 && prevStart + span > col) {
+      (prev as unknown as Y.XmlElement<Record<string, number>>).setAttribute("colspan", span + 1);
+      return null;
     }
   }
-  for (const table of spanChanged) tables.delete(table);
-  return tables;
-}
-
-function recordUniformCols(
-  list: readonly ColHit[],
-  state: { key: string | null; cols: number[] },
-): boolean {
-  if (list.some((d) => d.col < 0 || d.span !== 1 || d.rowspan !== 1)) return false;
-  const cols = list.map((d) => d.col).sort((a, b) => a - b);
-  const key = cols.join(",");
-  if (state.key === null) {
-    state.key = key;
-    state.cols = cols;
-    return true;
-  }
-  return state.key === key;
-}
-
-function recordRestorations(tr: Y.Transaction, table: Y.XmlElement): ColumnStepPlan | null {
-  const rows = xmlChildren(table);
-  if (rows.length === 0) return null;
-  const { starts } = layoutGrid(gridOf(table));
-  const editedRows = new Set<Y.XmlElement>();
-  const state = { key: null as string | null, cols: [] as number[] };
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r] as Y.XmlElement;
-    const rowStarts = starts[r] ?? [];
-    const inserted: ColHit[] = [];
-    let cellIdx = 0;
-    for (let cItem = row._start; cItem !== null; cItem = cItem.right) {
-      const cellEl = itemXml(cItem);
-      if (!cellEl) continue;
-      if (cItem.deleted && Y.isDeleted(tr.deleteSet, cItem.id)) return null;
-      if (cItem.deleted) continue;
-      if (!existedBefore(tr, cItem)) {
-        inserted.push({ col: rowStarts[cellIdx] ?? -1, ...cellSpan(cellEl) });
-      }
-      cellIdx++;
-    }
-    if (inserted.length === 0) continue;
-    if (!recordUniformCols(inserted, state)) return null;
-    editedRows.add(row);
-  }
-  return state.cols.length > 0 && editedRows.size > 0
-    ? { cols: state.cols, editedRows, preStarts: new Map() }
-    : null;
-}
-
-function recordRemovals(tr: Y.Transaction, table: Y.XmlElement): ColumnStepPlan | null {
-  const preRows: {
-    row: Y.XmlElement;
-    cells: (PreCell & { justDeleted: boolean })[];
-    hasInserted: boolean;
-  }[] = [];
-  for (let rItem = table._start; rItem !== null; rItem = rItem.right) {
-    const rowEl = itemXml(rItem);
-    if (rowEl?.nodeName !== "tableRow") continue;
-    const rJustDeleted = rItem.deleted && Y.isDeleted(tr.deleteSet, rItem.id);
-    if (!existedBefore(tr, rItem) || (rItem.deleted && !rJustDeleted)) continue;
-    const cells: (PreCell & { justDeleted: boolean })[] = [];
-    let hasInserted = false;
-    for (let cItem = rowEl._start; cItem !== null; cItem = cItem.right) {
-      const cellEl = itemXml(cItem);
-      if (!cellEl) continue;
-      const existed = existedBefore(tr, cItem);
-      const justDeleted = cItem.deleted && Y.isDeleted(tr.deleteSet, cItem.id);
-      if (!cItem.deleted && !existed) hasInserted = true;
-      else if (existed && (!cItem.deleted || justDeleted))
-        cells.push({ cell: cellEl, col: 0, ...cellSpan(cellEl), justDeleted });
-    }
-    preRows.push({ row: rowEl, cells, hasInserted });
-  }
-  if (preRows.length === 0) return null;
-  const { starts } = layoutGrid(
-    preRows.map((each) => ({
-      ref: null,
-      cells: each.cells.map((c) => ({
-        ref: null,
-        filled: false,
-        span: c.span,
-        rowspan: c.rowspan,
-      })),
-    })),
-  );
-  const preStarts = new Map<Y.XmlElement, PreCell[]>();
-  const editedRows = new Set<Y.XmlElement>();
-  const state = { key: null as string | null, cols: [] as number[] };
-  for (let r = 0; r < preRows.length; r++) {
-    const entry = preRows[r];
-    if (!entry || entry.row._item?.deleted) continue;
-    const rowStarts = starts[r] ?? [];
-    const positioned = entry.cells.map((c, i) => ({ ...c, col: rowStarts[i] ?? i }));
-    preStarts.set(entry.row, positioned);
-    const deleted = positioned.filter((c) => c.justDeleted);
-    if (deleted.length === 0 && !entry.hasInserted) {
-      if (!isInsertRow(entry.row)) return null;
-      continue;
-    }
-    if (entry.hasInserted || !recordUniformCols(deleted, state)) return null;
-    editedRows.add(entry.row);
-  }
-  return state.cols.length > 0 && editedRows.size > 0
-    ? { cols: state.cols, editedRows, preStarts }
-    : null;
+  const before = at === -1 ? null : cells[at];
+  const insertAt = before ? row.toArray().indexOf(before) : row.length;
+  const created = makeCell();
+  row.insert(insertAt, [created]);
+  return created;
 }
 
 /** Records tables whose Undo/Redo step removed or restored the same 1-span column(s) across base rows. */
 export function recordColumnStep(
   tr: Y.Transaction,
-  isUndo: boolean,
+  nextStep: StackItem | undefined,
   plans: Map<Y.XmlElement, ColumnStepPlan>,
 ): void {
-  for (const table of touchedTablesOf(tr)) {
-    const plan = isUndo ? recordRemovals(tr, table) : recordRestorations(tr, table);
-    if (plan) plans.set(table, plan);
-  }
+  const stashedRows = new Set(
+    nextStep ? (memoryByStep.get(nextStep)?.stashed.map((each) => each.row) ?? []) : [],
+  );
+  collectColumnStepPlans(tr, stashedRows, plans);
 }
 
-function restoreStashedOnRedo(
+function applyRemovals(
   doc: Y.Doc,
-  stashed: readonly StashedCell[],
+  plans: ReadonlyMap<Y.XmlElement, ColumnStepPlan>,
+  stashed: StashedCell[],
+  pads: PadColumn[],
+): void {
+  const toDelete: { row: Y.XmlElement; cell: Y.XmlElement }[] = [];
+  const toPad: { table: Y.XmlElement; col: number; rows: Y.XmlElement[] }[] = [];
+  for (const [table, plan] of plans) {
+    if (plan.kind !== "remove" || !isLive(doc, table)) continue;
+    const allRows = xmlChildren(table);
+    const insertRows = allRows.filter((row) => !plan.editedRows.has(row) && isInsertRow(row));
+    if (insertRows.length === 0) continue;
+    const trimmedCols: number[] = [];
+    const keptCols: number[] = [];
+    for (let colIndex = 0; colIndex < plan.cols.length; colIndex++) {
+      const col = plan.cols[colIndex] as number;
+      const hits: { row: Y.XmlElement; cell: Y.XmlElement }[] = [];
+      let merged = false;
+      for (const row of insertRows) {
+        const hit = plan.preStarts
+          .get(row)
+          ?.find((c) => c.col === col && c.span === 1 && c.rowspan === 1);
+        if (!hit) {
+          merged = true;
+          break;
+        }
+        hits.push({ row, cell: hit.cell });
+      }
+      if (merged) continue;
+      const snaps = hits.map(({ row, cell }) => ({
+        row,
+        cell,
+        snapshot: cellProtected(cell) ? null : snapshotXmlElement(cell),
+      }));
+      if (snaps.some((each) => each.snapshot === null)) {
+        keptCols.push(col);
+      } else {
+        trimmedCols.push(col);
+        for (const each of snaps) {
+          if (!each.snapshot) continue;
+          stashed.push({ table, row: each.row, col, colIndex, snapshot: each.snapshot });
+          toDelete.push({ row: each.row, cell: each.cell });
+        }
+      }
+    }
+    const baseRows = allRows.filter((row) => plan.editedRows.has(row));
+    for (const col of keptCols) {
+      const targetCol = col - trimmedCols.filter((c) => c < col).length;
+      toPad.push({ table, col: targetCol, rows: baseRows });
+    }
+  }
+  if (toDelete.length === 0 && toPad.length === 0) return;
+  doc.transact(() => {
+    for (const { row, cell } of toDelete.reverse()) {
+      const idx = row.toArray().indexOf(cell);
+      if (idx >= 0) row.delete(idx, 1);
+    }
+    for (const { table, col, rows } of toPad) {
+      const cells: { row: Y.XmlElement; cell: Y.XmlElement }[] = [];
+      for (const row of rows) {
+        const created = insertCellAtCol(table, row, col, () => emptyCellOf(row));
+        if (created) cells.push({ row, cell: created });
+      }
+      if (cells.length > 0) pads.push({ table, cells });
+    }
+  }, "agent");
+}
+
+function cellVisualCol(table: Y.XmlElement, row: Y.XmlElement, cell: Y.XmlElement): number {
+  const r = xmlChildren(table).indexOf(row);
+  if (r < 0) return -1;
+  const c = xmlChildren(row).indexOf(cell);
+  if (c < 0) return -1;
+  return layoutGrid(gridOf(table)).starts[r]?.[c] ?? -1;
+}
+
+const rebaseCol = (col: number, deleted: readonly number[]) =>
+  col - deleted.filter((d) => d < col).length;
+
+function applyRestorations(
+  doc: Y.Doc,
+  incoming: StackMemory | undefined,
   plans: ReadonlyMap<Y.XmlElement, ColumnStepPlan>,
 ): void {
+  const restorePlans = [...plans].filter(
+    ([table, plan]) => plan.kind === "restore" && isLive(doc, table),
+  );
+  if (restorePlans.length === 0) return;
   const byRow = new Map<Y.XmlElement, StashedCell[]>();
-  for (const each of stashed) {
+  for (const each of incoming?.stashed ?? []) {
     const list = byRow.get(each.row) ?? [];
     list.push(each);
     byRow.set(each.row, list);
   }
   doc.transact(() => {
+    const deletedPadsByTable = new Map<Y.XmlElement, number[]>();
+    const retainedPadsByTable = new Map<Y.XmlElement, number[]>();
+    const toDeletePads: { row: Y.XmlElement; cell: Y.XmlElement }[] = [];
+    for (const pad of incoming?.pads ?? []) {
+      if (plans.get(pad.table)?.kind !== "restore" || !isLive(doc, pad.table)) continue;
+      const live = pad.cells.filter(
+        ({ row, cell }) => isLive(doc, row) && isLive(doc, cell) && cell.parent === row,
+      );
+      if (live.length === 0) continue;
+      const first = live[0] as { row: Y.XmlElement; cell: Y.XmlElement };
+      const col = cellVisualCol(pad.table, first.row, first.cell);
+      const target = live.some(({ cell }) => cellProtected(cell))
+        ? retainedPadsByTable
+        : deletedPadsByTable;
+      if (col >= 0) target.set(pad.table, [...(target.get(pad.table) ?? []), col]);
+      if (target === deletedPadsByTable) toDeletePads.push(...live);
+    }
+    for (const { row, cell } of toDeletePads) {
+      const idx = row.toArray().indexOf(cell);
+      if (idx >= 0) row.delete(idx, 1);
+    }
+    const effectiveColsOf = (table: Y.XmlElement, cols: readonly number[]) => {
+      const deleted = deletedPadsByTable.get(table) ?? [];
+      return deleted.length === 0 ? [...cols] : cols.map((c) => rebaseCol(c, deleted));
+    };
+    const retainedColsOf = (table: Y.XmlElement) => {
+      const deleted = deletedPadsByTable.get(table) ?? [];
+      return (retainedPadsByTable.get(table) ?? [])
+        .map((c) => rebaseCol(c, deleted))
+        .sort((a, b) => a - b);
+    };
+    // Insert empty counterparts for any retained base-row padding columns before restoring stashed
+    // cells so protected AI-row cells shift right to stay aligned under their restored headings.
+    for (const [table, plan] of restorePlans) {
+      const retained = retainedColsOf(table);
+      if (retained.length === 0) continue;
+      const rows = xmlChildren(table);
+      for (const row of rows) {
+        if (plan.editedRows.has(row) || !isInsertRow(row)) continue;
+        for (const col of retained) insertCellAtCol(table, row, col, () => emptyCellOf(row));
+      }
+    }
     for (const [row, items] of byRow) {
       const table = items[0]?.table;
       const plan = table ? plans.get(table) : undefined;
-      if (!table || !plan || !isLive(doc, table) || !isLive(doc, row) || row.parent !== table)
+      if (
+        !table ||
+        plan?.kind !== "restore" ||
+        !isLive(doc, table) ||
+        !isLive(doc, row) ||
+        row.parent !== table
+      )
         continue;
-      if (plan.editedRows.has(row) || plan.cols.length !== items.length) continue;
-      const ordered = [...items].sort((a, b) => a.col - b.col);
-      for (let i = 0; i < ordered.length; i++) {
-        const each = ordered[i] as StashedCell;
+      if (plan.editedRows.has(row) || items.length > plan.cols.length) continue;
+      const effectiveCols = effectiveColsOf(table, plan.cols);
+      const ordered = [...items].sort((a, b) => a.colIndex - b.colIndex);
+      for (const each of ordered) {
         const r = xmlChildren(table).indexOf(row);
         if (r < 0) break;
-        const { starts, widths } = layoutGrid(gridOf(table));
+        const { widths } = layoutGrid(gridOf(table));
         if ((widths[r] ?? 0) >= Math.max(...widths)) break;
-        const at = (starts[r] ?? []).findIndex((s) => s >= (plan.cols[i] as number));
-        const before = at === -1 ? null : xmlChildren(row)[at];
-        const insertAt = before ? row.toArray().indexOf(before) : row.length;
-        if (isInsertRow(row)) {
-          const restored = new Y.XmlElement(each.snapshot.name);
-          row.insert(insertAt, [restored]);
-          populateXmlElement(restored, each.snapshot);
-        } else {
-          row.insert(insertAt, [emptyCellOf(row)]);
-        }
+        const col = effectiveCols[each.colIndex] ?? each.col;
+        const created = insertCellAtCol(table, row, col, () =>
+          isInsertRow(row) ? new Y.XmlElement(each.snapshot.name) : emptyCellOf(row),
+        );
+        if (created && isInsertRow(row)) populateXmlElement(created, each.snapshot);
+      }
+    }
+    for (const [table, plan] of restorePlans) {
+      const rows = xmlChildren(table);
+      const { widths } = layoutGrid(gridOf(table));
+      const baseWidths = rows.flatMap((row, r) =>
+        plan.editedRows.has(row) ? [widths[r] ?? 0] : [],
+      );
+      const baseWidth = baseWidths[0] ?? 0;
+      if (baseWidths.length === 0 || !baseWidths.every((w) => w === baseWidth)) continue;
+      const effectiveCols = effectiveColsOf(table, plan.cols);
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r] as Y.XmlElement;
+        if (plan.editedRows.has(row) || !isInsertRow(row)) continue;
+        if ((widths[r] ?? 0) + effectiveCols.length !== baseWidth) continue;
+        for (const col of effectiveCols) insertCellAtCol(table, row, col, () => emptyCellOf(row));
       }
     }
   }, "agent");
 }
 
 /**
- * Aligns untouched AI-inserted rows when Undo removes a known column across all base rows
- * (never removing a cell with User content or a merged cell), and restores the stashed AI cells
- * at the Redo step's current restored column position(s).
+ * Keeps AI-inserted rows aligned across column Undo and Redo: trimming untouched AI cells when a
+ * column is removed (or padding the other rows with empty cells if an AI row holds User words or a
+ * comment), and padding or restoring AI cells when a column is restored.
  */
 export function finishColumnUndo(
   doc: Y.Doc,
   manager: Y.UndoManager,
   isUndo: boolean,
   applied: StackItem | null,
-  prevRedoTop: StackItem | undefined,
+  prevOppositeTop: StackItem | undefined,
   plans: ReadonlyMap<Y.XmlElement, ColumnStepPlan>,
 ): void {
-  if (!applied) return;
-  if (!isUndo) {
-    const stashed = stashedByRedo.get(applied);
-    if (stashed && stashed.length > 0) restoreStashedOnRedo(doc, stashed, plans);
-    return;
-  }
-  if (plans.size === 0) return;
-  const redoStep = manager.redoStack.at(-1);
+  if (!applied || plans.size === 0) return;
+  const incoming = memoryByStep.get(applied);
   const stashed: StashedCell[] = [];
-  const toDelete: { row: Y.XmlElement; cell: Y.XmlElement }[] = [];
-  for (const [table, plan] of plans) {
-    if (!isLive(doc, table)) continue;
-    for (const row of xmlChildren(table)) {
-      if (plan.editedRows.has(row) || !isInsertRow(row)) continue;
-      const cells = plan.preStarts.get(row);
-      if (!cells) continue;
-      const picked: { col: number; cell: Y.XmlElement; snapshot: XmlElementSnapshot }[] = [];
-      for (const col of plan.cols) {
-        const hit = cells.find((c) => c.col === col && c.span === 1 && c.rowspan === 1);
-        const snapshot =
-          hit && !hasUserCellContent(hit.cell, true) && !hasCommentMark(hit.cell)
-            ? snapshotXmlElement(hit.cell)
-            : null;
-        if (!hit || !snapshot) {
-          picked.length = 0;
-          break;
-        }
-        picked.push({ col, cell: hit.cell, snapshot });
-      }
-      for (const each of picked) {
-        stashed.push({ table, row, col: each.col, snapshot: each.snapshot });
-        toDelete.push({ row, cell: each.cell });
-      }
-    }
+  const pads: PadColumn[] = [];
+  applyRestorations(doc, incoming, plans);
+  applyRemovals(doc, plans, stashed, pads);
+  const oppositeStep = (isUndo ? manager.redoStack : manager.undoStack).at(-1);
+  if ((stashed.length > 0 || pads.length > 0) && oppositeStep && oppositeStep !== prevOppositeTop) {
+    memoryByStep.set(oppositeStep, { stashed, pads });
   }
-  if (toDelete.length === 0) return;
-  doc.transact(() => {
-    for (const { row, cell } of toDelete.reverse()) {
-      const idx = row.toArray().indexOf(cell);
-      if (idx >= 0) row.delete(idx, 1);
-    }
-  }, "agent");
-  if (redoStep && redoStep !== prevRedoTop) stashedByRedo.set(redoStep, stashed);
 }

@@ -1,5 +1,6 @@
 import * as Y from "yjs";
-import { GENERATED_MARK, PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
+import { PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
+import { hasUserCellContent } from "./cellContent";
 import {
   addOnlyTargets,
   cellsInColumnsOf,
@@ -9,6 +10,8 @@ import {
 } from "./proposals";
 import { byColumns, spanOf } from "./tableRows";
 import { holdsAiWords, keepsTypedWords } from "./typedWords";
+
+export { hasUserCellContent };
 
 export interface TableColumnState {
   dropped: ReadonlySet<Y.XmlElement>;
@@ -61,50 +64,6 @@ function hasTableProposal(table: Y.XmlElement): boolean {
     for (let cell = row.firstChild; cell; cell = cell.nextSibling) {
       if (cell instanceof Y.XmlElement && cell.getAttribute(PROPOSAL_ATTRIBUTE) !== undefined)
         return true;
-    }
-  }
-  return false;
-}
-
-const CELL_CONTAINERS = new Set([
-  "paragraph",
-  "heading",
-  "bulletList",
-  "orderedList",
-  "taskList",
-  "listItem",
-  "taskItem",
-  "blockquote",
-  "codeBlock",
-]);
-
-/**
- * Whether `node` holds User content: text without `GENERATED_MARK`, or (when `includeInline` is
- * true, for unmarked cells the User created) an inline node not inserted by a pending Proposal.
- */
-export function hasUserCellContent(node: Y.XmlElement, includeInline = true): boolean {
-  for (const child of node.toArray()) {
-    if (child instanceof Y.XmlText) {
-      for (const run of child.toDelta() as {
-        insert: unknown;
-        attributes?: Record<string, unknown>;
-      }[]) {
-        if (
-          typeof run.insert === "string" &&
-          run.insert !== "" &&
-          !(run.attributes && GENERATED_MARK in run.attributes)
-        )
-          return true;
-      }
-    } else if (child instanceof Y.XmlElement) {
-      if (CELL_CONTAINERS.has(child.nodeName)) {
-        if (hasUserCellContent(child, includeInline)) return true;
-      } else if (
-        includeInline &&
-        readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE))?.kind !== "insert"
-      ) {
-        return true;
-      }
     }
   }
   return false;
