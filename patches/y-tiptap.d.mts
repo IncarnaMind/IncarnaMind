@@ -14,6 +14,7 @@ export const PATCHED_UNDO_VIEW: string;
 export const LIBRARY_UNDO_SELECTION: string;
 export const PATCHED_UNDO_SELECTION: string;
 export const LIBRARY_RESTORE_HISTORY: string;
+export const PREVIOUS_RESTORE_HISTORY: string;
 export const PATCHED_RESTORE_HISTORY: string;
 export const LIBRARY_RECOVER_SELECTION_ENDPOINT: string;
 export const LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE: string;

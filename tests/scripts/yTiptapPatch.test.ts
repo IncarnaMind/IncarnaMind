@@ -24,6 +24,8 @@ import {
   PATCHED_RESTORE_HISTORY,
   PATCHED_UNDO_SELECTION,
   PATCHED_UNDO_VIEW,
+  PREVIOUS_RESTORE_HISTORY,
+  PREVIOUS_UNDO_VIEW,
   partsOf,
   patchBuild,
   patchedIsMisresolvedTextPosition,
@@ -121,6 +123,19 @@ describe("each build the package ships", () => {
     expect(patched.text).toContain(PATCHED_REBUILD);
     expect(patched.text).toContain(PATCHED_FORCE_RERENDER);
     expect(patched.text.match(/const formatChanges = /g)).toHaveLength(1);
+  });
+
+  test.each([
+    ["ES", "simpleDiff", "map", "Y"],
+    ["CommonJS", "diff.simpleDiff", "map__namespace", "Y__namespace"],
+  ])("upgrades an earlier undo view in the %s build", (_, diff, map, y) => {
+    const current = patchBuild(build(diff, map, y), parts).text;
+    const earlier = current
+      .replace(PATCHED_UNDO_VIEW, PREVIOUS_UNDO_VIEW)
+      .replace(PATCHED_RESTORE_HISTORY, PREVIOUS_RESTORE_HISTORY);
+    expect(earlier).not.toBe(current);
+    expect(patchBuild(earlier, parts)).toEqual({ status: "patched", text: current });
+    expect(patchBuild(current, parts)).toEqual({ status: "already", text: current });
   });
 
   test("a build patched for #2988, #2996 and #3115 only gets #3839's selection recovery and #3943's rebuilds", () => {

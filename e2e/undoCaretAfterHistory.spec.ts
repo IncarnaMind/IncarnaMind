@@ -149,7 +149,7 @@ test("Redo of Enter keeps the caret in the new paragraph beside a hidden origina
 });
 
 test("history keeps the caret beside the change in paragraphs, lists and tables", async () => {
-  test.setTimeout(180_000);
+  test.setTimeout(600_000);
   const data = await createDataFolder();
   const home = await realpath(await createDataFolder());
   const { app, window } = await launchApp(data, { home });
@@ -157,46 +157,52 @@ test("history keeps the caret beside the change in paragraphs, lists and tables"
     await dismissChatSetup(window);
     const id = await seedNote(window, "History places", (doc, blocks) => {
       setProposalRequest(doc, "waiting-request");
-      const [question, answer] = questionAndAnswerBlocks("A folded answer?", [
-        plainParagraph("An answer that stays folded.", "folded-answer"),
-      ]);
-      blocks.push([
-        plainParagraph("Ordinary middle words.", "ordinary-middle"),
-        plainParagraph("Ordinary end words.", "ordinary-end"),
-        mindNode("bulletList", {}, [
-          mindNode("listItem", {}, [plainParagraph("List middle words.", "list-middle")]),
-          mindNode("listItem", {}, [plainParagraph("List end words.", "list-end")]),
-        ]),
-        mindNode("table", {}, [
-          mindNode("tableRow", {}, [
-            mindNode("tableCell", {}, [plainParagraph("Cell middle words.", "cell-middle")]),
-            mindNode("tableCell", {}, [plainParagraph("Cell end words.", "cell-end")]),
+      for (const stage of ["undo-one", "undo-two", "redo-one", "redo-two"]) {
+        const [question, answer] = questionAndAnswerBlocks("A folded answer?", [
+          plainParagraph("An answer that stays folded.", `folded-answer-${stage}`),
+        ]);
+        blocks.push([
+          plainParagraph("Ordinary middle words.", `ordinary-middle-${stage}`),
+          plainParagraph("Ordinary end words.", `ordinary-end-${stage}`),
+          mindNode("bulletList", {}, [
+            mindNode("listItem", {}, [
+              plainParagraph("List middle words.", `list-middle-${stage}`),
+            ]),
+            mindNode("listItem", {}, [plainParagraph("List end words.", `list-end-${stage}`)]),
           ]),
-        ]),
-        plainParagraph("Beside the folded answer.", "beside-fold"),
-        question,
-        answer,
-        mindNode(
-          "paragraph",
-          {
-            id: "waiting",
-            [PROPOSAL_ATTRIBUTE]: blockProposal(
-              { id: "waiting-change", request: "waiting-request" },
-              "insert",
-              "",
-            ),
-          },
-          ["Waiting words."],
-        ),
-        plainParagraph("Paste here.", "paste"),
-        plainParagraph("Delete this paragraph.", "delete"),
-        plainParagraph("Last paragraph.", "last"),
-      ]);
+          mindNode("table", {}, [
+            mindNode("tableRow", {}, [
+              mindNode("tableCell", {}, [
+                plainParagraph("Cell middle words.", `cell-middle-${stage}`),
+              ]),
+              mindNode("tableCell", {}, [plainParagraph("Cell end words.", `cell-end-${stage}`)]),
+            ]),
+          ]),
+          plainParagraph("Beside the folded answer.", `beside-fold-${stage}`),
+          question,
+          answer,
+          mindNode(
+            "paragraph",
+            {
+              id: `waiting-${stage}`,
+              [PROPOSAL_ATTRIBUTE]: blockProposal(
+                { id: `waiting-change-${stage}`, request: "waiting-request" },
+                "insert",
+                "",
+              ),
+            },
+            ["Waiting words."],
+          ),
+          plainParagraph("Paste here.", `paste-${stage}`),
+          plainParagraph("Delete this paragraph.", `delete-${stage}`),
+          plainParagraph("Last paragraph.", `last-${stage}`),
+        ]);
+      }
     });
     await openFromAllByKey(window, `mind:${id}`);
     const editor = frontMind(window).getByTestId("mind-editor");
-    await editor.getByTestId("question-fold").click();
-    await expect(editor.locator(".answer-folded")).toHaveCount(1);
+    for (let n = 0; n < 4; n++) await editor.getByTestId("question-fold").nth(n).click();
+    await expect(editor.locator(".answer-folded")).toHaveCount(4);
     const cases = [
       ["ordinary-middle", "middle", "enter"],
       ["ordinary-end", "end", "enter"],
@@ -209,65 +215,83 @@ test("history keeps the caret beside the change in paragraphs, lists and tables"
       ["paste", "end", "paste"],
       ["delete", "end", "delete"],
     ] as const;
-    for (const [block, position, action] of cases) {
-      await editor.evaluate((dom) => {
-        const current = (dom as unknown as { editor: Editor }).editor;
-        const history = current.state.plugins.find(
-          (plugin) => (plugin as unknown as { key: string }).key === "y-undo$",
-        );
-        history?.getState(current.state)?.undoManager.clear();
-      });
-      await editor.locator(`[data-id="${block}"]`).click();
-      const edge = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
-      await window.keyboard.press(edge);
-      if (position === "middle")
-        for (let n = 0; n < 6; n++) await window.keyboard.press("ArrowLeft");
-      await window.keyboard.type("q");
-      await window.waitForTimeout(650);
-      if (action === "enter") await window.keyboard.press("Enter");
-      if (action === "paste") {
-        await app.evaluate(({ clipboard }) => clipboard.writeText("Pasted one.\nPasted two."));
-        await window.keyboard.press("ControlOrMeta+v");
-      }
-      if (action === "delete") await window.keyboard.press("ControlOrMeta+Shift+Backspace");
-      await window.waitForTimeout(300);
-      const after = await editor.evaluate((dom) => {
-        const current = (dom as unknown as { editor: Editor }).editor;
-        return { doc: current.getJSON(), at: current.state.selection.from };
-      });
-      for (const key of [
+    const histories = {
+      "undo-one": ["ControlOrMeta+z"],
+      "undo-two": ["ControlOrMeta+z", "ControlOrMeta+z"],
+      "redo-one": ["ControlOrMeta+z", "ControlOrMeta+z", "ControlOrMeta+Shift+z"],
+      "redo-two": [
         "ControlOrMeta+z",
         "ControlOrMeta+z",
         "ControlOrMeta+Shift+z",
         "ControlOrMeta+Shift+z",
-      ]) {
-        await window.keyboard.press(key);
+      ],
+    } as const;
+    for (const [name, position, action] of cases)
+      for (const stage of Object.keys(histories) as (keyof typeof histories)[]) {
+        const block = `${name}-${stage}`;
+        await editor.evaluate((dom) => {
+          const current = (dom as unknown as { editor: Editor }).editor;
+          const history = current.state.plugins.find(
+            (plugin) => (plugin as unknown as { key: string }).key === "y-undo$",
+          );
+          history?.getState(current.state)?.undoManager.clear();
+        });
+        await editor.locator(`[data-id="${block}"]`).click();
+        const edge = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+        await window.keyboard.press(edge);
+        if (position === "middle")
+          for (let n = 0; n < 6; n++) await window.keyboard.press("ArrowLeft");
+        const beforeTyping = await editor.evaluate((dom) => {
+          const current = (dom as unknown as { editor: Editor }).editor;
+          return { doc: current.getJSON(), at: current.state.selection.from };
+        });
+        await window.keyboard.type("q");
+        await window.waitForTimeout(650);
+        const afterTyping = await editor.evaluate((dom) => {
+          const current = (dom as unknown as { editor: Editor }).editor;
+          return { doc: current.getJSON(), at: current.state.selection.from };
+        });
+        if (action === "enter") await window.keyboard.press("Enter");
+        if (action === "paste") {
+          await app.evaluate(({ clipboard }) => clipboard.writeText("Pasted one.\nPasted two."));
+          await window.keyboard.press("ControlOrMeta+v");
+        }
+        if (action === "delete") await window.keyboard.press("ControlOrMeta+Shift+Backspace");
         await window.waitForTimeout(300);
+        const after = await editor.evaluate((dom) => {
+          const current = (dom as unknown as { editor: Editor }).editor;
+          return { doc: current.getJSON(), at: current.state.selection.from };
+        });
+        for (const key of histories[stage]) {
+          await window.keyboard.press(key);
+          await window.waitForTimeout(300);
+        }
+        const expected =
+          stage === "undo-two" ? beforeTyping : stage === "redo-two" ? after : afterTyping;
+        await expect
+          .poll(
+            () => editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
+            { message: block },
+          )
+          .toEqual(expected.doc);
+        await expect
+          .poll(
+            () =>
+              editor.evaluate(
+                (dom) => (dom as unknown as { editor: Editor }).editor.state.selection.from,
+              ),
+            { message: block },
+          )
+          .toBe(expected.at);
+        await window.keyboard.type("x");
+        const typed = await editor.evaluate((dom) => {
+          const current = (dom as unknown as { editor: Editor }).editor;
+          return { doc: current.getJSON(), text: current.state.selection.$head.parent.textContent };
+        });
+        expect(typed.text, block).toContain("x");
+        expect(await savedCompositionNote(window, id), block).toEqual(typed.doc);
+        await expect(editor.locator(".answer-folded")).toHaveCount(4);
       }
-      await expect
-        .poll(
-          () => editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON()),
-          { message: block },
-        )
-        .toEqual(after.doc);
-      await expect
-        .poll(
-          () =>
-            editor.evaluate(
-              (dom) => (dom as unknown as { editor: Editor }).editor.state.selection.from,
-            ),
-          { message: block },
-        )
-        .toBe(after.at);
-      await window.keyboard.type("x");
-      const typed = await editor.evaluate((dom) => {
-        const current = (dom as unknown as { editor: Editor }).editor;
-        return { doc: current.getJSON(), text: current.state.selection.$head.parent.textContent };
-      });
-      expect(typed.text, block).toContain("x");
-      expect(await savedCompositionNote(window, id), block).toEqual(typed.doc);
-      await expect(editor.locator(".answer-folded")).toHaveCount(1);
-    }
   } finally {
     await app.close();
     for (const folder of [data, home]) await removeDataFolder(folder);
