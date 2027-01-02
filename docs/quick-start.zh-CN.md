@@ -12,7 +12,7 @@ IncarnaMind 可直接配合你已在使用的 AI 程序工作，例如 Claude Co
 - **Windows：** 运行 .exe 安装程序。
 - **Linux：** 在 Ubuntu 或 Debian 上安装 .deb 安装包，或为 .AppImage 添加可执行权限后运行。
 
-测试版尚未签名，第一次打开时 macOS 和 Windows 会拦下来。该点哪里，以及 Linux 提示沙盒未开启时怎么办，见 [常见问题排查](troubleshooting.zh-CN.md)。
+测试版尚未签名，第一次打开时 macOS 和 Windows 会拦下来。该点哪里，以及 Linux 提示沙盒未开启时怎么办，见 [常见问题排查](troubleshooting.zh-CN.md)。IncarnaMind 会自动检查更新（随时可在 `设置` › `隐私` 关闭），并在 `设置` › `通用` › `关于` 显示当前 `版本`。
 
 ## 2. 连接你的 AI
 
@@ -61,5 +61,5 @@ IncarnaMind 会在你的电脑上完成读取和索引，不会上传到任何 I
 - [核对的工作原理](how-the-check-works.zh-CN.md) — 每种核对结果和标记的含义。
 - [你的数据去向](where-your-data-goes.zh-CN.md) — 哪些留在本地，哪些发给你的 AI。
 - [快捷键](keyboard-shortcuts.zh-CN.md) — 应用内所有快捷键。
-- [常见问题排查](troubleshooting.zh-CN.md) — 未签名提示、会议权限、无法读取的文件和 AI 登录问题。
+- [常见问题排查](troubleshooting.zh-CN.md) — 未签名提示、更新、会议权限、无法读取的文件和 AI 登录问题。
 - [换到新电脑](new-computer.zh-CN.md)

@@ -15,6 +15,7 @@ import {
 } from "../../core/api";
 import { mindCommentsOf, readMindComment } from "../../shared/mindComments";
 import { commentRuns } from "./editor/commentSchema";
+import { visibleTextBetween } from "./editor/proposalRewrites";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import type { Words } from "./lineNames";
@@ -241,7 +242,7 @@ export function placeOf(editor: Editor, id: string): CommentPlace | null {
 }
 
 export function quoteAt(editor: Editor, place: CommentPlace): string {
-  return editor.state.doc.textBetween(place.from, place.to, " ");
+  return visibleTextBetween(editor.state, place.from, place.to, " ");
 }
 
 /**

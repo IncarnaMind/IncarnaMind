@@ -178,12 +178,23 @@ export const messages = {
   "agents.ask.selection.explain": "请在对话中给我解释这段文字，需要时参考我的文档。笔记不要改动。",
   "agents.ask.selection.improve": "请润色这段文字，让它更清楚、更好读，意思不变。{how}",
   "agents.ask.selection.propose":
-    "只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。笔记的其他内容不要改动。",
+    "如果要求修改，除非另有要求，只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。",
   "agents.ask.selection.reply": "你不能修改这篇笔记，请把改好的文字写在对话中，我自己粘贴。",
   "agents.ask.selection.shorten": "请精简这段文字，保留原意。{how}",
   "agents.ask.selection.translate": "请把这段文字翻译为 {language}。{how}",
   "agents.ask.selection.translateAny":
     "请把这段文字翻译为我在消息里说的语言；如果我没说，先问我翻译为哪种语言。{how}",
+  "agents.ask.selection.waiting.added": "这些文字是一段尚待确认的新增段落，尚未出现在笔记正文中。",
+  "agents.ask.selection.waiting.addedPart":
+    "所选内容中有一部分是尚待确认的新增段落，尚未出现在笔记正文中。",
+  "agents.ask.selection.waiting.removed": "这些文字位于一段建议删除、尚待确认的段落中。",
+  "agents.ask.selection.waiting.removedPart": "所选内容中有一部分位于建议删除、尚待确认的段落中。",
+  "agents.ask.selection.waiting.rewritten":
+    "这是一处我尚未确认的建议，也是我在笔记里看到的内容：该段现在写的是“{now}”。读取笔记时拿到的仍是它要替换的原话：“{before}”。请针对我看到的内容作答，不要按被替换的原话回答。",
+  "agents.ask.selection.waiting.rewrittenAndAdded":
+    "所选内容中有一部分是我尚未确认的建议（包含尚未出现在笔记正文中的新增段落），也是我在笔记里看到的内容：改写后的部分现在写的是“{now}”。读取笔记时拿到的仍是它要替换的原话：“{before}”。请针对我看到的内容作答，不要按被替换的原话回答。",
+  "agents.ask.selection.waiting.rewrittenPart":
+    "所选内容中有一部分是我尚未确认的建议，也是我在笔记里看到的内容：那部分现在写的是“{now}”。读取笔记时拿到的仍是它要替换的原话：“{before}”。请针对我看到的内容作答，不要按被替换的原话回答。",
   "agents.ask.verdict.contradicted": "与我的文档矛盾",
   "agents.ask.verdict.doesnt-add-up": "的合计与各行相加的结果对不上",
   "agents.ask.verdict.not-found": "在我的文档中找不到",

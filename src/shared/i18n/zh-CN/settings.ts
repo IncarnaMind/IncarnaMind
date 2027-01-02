@@ -5,6 +5,7 @@ export const messages = {
   "settings.about.citationLicences": "引用格式的许可证",
   "settings.about.repository": "GitHub 上的 IncarnaMind",
   "settings.about.title": "关于",
+  "settings.about.version": "版本",
   "settings.advanced": "高级",
   "settings.appearance": "外观",
   "settings.appearance.dark": "深色",

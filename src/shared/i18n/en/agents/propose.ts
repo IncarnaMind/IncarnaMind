@@ -156,6 +156,14 @@ export const messages = {
     "{shown} of {total} headings: use read_mind with named: true and from/to to see the rest.",
   "agents.propose.outlineLeft.tables":
     "{shown} of {total} tables: use read_mind with named: true and from/to to see the rest.",
+  "agents.propose.droppedOutsideSelection":
+    "It waits for the User in the note, and it takes out words they did not select: “{quote}”. If they did not ask for that, send {paragraph} again whole, with those words in it.",
+  "agents.propose.droppedOutsideSelection.one":
+    "It waits for the User in the note, and it takes out words they did not select: “{quote}” (and 1 more sentence). If they did not ask for that, send {paragraph} again whole, with those words in it.",
+  "agents.propose.droppedOutsideSelection.other":
+    "It waits for the User in the note, and it takes out words they did not select: “{quote}” (and {count} more sentences). If they did not ask for that, send {paragraph} again whole, with those words in it.",
+  "agents.propose.revisesWaiting":
+    "It replaces the suggestion they selected, and like that one it waits for the User to accept it.",
   "agents.propose.outsideSelection":
     "It waits for the User in the note: it changes more than the words they selected. A change to those words alone, sent in a call of its own, applies at once.",
   "agents.propose.ownOutsideSelection":

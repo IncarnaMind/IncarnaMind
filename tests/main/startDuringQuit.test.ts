@@ -50,7 +50,9 @@ describe("a failed update after the quit guard committed", () => {
     const running = Promise.resolve().then(() =>
       restartAfterFailedUpdate(
         app,
-        () => calls.push("problem"),
+        () => {
+          calls.push("problem");
+        },
         () => {
           calls.push("closeCore:start");
           return closePromise;

@@ -82,6 +82,7 @@ export function resolveWritableRevise(
 export interface ScopedOwnProposals {
   readonly requests: ReadonlySet<string>;
   readonly revise?: { readonly request: string; readonly ids: ReadonlySet<string> };
+  readonly reviseEntries?: ReadonlyMap<string, string>;
   readonly blocked?: ReadonlySet<string>;
 }
 
@@ -91,7 +92,11 @@ export type OwnProposals = ReadonlySet<string> | ScopedOwnProposals;
 export function hasOwnProposals(own: OwnProposals | undefined): boolean {
   if (!own) return false;
   if (!("requests" in own)) return own.size > 0;
-  return own.requests.size > 0 || (own.revise !== undefined && own.revise.ids.size > 0);
+  return (
+    own.requests.size > 0 ||
+    (own.revise !== undefined && own.revise.ids.size > 0) ||
+    (own.reviseEntries !== undefined && own.reviseEntries.size > 0)
+  );
 }
 
 /** Whether `ref` belongs to this run's owned requests or the specific Change Card being revised. */
@@ -103,11 +108,18 @@ export function matchesOwnProposal(
   if (!("requests" in own)) return own.has(ref.request);
   if (typeof ref.id === "string" && own.blocked?.has(ref.id)) return false;
   if (own.requests.has(ref.request)) return true;
-  return (
+  if (
     own.revise !== undefined &&
     ref.request === own.revise.request &&
     typeof ref.id === "string" &&
     own.revise.ids.has(ref.id)
+  ) {
+    return true;
+  }
+  return (
+    own.reviseEntries !== undefined &&
+    typeof ref.id === "string" &&
+    own.reviseEntries.get(ref.id) === ref.request
   );
 }
 

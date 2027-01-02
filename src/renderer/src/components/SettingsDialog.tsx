@@ -24,7 +24,12 @@ import { useSpendingCapShown } from "./SpendingCapSettings";
 import { SuggestionSettings } from "./SuggestionSettings";
 import { MovedToAi } from "./settings/MovedToAi";
 import { SettingsPopUpRow } from "./settings/PopUpButton";
-import { SettingsGroup, SettingsRowAction, SettingsSection } from "./settings/SettingsGroup";
+import {
+  SettingsGroup,
+  SettingsRow,
+  SettingsRowAction,
+  SettingsSection,
+} from "./settings/SettingsGroup";
 import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 import { dialogFrameClass, navRowClass } from "./ui";
 import { useBackdropClose, useModal } from "./useModal";
@@ -304,6 +309,13 @@ function AboutSettings() {
       help={t("settings.about.body")}
     >
       <SettingsGroup>
+        <SettingsRow
+          data-testid="about-version"
+          label={t("settings.about.version")}
+          control={
+            <span className="select-text text-ui text-ink-secondary">{__APP_VERSION__}</span>
+          }
+        />
         <SettingsRowAction href={REPOSITORY_URL} label={t("settings.about.repository")} />
         <SettingsRowAction
           testId="about-citation-licences"

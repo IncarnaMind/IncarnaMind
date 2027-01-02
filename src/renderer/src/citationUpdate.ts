@@ -102,7 +102,7 @@ async function askOwnAiToUpdate({
   openNewVersion?: () => void;
 }): Promise<boolean> {
   const key = ownAi.updatingKey ?? null;
-  const sentence = sentenceWordsForUpdate(editor.state.doc, range);
+  const sentence = sentenceWordsForUpdate(editor.state.doc, range, editor.state);
   if (sentence === "" || !startCitationUpdate(key)) return false;
   const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
   const target = inNote ? (backgroundAgentNow(mindId) ?? undefined) : undefined;

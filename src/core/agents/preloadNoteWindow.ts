@@ -1,5 +1,12 @@
 import * as Y from "yjs";
-import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
+import { hasMarkIn } from "../../shared/markKeys";
+import { readProposalAttribute, TEXT_BLOCKS } from "../../shared/proposals";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type NoteSelectionBlock,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+} from "../api";
 import { leftOut } from "../leftOut";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_CARET } from "./ownAiConversations/constants";
@@ -114,24 +121,40 @@ export function windowNamedNote(
   };
 }
 
-/** A Block's words as the page shows them, proposed changes included, as `caretOf` reads them there. */
-function shownText(node: Y.XmlElement | Y.XmlText): string {
+const isDeletedProposal = (element: Y.XmlElement): boolean =>
+  readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "delete";
+
+function textInBlock(node: Y.XmlElement | Y.XmlText, includeRemoved: boolean): string {
   if (node instanceof Y.XmlText) {
-    return (node.toDelta() as { insert?: unknown }[])
+    return (node.toDelta() as { insert?: unknown; attributes?: Record<string, unknown> }[])
+      .filter((run) => includeRemoved || !hasMarkIn(PROPOSAL_DELETE_MARK, run.attributes))
       .map((run) => (typeof run.insert === "string" ? run.insert : ""))
       .join("");
   }
-  if (leftOut(node)) return "";
+  if (leftOut(node) || (!includeRemoved && isDeletedProposal(node))) return "";
   if (node.nodeName === "hardBreak") return " ";
   return node
     .toArray()
     .map((child) =>
       child instanceof Y.XmlText
-        ? shownText(child)
+        ? textInBlock(child, includeRemoved)
         : child instanceof Y.XmlElement
-          ? ` ${shownText(child)}`
+          ? ` ${textInBlock(child, includeRemoved)}`
           : "",
     )
+    .join("");
+}
+
+/** A Block's words as the page shows them, matching `caretOf` (fallback only per whole text Block). */
+function shownText(node: Y.XmlElement): string {
+  if (leftOut(node)) return "";
+  if (TEXT_BLOCKS.has(node.nodeName) || node.nodeName === "codeBlock") {
+    const primary = textInBlock(node, false);
+    return primary.trim() !== "" ? primary : textInBlock(node, true);
+  }
+  return node
+    .toArray()
+    .map((child) => (child instanceof Y.XmlElement ? ` ${shownText(child)}` : ""))
     .join("");
 }
 

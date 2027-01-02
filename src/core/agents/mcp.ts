@@ -699,7 +699,12 @@ export function createAgentServer(
           .array(
             z.object({
               paragraph: z.string().describe("¶3, ¶3+, ¶+, ¶0+, ¶end+."),
-              text: z.string().optional(),
+              text: z
+                .string()
+                .optional()
+                .describe(
+                  "For ¶3, the whole paragraph as it should read: a sentence you leave out is deleted.",
+                ),
               remove: z.boolean().optional(),
               replaces: z
                 .string()

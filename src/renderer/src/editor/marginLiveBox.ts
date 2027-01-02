@@ -27,6 +27,20 @@ export function endsInText(editor: Pick<Editor, "state">, claim: ShownClaim): bo
   return doc.resolve(to).nodeBefore?.isText === true;
 }
 
+/** Whether `span` starts inside `claim.sentence` (guards against Enter-split leftovers excluded from `shownClaims`). */
+export function spanInSentence(
+  editor: Pick<Editor, "view">,
+  span: HTMLElement,
+  claim: ShownClaim,
+): boolean {
+  try {
+    const pos = editor.view.posAtDOM(span, 0);
+    return pos >= claim.sentence.from && pos < claim.sentence.to;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Maps each check id inside `roots` to the `[data-claim-check]` span that measures its mark:
  * the last span in DOM order when `folded` (the end of the sentence, past inline Citations,

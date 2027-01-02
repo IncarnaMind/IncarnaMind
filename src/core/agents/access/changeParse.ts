@@ -203,7 +203,7 @@ const boxOf = (markdown: string) => {
  * (src/renderer/src/noteAskSelection.ts): no Markdown, a line break as a space, and each Citation
  * or footnote as one mark, so a change that drops one is a change there.
  */
-const plainWords = (markdown: string) =>
+export const plainWords = (markdown: string) =>
   plainText(
     unescapeNames(unescapeOpening(markdown.slice(boxOf(markdown)?.length ?? 0)))
       .replace(/\\\n/g, "\n")

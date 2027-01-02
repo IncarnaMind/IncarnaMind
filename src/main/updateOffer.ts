@@ -17,13 +17,17 @@ type BusySource = Pick<Core, "on">;
 
 export function createUpdateOffers(core: BusySource, send: (offer: UpdateOffer | null) => void) {
   let offer: UpdateOffer | null = null;
-  let recording = false;
+  let meetingBusy = false;
   const answers = new Set<string>();
   const turns = new Set<string>();
+  const checks = new Set<string>();
+  const ownChecks = new Set<string>();
   let sent: UpdateOffer | null = null;
 
   const shown = (): UpdateOffer | null =>
-    recording || answers.size > 0 || turns.size > 0 ? null : offer;
+    meetingBusy || answers.size > 0 || turns.size > 0 || checks.size > 0 || ownChecks.size > 0
+      ? null
+      : offer;
   const tell = () => {
     const now = shown();
     if (now?.kind === sent?.kind && now?.version === sent?.version) return;
@@ -32,7 +36,9 @@ export function createUpdateOffers(core: BusySource, send: (offer: UpdateOffer |
   };
 
   core.on("meetings.changed", (meetings) => {
-    recording = meetings.some((meeting) => meeting.status === "recording");
+    meetingBusy = meetings.some(
+      (meeting) => meeting.status === "recording" || meeting.fill?.state === "filling",
+    );
     tell();
   });
   core.on("answer.started", ({ answerId }) => {
@@ -48,6 +54,19 @@ export function createUpdateOffers(core: BusySource, send: (offer: UpdateOffer |
   core.on("agents.noteTurn", ({ turnId, state }) => {
     if (state === "working") turns.add(turnId);
     else turns.delete(turnId);
+    tell();
+  });
+  core.on("check.running", ({ requestId, running }) => {
+    if (running) checks.add(requestId);
+    else checks.delete(requestId);
+    tell();
+  });
+  core.on("agents.ownCheckStarted", ({ mindId }) => {
+    ownChecks.add(mindId);
+    tell();
+  });
+  core.on("agents.ownCheck", ({ mindId }) => {
+    ownChecks.delete(mindId);
     tell();
   });
 

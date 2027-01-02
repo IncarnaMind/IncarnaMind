@@ -26,7 +26,8 @@ export async function handSelectionToOwnAi(
   const ask: AskedSelection = {
     kind: "selection",
     action,
-    text: selection.text,
+    text: selection.quote,
+    ...(selection.blockIds.length > 0 && { blockIds: [...selection.blockIds] }),
     ...(language && { language }),
     ...(instruction?.trim() && { instruction: instruction.trim() }),
   };

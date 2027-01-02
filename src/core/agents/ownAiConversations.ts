@@ -3712,12 +3712,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           current ?? latest,
         );
         const tellsUserName = userName.tellsInitial(turn.purpose, meeting);
-        const promptOpts = convFiles.withExamplesLine(
-          turnFiles.opts(),
-          options,
-          pairing.id,
+        const promptOpts = convFiles.withTurnPromptOptions(turnFiles.opts(), options, {
+          pairingId: pairing.id,
           mindId,
-        );
+          quote: promptQuote,
+          selection: turn.selection,
+          hasUserName: tellsUserName,
+          saidEarlier: said?.lines,
+        });
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
           (options.titleForAi ?? options.titleOf)(mindId),
@@ -3734,11 +3736,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
-          {
-            ...promptOpts,
-            ...(tellsUserName && { hasUserName: true }),
-            ...(said && { saidEarlier: said.lines }),
-          },
+          promptOpts,
           turn.purpose?.kind === "check",
           preloads.note ? (grant.deliverPreloadedNote?.(record, turnId) ?? undefined) : undefined,
           closest.lines(preloads.places, record, promptOpts.libraryDir),

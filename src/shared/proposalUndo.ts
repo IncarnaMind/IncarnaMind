@@ -9,28 +9,10 @@ import { keyedMarkOf } from "./markKeys";
 import { gridOf, holdsContent } from "./proposals";
 import { layoutGrid } from "./tableRows";
 import { type ColumnStepPlan, finishColumnUndo, recordColumnStep } from "./tableUndoColumn";
+import { emptyCellOf, insertCellAtCol, isCellInsert, xmlChildren } from "./tableUndoColumnPlan";
 import { alignRestoredMerges, trackRelocatedRows } from "./tableUndoMerge";
 
 type StackItem = Y.UndoManager["undoStack"][number];
-
-const xmlChildren = (el: Y.XmlElement) =>
-  el.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-
-const isCellInsert = (
-  row: ProposalAttribute | null,
-  cell: ProposalAttribute | null,
-): cell is ProposalAttribute =>
-  cell?.kind === "insert" && !(row?.id === cell.id && row.kind === "insert");
-
-function emptyProposedCell(tag: "tableHeader" | "tableCell", ref: ProposalAttribute): Y.XmlElement {
-  const cell = new Y.XmlElement(tag);
-  const attrs = cell as unknown as Y.XmlElement<Record<string, object | number | string | null>>;
-  attrs.setAttribute("colspan", 1);
-  attrs.setAttribute("rowspan", 1);
-  attrs.setAttribute(PROPOSAL_ATTRIBUTE, { ...ref });
-  cell.insert(0, [new Y.XmlElement("paragraph")]);
-  return cell;
-}
 
 /** Keeps table rows restored by Undo/Redo aligned with open or resolved suggested columns. */
 function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.XmlElement>>) {
@@ -60,6 +42,8 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
         });
       }
       const open = [...cols.entries()].sort(([a], [b]) => a - b);
+      const coveredColsByRow = new Map<number, Set<number>>();
+      let gridChanged = false;
       for (const [r, rowEl] of rows.entries()) {
         const rowGrid = grid[r];
         if (!rowGrid || !restored.has(rowEl)) continue;
@@ -75,23 +59,37 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
         const present = new Set(
           rowGrid.cells.flatMap((cell, c) => (!drop.includes(c) && cell.ref ? [cell.ref.id] : [])),
         );
-        const missing = open.filter(([, ref]) => !present.has(ref.id));
+        if (rowGrid.ref) present.add(rowGrid.ref.id);
+        const covered = coveredColsByRow.get(r);
+        const missing = open.filter(([col, ref]) => !present.has(ref.id) && !covered?.has(col));
+        const liveWidth = gridChanged
+          ? (layoutGrid(gridOf(table)).widths[r] ?? 0)
+          : (widths[r] ?? 0);
         if (
           (drop.length === 0 && missing.length === 0) ||
-          (widths[r] ?? 0) - drop.length + missing.length !== baseWidth
+          liveWidth - drop.length + missing.length !== baseWidth
         )
           continue;
         for (const c of drop.reverse()) {
           const at = cells[c] ? rowEl.toArray().indexOf(cells[c]) : -1;
           if (at >= 0) rowEl.delete(at, 1);
         }
-        const tag = xmlChildren(rowEl)[0]?.nodeName === "tableHeader" ? "tableHeader" : "tableCell";
         for (const [col, ref] of missing) {
-          const at = (layoutGrid(gridOf(table)).starts[r] ?? []).findIndex((s) => s >= col);
-          const before = at === -1 ? null : xmlChildren(rowEl)[at];
-          rowEl.insert(before ? rowEl.toArray().indexOf(before) : rowEl.length, [
-            emptyProposedCell(tag, ref),
-          ]);
+          insertCellAtCol(
+            table,
+            rowEl,
+            col,
+            () => emptyCellOf(rowEl, ref),
+            (rowspan) => {
+              if (rowspan <= 1) return;
+              gridChanged = true;
+              for (let rr = r + 1; rr < Math.min(rows.length, r + rowspan); rr++) {
+                const colsSet = coveredColsByRow.get(rr) ?? new Set<number>();
+                colsSet.add(col);
+                coveredColsByRow.set(rr, colsSet);
+              }
+            },
+          );
         }
       }
     }
@@ -283,8 +281,16 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
     } finally {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
+      finishColumnUndo(
+        manager.doc,
+        manager,
+        isUndo,
+        applied,
+        prevOppositeTop,
+        columnPlans,
+        touched,
+      );
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
-      finishColumnUndo(manager.doc, manager, isUndo, applied, prevOppositeTop, columnPlans);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };

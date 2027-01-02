@@ -410,6 +410,28 @@ jobs:
           TABLE_WORDS_SEED="${START}" TABLE_WORDS_RUNS="120" TABLE_WORDS_STEPS="25" npx vitest run tests/core/tableWordsKept.test.ts
         env:
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+      - name: Table Undo/Redo walk
+        if: ${{ !cancelled() }}
+        run: |
+          COUNT="${INPUT_COUNT:-2000}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START="$INPUT_FIRST_SEED"
+          else
+            START=$((GITHUB_RUN_NUMBER * 2000 + 1))
+          fi
+          echo "Running TABLE_UNDO_WALK=${START}:${COUNT}"
+          TABLE_UNDO_WALK="${START}:${COUNT}" npx vitest run tests/core/tableUndoWalk.test.ts
+        env:
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
 
   # New files each night, compared with what their maker put in them, one in ten of the Word files
   # and workbooks printed to PDF by LibreOffice too (#5198). A failure names its seeds:

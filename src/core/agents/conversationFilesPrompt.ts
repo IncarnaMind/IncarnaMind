@@ -52,6 +52,8 @@ export interface ConversationFilesPromptOptions {
   readonly hasUserName?: boolean;
   /** The conversation's earlier messages, for a program that holds none of them (#5092). */
   readonly saidEarlier?: readonly string[];
+  /** One short line noting when the selected words come from a waiting change. */
+  readonly waitingSelection?: string;
 }
 
 const MINTED_TAG = /^\[cite:[a-z0-9]{8}\\?\]$/;
@@ -278,8 +280,12 @@ export function conversationFilesPromptOf(
       ? []
       : [
           `The words they selected in it: “${quote}”`,
-          "Change those words and nothing else unless asked for more.",
+          ...(options?.waitingSelection ? [options.waitingSelection] : []),
+          "If they ask for a change, change only those words, unless they ask for more: send their paragraph whole, with its other sentences word for word.",
         ]),
+    ...(empty || wholeNoteCheck || preloadedCheckTask !== undefined
+      ? []
+      : ["If they ask a question, answer it and leave the note as it is."]),
     ...(quote === "" && empty
       ? ["This note is empty (no version needed)."]
       : quote === "" && caret !== ""

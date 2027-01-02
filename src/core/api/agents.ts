@@ -325,6 +325,8 @@ export interface AskedSelection {
   action: SelectionAction;
   /** As the selection holds them, a line per paragraph. */
   text: string;
+  /** Optional Block ids covered by a Note selection so waiting changes can be noted for the AI. */
+  blockIds?: readonly string[];
   /** For "translate": the language, as Translate… names it; absent from ⌘K, where the User says it. */
   language?: string;
   /** For "edit": what the User typed in Edit with AI…; absent when they say it in their own AI. */

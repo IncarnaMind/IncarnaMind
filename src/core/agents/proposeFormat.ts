@@ -1,34 +1,11 @@
 import type { ProposalSummary } from "../../shared/changeSummary";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { AgentProposed, AgentToldCitations } from "./access";
+import { type DroppedOutsideSelection, formatProposeWhy } from "./droppedOutsideSelection";
 import type { ChangedElsewhere } from "./noteWriteVersion";
 import { formatStayedInPlace } from "./stayedInPlace";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
-
-const formatProposeWhy = (
-  held: boolean,
-  holds: "most" | "window" | null | undefined,
-  earlier: number,
-  hasFront: boolean,
-  askedHere: boolean,
-  t: Translate,
-): { why?: string } => {
-  if (!held && hasFront && !askedHere) return { why: t("agents.propose.outsideSelection") };
-  if (holds === "window") {
-    return {
-      why: t(earlier > 0 ? "agents.propose.windowGoneWithEarlier" : "agents.propose.windowGone"),
-    };
-  }
-  if (held || holds === "most") {
-    return {
-      why: t(
-        earlier > 0 ? "agents.propose.heldMostTextWithEarlier" : "agents.propose.heldMostText",
-      ),
-    };
-  }
-  return {};
-};
 
 const formatProposePlaced = (
   written: {
@@ -85,6 +62,8 @@ export function buildProposeResultBody(params: {
   held: boolean;
   hasFront: boolean;
   askedHere: boolean;
+  revisesSelection: boolean;
+  droppedOutside?: DroppedOutsideSelection | null;
   isConversation: boolean;
   removed: string | null;
   removedShown?: string;
@@ -160,6 +139,8 @@ export function buildProposeResultBody(params: {
         written.earlier,
         params.hasFront,
         params.askedHere,
+        params.revisesSelection,
+        params.droppedOutside,
         t,
       ),
       waitingInNote: written.waitingInNote,

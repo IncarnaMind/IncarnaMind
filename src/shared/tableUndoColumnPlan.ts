@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { PROPOSAL_ATTRIBUTE } from "../core/api";
+import { PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
 import { gridOf, readProposalAttribute } from "./proposals";
 import { layoutGrid, spanOf } from "./tableRows";
 
@@ -17,6 +17,83 @@ export const xmlChildren = (el: Y.XmlElement) =>
   el.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
 export const isInsertRow = (row: Y.XmlElement) =>
   readProposalAttribute(row.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert";
+export const isCellInsert = (
+  row: ProposalAttribute | null,
+  cell: ProposalAttribute | null,
+): cell is ProposalAttribute =>
+  cell?.kind === "insert" && !(row?.id === cell.id && row.kind === "insert");
+
+export function emptyCellOf(row: Y.XmlElement, proposal?: ProposalAttribute): Y.XmlElement {
+  const cell = new Y.XmlElement(
+    xmlChildren(row)[0]?.nodeName === "tableHeader" ? "tableHeader" : "tableCell",
+  );
+  const attrs = cell as unknown as Y.XmlElement<Record<string, object | number>>;
+  attrs.setAttribute("colspan", 1);
+  attrs.setAttribute("rowspan", 1);
+  if (proposal) attrs.setAttribute(PROPOSAL_ATTRIBUTE, { ...proposal });
+  cell.insert(0, [new Y.XmlElement("paragraph")]);
+  return cell;
+}
+
+export function columnInsertProposalAt(
+  table: Y.XmlElement,
+  editedRows: ReadonlySet<Y.XmlElement>,
+  col: number,
+): ProposalAttribute | undefined {
+  const rows = xmlChildren(table);
+  const grid = gridOf(table);
+  const { starts } = layoutGrid(grid);
+  let found: ProposalAttribute | undefined;
+  for (let r = 0; r < rows.length; r++) {
+    const rowEl = rows[r] as Y.XmlElement;
+    if (!editedRows.has(rowEl)) continue;
+    const rowGrid = grid[r];
+    const c = (starts[r] ?? []).indexOf(col);
+    const ref = c >= 0 ? (rowGrid?.cells[c]?.ref ?? null) : null;
+    if (!rowGrid || !isCellInsert(rowGrid.ref, ref)) return undefined;
+    if (!found) found = ref;
+    else if (found.id !== ref.id) return undefined;
+  }
+  return found;
+}
+
+export function insertCellAtCol(
+  table: Y.XmlElement,
+  row: Y.XmlElement,
+  col: number,
+  makeCell: () => Y.XmlElement,
+  onExpand?: (rowspan: number) => void,
+): Y.XmlElement | null {
+  const r = xmlChildren(table).indexOf(row);
+  if (r < 0) return null;
+  const rowStarts = layoutGrid(gridOf(table)).starts[r] ?? [];
+  const cells = xmlChildren(row);
+  const at = rowStarts.findIndex((s) => s >= col);
+  const prevIdx = at === -1 ? cells.length - 1 : at - 1;
+  const prev = prevIdx >= 0 ? cells[prevIdx] : undefined;
+  const prevStart = prevIdx >= 0 ? rowStarts[prevIdx] : undefined;
+  if (prev && prevStart !== undefined) {
+    const span = spanOf(prev.getAttribute("colspan"));
+    if (span > 1 && prevStart + span > col) {
+      (prev as unknown as Y.XmlElement<Record<string, number>>).setAttribute("colspan", span + 1);
+      onExpand?.(spanOf(prev.getAttribute("rowspan")));
+      return null;
+    }
+  }
+  const before = at === -1 ? null : cells[at];
+  const insertAt = before ? row.toArray().indexOf(before) : row.length;
+  const created = makeCell();
+  row.insert(insertAt, [created]);
+  return created;
+}
+
+export function cellVisualCol(table: Y.XmlElement, row: Y.XmlElement, cell: Y.XmlElement): number {
+  const r = xmlChildren(table).indexOf(row);
+  if (r < 0) return -1;
+  const c = xmlChildren(row).indexOf(cell);
+  if (c < 0) return -1;
+  return layoutGrid(gridOf(table)).starts[r]?.[c] ?? -1;
+}
 
 const itemXml = (item: Y.Item): Y.XmlElement | null =>
   item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlElement
@@ -84,6 +161,7 @@ function recordRestorations(
   const state = { key: null as string | null, cols: [] as number[] };
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r] as Y.XmlElement;
+    if (row._item && !existedBefore(tr, row._item)) continue;
     const rowStarts = starts[r] ?? [];
     const inserted: ColHit[] = [];
     let cellIdx = 0;

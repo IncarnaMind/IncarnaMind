@@ -34,7 +34,7 @@ import {
   WORD_CHANGE_ID,
 } from "../core/api";
 import { originOf, restoreOrigins } from "./blockOrigins";
-import { isPendingAiInsertedRow, isUserFilledYCell } from "./cellContent";
+import { holdsContent, isPendingAiInsertedRow, isUserFilledYCell } from "./cellContent";
 import { dropEmptied, LISTS } from "./emptiedLists";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
@@ -399,21 +399,7 @@ export function gridOf(table: Y.XmlElement): TableGrid {
   });
 }
 
-/**
- * Whether a Block holds anything the User put there: words, or an inline node, such as a
- * calculated figure, of which a Proposal's target reads no text (#3958). Empty paragraphs hold
- * nothing. The editor reads its own nodes the same way (`holdsContentOf`).
- */
-export function holdsContent(element: Y.XmlElement): boolean {
-  return element
-    .toArray()
-    .some((child) =>
-      child instanceof Y.XmlText
-        ? child.length > 0
-        : child instanceof Y.XmlElement &&
-          (TEXT_BLOCKS.has(element.nodeName) || holdsContent(child)),
-    );
-}
+export { holdsContent };
 
 /** A node's `proposal` attribute, or null for none or anything malformed. */
 export function readProposalAttribute(value: unknown): ProposalAttribute | null {

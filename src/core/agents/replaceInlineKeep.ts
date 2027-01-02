@@ -2,13 +2,21 @@
  * Preserves inline nodes (Document chips, inline pictures, Word atoms, page breaks) and
  * comments when an AI turns a paragraph into another block kind (`holdsOtherBlocks` / `replaces`).
  */
-import { INLINE_CODE_MARK } from "../../shared/aiText";
 import { keyedMarkOf } from "../../shared/markKeys";
-import { formattingOf, type MarkJSON, marksOfRun, type NodeJSON } from "../answers/blocks";
+import { formattingOf, marksOfRun, type NodeJSON } from "../answers/blocks";
 import { withoutEmphasisEscapes } from "../answers/markdown";
 import { COMMENT_MARK, IMAGE_NODE, PROPOSAL_ATTRIBUTE } from "../api";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { keptComments } from "../proposals/newWordMarks";
+import {
+  afterOrAt,
+  type BlockPos,
+  collectTextblocks,
+  findNode,
+  hasCodeMark,
+  prevPlacedPos,
+  replaceEchoedInline,
+} from "./replaceInlineEcho";
 import { stayedLabelOf } from "./stayedInPlace";
 
 export interface ReplacedToken {
@@ -23,16 +31,6 @@ export interface ReplacedToken {
 export interface ReplacedSegment {
   tokens: readonly ReplacedToken[];
 }
-
-const TEXTBLOCK_TYPES: ReadonlySet<string> = new Set(["paragraph", "heading"]);
-const CONTAINER_TYPES: ReadonlySet<string> = new Set([
-  "bulletList",
-  "orderedList",
-  "taskList",
-  "listItem",
-  "taskItem",
-  "blockquote",
-]);
 
 function inlineNodeJson(node: { name: string; attributes: Record<string, unknown> }): NodeJSON {
   const attrs: Record<string, unknown> = {};
@@ -60,7 +58,6 @@ export function holdReplacedInlineImages(
 ): { markdown: string; heldKeys: Set<string> } {
   const heldKeys = new Set<string>();
   let out = markdown;
-  let searchFrom = 0;
   for (const segment of segments) {
     for (const token of segment.tokens) {
       if (token.node?.name !== IMAGE_NODE || !token.inlineShown) continue;
@@ -68,11 +65,10 @@ export function holdReplacedInlineImages(
       const legacy = legacyPictureOf(token.inlineShown);
       if (legacy !== null) candidates.push(legacy);
       for (const candidate of candidates) {
-        const at = out.indexOf(candidate, searchFrom);
+        const at = out.indexOf(candidate);
         if (at < 0) continue;
         const placeholder = addHandle(inlineNodeJson(token.node));
         out = `${out.slice(0, at)}${placeholder}${out.slice(at + candidate.length)}`;
-        searchFrom = at + placeholder.length;
         heldKeys.add(token.key);
         break;
       }
@@ -81,115 +77,12 @@ export function holdReplacedInlineImages(
   return { markdown: out, heldKeys };
 }
 
-const TABLE_TYPES: ReadonlySet<string> = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
-
-function collectTextblocks(nodes: NodeJSON[], includeTables = false): NodeJSON[] {
-  const found: NodeJSON[] = [];
-  const visit = (node: NodeJSON) => {
-    if (TEXTBLOCK_TYPES.has(node.type)) return void found.push(node);
-    const descend = CONTAINER_TYPES.has(node.type) || (includeTables && TABLE_TYPES.has(node.type));
-    if (descend && node.content) for (const child of node.content) visit(child);
-  };
-  for (const node of nodes) visit(node);
-  return found;
-}
-
 const cloneNodes = (nodes: readonly NodeJSON[]): NodeJSON[] =>
   nodes.map((node) => ({
     ...node,
     ...(node.content && { content: cloneNodes(node.content) }),
     ...(node.marks && { marks: node.marks.map((mark) => ({ ...mark })) }),
   }));
-
-const hasCodeMark = (marks: readonly MarkJSON[] | undefined): boolean =>
-  marks?.some((mark) => mark.type === INLINE_CODE_MARK) ?? false;
-
-interface CharOrigin {
-  childIndex: number;
-  rawStart: number;
-  rawEnd: number;
-}
-
-function replaceEchoedInline(
-  textblocks: NodeJSON[],
-  needle: string,
-  replacement: NodeJSON,
-  cursor: { block: number; child: number },
-): boolean {
-  const needles = /[\r\n]/.test(needle)
-    ? [needle.replace(/\r\n/g, "\n"), needle.replace(/\r?\n+/g, " ")]
-    : [needle];
-  for (let b = cursor.block; b < textblocks.length; b++) {
-    const block = textblocks[b];
-    if (!block?.content) continue;
-    const startChild = b === cursor.block ? cursor.child : 0;
-    let c = startChild;
-    while (c < block.content.length) {
-      let clean = "";
-      const map: CharOrigin[] = [];
-      let runEnd = c;
-      while (runEnd < block.content.length) {
-        const child = block.content[runEnd];
-        if (child?.type === "text" && child.text && !hasCodeMark(child.marks)) {
-          for (let i = 0; i < child.text.length; i++) {
-            if (child.text[i] === "\u2060" && child.text[i - 1] === "[") continue;
-            clean += child.text[i];
-            map.push({ childIndex: runEnd, rawStart: i, rawEnd: i + 1 });
-          }
-          runEnd += 1;
-        } else if (child?.type === "hardBreak") {
-          clean += "\n";
-          map.push({ childIndex: runEnd, rawStart: 0, rawEnd: 0 });
-          runEnd += 1;
-        } else break;
-      }
-      if (map.length === 0) {
-        c = runEnd + 1;
-        continue;
-      }
-      for (const candidate of needles) {
-        const at = clean.indexOf(candidate);
-        if (at < 0) continue;
-        const first = map[at];
-        const last = map[at + candidate.length - 1];
-        if (!first || !last) continue;
-        const firstChild = block.content[first.childIndex];
-        const lastChild = block.content[last.childIndex];
-        const pieces: NodeJSON[] = [];
-        const beforeText =
-          firstChild?.type === "text" && firstChild.text
-            ? firstChild.text.slice(0, first.rawStart)
-            : "";
-        if (beforeText !== "" && firstChild) pieces.push({ ...firstChild, text: beforeText });
-        pieces.push(replacement);
-        const afterText =
-          lastChild?.type === "text" && lastChild.text ? lastChild.text.slice(last.rawEnd) : "";
-        if (afterText !== "" && lastChild) pieces.push({ ...lastChild, text: afterText });
-        block.content.splice(first.childIndex, last.childIndex - first.childIndex + 1, ...pieces);
-        cursor.block = b;
-        cursor.child = first.childIndex + (beforeText !== "" ? 2 : 1);
-        return true;
-      }
-      c = runEnd + 1;
-    }
-  }
-  return false;
-}
-
-function insertBeforeNode(
-  textblocks: NodeJSON[],
-  anchor: NodeJSON,
-  inserted: readonly NodeJSON[],
-): boolean {
-  for (const block of textblocks) {
-    if (!block.content) continue;
-    const at = block.content.indexOf(anchor);
-    if (at < 0) continue;
-    block.content.splice(at, 0, ...inserted);
-    return true;
-  }
-  return false;
-}
 
 function restoreInlineNodes(
   nodes: NodeJSON[],
@@ -205,46 +98,72 @@ function restoreInlineNodes(
   const echoTextblocks = collectTextblocks(nodes, true);
   const textblocks = collectTextblocks(nodes);
   const placedNodes = new Map<number, NodeJSON>();
-  const cursor = { block: 0, child: 0 };
 
-  for (const [index, token] of oldTokens.entries()) {
-    if (!token.node || token.inlineShown === undefined || heldKeys.has(token.key)) continue;
-    const needle = withoutEmphasisEscapes(token.inlineShown).replaceAll("[\u2060", "[");
-    if (needle === "") continue;
-    const replacement = inlineNodeJson(token.node);
-    if (replaceEchoedInline(echoTextblocks, needle, replacement, cursor)) {
-      placedNodes.set(index, replacement);
-    }
+  // Match longest labels first (tie-broken by original order) so a shorter label never eats a
+  // longer one's prefix; prefer matching after the preceding placed piece, falling back to block 0.
+  const candidates = oldTokens
+    .flatMap((token, index) => {
+      if (!token.node || token.inlineShown === undefined || heldKeys.has(token.key)) return [];
+      const needle = withoutEmphasisEscapes(token.inlineShown).replaceAll("[\u2060", "[");
+      return needle === "" ? [] : [{ index, needle, node: token.node }];
+    })
+    .sort((a, b) => b.needle.length - a.needle.length || a.index - b.index);
+  const needleCounts = new Map<string, number>();
+  for (const { needle } of candidates) {
+    needleCounts.set(needle, (needleCounts.get(needle) ?? 0) + 1);
+  }
+  for (const { index, needle, node } of candidates) {
+    const replacement = inlineNodeJson(node);
+    // Identical labels pair in document order from Block 0 so attributes never swap across an anchor.
+    const prev =
+      (needleCounts.get(needle) ?? 0) === 1
+        ? prevPlacedPos(echoTextblocks, placedNodes, index)
+        : null;
+    const matched = prev
+      ? replaceEchoedInline(echoTextblocks, needle, replacement, [prev[0], prev[1] + 1]) ||
+        replaceEchoedInline(echoTextblocks, needle, replacement)
+      : replaceEchoedInline(echoTextblocks, needle, replacement);
+    if (matched) placedNodes.set(index, replacement);
   }
 
-  // Place unplaced `keep` tokens in original order: leading tokens before the first non-keep token
-  // prepend to the first textblock, tokens preceding a placed anchor insert right before that
-  // anchor (preserving boundary enclosure), and the rest append to the last textblock.
+  // Place unplaced `keep` tokens in non-decreasing document order so range pairs (bookmarks,
+  // comments) never invert when placed anchors swapped Blocks.
   const leading: NodeJSON[] = [];
   const beforeAnchor = new Map<NodeJSON, NodeJSON[]>();
   const trailing: NodeJSON[] = [];
   const stayed: string[] = [];
-  const placedEntries = [...placedNodes.entries()];
+  const placedEntries = [...placedNodes.entries()].sort(([a], [b]) => a - b);
+  const firstIdx = textblocks[0] ? echoTextblocks.indexOf(textblocks[0]) : -1;
+  const leadingPos: BlockPos = [firstIdx >= 0 ? firstIdx : echoTextblocks.length, -1];
+  const lastBlock = textblocks[textblocks.length - 1];
+  const lastIdx = lastBlock ? echoTextblocks.indexOf(lastBlock) : -1;
+  const trailingPos: BlockPos = [
+    lastIdx >= 0 ? lastIdx : echoTextblocks.length,
+    Number.POSITIVE_INFINITY,
+  ];
+  let minPos: BlockPos = [0, -1];
   let inLeading = true;
   for (const [index, token] of oldTokens.entries()) {
-    const unplacedKeep =
-      Boolean(token.node) &&
-      token.keep === true &&
-      !heldKeys.has(token.key) &&
-      !placedNodes.has(index);
-    if (!unplacedKeep) {
+    if (!token.node || token.keep !== true || heldKeys.has(token.key) || placedNodes.has(index)) {
       inLeading = false;
       continue;
     }
-    if (!token.node) continue;
     const label = stayedLabelOf(token);
     if (label !== null) stayed.push(label);
     const json = inlineNodeJson(token.node);
-    if (inLeading) leading.push(json);
-    else {
-      const nextAnchor = placedEntries.find(([placedIndex]) => placedIndex > index)?.[1];
-      if (nextAnchor) beforeAnchor.set(nextAnchor, [...(beforeAnchor.get(nextAnchor) ?? []), json]);
-      else trailing.push(json);
+    if (inLeading) {
+      leading.push(json);
+      if (afterOrAt(leadingPos, minPos)) minPos = leadingPos;
+      continue;
+    }
+    const anchor = placedEntries.find(([placedIndex]) => placedIndex > index)?.[1];
+    const pos = anchor ? findNode(echoTextblocks, anchor) : null;
+    if (anchor && pos && afterOrAt(pos, minPos) && afterOrAt(trailingPos, pos)) {
+      beforeAnchor.set(anchor, [...(beforeAnchor.get(anchor) ?? []), json]);
+      minPos = pos;
+    } else {
+      trailing.push(json);
+      minPos = trailingPos;
     }
   }
   if (leading.length === 0 && beforeAnchor.size === 0 && trailing.length === 0) return stayed;
@@ -258,7 +177,9 @@ function restoreInlineNodes(
   }
   if (leading.length > 0) first.content = [...leading, ...(first.content ?? [])];
   for (const [anchor, group] of beforeAnchor) {
-    if (!insertBeforeNode(echoTextblocks, anchor, group)) trailing.unshift(...group);
+    const at = findNode(echoTextblocks, anchor);
+    if (at) echoTextblocks[at[0]]?.content?.splice(at[1], 0, ...group);
+    else trailing.unshift(...group);
   }
   if (trailing.length > 0) last.content = [...(last.content ?? []), ...trailing];
   return stayed;
