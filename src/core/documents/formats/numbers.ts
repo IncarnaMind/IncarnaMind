@@ -20,6 +20,16 @@ const BUILT_IN: Readonly<Record<number, string>> = {
   20: "h:mm",
   21: "h:mm:ss",
   22: "yyyy-mm-dd h:mm",
+  27: 'yyyy"年"m"月"',
+  28: 'm"月"d"日"',
+  29: 'm"月"d"日"',
+  30: "m-d-yy",
+  31: 'yyyy"年"m"月"d"日"',
+  32: 'h"时"mm"分"',
+  33: 'h"时"mm"分"ss"秒"',
+  34: '上午/下午h"时"mm"分"',
+  35: '上午/下午h"时"mm"分"ss"秒"',
+  36: 'yyyy"年"m"月"',
   37: "#,##0 ;(#,##0)",
   38: "#,##0 ;(#,##0)",
   39: "#,##0.00;(#,##0.00)",
@@ -29,6 +39,15 @@ const BUILT_IN: Readonly<Record<number, string>> = {
   47: "mm:ss.0",
   48: "##0.0E+0",
   49: "@",
+  50: 'yyyy"年"m"月"',
+  51: 'm"月"d"日"',
+  52: 'yyyy"年"m"月"',
+  53: 'm"月"d"日"',
+  54: 'm"月"d"日"',
+  55: '上午/下午h"时"mm"分"',
+  56: '上午/下午h"时"mm"分"ss"秒"',
+  57: 'yyyy"年"m"月"',
+  58: 'm"月"d"日"',
 };
 
 /** The format code of a built-in number format id, or undefined. */
@@ -43,12 +62,22 @@ export function isDateFormat(code: string): boolean {
   return /[dmyhs]/i.test(bare(first)) && !/^general$/i.test(first.trim());
 }
 
-/** A date serial as an ISO date, with the time when it has one. */
-export function serialToIso(serial: number, date1904: boolean): string {
+export type DateIsoPrecision = "full" | "month" | "year";
+
+/** A date serial as an ISO date at `precision`: full day (with time if present), year-month, or year. */
+export function serialToIso(
+  serial: number,
+  date1904: boolean,
+  precision: DateIsoPrecision = "full",
+): string {
   const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
-  const date = new Date(epoch + Math.round(serial * 86_400_000));
+  const ms =
+    precision === "full" ? Math.round(serial * 86_400_000) : Math.floor(serial + 1e-9) * 86_400_000;
+  const date = new Date(epoch + ms);
   if (Number.isNaN(date.getTime())) return String(serial);
   const iso = date.toISOString();
+  if (precision === "year") return iso.slice(0, 4);
+  if (precision === "month") return iso.slice(0, 7);
   return Number.isInteger(serial) ? iso.slice(0, 10) : iso.slice(0, 19).replace("T", " ");
 }
 

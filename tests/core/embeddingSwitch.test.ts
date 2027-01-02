@@ -10,7 +10,7 @@ import {
   type Document,
   type EmbeddingModelFactory,
 } from "../../src/core";
-import { PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { KEYWORDS_INDEX_VERSION, PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { createVectorIndex, encodeVector } from "../../src/core/documents/vectors";
 import { fakeVector } from "../../src/core/embedding/fake";
 import { openDatabase } from "../../src/core/storage";
@@ -87,7 +87,7 @@ function seedDocuments(
             `Doc ${d}`,
             `/tmp/bench-${d}.txt`,
             BigInt(PROCESSING_VERSION),
-            BigInt(PROCESSING_VERSION),
+            BigInt(KEYWORDS_INDEX_VERSION),
             targetModelId,
             ts,
             ts,

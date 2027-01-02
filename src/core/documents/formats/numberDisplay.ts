@@ -152,7 +152,7 @@ type Token =
   | { kind: "general" }
   | { kind: "date"; part: string };
 
-const DATE_PART = /^(?:\[(?:h+|m+|s+)\]|AM\/PM|A\/P|y+|m+|d+|h+|s+)/i;
+const DATE_PART = /^(?:\[(?:h+|m+|s+)\]|AM\/PM|A\/P|上午\/下午|y+|m+|d+|h+|s+)/i;
 
 /** A section's body as tokens. */
 export function tokenize(body: string): Token[] {
@@ -289,7 +289,7 @@ function showDate(serial: number, tokens: readonly Token[], date1904: boolean): 
   const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
   const date = new Date(epoch + days * 86_400_000);
   const twelveHour = tokens.some(
-    (token) => token.kind === "date" && /^(?:am\/pm|a\/p)$/i.test(token.part),
+    (token) => token.kind === "date" && /^(?:am\/pm|a\/p|上午\/下午)$/i.test(token.part),
   );
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
@@ -325,7 +325,7 @@ function showDate(serial: number, tokens: readonly Token[], date1904: boolean): 
       return pad((totalHours * 60 + minutes) * 60 + secs, part.length - 2);
     if (lower.startsWith(".")) return `.${pad(within % 10 ** places, places)}`;
     if (lower === "am/pm") return hours < 12 ? "AM" : "PM";
-    if (lower === "a/p") return (hours < 12 ? part[0] : part[2]) as string;
+    if (lower === "a/p" || lower === "上午/下午") return part.split("/")[hours < 12 ? 0 : 1] ?? "";
     switch (lower[0]) {
       case "y":
         return lower.length <= 2
