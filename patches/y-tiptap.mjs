@@ -102,7 +102,7 @@ export const LIBRARY_UNDO_VIEW = `    undoManager.on('stack-item-added', ({ stac
         undoManager.destroy();
 `;
 
-export const PATCHED_UNDO_VIEW = `    const added = ({ stackItem }) => {
+export const PREVIOUS_UNDO_VIEW = `    const added = ({ stackItem }) => {
       const binding = ystate.binding;
       if (binding) {
         stackItem.meta.set(binding.type, yUndoPluginKey.getState(view.state).prevSel);
@@ -124,6 +124,34 @@ export const PATCHED_UNDO_VIEW = `    const added = ({ stackItem }) => {
         if (undoManager._yTiptapDocDestroyListeners === undefined) return;
         undoManager.destroy();
 `;
+
+export const PATCHED_UNDO_VIEW = `    const added = ({ stackItem }) => {
+      const binding = ystate.binding;
+      if (binding) {
+        const selection = undoManager.undoing || undoManager.redoing
+          ? binding.beforeTransactionSelection
+          : yUndoPluginKey.getState(view.state).prevSel;
+        stackItem.meta.set(binding.type, selection);
+      }
+    };
+    undoManager.on('stack-item-added', added);
+    return {
+      destroy: () => {
+        undoManager.off('stack-item-added', added);
+        // A history given to the plugin is its giver's to end (#3115).
+        if (undoManager._yTiptapDocDestroyListeners === undefined) return;
+        undoManager.destroy();
+`;
+
+export const LIBRARY_UNDO_SELECTION = "prevSel: getRelativeSelection(binding, oldState),";
+export const PATCHED_UNDO_SELECTION = `prevSel: tr.getMeta('appendedTransaction')?.docChanged
+            ? val.prevSel : getRelativeSelection(binding, oldState),`;
+
+export const LIBRARY_RESTORE_HISTORY = "restoreRelativeSelection(tr, this.beforeTransactionSelection, this, oldDoc);";
+export const PATCHED_RESTORE_HISTORY = `const manager = yUndoPluginKey.getState(this.prosemirrorView.state)?.undoManager;
+      const historySelection = transaction.origin === manager
+        ? manager.currStackItem?.meta.get(this.type) : null;
+      restoreRelativeSelection(tr, historySelection || this.beforeTransactionSelection, this, oldDoc);`;
 
 /** The library's own recoverSelectionEndpoint, the same in both builds. */
 export const LIBRARY_RECOVER_SELECTION_ENDPOINT = `const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
@@ -374,7 +402,17 @@ export const replacementsOf = (parts) => [
   {
     name: "the undo plugin's view",
     issue: "#3115",
-    variants: [{ library: LIBRARY_UNDO_VIEW, ours: PATCHED_UNDO_VIEW }],
+    variants: [LIBRARY_UNDO_VIEW, PREVIOUS_UNDO_VIEW].map((library) => ({ library, ours: PATCHED_UNDO_VIEW })),
+  },
+  {
+    name: "the undo plugin's saved selection",
+    issue: "#3115",
+    variants: [{ library: LIBRARY_UNDO_SELECTION, ours: PATCHED_UNDO_SELECTION }],
+  },
+  {
+    name: "the history selection restore",
+    issue: "#3115",
+    variants: [{ library: LIBRARY_RESTORE_HISTORY, ours: PATCHED_RESTORE_HISTORY }],
   },
   {
     name: "recoverSelectionEndpoint",

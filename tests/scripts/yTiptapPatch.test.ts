@@ -13,12 +13,16 @@ import {
   LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
   LIBRARY_REBUILD,
   LIBRARY_RECOVER_SELECTION_ENDPOINT,
+  LIBRARY_RESTORE_HISTORY,
+  LIBRARY_UNDO_SELECTION,
   LIBRARY_UNDO_VIEW,
   libraryIsMisresolvedTextPosition,
   libraryMarksToAttributes,
   libraryUpdateYText,
   PATCHED_FORCE_RERENDER,
   PATCHED_REBUILD,
+  PATCHED_RESTORE_HISTORY,
+  PATCHED_UNDO_SELECTION,
   PATCHED_UNDO_VIEW,
   partsOf,
   patchBuild,
@@ -63,6 +67,8 @@ const build = (diff = "simpleDiff", map = "map", y = "Y") =>
     libraryIsMisresolvedTextPosition(y),
     LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
     LIBRARY_UNDO_VIEW,
+    LIBRARY_UNDO_SELECTION,
+    LIBRARY_RESTORE_HISTORY,
     LIBRARY_REBUILD,
     LIBRARY_FORCE_RERENDER,
     "const hashedMarkNameRegex = 1;",
@@ -128,6 +134,8 @@ describe("each build the package ships", () => {
     expect(patched.text).toBe(
       earlier
         .replace(LIBRARY_RECOVER_SELECTION_ENDPOINT, parts.recoverSelectionEndpoint)
+        .replace(LIBRARY_UNDO_SELECTION, PATCHED_UNDO_SELECTION)
+        .replace(LIBRARY_RESTORE_HISTORY, PATCHED_RESTORE_HISTORY)
         .replace(
           LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
           parts.isMisresolvedAfterStructuralChange,
@@ -143,11 +151,11 @@ describe("each build the package ships", () => {
 
   test("the undo view ends only a history it made, and takes off only its own listeners", () => {
     expect(PATCHED_UNDO_VIEW).toContain("undoManager.off('stack-item-added', added);");
-    expect(PATCHED_UNDO_VIEW).toContain("undoManager.off('stack-item-popped', popped);");
     expect(PATCHED_UNDO_VIEW).toMatch(
       /if \(undoManager\._yTiptapDocDestroyListeners === undefined\) return;\n\s+undoManager\.destroy\(\);\n$/,
     );
-    expect(PATCHED_UNDO_VIEW.match(/meta\.(set|get)\(binding\.type/g)).toHaveLength(2);
+    expect(PATCHED_UNDO_VIEW.match(/meta\.set\(binding\.type/g)).toHaveLength(1);
+    expect(PATCHED_RESTORE_HISTORY).toContain("currStackItem?.meta.get(this.type)");
   });
 
   test("Windows line endings are matched and kept", () => {
@@ -175,13 +183,16 @@ describe("each build the package ships", () => {
       [
         `${name} changed`,
         issue,
-        build().replace(first.library, first.library.replace("=>", "=> 0 ||")),
+        build().replace(first.library, first.library.replace(/\S/, "changed")),
       ],
       [`${name} twice`, issue, build() + first.library],
       [
         `an older form of our ${name}`,
         issue,
-        build().replace(first.library, `${first.library.split("\n")[0]}\n  return null;\n};\n`),
+        build().replace(
+          first.library,
+          `${first.library.split("\n")[0]?.replace(/\S+/, "older")}\n  return null;\n};\n`,
+        ),
       ],
     ] as const;
   });

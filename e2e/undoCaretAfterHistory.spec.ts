@@ -33,7 +33,7 @@ test("Redo of Enter keeps the caret in the new paragraph beside a hidden origina
         const binding = sync?.getState(editor.state)?.binding;
         if (!manager || !binding) throw new Error("The Note has no collaboration history.");
         const stack = (items: typeof manager.undoStack) =>
-          items.map((item) => item.meta.get(binding.type));
+          items.map((item: { meta: Map<unknown, unknown> }) => item.meta.get(binding.type));
         const selection = editor.state.selection;
         const blocks = binding.type
           .toArray()

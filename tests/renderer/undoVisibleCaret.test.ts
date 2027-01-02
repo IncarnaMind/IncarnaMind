@@ -1,12 +1,12 @@
-import { TextSelection } from "@tiptap/pm/state";
 import Collaboration from "@tiptap/extension-collaboration";
+import { TextSelection } from "@tiptap/pm/state";
 import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import * as Y from "yjs";
+import { keyFixture } from "../../e2e/audit/editorKeyFixture";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
 import { ProposalRewrites } from "../../src/renderer/src/editor/proposalRewrites";
-import { keyFixture } from "../../e2e/audit/editorKeyFixture";
 import { editorExtensions, headlessEditor, pressEnter } from "../helpers/editor";
 import { stubEditorDom } from "../helpers/editorDom";
 
@@ -25,9 +25,19 @@ test("Redo of Enter returns the caret to the inserted paragraph", () => {
   blocks.push([word]);
   const remote = new Y.Doc();
   Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
-  remote.getXmlFragment(MIND_CONTENT_FIELD).push(keyFixture({ quote: "The tide is 3." }, "document"));
+  remote
+    .getXmlFragment(MIND_CONTENT_FIELD)
+    .push(keyFixture({ quote: "The tide is 3." }, "document"));
   Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote, Y.encodeStateVector(doc)));
-  const editor = headlessEditor([...editorExtensions(), ProposalReview, ProposalRewrites, Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD })], true);
+  const editor = headlessEditor(
+    [
+      ...editorExtensions(),
+      ProposalReview,
+      ProposalRewrites,
+      Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+    ],
+    true,
+  );
   const manager = yUndoPluginKey.getState(editor.state)?.undoManager;
   const binding = ySyncPluginKey.getState(editor.state)?.binding;
   if (!manager || !binding) throw new Error("The editor has no collaboration history.");
