@@ -5,6 +5,7 @@ import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { nameOlderCitations } from "../../../shared/signOffs";
+import { pairedProposalPositions } from "./proposalPairedIds";
 
 export const citationIdsKey = new PluginKey("citationIds");
 
@@ -90,17 +91,28 @@ export function citationIds(type: NodeType): Plugin {
         }
       }
       // Written with an id another Citation of the Note holds: a copy, which is a Citation of its own.
+      // Two halves (`delete` + `insert`) of the same waiting Proposal request stay one Citation.
       if (added.length > 0) {
+        const paired = pairedProposalPositions(newState.doc, new Set([type.name]), "id");
         const holders = new Map<string, number>();
-        newState.doc.descendants((node) => {
-          if (node.type === type && hasId(node))
+        newState.doc.descendants((node, pos) => {
+          if (node.type === type && hasId(node) && !paired.has(pos))
             holders.set(node.attrs.id, (holders.get(node.attrs.id) ?? 0) + 1);
         });
-        for (const { node, pos } of added)
+        for (const pos of paired) {
+          const id = newState.doc.nodeAt(pos)?.attrs.id;
+          if (typeof id === "string") {
+            // Each waiting (delete, insert) pair counts as one logical Citation (0.5 per half).
+            holders.set(id, (holders.get(id) ?? 0) + 0.5);
+          }
+        }
+        for (const { node, pos } of added) {
+          if (paired.has(pos)) continue;
           if ((holders.get(node.attrs.id) ?? 0) > 1) {
             holders.set(node.attrs.id, (holders.get(node.attrs.id) ?? 0) - 1);
             give(node, pos, crypto.randomUUID());
           }
+        }
       }
       // The editor's nodes say what Yjs now holds, or the sync would take the ids out again.
       if (elements)
