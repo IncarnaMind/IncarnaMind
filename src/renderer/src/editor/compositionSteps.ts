@@ -108,6 +108,7 @@ function leftBy(
 ): "kept" | "typedOver" | "nothing" {
   const written: string[] = [];
   let other = false;
+  let placeholder = false;
   const taken = new Set<Y.Item>();
   doc.transact((tr) => {
     Y.iterateDeletedStructs(tr, step.insertions, (struct) => {
@@ -115,7 +116,8 @@ function leftBy(
         return;
       }
       if (struct.content instanceof Y.ContentString) written.push(struct.content.str);
-      else if (!compositionPlaceholder(struct, placeholderIds)) other = true;
+      else if (compositionPlaceholder(struct, placeholderIds)) placeholder = true;
+      else other = true;
     });
     Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
       if (
@@ -129,7 +131,7 @@ function leftBy(
   });
   const words = inOrder(taken);
   if (other || !written.every((each) => words.includes(each))) return "kept";
-  return taken.size > 0 ? "typedOver" : "nothing";
+  return taken.size > 0 || placeholder ? "typedOver" : "nothing";
 }
 
 /** The words of `items` as the Note reads them, each paragraph's on a line of its own. */

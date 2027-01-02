@@ -224,6 +224,8 @@ function selected(view: EditorView): boolean {
   return true;
 }
 
+export { collapsed as losslessDeleteCollapsed, selected as losslessDeleteSelected };
+
 export const LosslessJoin = Extension.create({
   name: "losslessJoin",
   priority: 1024,
