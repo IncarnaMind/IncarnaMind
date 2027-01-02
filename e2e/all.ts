@@ -86,6 +86,9 @@ async function revealInAll(window: Page, item: Locator): Promise<void> {
     if ((await item.count()) > 0) return;
     if (top + bounds.height >= bounds.scrollHeight) break;
   }
+  await scroller.evaluate((el) => {
+    el.scrollTop = 0;
+  });
 }
 
 /** Opens an item from All by its name, as a click on it does: in its tab. */
