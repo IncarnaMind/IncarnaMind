@@ -55,7 +55,7 @@ interface RehearsedCopy {
   presentationQuote: string;
   leedsQuote: string;
   tableHeading: [string, string, string];
-  rows: [string, string, string][];
+  rows: [[string, string, string], [string, string, string], [string, string, string]];
   chartTitle: string;
   after: string[];
 }
@@ -175,9 +175,9 @@ function buildRehearsedMarkdown(
   ];
   return [
     copy.intro,
+    copy.wrong,
     table.join("\n"),
     ["```chart", JSON.stringify({ kind: "bar", title: copy.chartTitle }), "```"].join("\n"),
-    copy.wrong,
     ...copy.after,
   ].join("\n\n");
 }
@@ -567,15 +567,18 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     if (marked.length === 0) return finish("checked, nothing marked");
 
     const flag = window.getByTestId("claim-mark").nth(marked[0] ?? 0);
-    if (recordFilm) {
-      const found = await ptr.boxOf(flag, "mark-found");
+    const bringMarkIntoView = async (target: typeof flag, label: string) => {
+      if (!recordFilm) return;
+      const found = await ptr.boxOf(target, label);
       const middle = found.y + found.height / 2;
-      if (middle > FULL_SURFACE.height - 150 || middle < 140) {
+      const ideal = Math.round(FULL_SURFACE.height * 0.28);
+      if (middle > FULL_SURFACE.height * 0.42 || middle < 110) {
         mark("scroll");
         await ptr.glide(FULL_SURFACE.width / 2, FULL_SURFACE.height / 2);
-        await scrollSmoothly(window, middle - FULL_SURFACE.height * 0.45);
+        await scrollSmoothly(window, middle - ideal);
       }
-    }
+    };
+    await bringMarkIntoView(flag, "mark-found");
     mark("mark-reach");
     await pressTarget(flag, "mark");
     const card = window.getByTestId("claim-card");
@@ -595,6 +598,7 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     const openPlace = card.getByTestId("claim-open-place").first();
     const sourceTarget = (await openQuote.count()) > 0 ? openQuote : openPlace;
     await expect(sourceTarget).toBeVisible({ timeout: 10_000 });
+    await sourceTarget.scrollIntoViewIfNeeded();
     mark("source-reach");
     await pressTarget(sourceTarget, "open-source");
     mark("source-click");
@@ -623,16 +627,20 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     // Reopen the mark's card if closing/opening the source closed it, then have the AI fix it.
     if (!(await card.isVisible())) {
       const currentMark = window.getByTestId("claim-mark").nth(marked[0] ?? 0);
+      await bringMarkIntoView(currentMark, "reopen-mark-found");
       await pressTarget(currentMark, "reopen-mark");
       await expect(card).toBeVisible({ timeout: 10_000 });
       await pause(400);
     }
     const ask = window.getByTestId("claim-ask-agent").first();
     if (!(await ask.isVisible())) {
-      await pressTarget(card.getByTestId("check-menu"), "check-menu");
+      const menuBtn = card.getByTestId("check-menu");
+      await menuBtn.scrollIntoViewIfNeeded();
+      await pressTarget(menuBtn, "check-menu");
       await expect(ask).toBeVisible();
       await pause(500);
     }
+    await ask.scrollIntoViewIfNeeded();
     if (rehearse) {
       await writeOwnAiScenario(scenarioDir, {
         mode: "propose-existing",

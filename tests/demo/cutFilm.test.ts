@@ -64,7 +64,7 @@ describe("README film terminal pane", () => {
         "请在 IncarnaMind 里根据我的文件写一份关于 Northwind Retail 的信贷备忘录。",
         "已在 Northwind Retail 文件夹中起草信贷备忘录。",
       ],
-    ]) {
+    ] as const) {
       const state = terminalStateAt(
         prompt,
         [
@@ -152,10 +152,10 @@ describe("README film cut plan", () => {
       },
     };
     const streamEvents = [
-      { at: 1.5, kind: "tool", text: "search" },
-      { at: 10.0, kind: "tool", text: "read_passages" },
-      { at: 20.0, kind: "tool", text: "create_mind" },
-      { at: 25.5, kind: "text", text: "Done." },
+      { at: 1.5, kind: "tool" as const, text: "search" },
+      { at: 10.0, kind: "tool" as const, text: "read_passages" },
+      { at: 20.0, kind: "tool" as const, text: "create_mind" },
+      { at: 25.5, kind: "text" as const, text: "Done." },
     ];
 
     const plan = resolveCutPlan(agentTake, meetingTake, streamEvents);
