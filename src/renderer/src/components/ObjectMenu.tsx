@@ -257,8 +257,8 @@ export function ObjectMenu({
   useEffect(() => {
     if (lastTargetKey.current === targetKey) return;
     lastTargetKey.current = targetKey;
-    foldNow.current.close({ instant: true });
-    menuNow.current.close({ instant: true });
+    if (foldNow.current.open) foldNow.current.close({ instant: true });
+    if (menuNow.current.open) menuNow.current.close({ instant: true });
   }, [targetKey]);
   const wasOpen = useRef(false);
   useEffect(() => {

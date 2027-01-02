@@ -35,6 +35,7 @@ beforeEach(() => {
     incarnamind: new Proxy({ on: () => () => undefined }, { get: () => () => Promise.resolve([]) }),
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
+    reportError: () => undefined,
     innerWidth: 1280,
     innerHeight: 800,
     requestAnimationFrame: (cb: FrameRequestCallback) => {
@@ -81,6 +82,9 @@ beforeEach(() => {
       return rawMatches.call(this, selector);
     },
   });
+  const rawQuerySelector = doc.querySelector.bind(doc);
+  doc.querySelector = (selector: string) =>
+    selector === "dialog:modal" ? null : rawQuerySelector(selector);
 
   for (const [name, value] of Object.entries({
     document: doc,
