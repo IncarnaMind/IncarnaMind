@@ -1,8 +1,10 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { EditorState } from "@tiptap/pm/state";
 import {
   BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
   type CitationAttributes,
+  PROPOSAL_DELETE_MARK,
 } from "../../../core/api";
 import { sentencesAt } from "../../../shared/sentenceCuts";
 import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../../shared/sentences";
@@ -11,6 +13,7 @@ import { wrapsAsSpaces } from "../../../shared/wrappedLines";
 import { claimPlaces } from "./claimPlaces";
 import { resolveDocPos } from "./docPos";
 import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
+import { visibleTextBetween } from "./proposalRewrites";
 
 export interface CitationSentenceSpan {
   blockId: string;
@@ -24,7 +27,24 @@ const stripInline = (text: string) => text.replaceAll(INLINE_NODE, "");
 export function sentenceWordsForUpdate(
   doc: ProseMirrorNode,
   range: { from: number; to: number },
+  state?: EditorState,
 ): string {
+  if (state) {
+    let hasRemoved = false;
+    doc.nodesBetween(range.from, range.to, (node) => {
+      if (node.isText && node.marks.some((mark) => mark.type.name === PROPOSAL_DELETE_MARK)) {
+        hasRemoved = true;
+        return false;
+      }
+      return !hasRemoved;
+    });
+    if (hasRemoved) {
+      return comparableSentence(visibleTextBetween(state, range.from, range.to, " ", "")).replace(
+        /\s+([.,;:!?。，；：！？])/gu,
+        "$1",
+      );
+    }
+  }
   const place = resolveTextblockPos(doc, range.from);
   if (!place) return "";
   const sentences = claimPlaces(place.parent, place.before(), {

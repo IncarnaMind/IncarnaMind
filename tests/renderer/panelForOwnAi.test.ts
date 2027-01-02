@@ -393,7 +393,7 @@ describe("⌘J", () => {
       {
         pairingId: CLAUDE.id,
         mindId: MIND,
-        ask: { kind: "selection", action: "edit", text: SELECTED },
+        ask: { kind: "selection", action: "edit", text: SELECTED, blockIds: ["p1"] },
       },
     ]);
   });
@@ -486,7 +486,11 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
     const { editor, doc } = selectedNote();
     await requestEdit(editor, MIND, doc, action, instruction, undefined, "menu");
     expect(bridge.asked).toEqual([
-      { pairingId: CLAUDE.id, mindId: MIND, ask: { kind: "selection", text: SELECTED, ...asked } },
+      {
+        pairingId: CLAUDE.id,
+        mindId: MIND,
+        ask: { kind: "selection", text: SELECTED, blockIds: ["p1"], ...asked },
+      },
     ]);
     expect(bridge.editWithAi).not.toHaveBeenCalled();
     expect(editor.state.selection.empty).toBe(true);
@@ -503,7 +507,7 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
       {
         pairingId: CLAUDE.id,
         mindId: MIND,
-        ask: { kind: "selection", action: "explain", text: SELECTED },
+        ask: { kind: "selection", action: "explain", text: SELECTED, blockIds: ["p1"] },
       },
     ]);
     expect(editor.state.selection.empty).toBe(true);
@@ -550,7 +554,7 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
       {
         pairingId: CLAUDE.id,
         mindId: MIND,
-        ask: { kind: "selection", text: SELECTED, action: "improve" },
+        ask: { kind: "selection", text: SELECTED, blockIds: ["p1"], action: "improve" },
       },
     ]);
     await unmount?.();
@@ -580,7 +584,11 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
     selectedNote();
     await commands.run(id);
     expect(bridge.asked).toEqual([
-      { pairingId: CLAUDE.id, mindId: MIND, ask: { kind: "selection", text: SELECTED, ...asked } },
+      {
+        pairingId: CLAUDE.id,
+        mindId: MIND,
+        ask: { kind: "selection", text: SELECTED, blockIds: ["p1"], ...asked },
+      },
     ]);
   });
 
@@ -851,7 +859,7 @@ describe("the line about words handed over (#3612)", () => {
       expect(bridge.asked.at(-1)).toEqual({
         pairingId: CLAUDE.id,
         mindId: MIND,
-        ask: { kind: "selection", action: "improve", text: SELECTED },
+        ask: { kind: "selection", action: "improve", text: SELECTED, blockIds: ["p1"] },
         openChat: true,
       });
       await act(async () => lineNow(editor)?.close());

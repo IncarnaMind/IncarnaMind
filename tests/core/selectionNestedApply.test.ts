@@ -315,6 +315,18 @@ function assertWaits(outcome: ScenarioOutcome, language: "en" | "zh-CN" = "en"):
   expect(outcome.end.waiting).toHaveLength(1);
 }
 
+function assertWaitsDropping(
+  outcome: ScenarioOutcome,
+  quote: string,
+  language: "en" | "zh-CN" = "en",
+): void {
+  expect(outcome.proposed.status).toBe("waiting");
+  expect(outcome.proposed.why).toContain(quote);
+  expect(outcome.proposed.why).not.toBe(translate(language, "agents.propose.outsideSelection"));
+  expect(outcome.end.applied).toEqual([]);
+  expect(outcome.end.waiting).toHaveLength(1);
+}
+
 const p = (id: string, text: string): JSONContent => ({
   type: "paragraph",
   attrs: { id },
@@ -408,7 +420,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
         ],
       }),
     );
-    assertWaits(
+    assertWaitsDropping(
       await runAsk({
         blocks,
         select: (b) => textSelection(b, "needs paint", "i2"),
@@ -416,6 +428,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
           { paragraph: nameHolding(md, "Second berth"), text: "- Outer berth requires coating." },
         ],
       }),
+      "Second berth",
     );
 
     // 3. Three items: changing all three applies; touching the fourth waits.
@@ -496,7 +509,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
         ],
       }),
     );
-    assertWaits(
+    assertWaitsDropping(
       await runAsk({
         blocks,
         select: (b) => textSelection(b, "above the list.", "above", "First berth", "i1"),
@@ -504,6 +517,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
           { paragraph: nameHolding(md, "Summary above"), text: "Overview heading the list." },
         ],
       }),
+      "Summary",
     );
 
     // 7. From list into paragraph below: inside applies, unselected tail of below paragraph waits.
@@ -517,7 +531,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
         ],
       }),
     );
-    assertWaits(
+    assertWaitsDropping(
       await runAsk({
         blocks,
         select: (b) => textSelection(b, "needs fenders.", "i4", "Closing", "below"),
@@ -525,6 +539,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
           { paragraph: nameHolding(md, "Closing below"), text: "Wrap-up after everything." },
         ],
       }),
+      "below the list.",
     );
   });
 
@@ -553,7 +568,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
     assertAppliedAndUndone(wordInside);
     expect(JSON.stringify(wordInside.afterApply)).toContain("chineseCountingThousand");
 
-    assertWaits(
+    assertWaitsDropping(
       await runAsk({
         importDocx: docx,
         language: "zh-CN",
@@ -562,6 +577,7 @@ describe("selection apply inside nested Blocks (#4921)", () => {
           { paragraph: nameHolding(md, "十日内"), text: "1. 乙方应在五日内提交报告。" },
         ],
       }),
+      "甲方应在",
       "zh-CN",
     );
 
@@ -898,12 +914,13 @@ describe("selection apply inside nested Blocks (#4921)", () => {
         propose: (md) => [{ paragraph: nameHolding(md, "Drop middle"), remove: true }],
       }),
     );
-    assertWaits(
+    assertWaitsDropping(
       await runAsk({
         blocks: removeBlocks,
         select: (b) => textSelection(b, "middle item", "rm-2"),
         propose: (md) => [{ paragraph: nameHolding(md, "Drop middle"), remove: true }],
       }),
+      "Drop",
     );
 
     // 4. Item added between two selected items still waits (as a new paragraph does).

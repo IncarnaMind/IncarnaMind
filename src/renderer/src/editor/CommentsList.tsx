@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import { useMemo } from "react";
 import type { MindComment } from "../../../core/api";
-import { authorName, myName, placeOf, useCommentsUi } from "../comments";
+import { authorName, myName, placeOf, quoteAt, useCommentsUi } from "../comments";
 import { EarlierCommentsLine } from "../components/EarlierCommentsLine";
 import type { useEarlierComments } from "../earlierComments";
 import { useT } from "../i18n";
@@ -44,7 +44,7 @@ export function CommentsList({
           author: authorName(comment.author, me, t("comments.someone")),
           text: comment.text,
           resolved: Boolean(comment.resolvedAt),
-          quote: place ? editor.state.doc.textBetween(place.from, place.to, " ") : null,
+          quote: place ? quoteAt(editor, place) : null,
         })),
         t,
       ),

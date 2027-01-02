@@ -40,6 +40,7 @@ export {
   withExamplesLine,
 } from "./conversationFilesSession";
 export { createConversationFilesTyping } from "./conversationFilesTyping";
+export { withTurnPromptOptions } from "./waitingSelectionNote";
 
 export interface MirroredTurnTarget {
   steps: NoteStep[];

@@ -186,9 +186,10 @@ describe("Change Card follow-up revision helpers", () => {
       liveDocuments: () => [],
       mindBlocks: (_mindId, look) => look(doc.getXmlFragment(MIND_CONTENT_FIELD)),
       editMind: (_mindId, edit) => edit(doc.getXmlFragment(MIND_CONTENT_FIELD)),
-      editOwnMind: () => {
-        throw new Error("unused");
-      },
+      editOwnMind: (_mindId, edit) => ({
+        value: edit(doc.getXmlFragment(MIND_CONTENT_FIELD)),
+        step: null,
+      }),
       checkpoint: () => undefined,
       noteChanged: () => undefined,
       show: () => undefined,
@@ -399,9 +400,10 @@ describe("Change Card follow-up revision helpers", () => {
       liveDocuments: () => [],
       mindBlocks: (_mindId, look) => look(doc.getXmlFragment(MIND_CONTENT_FIELD)),
       editMind: (_mindId, edit) => edit(doc.getXmlFragment(MIND_CONTENT_FIELD)),
-      editOwnMind: () => {
-        throw new Error("unused");
-      },
+      editOwnMind: (_mindId, edit) => ({
+        value: edit(doc.getXmlFragment(MIND_CONTENT_FIELD)),
+        step: null,
+      }),
       checkpoint: () => undefined,
       noteChanged: () => undefined,
       show: () => undefined,
@@ -594,9 +596,10 @@ describe("Change Card follow-up revision helpers", () => {
       liveDocuments: () => [],
       mindBlocks: (_mindId, look) => look(doc.getXmlFragment(MIND_CONTENT_FIELD)),
       editMind: (_mindId, edit) => edit(doc.getXmlFragment(MIND_CONTENT_FIELD)),
-      editOwnMind: () => {
-        throw new Error("unused");
-      },
+      editOwnMind: (_mindId, edit) => ({
+        value: edit(doc.getXmlFragment(MIND_CONTENT_FIELD)),
+        step: null,
+      }),
       checkpoint: () => undefined,
       noteChanged: () => undefined,
       show: () => undefined,
@@ -803,9 +806,10 @@ describe("Change Card follow-up revision helpers", () => {
       liveDocuments: () => [],
       mindBlocks: (_mindId, look) => look(doc.getXmlFragment(MIND_CONTENT_FIELD)),
       editMind: (_mindId, edit) => doc.transact(() => edit(doc.getXmlFragment(MIND_CONTENT_FIELD))),
-      editOwnMind: () => {
-        throw new Error("unused");
-      },
+      editOwnMind: (_mindId, edit) => ({
+        value: doc.transact(() => edit(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+        step: null,
+      }),
       checkpoint: () => undefined,
       noteChanged: () => undefined,
       show: () => undefined,
@@ -1040,9 +1044,10 @@ describe("Change Card follow-up revision helpers", () => {
         mindBlocks: (_mindId, look) => look(doc.getXmlFragment(MIND_CONTENT_FIELD)),
         editMind: (_mindId, edit) =>
           doc.transact(() => edit(doc.getXmlFragment(MIND_CONTENT_FIELD))),
-        editOwnMind: () => {
-          throw new Error("unused");
-        },
+        editOwnMind: (_mindId, edit) => ({
+          value: doc.transact(() => edit(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+          step: null,
+        }),
         checkpoint: () => undefined,
         noteChanged: () => undefined,
         show: () => undefined,

@@ -77,6 +77,15 @@ export function createDraftTarget(
         hasSelection: front.selection !== null,
         modeFor(parts) {
           if (reviseTarget !== null) return "waiting";
+          if (
+            parts.some(
+              (part) =>
+                part.anchor.kind === "replace" &&
+                note.paragraphs[indexByBlockId.get(part.anchor.blockId) ?? -1]?.held === "waiting",
+            )
+          ) {
+            return "waiting";
+          }
           if (own) return "apply";
           if (frontForNote === null) return "waiting";
           if (frontForNote.selection === null) return "apply";

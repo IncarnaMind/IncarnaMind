@@ -2050,7 +2050,7 @@ describe("Send the Note's text with a request from it (#4852)", () => {
     expect(findCaretBlockId(blocks, "Costs rosein June.")).toBe("a");
     expect(findCaretBlockId(blocks, "Berth 4See p. 3")).toBe("b");
     expect(findCaretBlockId(blocks, "Order steel Hire a crew")).toBe("c");
-    expect(findCaretBlockId(blocks, "Keep this and drop this")).toBe("d");
+    expect(findCaretBlockId(blocks, "Keep this")).toBe("d");
 
     expect(liveCaretWords(blocks, "a", 200)).toBe("Costs rose in June.");
     expect(liveCaretWords(blocks, "a", 10)).toBe("Costs rose");

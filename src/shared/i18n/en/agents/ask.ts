@@ -189,13 +189,27 @@ export const messages = {
   "agents.ask.selection.improve":
     "Improve their writing: clearer and easier to read, saying the same thing. {how}",
   "agents.ask.selection.propose":
-    "Change only these words: read the note with read_mind and named, then call propose_changes on each paragraph that holds them, with the rest of that paragraph word for word as it is. Change nothing else in the note.",
+    "If a change is asked for, change only these words unless asked for more: read the note with read_mind and named, then call propose_changes on each paragraph that holds them, with the rest of that paragraph word for word as it is.",
   "agents.ask.selection.reply":
     "You may not change this note, so write the new words here in chat for me to paste.",
   "agents.ask.selection.shorten": "Make them shorter, keeping what they say. {how}",
   "agents.ask.selection.translate": "Translate them into {language}. {how}",
   "agents.ask.selection.translateAny":
     "Translate them into the language my message names; if it names none, ask me which. {how}",
+  "agents.ask.selection.waiting.added":
+    "These words are a new paragraph still waiting for review, so they are not in the note’s text yet.",
+  "agents.ask.selection.waiting.addedPart":
+    "Part of the selection is a new paragraph still waiting for review, so it is not in the note’s text yet.",
+  "agents.ask.selection.waiting.removed":
+    "These words are in a paragraph proposed for removal, still waiting for review.",
+  "agents.ask.selection.waiting.removedPart":
+    "Part of the selection is in a paragraph proposed for removal, still waiting for review.",
+  "agents.ask.selection.waiting.rewritten":
+    "This is a suggestion I haven’t accepted yet, and it is what I see in the note: the paragraph now reads “{now}”. Reading the note still gives the words it replaces: “{before}”. Answer about the words I see, not the replaced ones.",
+  "agents.ask.selection.waiting.rewrittenAndAdded":
+    "Part of the selection is suggestions I haven’t accepted yet (including a new paragraph not in the note’s text yet), and they are what I see in the note: the rewritten text now reads “{now}”. Reading the note still gives the words it replaces: “{before}”. Answer about the words I see, not the replaced ones.",
+  "agents.ask.selection.waiting.rewrittenPart":
+    "Part of the selection is a suggestion I haven’t accepted yet, and it is what I see in the note: that text now reads “{now}”. Reading the note still gives the words it replaces: “{before}”. Answer about the words I see, not the replaced ones.",
   "agents.ask.verdict.contradicted": "is contradicted by my Documents",
   "agents.ask.verdict.doesnt-add-up": "has a total that isn’t what its rows add to",
   "agents.ask.verdict.not-found": "isn’t found in my Documents",
