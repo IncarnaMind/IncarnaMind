@@ -165,6 +165,11 @@ export function hasUserCellContent(node: Y.XmlElement, includeInline = true): bo
   return hasUserContentIn(node, Y_CELL_READING, includeInline);
 }
 
+/** Whether `element` holds any content (words or an inline node); empty paragraphs hold nothing. */
+export function holdsContent(element: Y.XmlElement): boolean {
+  return holdsAnyContentIn(element, Y_CELL_READING);
+}
+
 export function isUserFilledYCell(cell: Y.XmlElement, pendingAiRow: boolean): boolean {
   return isUserFilledCell(cell, pendingAiRow, Y_CELL_READING);
 }

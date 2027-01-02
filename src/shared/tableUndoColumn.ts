@@ -3,10 +3,14 @@ import { COMMENT_MARK } from "../core/api";
 import { hasUserCellContent } from "./cellContent";
 import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
-import { layoutGrid, spanOf } from "./tableRows";
+import { layoutGrid } from "./tableRows";
 import {
   type ColumnStepPlan,
+  cellVisualCol,
   collectColumnStepPlans,
+  columnInsertProposalAt,
+  emptyCellOf,
+  insertCellAtCol,
   isInsertRow,
   xmlChildren,
 } from "./tableUndoColumnPlan";
@@ -60,45 +64,6 @@ function hasCommentMark(el: Y.XmlElement): boolean {
 const cellProtected = (cell: Y.XmlElement) =>
   hasUserCellContent(cell, true) || hasCommentMark(cell);
 
-function emptyCellOf(row: Y.XmlElement): Y.XmlElement {
-  const cell = new Y.XmlElement(
-    xmlChildren(row)[0]?.nodeName === "tableHeader" ? "tableHeader" : "tableCell",
-  );
-  const attrs = cell as unknown as Y.XmlElement<Record<string, number>>;
-  attrs.setAttribute("colspan", 1);
-  attrs.setAttribute("rowspan", 1);
-  cell.insert(0, [new Y.XmlElement("paragraph")]);
-  return cell;
-}
-
-function insertCellAtCol(
-  table: Y.XmlElement,
-  row: Y.XmlElement,
-  col: number,
-  makeCell: () => Y.XmlElement,
-): Y.XmlElement | null {
-  const r = xmlChildren(table).indexOf(row);
-  if (r < 0) return null;
-  const rowStarts = layoutGrid(gridOf(table)).starts[r] ?? [];
-  const cells = xmlChildren(row);
-  const at = rowStarts.findIndex((s) => s >= col);
-  const prevIdx = at === -1 ? cells.length - 1 : at - 1;
-  const prev = prevIdx >= 0 ? cells[prevIdx] : undefined;
-  const prevStart = prevIdx >= 0 ? rowStarts[prevIdx] : undefined;
-  if (prev && prevStart !== undefined) {
-    const span = spanOf(prev.getAttribute("colspan"));
-    if (span > 1 && prevStart + span > col) {
-      (prev as unknown as Y.XmlElement<Record<string, number>>).setAttribute("colspan", span + 1);
-      return null;
-    }
-  }
-  const before = at === -1 ? null : cells[at];
-  const insertAt = before ? row.toArray().indexOf(before) : row.length;
-  const created = makeCell();
-  row.insert(insertAt, [created]);
-  return created;
-}
-
 /** Records tables whose Undo/Redo step removed or restored the same 1-span column(s) across base rows. */
 export function recordColumnStep(
   tr: Y.Transaction,
@@ -114,6 +79,7 @@ export function recordColumnStep(
 function applyRemovals(
   doc: Y.Doc,
   plans: ReadonlyMap<Y.XmlElement, ColumnStepPlan>,
+  restoredRowsByTable: ReadonlyMap<Y.XmlElement, ReadonlySet<Y.XmlElement>>,
   stashed: StashedCell[],
   pads: PadColumn[],
 ): void {
@@ -122,7 +88,10 @@ function applyRemovals(
   for (const [table, plan] of plans) {
     if (plan.kind !== "remove" || !isLive(doc, table)) continue;
     const allRows = xmlChildren(table);
-    const insertRows = allRows.filter((row) => !plan.editedRows.has(row) && isInsertRow(row));
+    const restoredRows = restoredRowsByTable.get(table);
+    const insertRows = allRows.filter(
+      (row) => !plan.editedRows.has(row) && !restoredRows?.has(row) && isInsertRow(row),
+    );
     if (insertRows.length === 0) continue;
     const trimmedCols: number[] = [];
     const keptCols: number[] = [];
@@ -180,14 +149,6 @@ function applyRemovals(
   }, "agent");
 }
 
-function cellVisualCol(table: Y.XmlElement, row: Y.XmlElement, cell: Y.XmlElement): number {
-  const r = xmlChildren(table).indexOf(row);
-  if (r < 0) return -1;
-  const c = xmlChildren(row).indexOf(cell);
-  if (c < 0) return -1;
-  return layoutGrid(gridOf(table)).starts[r]?.[c] ?? -1;
-}
-
 const rebaseCol = (col: number, deleted: readonly number[]) =>
   col - deleted.filter((d) => d < col).length;
 
@@ -195,6 +156,7 @@ function applyRestorations(
   doc: Y.Doc,
   incoming: StackMemory | undefined,
   plans: ReadonlyMap<Y.XmlElement, ColumnStepPlan>,
+  restoredRowsByTable: ReadonlyMap<Y.XmlElement, ReadonlySet<Y.XmlElement>>,
 ): void {
   const restorePlans = [...plans].filter(
     ([table, plan]) => plan.kind === "restore" && isLive(doc, table),
@@ -284,11 +246,40 @@ function applyRestorations(
       const baseWidth = baseWidths[0] ?? 0;
       if (baseWidths.length === 0 || !baseWidths.every((w) => w === baseWidth)) continue;
       const effectiveCols = effectiveColsOf(table, plan.cols);
+      const colRefs = effectiveCols.map((col) =>
+        columnInsertProposalAt(table, plan.editedRows, col),
+      );
+      const restoredRows = restoredRowsByTable.get(table);
+      const coveredColsByRow = new Map<number, Set<number>>();
+      let gridChanged = false;
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r] as Y.XmlElement;
-        if (plan.editedRows.has(row) || !isInsertRow(row)) continue;
-        if ((widths[r] ?? 0) + effectiveCols.length !== baseWidth) continue;
-        for (const col of effectiveCols) insertCellAtCol(table, row, col, () => emptyCellOf(row));
+        if (plan.editedRows.has(row) || restoredRows?.has(row) || !isInsertRow(row)) continue;
+        const covered = coveredColsByRow.get(r);
+        const needed = effectiveCols.flatMap((col, i) =>
+          covered?.has(col) ? [] : [{ col, ref: colRefs[i] }],
+        );
+        const liveWidth = gridChanged
+          ? (layoutGrid(gridOf(table)).widths[r] ?? 0)
+          : (widths[r] ?? 0);
+        if (needed.length === 0 || liveWidth + needed.length !== baseWidth) continue;
+        for (const { col, ref } of needed) {
+          insertCellAtCol(
+            table,
+            row,
+            col,
+            () => emptyCellOf(row, ref),
+            (rowspan) => {
+              if (rowspan <= 1) return;
+              gridChanged = true;
+              for (let rr = r + 1; rr < Math.min(rows.length, r + rowspan); rr++) {
+                const colsSet = coveredColsByRow.get(rr) ?? new Set<number>();
+                colsSet.add(col);
+                coveredColsByRow.set(rr, colsSet);
+              }
+            },
+          );
+        }
       }
     }
   }, "agent");
@@ -306,13 +297,14 @@ export function finishColumnUndo(
   applied: StackItem | null,
   prevOppositeTop: StackItem | undefined,
   plans: ReadonlyMap<Y.XmlElement, ColumnStepPlan>,
+  restoredRowsByTable: ReadonlyMap<Y.XmlElement, ReadonlySet<Y.XmlElement>> = new Map(),
 ): void {
   if (!applied || plans.size === 0) return;
   const incoming = memoryByStep.get(applied);
   const stashed: StashedCell[] = [];
   const pads: PadColumn[] = [];
-  applyRestorations(doc, incoming, plans);
-  applyRemovals(doc, plans, stashed, pads);
+  applyRestorations(doc, incoming, plans, restoredRowsByTable);
+  applyRemovals(doc, plans, restoredRowsByTable, stashed, pads);
   const oppositeStep = (isUndo ? manager.redoStack : manager.undoStack).at(-1);
   if ((stashed.length > 0 || pads.length > 0) && oppositeStep && oppositeStep !== prevOppositeTop) {
     memoryByStep.set(oppositeStep, { stashed, pads });
