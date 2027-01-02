@@ -756,7 +756,7 @@ export const MIND_REPLACED_ORIGINS_FIELD = "replacedOrigins";
 
 /**
  * The name of the Y.Map, beside a Mind's Blocks, that keeps by request the origin its change gave
- * Blocks (`setOriginsOf`), so an Undo of several requests at once walks a Block back to the origin
+ * Blocks, so an Undo of several requests at once walks a Block back to the origin
  * it had before all of them, whatever order they stand in (#4612).
  */
 export const MIND_GIVEN_ORIGINS_FIELD = "givenOrigins";

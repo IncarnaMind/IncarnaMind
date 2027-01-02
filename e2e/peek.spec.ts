@@ -584,7 +584,7 @@ test("a Document whose file is gone says Missing in its peek, and a press elsewh
     await expect(state).toHaveText("Missing");
     await expect(state).toHaveAttribute("title", /File missing/);
 
-    await window.getByTestId("all-heading").click();
+    await window.getByTestId("all-folder-line").locator("h1").click();
     await expect(peek).toHaveCount(0);
   } finally {
     await app.close();

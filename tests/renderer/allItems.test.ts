@@ -515,7 +515,7 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
     });
   });
 
-  test("says Checked, Checking n of m, or n to look at in English and Chinese, and nothing when never checked", () => {
+  test("says Checked, Checking n of m, or n need a look in English and Chinese, and nothing when never checked", () => {
     if (!note) throw new Error("no Note");
     expect(checkWords(note, state({ kind: "checked", done: 3, total: 3 }), en)).toEqual({
       tone: "checked",
@@ -537,13 +537,21 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       tone: "checking",
       text: "Checking…",
     });
+    expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 1 }), en)).toEqual({
+      tone: "look",
+      text: "1 needs a look",
+    });
+    expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 1 }), zh)).toEqual({
+      tone: "look",
+      text: "1 处需要留意",
+    });
     expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 2 }), en)).toEqual({
       tone: "look",
-      text: "2 to look at",
+      text: "2 need a look",
     });
     expect(checkWords(note, state({ kind: "checked", done: 4, total: 4, look: 2 }), zh)).toEqual({
       tone: "look",
-      text: "2 处需要看",
+      text: "2 处需要留意",
     });
     expect(checkWords(note, state({ kind: "not-checked" }), en)).toBeNull();
     expect(checkWords(note, undefined, en)).toBeNull();
@@ -571,7 +579,7 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       });
       expect(checkWords(item, state({ kind: "checked", done: 3, total: 3, look: 2 }), en)).toEqual({
         tone: "look",
-        text: "2 to look at",
+        text: "2 need a look",
       });
     }
   });

@@ -49,8 +49,8 @@ describe("the unit test shards", () => {
   test("a file the table doesn't know counts by its size, a known one as it was measured", () => {
     expect(secondsOf("tests/core/new.test.ts", 200_000)).toBeCloseTo(54);
     expect(secondsOf("tests/core/new.test.ts", 2_000)).toBeLessThan(1);
-    expect(secondsOf("tests/core/calculations.test.ts", 1)).toBe(
-      durations["tests/core/calculations.test.ts"],
+    expect(secondsOf("tests/core/documents.test.ts", 1)).toBe(
+      durations["tests/core/documents.test.ts"],
     );
     expect(secondsOf("tests/live/tieOut.live.test.ts", 20_000, {})).toBe(0);
     expect(

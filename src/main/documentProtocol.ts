@@ -9,7 +9,11 @@
  */
 import { type CustomScheme, protocol } from "electron";
 import type { Core, DocumentKind } from "../core";
-import { DOCUMENT_SCHEME, documentIdFromUrl, documentImageFromUrl } from "../shared/documentViewer";
+import {
+  DOCUMENT_SCHEME,
+  documentImageFromUrl,
+  documentRequestFromUrl,
+} from "../shared/documentViewer";
 
 const CONTENT_TYPES: Readonly<Record<DocumentKind, string>> = {
   pdf: "application/pdf",
@@ -61,8 +65,8 @@ export function serveDocumentFiles(started: Promise<Core>, devServerOrigin: stri
       headers["Access-Control-Allow-Origin"] = devServerOrigin;
     }
     if (request.method !== "GET") return new Response(null, { status: 405, headers });
-    const documentId = documentIdFromUrl(request.url);
-    const image = documentId ? null : documentImageFromUrl(request.url);
+    const docRequest = documentRequestFromUrl(request.url);
+    const image = docRequest ? null : documentImageFromUrl(request.url);
     if (image) {
       try {
         const { stream, size, type } = await core.openDocumentImage(image.documentId, image.path);
@@ -76,9 +80,12 @@ export function serveDocumentFiles(started: Promise<Core>, devServerOrigin: stri
         return new Response(null, { status: 500, headers });
       }
     }
-    if (!documentId) return new Response(null, { status: 404, headers });
+    if (!docRequest) return new Response(null, { status: 404, headers });
     try {
-      const { document, stream, size } = await core.openDocumentFile(documentId);
+      const { document, stream, size } = await core.openDocumentFile(
+        docRequest.documentId,
+        docRequest.preview ? { preview: true } : undefined,
+      );
       headers["Content-Type"] = CONTENT_TYPES[document.kind];
       // The file's size now: it may have changed since it was indexed.
       headers["Content-Length"] = String(size);
@@ -92,7 +99,7 @@ export function serveDocumentFiles(started: Promise<Core>, devServerOrigin: stri
       if (error instanceof ExtractionError && error.reason === "too-large") {
         return new Response(null, { status: 413, headers });
       }
-      console.error(error);
+      if (!docRequest.preview) console.error(error);
       return new Response(null, { status: 500, headers });
     }
   });

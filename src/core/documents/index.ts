@@ -139,6 +139,7 @@ import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { createPictureQueue } from "./pictures/queue";
 import { createPictureStore } from "./pictures/store";
+import { assertPreviewableFile } from "./previewFile";
 import {
   CURRENT_SINCE,
   HAN_CURRENT_SINCE,
@@ -4223,9 +4224,15 @@ export function createDocuments(options: DocumentsOptions) {
      * are refused (NotFoundError), and an Office file over the size limit
      * (ExtractionError "too-large") before any byte is read.
      */
-    async openFile(idInput: unknown): Promise<DocumentFile> {
-      const row = await openablePath(idInput);
-      if (isPackageKind(row.kind as DocumentKind)) {
+    async openFile(idInput: unknown, openOptions?: { preview?: boolean }): Promise<DocumentFile> {
+      const preview = openOptions?.preview === true;
+      const row = preview ? find(parseId(idInput)) : await openablePath(idInput);
+      if (!row || (preview && row.file_status !== "available")) {
+        throw new NotFoundError({ key: "error.document.fileMissing" });
+      }
+      if (preview) {
+        await assertPreviewableFile(row.path, options.linkedFolders);
+      } else if (isPackageKind(row.kind as DocumentKind)) {
         const size = await stat(row.path).then(
           (stats) => stats.size,
           () => null,
@@ -4237,6 +4244,9 @@ export function createDocuments(options: DocumentsOptions) {
         const { stream, size } = await openFile(row.path);
         return { document: toDocument(row), stream, size };
       } catch (error) {
+        if (preview) {
+          throw new NotFoundError({ key: "error.document.fileCantOpen" }, { cause: error });
+        }
         await library.lookAgain(row.id);
         const held = heldProblem(row);
         if (held) throw held;

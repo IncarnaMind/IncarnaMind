@@ -83,7 +83,14 @@ function useCardMetaFit(textKey: string, allowWrap: boolean) {
 }
 
 /** One item of the grid: its preview, its name, and its kind, maker, time and Check state. */
-export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: ItemShown) {
+export const AllCard = memo(function AllCard({
+  item,
+  check,
+  at,
+  now,
+  snippet,
+  scroller = null,
+}: ItemShown & { scroller?: HTMLElement | null }) {
   const t = useT();
   const language = useLanguage();
   const card = useRef<HTMLDivElement>(null);
@@ -130,15 +137,15 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
         {...(row.rename.renaming ? {} : row.peek)}
         {...(row.rename.renaming ? {} : row.objectMenu.rowProps)}
         {...(row.rename.renaming ? {} : row.dragSource)}
-        className={`group relative flex h-[160px] min-w-0 flex-col overflow-hidden rounded-lg border ${
+        className={`group relative flex h-[224px] min-w-0 flex-col overflow-hidden rounded-xl border ${
           row.select.selected
             ? "border-accent bg-accent-wash"
             : "border-rule bg-sheet hover:border-rule-strong"
         } ${row.dragged ? draggedRowClass : ""}`}
       >
-        <AllPreview item={item} snippet={snippet} />
-        <div className="flex min-w-0 shrink-0 flex-col px-2.5 pt-2 pb-2.5">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <AllPreview item={item} snippet={snippet} scroller={scroller} />
+        <div className="flex min-w-0 shrink-0 flex-col px-3.5 pt-2.5 pb-3">
+          <div className="flex min-w-0 items-start gap-2">
             <AllKindMark kind={item.kind} size="card" />
             <div className="min-w-0 flex-1">
               {row.rename.renaming ? (
@@ -159,27 +166,17 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
                   onClick={row.select.onClick}
                   {...onMiddleClick(() => openItem(item.ref))}
                   onKeyDown={row.rename.nameProps.onKeyDown}
-                  className="block w-full min-w-0 truncate rounded-sm text-left text-ui leading-[22px] text-ink after:absolute after:inset-0 after:content-['']"
+                  className="line-clamp-2 w-full min-w-0 rounded-sm text-left text-ui leading-[20px] font-medium text-ink after:absolute after:inset-0 after:content-['']"
                 >
                   {name}
                 </button>
               )}
             </div>
-            {!row.rename.renaming && (
-              <div className="relative shrink-0 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
-                <ObjectMenu
-                  target={row.object}
-                  label={t("all.more", { name })}
-                  tabIndex={-1}
-                  here={row.here}
-                />
-              </div>
-            )}
           </div>
           <div
             ref={fit.boxRef}
             data-meta-layout={fit.mode}
-            className={`mt-0.5 ml-[28px] text-small text-ink-meta ${
+            className={`mt-1 ml-[30px] text-small text-ink-meta ${
               fit.mode === "wrap"
                 ? "flex flex-col items-start gap-1"
                 : "flex min-w-0 items-center justify-between gap-2"
@@ -223,6 +220,16 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
             )}
           </div>
         </div>
+        {!row.rename.renaming && (
+          <div className="absolute top-2 right-2 z-10 rounded-md border border-rule bg-sheet opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+            <ObjectMenu
+              target={row.object}
+              label={t("all.more", { name })}
+              tabIndex={-1}
+              here={row.here}
+            />
+          </div>
+        )}
       </div>
       {row.citing && item.ref.kind === "document" && (
         <AllCiteAs documentId={item.ref.id} anchor={card.current} onClose={row.closeCiting} />

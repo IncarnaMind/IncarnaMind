@@ -16,6 +16,7 @@ import {
   allPage,
   openAll,
   openDocumentFromAll,
+  openFolderInAll,
   searchAll,
   showAllAs,
 } from "./all";
@@ -652,7 +653,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(verifiedChip).toHaveText(t("all.check.checked"));
         await expect(verifiedChip).toHaveAttribute("data-tone", "checked");
         const reportChip = allItem(window, "Harbour report").getByTestId("all-check");
-        await expect(reportChip).toHaveText(t("all.check.look", { count: 1 }));
+        await expect(reportChip).toHaveText(t("all.check.look.one"));
         await expect(reportChip).toHaveAttribute("data-tone", "look");
       };
 
@@ -1055,5 +1056,157 @@ test("narrow All list hides Last opened first while keeping Check and at least 1
   } finally {
     await app.close();
     await removeDataFolder(narrowDir);
+  }
+});
+
+test("All cards show PDF pictures, 4-column sheets, and a Folder carries its title and tab name", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    const pdfPath = join(sources, "Annual report.pdf");
+    const missingPdfPath = join(sources, "Removed report.pdf");
+    const sheetPath = join(sources, "Quarterly budget.xlsx");
+    const deckPath = join(sources, "Board update.pptx");
+    const wordPath = join(sources, "Lease summary.docx");
+    await writeFile(
+      pdfPath,
+      buildPdf([
+        { lines: ["Cover"] },
+        {
+          lines: [
+            "Quarterly financial overview",
+            "Revenue reached forty-eight million dollars across all four regions this quarter.",
+          ],
+        },
+      ]),
+    );
+    await writeFile(
+      missingPdfPath,
+      buildPdf([{ lines: ["Temporary file", "Removed before view."] }]),
+    );
+    await writeFile(
+      sheetPath,
+      sheetWithRows("Budget", [
+        { cells: ["Region", "Q1", "Q2", "Q3", "Q4", "Total"] },
+        { cells: ["North", 120, 135, 142, 150, 547] },
+        { cells: ["South", 98, 104, 118, 125, 445] },
+      ]),
+    );
+    await writeFile(deckPath, plainDeck([{ title: "Q3 Board Update" }, { lines: ["Highlights"] }]));
+    await writeFile(
+      wordPath,
+      wordFile({
+        body: "<w:p><w:r><w:t>Lease summary</w:t></w:r></w:p><w:p><w:r><w:t>Key terms</w:t></w:r></w:p><w:p><w:r><w:t>The berth lease runs five years with an annual CPI review.</w:t></w:r></w:p>",
+      }),
+    );
+    await addDocuments(window, [pdfPath, missingPdfPath, sheetPath, deckPath, wordPath]);
+    await rm(missingPdfPath);
+
+    const noteId = await writeNote(window, "Harbour notes", [
+      { heading: "Harbour notes", level: 1 },
+      { text: "Q3 berth summary" },
+      { text: "High water reached 4.2 metres at the south quay during spring tides." },
+      { text: "Dredging resumes in October once the seasonal survey closes." },
+    ]);
+    await (await coreOf(window)).evaluate(async (core, mindId) => {
+      const folder = await core.createLibraryGroup({ name: "Clients", description: "" });
+      await core.moveToFolder({ mindIds: [mindId], folderId: folder.id });
+      const docs = await core.listDocuments();
+      const budget = docs.find((each) => each.name.includes("Quarterly budget"));
+      if (budget) await core.assignDocumentGroup(budget.id, folder.id);
+    }, noteId);
+
+    await openAll(window);
+    await showAllAs(window, "grid");
+
+    // A valid PDF card draws its first dense page; a missing PDF falls back silently to text.
+    const pdfCard = allItem(window, "Annual report", false).first();
+    await expect(pdfCard.getByTestId("all-pdf-picture").locator("img")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect
+      .poll(() =>
+        pdfCard
+          .getByTestId("all-pdf-picture")
+          .locator("img")
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    const missingCard = allItem(window, "Removed report", false).first();
+    await expect(missingCard).toBeVisible();
+    await expect(missingCard.getByTestId("all-pdf-picture")).toHaveCount(0);
+    await expect(window.getByTestId("error-notice")).toHaveCount(0);
+
+    // A workbook card shows its rows in at most 4 side-by-side columns.
+    const sheetCard = allItem(window, "Quarterly budget", false).first();
+    const sheetPreview = sheetCard.getByTestId("all-sheet-preview");
+    await expect(sheetPreview).toHaveAttribute("data-columns", "4");
+    const cellXs = await sheetPreview
+      .locator('[data-sheet-row="0"] [data-sheet-cell]')
+      .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().x));
+    expect(cellXs).toHaveLength(4);
+    expect(cellXs[1] as number).toBeGreaterThan(cellXs[0] as number);
+    expect(cellXs[3] as number).toBeGreaterThan(cellXs[2] as number);
+
+    await test.info().attach("all-grid-en-1440.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+    await setWindowSize(app, window, 1180, 820);
+    await test.info().attach("all-grid-en-1180.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+    await setWindowSize(app, window, 1440, 900);
+    await (await coreOf(window)).evaluate((core) =>
+      core.updateSettings({ device: { appearance: "dark" } }),
+    );
+    await expect(window.locator("html")).toHaveAttribute("data-theme", "dark");
+    await test.info().attach("all-grid-en-dark-1440.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+    await (await coreOf(window)).evaluate((core) =>
+      core.updateSettings({ device: { appearance: "light" } }),
+    );
+    await expect(window.locator("html")).not.toHaveAttribute("data-theme", "dark");
+    await showAllAs(window, "list");
+    await test.info().attach("all-list-en-1440.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+    await showAllAs(window, "grid");
+
+    // Opening a Folder makes its name the page heading (All › Clients) and the tab's title.
+    await openFolderInAll(window, "Clients");
+    await expect(window.getByTestId("all-heading")).toHaveCount(0);
+    const folderLine = window.getByTestId("all-folder-line");
+    await expect(folderLine.locator("h1")).toHaveText("Clients");
+    await expect(selectedTab(window)).toContainText("Clients");
+    await test.info().attach("all-folder-en-1440.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+
+    await setLanguage(window, "zh-CN");
+    await test.info().attach("all-folder-zh-1440.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+
+    // Returning via the "All" crumb restores All's heading and tab name.
+    await folderLine.getByTestId("all-folder-clear").click();
+    await expect(window.getByTestId("all-heading")).toHaveText(translate("zh-CN", "all.title"));
+    await test.info().attach("all-grid-zh-1440.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+    await setLanguage(window, "en");
+    await expect(window.getByTestId("all-heading")).toHaveText("All");
+    await expect(selectedTab(window)).toContainText("All");
+  } finally {
+    await app.close();
   }
 });
