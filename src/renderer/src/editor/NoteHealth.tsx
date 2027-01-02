@@ -495,6 +495,7 @@ export function HealthCard({
           resetsAt={problem.error.resetsAt ?? null}
           signInRoute={problem.error.signInRoute ?? null}
           details={problem.error.message}
+          failedAt={problem.failedAt}
           onRetry={problem.retry}
           onOpenSettings={openSettings}
         />
