@@ -38,6 +38,7 @@ import {
   proposalRewritesKey,
 } from "../../src/renderer/src/editor/proposalRewrites";
 import { markKeyOf } from "../../src/shared/markKeys";
+import { recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo, typeText } from "../helpers/editor";
 
 const REQ = "req-1";
@@ -544,6 +545,57 @@ describe("hidden Proposal zero-width editing table", () => {
     // protects=collapsed rewritten paragraphs treat hidden originals as zero-width for every deleting key, beforeinput, Enter, typing, and IME, while expanded originals behave normally; fails_when=hidden original text is deleted or Accept/Refuse/1-Undo breaks
     it(tc.name, () => runTableCase(tc));
   }
+
+  it.each([
+    [
+      "Option+Backspace",
+      "Backspace",
+      { altKey: true },
+      "New replacement words.",
+      "New replacement ",
+    ],
+    [
+      "Ctrl+Backspace",
+      "Backspace",
+      { ctrlKey: true },
+      "New replacement words.",
+      "New replacement ",
+    ],
+    ["Option+Delete", "Delete", { altKey: true }, "New ", "New  words."],
+    ["Ctrl+Delete", "Delete", { ctrlKey: true }, "New ", "New  words."],
+    ["Cmd+Backspace", "Backspace", { metaKey: true }, "New replacement words.", ""],
+    ["Cmd+Delete", "Delete", { metaKey: true }, "", ""],
+  ] as const)(
+    "%s changes only shown text in a rewritten paragraph",
+    (_name, key, mods, prefix, expected) => {
+      const oldText = "Old original words.";
+      const shown = "New replacement words.";
+      const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+      const { editor } = openFixture((blocks) => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+        const text = new Y.XmlText();
+        text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.insert(oldText.length, shown, {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        paragraph.insert(0, [text]);
+        blocks.insert(0, [paragraph]);
+      });
+      const before = editor.getJSON();
+      const block = findBlock(editor, 0);
+      setPos(editor, block.start + oldText.length + prefix.length);
+      expect(pressKey(editor, key, mods)).toBe(true);
+      expect(hiddenTextParts(editor)).toEqual([oldText]);
+      expect(visibleText(editor)).toBe(expected);
+      const after = editor.getJSON();
+      undoOnce(editor);
+      expect(editor.getJSON()).toEqual(before);
+      yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+      expect(editor.getJSON()).toEqual(after);
+    },
+  );
 
   describe(".change-hidden removed blocks in a rewritten section", () => {
     const buildSection = (blocks: Y.XmlFragment) => {
