@@ -189,7 +189,9 @@ export function activityWords(activity: AgentActivity, t: Translate): string {
       ? t("agents.activity.filesClearFailed.at", { path })
       : t("agents.activity.filesClearFailed");
   }
-  const text = activity.summary;
+  const text =
+    activity.summary ||
+    (activity.effects.some((effect) => effect.scope.kind === "mind") ? t("mind.deleted") : "");
   if (activity.tool === null) {
     const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
     return t("agents.activity.failed", { reason });

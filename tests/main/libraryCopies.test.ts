@@ -13,11 +13,13 @@ import {
   libraryCopyPath,
   makeLibraryCopy,
   newestGoodCopy,
+  removeLibraryCopies,
 } from "../../src/main/libraryCopyFiles";
 import { createLibraryCopiesAdapter } from "../../src/main/libraryCopyStore";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
 import { migrateOffThread } from "../../src/main/storageStart";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -63,6 +65,106 @@ function damage(file: string, table: string): void {
 }
 
 describe("a copy of the Library's database", () => {
+  it("keeps deleted keyword-index bytes in the next copy while search no longer finds them", async () => {
+    const dataDir = await createTempDataFolder();
+    const source = await createSourceFolder();
+    const core = startCore(dataDir);
+    const [document] = await addAndProcess(core, [
+      await writeSourceFile(source, "report.md", "xenolithquartz is a made-up Document word."),
+    ]);
+    if (!document) throw new Error("The Document was not added.");
+    expect((await core.searchPassages("xenolithquartz")).length).toBeGreaterThan(0);
+    await core.deleteDocument(document.id);
+    await core.deletePermanently([{ kind: "document", id: document.id }]);
+    expect(await core.searchPassages("xenolithquartz")).toEqual([]);
+    await core.close();
+    expect((await readFile(join(dataDir, DATABASE_FILE))).includes("xenolithquartz")).toBe(true);
+    expect(makeLibraryCopy(dataDir).outcome).toBe("made");
+    const [copy] = libraryCopiesIn(dataDir);
+    if (!copy) throw new Error("No copy.");
+    const bytes = await readFile(libraryCopyPath(dataDir, copy));
+    expect(bytes.includes("xenolithquartz")).toBe(true);
+    const db = new DatabaseSync(libraryCopyPath(dataDir, copy), { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT block FROM passages_fts_data").all();
+      expect(
+        rows.some(
+          ({ block }) =>
+            block instanceof Uint8Array && Buffer.from(block).includes("xenolithquartz"),
+        ),
+      ).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+  it("replaces every older copy, including the one from before an update, after a Note is deleted for good", async () => {
+    const dataDir = await createTempDataFolder();
+    const clock = manualClock();
+    const core = startCore(dataDir, {
+      now: clock.now,
+      libraryCopies: {
+        quietMs: 10,
+        store: {
+          list: async () => libraryCopiesIn(dataDir),
+          make: async ({ replacing }) =>
+            makeLibraryCopy(dataDir, { now: clock.now(), replacing }).outcome,
+          remove: async (ids) => removeLibraryCopies(dataDir, ids),
+          newestGood: async () => newestGoodCopy(dataDir),
+          changedAt: async () => "2000-01-01T00:00:00.000Z",
+        },
+      },
+    });
+    const mind = await core.createMind({ title: "pumicecopyword" });
+    expect(makeLibraryCopy(dataDir, { now: clock.now(), beforeUpdate: true }).outcome).toBe("made");
+    expect(makeLibraryCopy(dataDir, { now: clock.now() }).outcome).toBe("made");
+    expect(libraryCopiesIn(dataDir)).toHaveLength(2);
+    clock.advance(1000);
+    await core.deleteMind(mind.id);
+    await core.deletePermanently([{ kind: "mind", id: mind.id }]);
+    await expect.poll(() => libraryCopiesIn(dataDir).length).toBe(1);
+    for (const copy of libraryCopiesIn(dataDir)) {
+      expect((await readFile(libraryCopyPath(dataDir, copy))).includes("pumicecopyword")).toBe(
+        false,
+      );
+      expect(copy.beforeUpdate).toBe(false);
+    }
+    await core.close();
+  });
+
+  it("after expiry removes copies older than seven days once a newer copy exists", async () => {
+    const dataDir = await createTempDataFolder();
+    const clock = manualClock();
+    const first = startCore(dataDir, { now: clock.now });
+    const mind = await first.createMind({ title: "zirconcopyword" });
+    await first.deleteMind(mind.id);
+    expect(makeLibraryCopy(dataDir, { now: clock.now(), beforeUpdate: true }).outcome).toBe("made");
+    clock.advance(30 * 24 * 60 * 60 * 1000);
+    expect(makeLibraryCopy(dataDir, { now: clock.now() }).outcome).toBe("made");
+    await first.close();
+    clock.advance(2 * 24 * 60 * 60 * 1000);
+    const core = startCore(dataDir, {
+      now: clock.now,
+      libraryCopies: {
+        quietMs: 10,
+        store: {
+          list: async () => libraryCopiesIn(dataDir),
+          make: async ({ replacing }) =>
+            makeLibraryCopy(dataDir, { now: clock.now(), replacing }).outcome,
+          remove: async (ids) => removeLibraryCopies(dataDir, ids),
+          newestGood: async () => newestGoodCopy(dataDir),
+          changedAt: async () => "2000-01-01T00:00:00.000Z",
+        },
+      },
+    });
+    await expect.poll(() => libraryCopiesIn(dataDir).some((copy) => copy.beforeUpdate)).toBe(false);
+    expect(libraryCopiesIn(dataDir).length).toBeGreaterThan(0);
+    expect(
+      libraryCopiesIn(dataDir).every(
+        (copy) => clock.now().getTime() - Date.parse(copy.madeAt) < 7 * 24 * 60 * 60 * 1000,
+      ),
+    ).toBe(true);
+    await core.close();
+  });
   it("is made while the Library is open, has the database's file rights, and leaves nothing unfinished", async () => {
     const dataDir = await library("Harbour");
     const file = join(dataDir, DATABASE_FILE);
