@@ -586,27 +586,11 @@ test("row 7: Meetings — list, recording, writing notes, and finished notes wit
   const home = await realpath(await createDataFolder());
   const bin = await realpath(await createDataFolder());
   const modeFile = join(bin, "mode");
-  const holdNotesFile = join(bin, "hold-notes");
-
-  // Thin wrapper around meetingClaudeCode.mjs that can pause mid-fill via holdNotesFile.
-  const wrapper = join(bin, "meetingWrapper.mjs");
+  const holdNotesFile = `${modeFile}.hold`;
   await writeFile(
-    wrapper,
-    `import { existsSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { setTimeout as sleep } from "node:timers/promises";
-const hold = ${JSON.stringify(holdNotesFile)};
-const run = async () => {
-  if (!process.argv.includes("--version") && !process.argv.includes("auth") && !process.argv.includes("purge")) {
-    while (existsSync(hold)) await sleep(100);
-  }
-  const child = spawn(process.execPath, [${JSON.stringify(join(__dirname, "meetingClaudeCode.mjs"))}, ...process.argv.slice(2)], { stdio: "inherit" });
-  child.on("exit", (code) => process.exit(code ?? 0));
-};
-void run();
-`,
+    join(bin, "claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "meetingClaudeCode.mjs")}" "$@"\n`,
   );
-  await writeFile(join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${wrapper}" "$@"\n`);
   await chmod(join(bin, "claude"), 0o755);
 
   const { app, window } = await launchApp(dataDir, {
@@ -706,10 +690,13 @@ void run();
       .toBe("saved");
 
     // 7c. Notes being written (held via holdNotesFile so "Filling in the note…" shows cleanly).
+    const transcriptDocId = (await meetingsOf()).find((m: Meeting) => m.id === active.id)
+      ?.transcript?.documentId;
+    await writeFile(`${modeFile}.doc`, transcriptDocId ?? "");
     await writeFile(modeFile, "notes");
     await writeFile(holdNotesFile, "1");
     await pointAndClick(window, window.getByTestId("meeting-write-notes"));
-    await window.waitForTimeout(800);
+    await window.waitForTimeout(1500);
     await snap(app, window, "07c-meeting-writing-notes");
 
     // Release hold and wait for finished notes, then open Transcript sheet.
@@ -819,19 +806,22 @@ test("row 8: Note conversation — 6 steps folded/unfolded, long answer, table, 
     await setWindowSize(app, window, WIDTH, HEIGHT);
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
-    const folderId = await window.evaluate(async (files) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
-      await bridge.addDocuments(files, { groupId: folder.id });
-      await bridge.setAgentsEnabled(true);
-      await bridge.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [folder.id, ALL_SHARED_ID],
-        propose: true,
-      });
-      return folder.id;
-    }, paths);
+    const folderId = await window.evaluate(
+      async ({ files, allSharedId }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+        await bridge.addDocuments(files, { groupId: folder.id });
+        await bridge.setAgentsEnabled(true);
+        await bridge.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [folder.id, allSharedId],
+          propose: true,
+        });
+        return folder.id;
+      },
+      { files: paths, allSharedId: ALL_SHARED_ID },
+    );
     await expectReadyDocuments(window, docs.length);
 
     const makeNote = async (title: string, body: string): Promise<string> => {
