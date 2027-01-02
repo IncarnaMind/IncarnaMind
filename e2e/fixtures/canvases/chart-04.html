@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>奥斯陆每月平均气温</title>
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font-family: -apple-system, "PingFang SC", "Helvetica Neue", Arial, sans-serif; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  .sub { font-size: 13px; color: #555; margin: 0 0 16px; }
+  svg { width: 100%; max-width: 720px; height: auto; display: block; }
+  .grid { stroke: #e5e5e5; stroke-width: 1; }
+  .zero { stroke: #8a8a8a; stroke-width: 1; }
+  .tick { font-size: 12px; fill: #555; }
+  .bar { fill: #2a6f97; }
+  .bar:hover { fill: #1d5575; }
+  table { border-collapse: collapse; margin-top: 20px; font-size: 13px; max-width: 720px; width: 100%; }
+  th, td { border-bottom: 1px solid #e5e5e5; padding: 6px 8px; text-align: left; }
+  th { font-weight: 600; color: #333; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .note { font-size: 12px; color: #666; margin-top: 12px; max-width: 720px; }
+</style>
+</head>
+<body>
+<h1>奥斯陆每月平均气温</h1>
+<p class="sub">单位：°C ｜ 数值为约略的气候平均值（近似值，来自记忆中的 1991–2020 常年值，未经核对原始数据）</p>
+
+<svg id="chart" viewBox="0 0 720 420" role="img" aria-label="奥斯陆每月平均气温柱状图"></svg>
+
+<table>
+  <thead><tr><th>月份</th><th class="num">平均气温（°C）</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p class="note">图表说明：柱子从 0°C 基线向上（正值）或向下（负值）延伸；鼠标悬停柱子可查看具体数值。</p>
+
+<script>
+const data = [
+  ["1月", -3.6], ["2月", -3.1], ["3月", 0.7], ["4月", 5.4],
+  ["5月", 10.7], ["6月", 15.2], ["7月", 17.6], ["8月", 16.2],
+  ["9月", 11.6], ["10月", 6.6], ["11月", 1.6], ["12月", -2.2]
+];
+const NS = "http://www.w3.org/2000/svg";
+const W = 720, H = 420;
+const left = 60, right = 700, top = 30, bottom = 360;
+const vMin = -10, vMax = 20;
+const y = v => top + (vMax - v) / (vMax - vMin) * (bottom - top);
+const band = (right - left) / data.length;
+const barW = 36;
+const svg = document.getElementById("chart");
+
+function el(tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// gridlines and y-axis labels
+for (const t of [-10, 0, 10, 20]) {
+  svg.appendChild(el("line", { x1: left, x2: right, y1: y(t), y2: y(t), class: t === 0 ? "zero" : "grid" }));
+  svg.appendChild(el("text", { x: left - 8, y: y(t) + 4, "text-anchor": "end", class: "tick" }, t + "°"));
+}
+
+// bars + hover titles + month labels
+data.forEach(([m, v], i) => {
+  const cx = left + band * i + band / 2;
+  const yTop = Math.min(y(v), y(0));
+  const h = Math.abs(y(v) - y(0));
+  const bar = el("rect", { x: cx - barW / 2, y: yTop, width: barW, height: h, rx: 4, class: "bar" });
+  bar.appendChild(el("title", {}, m + "：" + v.toFixed(1) + "°C"));
+  svg.appendChild(bar);
+  svg.appendChild(el("text", { x: cx, y: bottom + 20, "text-anchor": "middle", class: "tick" }, m));
+});
+
+// table view
+const tbody = document.getElementById("rows");
+data.forEach(([m, v]) => {
+  const tr = document.createElement("tr");
+  tr.innerHTML = "<td>" + m + "</td><td class='num'>" + v.toFixed(1) + "</td>";
+  tbody.appendChild(tr);
+});
+</script>
+</body>
+</html>
