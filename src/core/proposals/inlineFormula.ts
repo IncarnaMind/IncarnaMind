@@ -53,3 +53,55 @@ export function inlineFormulaClose(
   if (/\[(?:\^|=)?\d+\]/.test(paragraph.slice(at, found))) return -1;
   return latexToMathMl(paragraph.slice(at, found), false) !== null ? found : -1;
 }
+
+export interface PlainLook {
+  bold?: true;
+  italic?: true;
+  strike?: true;
+}
+
+const samePlainLook = (a: PlainLook | undefined, b: PlainLook | undefined) =>
+  a?.bold === b?.bold && a?.italic === b?.italic && a?.strike === b?.strike;
+
+/**
+ * Buffers plain slices of a paragraph across non-node markers and flushes them to `wordsIn`,
+ * splitting at emphasis boundaries when `looks` is present so uniform amounts stay whole while
+ * partial emphasis (e.g. plain "$" before bold digits) matches the Note's runs.
+ */
+export function createPlainBuffer<L extends PlainLook>(
+  paragraph: string,
+  looks: readonly L[] | null,
+  wordsIn: (text: string) => readonly string[],
+  push: (word: string, look?: L) => void,
+): { append(from: number, to: number): void; flush(): void } {
+  let plain = "";
+  const offsets: number[] = [];
+  const emit = (text: string, look?: L) => {
+    for (const word of wordsIn(text)) push(word, look);
+  };
+  return {
+    append(from: number, to: number) {
+      if (to <= from) return;
+      plain += paragraph.slice(from, to);
+      if (looks) for (let i = from; i < to; i++) offsets.push(i);
+    },
+    flush() {
+      if (plain === "") return;
+      if (!looks) emit(plain);
+      else {
+        let start = 0;
+        let runLook = looks[offsets[0] ?? 0] ?? ({} as L);
+        for (let i = 1; i <= plain.length; i++) {
+          const nextLook = i < plain.length ? (looks[offsets[i] ?? i] ?? ({} as L)) : undefined;
+          if (i === plain.length || !samePlainLook(runLook, nextLook)) {
+            emit(plain.slice(start, i), runLook);
+            start = i;
+            if (nextLook) runLook = nextLook;
+          }
+        }
+      }
+      plain = "";
+      offsets.length = 0;
+    },
+  };
+}

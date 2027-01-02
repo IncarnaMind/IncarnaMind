@@ -111,7 +111,7 @@ export function buildProposeResultBody(params: {
       : t("agents.propose.wroteWaiting", { names: params.wroteText })
     : undefined;
   const placed = formatProposePlaced(written, applied, t);
-  const droppedRemoved = formatDroppedSentences(params.dropped, t);
+  const droppedRemoved = applied ? formatDroppedSentences(params.dropped, t) : undefined;
   const removed = [params.removed, params.removedShown, droppedRemoved].filter(Boolean).join(" ");
   const paragraphByBlock = new Map(
     written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),

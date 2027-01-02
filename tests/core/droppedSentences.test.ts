@@ -275,6 +275,8 @@ describe("dropped sentences on immediate propose_changes with nothing selected",
     const p1 =
       "Revenue was $40 million. Cold-chain freight brought in $19.6 million. Retail stores grew by 8%. Exports doubled in Q3.";
     const p2 = "This whole paragraph is removed on purpose.";
+    const p3 =
+      "Unchanged closing paragraph kept long enough so the note stays well under half rewritten when earlier sentences change, keeping the edit applied at once for this check.";
     const calls: { twoDropped: AgentToolResult | null; threeDropped: AgentToolResult | null } = {
       twoDropped: null,
       threeDropped: null,
@@ -305,18 +307,24 @@ describe("dropped sentences on immediate propose_changes with nothing selected",
       makePlainDoc([
         { id: "blk-1", text: p1 },
         { id: "blk-2", text: p2 },
-        { id: "blk-3", text: "Unchanged closing paragraph." },
+        { id: "blk-3", text: p3 },
       ]),
     );
     await askAndWait("Update revenue and remove the second paragraph.");
 
     const twoBody = structuredOf(calls.twoDropped);
+    expect(twoBody.status).toBe("applied");
     expect(twoBody.removed).toBe(
-      translate("en", "agents.propose.droppedSentence.one", {
-        quote: "Cold-chain freight brought in $19.6 million.",
-        paragraph: "¶1",
-      }),
+      `${translate("en", "agents.propose.removedShown.one", { names: "¶2" })} ${translate(
+        "en",
+        "agents.propose.droppedSentence.one",
+        {
+          quote: "Cold-chain freight brought in $19.6 million.",
+          paragraph: "¶1",
+        },
+      )}`,
     );
+    expect(twoBody.removed).not.toContain(p2);
 
     // Three dropped sentences -> .other with count: 2.
     const {
@@ -343,11 +351,13 @@ describe("dropped sentences on immediate propose_changes with nothing selected",
       mind2.id,
       makePlainDoc([
         { id: "blk-1", text: p1 },
-        { id: "blk-2", text: "Unchanged closing paragraph." },
+        { id: "blk-2", text: p3 },
       ]),
     );
     await ask2("Update revenue.");
-    expect(structuredOf(calls.threeDropped).removed).toBe(
+    const threeBody = structuredOf(calls.threeDropped);
+    expect(threeBody.status).toBe("applied");
+    expect(threeBody.removed).toBe(
       translate("en", "agents.propose.droppedSentence.other", {
         quote: "Cold-chain freight brought in $19.6 million.",
         count: 2,
@@ -441,6 +451,30 @@ describe("dropped sentences on immediate propose_changes with nothing selected",
             text: "Revenue for the quarter reached 48.2 million yuan. Cold-chain freight brought in 19.6 million yuan.",
           },
         ],
+      },
+      {
+        label: "translated English to Russian",
+        initial: [
+          {
+            id: "blk-1",
+            text: "Revenue for the quarter reached $48.2 million. Cold-chain freight brought in $19.6 million.",
+          },
+          { id: "blk-2", text: "Notes for the board stay here." },
+        ],
+        changes: [
+          {
+            paragraph: "¶1",
+            text: "Выручка за квартал составила 48,2 миллиона долларов. Холодовая логистика принесла 19,6 миллиона долларов.",
+          },
+        ],
+      },
+      {
+        label: "single-sentence paragraph rewritten in place",
+        initial: [
+          { id: "blk-1", text: "Bullet to rewrite." },
+          { id: "blk-2", text: "Notes for the board stay here." },
+        ],
+        changes: [{ paragraph: "¶1", text: "Bullet rewritten." }],
       },
       {
         label: "sentence moved to a new paragraph in the same call",

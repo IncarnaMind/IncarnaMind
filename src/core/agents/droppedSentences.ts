@@ -137,8 +137,11 @@ export function droppedSentences(
     const was = comparableSentence(plainWords(paragraph.text));
     const now = comparableSentence(plainChangeText(change, inTable));
     if (was === "" || inDifferentLanguages(was, now)) continue;
+    const pieces = sentencePieces(was);
+    // Rewriting a single-sentence paragraph in place is a reword, not a dropped sibling sentence.
+    if (pieces.length < 2) continue;
     let missedHere = false;
-    for (const piece of sentencePieces(was)) {
+    for (const piece of pieces) {
       const words = plainWordsOf(piece.display);
       if (words.length === 0) continue;
       const need = new Map<string, number>();

@@ -290,7 +290,7 @@ export function conversationFilesPromptOf(
     ...(quote !== "" || empty || wholeNoteCheck || preloadedCheckTask !== undefined
       ? []
       : [
-          "After you have written something in this conversation, a request that names no place (“shorter”, “more formal”, “translate it”, “delete it”) is only about what you last wrote, never the whole note.",
+          "A follow-up that names no place (“shorter”, “more formal”, “translate it”, “delete it”) is about the piece of text this conversation has been working on: what you added, or the part they last asked you to change. Leave their other text as it is.",
         ]),
     ...(quote === "" && empty
       ? ["This note is empty (no version needed)."]

@@ -155,6 +155,20 @@ describe("unchanged dollar amounts and non-node markers in newParagraphs", () =>
     doc.destroy();
   });
 
+  it("keeps partial emphasis (plain '$' before bold digits) intact and unmarked as AI text", () => {
+    const { doc, blocks } = makeDoc([
+      { text: "Acme reported revenue of $" },
+      { text: "48.2", attrs: { bold: true } },
+      { text: " million.", attrs: { bold: null } },
+    ]);
+    applyRewrite(doc, blocks, "Acme Inc reported revenue of $**48.2** million.");
+    const boldRun = runsOf(blocks).find((run) => run.text === "48.2");
+    expect(boldRun?.attrs.bold).toBe(true);
+    expect(GENERATED_MARK in (boldRun?.attrs ?? {})).toBe(false);
+    expect(aiMarkedText(blocks)).toBe("Inc ");
+    doc.destroy();
+  });
+
   it("keeps US$ and A$ amounts unmarked", () => {
     const { doc, blocks } = makeDoc([{ text: "Acme booked US$48.2 million and A$12 million." }]);
     applyRewrite(doc, blocks, "Acme Inc booked US$48.2 million and A$12 million.");

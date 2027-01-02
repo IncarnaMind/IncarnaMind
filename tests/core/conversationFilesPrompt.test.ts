@@ -578,6 +578,15 @@ describe("short conversation-files request text (#4392)", () => {
     expect(lastLine("把 revenue 改成 营收")).toBe(
       `Reply in the language their request is written in. ${tail}`,
     );
+    expect(lastLine("Please explain what こんにちは means.")).toBe(
+      `Reply in the language their request is written in. ${tail}`,
+    );
+    expect(lastLine("Please explain what 안녕하세요 means.")).toBe(
+      `Reply in the language their request is written in. ${tail}`,
+    );
+    expect(lastLine("Объясни выражение to be or not to be")).toBe(
+      `Reply in the language their request is written in. ${tail}`,
+    );
     expect(lastLine('请把 "Revenue for the quarter was $40 million." 改短一点')).toBe(
       `Reply in Chinese. ${tail}`,
     );
@@ -592,7 +601,7 @@ describe("short conversation-files request text (#4392)", () => {
 
   it("includes the follow-up scope line only on non-empty, unselected, non-check requests", () => {
     const line =
-      "After you have written something in this conversation, a request that names no place (“shorter”, “more formal”, “translate it”, “delete it”) is only about what you last wrote, never the whole note.";
+      "A follow-up that names no place (“shorter”, “more formal”, “translate it”, “delete it”) is about the piece of text this conversation has been working on: what you added, or the part they last asked you to change. Leave their other text as it is.";
     expect(plainPrompt({ empty: false, quote: "" })).toContain(line);
     expect(plainPrompt({ empty: false, quote: "Revenue was $40 million." })).not.toContain(line);
     expect(plainPrompt({ empty: true, quote: "" })).not.toContain(line);

@@ -129,7 +129,7 @@ import {
   splitWords,
   wordsOf,
 } from "./diff";
-import { inlineFormulaClose, selectionFormulas } from "./inlineFormula";
+import { createPlainBuffer, inlineFormulaClose, selectionFormulas } from "./inlineFormula";
 import { keptComments, withoutProposals } from "./newWordMarks";
 import {
   CITING,
@@ -1354,28 +1354,9 @@ function newParagraphs(
     const looks = emphasis?.looks.some((look) => look.bold || look.italic || look.strike)
       ? emphasis.looks
       : null;
-    let plain = "";
-    const plainOffsets: number[] = [];
-    const appendPlain = (from: number, to: number) => {
-      if (to <= from) return;
-      plain += paragraph.slice(from, to);
-      if (looks) for (let i = from; i < to; i++) plainOffsets.push(i);
-    };
-    const flushPlain = () => {
-      if (plain === "") return;
-      let offset = 0;
-      for (const word of wordsIn(plain)) {
-        const atOffset = looks ? (plainOffsets[offset] ?? offset) : offset;
-        tokens.push({
-          key: keyOf.text(word),
-          text: word,
-          ...(looks && { look: looks[atOffset] ?? {} }),
-        });
-        offset += word.length;
-      }
-      plain = "";
-      plainOffsets.length = 0;
-    };
+    const buffer = createPlainBuffer(paragraph, looks, wordsIn, (word, look) => {
+      tokens.push({ key: keyOf.text(word), text: word, ...(look && { look }) });
+    });
     markers.lastIndex = 0;
     let at = 0;
     for (let match = markers.exec(paragraph); match !== null; match = markers.exec(paragraph)) {
@@ -1388,10 +1369,10 @@ function newParagraphs(
       if ((match[0] === "$" && close <= after) || (missing !== undefined && marksLeft === 0)) {
         continue;
       }
-      appendPlain(at, match.index);
+      buffer.append(at, match.index);
       at = after;
       if (match[0] === "$") {
-        flushPlain();
+        buffer.flush();
         const formula = paragraph.slice(at, close);
         tokens.push({
           key: keyOf.math(formula),
@@ -1400,17 +1381,17 @@ function newParagraphs(
         at = close + 1;
         markers.lastIndex = at;
       } else if (match[0] === "\n") {
-        flushPlain();
+        buffer.flush();
         tokens.push({ key: keyOf.break(), node: { name: BREAK, attributes: {} } });
       } else if (missing !== undefined) {
-        flushPlain();
+        buffer.flush();
         marksLeft--;
         tokens.push({ key: keyOf.missing(), node: { name: MISSING_NUMBER_NODE, attributes: {} } });
       } else if (footnote !== undefined || citation !== undefined) {
         const n = Number(footnote ?? citation);
         const node = footnote !== undefined ? footnoteNode(n) : citationNode(n);
         if (node) {
-          flushPlain();
+          buffer.flush();
           tokens.push(node);
         } else {
           notes.unmatchedMarkers++;
@@ -1423,15 +1404,15 @@ function newParagraphs(
       } else if (figure !== undefined) {
         const node = figureNode(Number(figure));
         if (node) {
-          flushPlain();
+          buffer.flush();
           tokens.push(node);
         } else {
           notes.unmatchedMarkers++;
         }
       }
     }
-    appendPlain(at, paragraph.length);
-    flushPlain();
+    buffer.append(at, paragraph.length);
+    buffer.flush();
     return alreadyAfterStop
       ? placeTokensBeforeTheStop(tokens, selection, alreadyAfterStop, droppedRepeats)
       : tokens;
