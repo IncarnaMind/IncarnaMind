@@ -703,10 +703,6 @@ for (const language of ["en", "zh-CN"] as const)
           });
           if (ending === "commit") {
             await cdp.send("Input.insertText", { text: "潮汐" });
-            const afterCommit = await savedAsShown(window, id);
-            console.log(
-              `[UNDERLINE_PROBE os=${process.platform} lang=${language}] ${JSON.stringify(afterCommit)}`,
-            );
             await window.keyboard.type("x");
             const visible = await editor.evaluate(
               (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.textContent,

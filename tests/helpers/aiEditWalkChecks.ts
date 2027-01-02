@@ -571,7 +571,9 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
   const afterTbs = collectShownTextblocks(afterSnap.doc);
   const beforeTbs = collectShownTextblocks(beforeSnap.doc);
 
-  // 3a: No amount in the Note newly acquires split User/AI ownership
+  // 3a: No amount in the Note newly acquires split User/AI ownership (checked on applied text;
+  // waiting block replacements carry a temporary `generated` sentinel cleared on Accept)
+  const isWaiting = status === "waiting";
   const countSplitAmounts = (tbs: readonly TextblockRuns[]): Set<string> => {
     const split = new Set<string>();
     for (const tb of tbs) {
@@ -585,19 +587,21 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
     }
     return split;
   };
-  const beforeSplitAmounts = countSplitAmounts(beforeTbs);
-  for (const tb of afterTbs) {
-    for (const m of tb.text.matchAll(AMOUNT_RE)) {
-      const at = m.index ?? 0;
-      const slice = tb.chars.slice(at, at + m[0].length);
-      const hasUser = slice.some((c) => !c.generated);
-      const hasAi = slice.some((c) => c.generated);
-      if (hasUser && hasAi && !beforeSplitAmounts.has(`${tb.blockId ?? "?"}:${m[0]}`)) {
-        push(
-          "C3_amount_split_ownership",
-          `Amount "${m[0]}" has split User/AI ownership in "${tb.text.slice(0, 140)}"`,
-        );
-        break;
+  if (!isWaiting) {
+    const beforeSplitAmounts = countSplitAmounts(beforeTbs);
+    for (const tb of afterTbs) {
+      for (const m of tb.text.matchAll(AMOUNT_RE)) {
+        const at = m.index ?? 0;
+        const slice = tb.chars.slice(at, at + m[0].length);
+        const hasUser = slice.some((c) => !c.generated);
+        const hasAi = slice.some((c) => c.generated);
+        if (hasUser && hasAi && !beforeSplitAmounts.has(`${tb.blockId ?? "?"}:${m[0]}`)) {
+          push(
+            "C3_amount_split_ownership",
+            `Amount "${m[0]}" has split User/AI ownership in "${tb.text.slice(0, 140)}"`,
+          );
+          break;
+        }
       }
     }
   }
@@ -630,27 +634,29 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
         // "not mostly rewritten": at least 40% of User words still present
         if (keptWordCount / beforeWords.length < 0.4) continue;
 
-        // Check User amounts still present stay 100% User
-        for (const am of btb.text.matchAll(AMOUNT_RE)) {
-          const at = am.index ?? 0;
-          if (!isAllUserAt(btb, at, am[0].length)) continue;
-          const amountStr = am[0];
-          // Find unique occurrence in editedAfterTbs
-          const matchingTbs = editedAfterTbs.filter((t) => t.text.includes(amountStr));
-          if (matchingTbs.length === 1) {
-            const targetTb = matchingTbs[0];
-            if (targetTb) {
-              const firstIdx = targetTb.text.indexOf(amountStr);
-              const lastIdx = targetTb.text.lastIndexOf(amountStr);
-              if (
-                firstIdx >= 0 &&
-                firstIdx === lastIdx &&
-                !isAllUserAt(targetTb, firstIdx, amountStr.length)
-              ) {
-                push(
-                  "C3_amount_marked_ai",
-                  `Unchanged User amount "${amountStr}" marked as AI in "${targetTb.text.slice(0, 140)}"`,
-                );
+        // Check User amounts still present stay 100% User (on applied edits)
+        if (!isWaiting) {
+          for (const am of btb.text.matchAll(AMOUNT_RE)) {
+            const at = am.index ?? 0;
+            if (!isAllUserAt(btb, at, am[0].length)) continue;
+            const amountStr = am[0];
+            // Find unique occurrence in editedAfterTbs
+            const matchingTbs = editedAfterTbs.filter((t) => t.text.includes(amountStr));
+            if (matchingTbs.length === 1) {
+              const targetTb = matchingTbs[0];
+              if (targetTb) {
+                const firstIdx = targetTb.text.indexOf(amountStr);
+                const lastIdx = targetTb.text.lastIndexOf(amountStr);
+                if (
+                  firstIdx >= 0 &&
+                  firstIdx === lastIdx &&
+                  !isAllUserAt(targetTb, firstIdx, amountStr.length)
+                ) {
+                  push(
+                    "C3_amount_marked_ai",
+                    `Unchanged User amount "${amountStr}" marked as AI in "${targetTb.text.slice(0, 140)}"`,
+                  );
+                }
               }
             }
           }
@@ -674,7 +680,7 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
               `Unchanged User word "${sp.text}" lost ${sp.markType}(${sp.keyAttr}) in "${targetTb.text.slice(0, 140)}"`,
             );
           }
-          if (!isAllUserAt(targetTb, idx, sp.text.length)) {
+          if (!isWaiting && !isAllUserAt(targetTb, idx, sp.text.length)) {
             push(
               "C3_user_word_marked_ai",
               `Unchanged User styled word "${sp.text}" marked as AI in "${targetTb.text.slice(0, 140)}"`,
@@ -683,22 +689,24 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
         }
 
         // Check unique plain User words stay User (skip short ambiguous words)
-        const wordFreq = new Map<string, number>();
-        for (const w of beforeWords) wordFreq.set(w, (wordFreq.get(w) ?? 0) + 1);
-        for (const w of beforeWords) {
-          if ((wordFreq.get(w) ?? 0) > 1) continue;
-          const matchingTbs = editedAfterTbs.filter((t) => t.text.includes(w));
-          if (matchingTbs.length !== 1) continue;
-          const targetTb = matchingTbs[0];
-          if (!targetTb) continue;
-          const idx = targetTb.text.indexOf(w);
-          if (idx < 0 || idx !== targetTb.text.lastIndexOf(w)) continue;
-          if (!isAllUserAt(targetTb, idx, w.length)) {
-            push(
-              "C3_user_word_marked_ai",
-              `Unchanged User word "${w}" marked as AI in "${targetTb.text.slice(0, 140)}"`,
-            );
-            break;
+        if (!isWaiting) {
+          const wordFreq = new Map<string, number>();
+          for (const w of beforeWords) wordFreq.set(w, (wordFreq.get(w) ?? 0) + 1);
+          for (const w of beforeWords) {
+            if ((wordFreq.get(w) ?? 0) > 1) continue;
+            const matchingTbs = editedAfterTbs.filter((t) => t.text.includes(w));
+            if (matchingTbs.length !== 1) continue;
+            const targetTb = matchingTbs[0];
+            if (!targetTb) continue;
+            const idx = targetTb.text.indexOf(w);
+            if (idx < 0 || idx !== targetTb.text.lastIndexOf(w)) continue;
+            if (!isAllUserAt(targetTb, idx, w.length)) {
+              push(
+                "C3_user_word_marked_ai",
+                `Unchanged User word "${w}" marked as AI in "${targetTb.text.slice(0, 140)}"`,
+              );
+              break;
+            }
           }
         }
       }
