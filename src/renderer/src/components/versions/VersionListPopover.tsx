@@ -1,5 +1,5 @@
 import { flip, offset, shift } from "@floating-ui/dom";
-import { type KeyboardEvent, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ItemVersion, ItemVersionList, VersionTarget } from "../../../../core/api";
 import { type FoldedVersionRow, foldAutosaves } from "../../../../core/versions/folding";
 import { Popover } from "../../editor/Popover";
@@ -115,6 +115,17 @@ export function VersionListPopover({
   };
 
   const firstVisibleId = groups[0]?.rows[0]?.version.id ?? null;
+  useLayoutEffect(() => {
+    if (firstVisibleId === null) return;
+    const active = document.activeElement;
+    if (
+      (active === document.body || active === document.documentElement) &&
+      firstRow.current &&
+      panel.current?.closest(":popover-open")
+    ) {
+      firstRow.current.focus({ preventScroll: true });
+    }
+  }, [firstVisibleId]);
   const formatNum = (n: number) => new Intl.NumberFormat(language).format(n);
 
   const renderRow = (version: ItemVersion) => {

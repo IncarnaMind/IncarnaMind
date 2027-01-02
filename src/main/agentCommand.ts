@@ -451,8 +451,6 @@ export function openPersistentJsonProcess(
     stdout.removeListener("data", onData);
     stdout.resume();
     kill();
-    child.removeListener("error", onChildError);
-    stdin.removeListener("error", onStdinError);
     notifyDead();
     if (current) {
       current.reject(
@@ -461,7 +459,10 @@ export function openPersistentJsonProcess(
           : new Error(`${agent} could not complete the request.`),
       );
     }
-    closing = drained(child, closed, agent);
+    closing = drained(child, closed, agent).finally(() => {
+      child.removeListener("error", onChildError);
+      stdin.removeListener("error", onStdinError);
+    });
     return closing;
   };
 

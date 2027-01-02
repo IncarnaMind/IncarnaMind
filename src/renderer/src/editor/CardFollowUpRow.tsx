@@ -68,13 +68,13 @@ export function ChangeCardFollowUp({
       return;
     }
     if (prev && !showingStatus) {
+      keepFocusInCard.current = false;
       const active = document.activeElement;
       if (
-        keepFocusInCard.current ||
         active === document.body ||
+        active === document.documentElement ||
         (active !== null && rootRef.current?.contains(active))
       ) {
-        keepFocusInCard.current = false;
         if (inputRef.current) {
           inputRef.current.focus({ preventScroll: true });
         } else {

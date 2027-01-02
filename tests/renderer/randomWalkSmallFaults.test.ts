@@ -32,7 +32,7 @@ const emptySelection = () => ({
   collapse() {},
   setBaseAndExtent() {},
 });
-Object.assign(view, { getSelection: emptySelection });
+Object.assign(view, { getSelection: emptySelection, reportError: () => undefined });
 Object.defineProperty(page, "getSelection", { value: emptySelection, configurable: true });
 Object.defineProperty(page, "defaultView", { value: view, configurable: true });
 
@@ -143,6 +143,12 @@ const {
 } = await import(slideEditorPath);
 
 const homePanePath = "../../src/renderer/src/components/home/HomePane.tsx";
+const versionListPath = "../../src/renderer/src/components/versions/VersionListPopover.tsx";
+const {
+  VersionListPopover,
+}: {
+  VersionListPopover: (props: Record<string, unknown>) => unknown;
+} = await import(versionListPath);
 const { HomePane }: { HomePane: () => unknown } = await import(homePanePath);
 
 afterEach(() => {
@@ -226,9 +232,131 @@ describe("Small faults found by seeds 140-179", () => {
     ) as HTMLInputElement;
     expect(document.activeElement).toBe(inputAfter);
 
+    // If the user explicitly moves focus elsewhere while working, finishing does not steal focus back.
+    const elsewhere = document.createElement("input");
+    document.body.appendChild(elsewhere);
+    await act(async () => {
+      root.render(
+        createElement(ChangeCardFollowUp as never, {
+          ...props,
+          followUp: { phase: "working", agent: "Claude Code", problem: null },
+        }),
+      );
+    });
+    elsewhere.focus();
+    await act(async () => {
+      root.render(createElement(ChangeCardFollowUp as never, { ...props, followUp: null }));
+    });
+    expect(document.activeElement).toBe(elsewhere);
+
     await act(async () => {
       root.unmount();
     });
+  });
+
+  // Seed 160 step 269: reloading versions while VersionListPopover is open must not leave focus on document.body.
+  test("VersionListPopover restores focus to the top row if reloading unmounts the focused version row", async () => {
+    const host = document.createElement("div");
+    const anchor = document.createElement("button");
+    document.body.appendChild(anchor);
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const openSet = new WeakSet<Element>();
+    const proto = view.HTMLElement.prototype as HTMLElement & {
+      showPopover?: () => void;
+      hidePopover?: () => void;
+    };
+    const origShow = proto.showPopover;
+    const origHide = proto.hidePopover;
+    const origMatches = proto.matches;
+    const origClosest = proto.closest;
+    proto.showPopover = function () {
+      openSet.add(this as unknown as Element);
+    };
+    proto.hidePopover = function () {
+      openSet.delete(this as unknown as Element);
+    };
+    Reflect.set(proto, "matches", function (this: Element, selector: string) {
+      if (selector === ":popover-open") return openSet.has(this);
+      return origMatches?.call(this, selector) ?? false;
+    });
+    Reflect.set(proto, "closest", function (this: Element, selector: string) {
+      if (selector === ":popover-open") {
+        let cur: Element | null = this;
+        while (cur) {
+          if (openSet.has(cur)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      }
+      return origClosest?.call(this, selector) ?? null;
+    });
+    const makeVersion = (id: string, number: number, current: boolean, createdAt: string) => ({
+      id,
+      number,
+      name: null,
+      actor: "user",
+      current,
+      createdAt,
+      canRename: true,
+      check: null,
+    });
+    const target = { kind: "mind", id: "mind-v" };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(VersionListPopover as never, {
+            anchor,
+            target,
+            list: {
+              target,
+              storeKind: "mind",
+              numbered: true,
+              readOnlyHistory: false,
+              versions: [makeVersion("v6", 6, true, "2027-01-02T07:00:00.000Z")],
+            },
+            activeVersionId: null,
+            onSelect: () => undefined,
+            onClose: () => undefined,
+          }),
+        );
+      });
+      const v6Button = host.querySelector('[data-version-id="v6"] button') as HTMLButtonElement;
+      expect(v6Button).not.toBeNull();
+      v6Button.focus();
+      expect(document.activeElement).toBe(v6Button);
+
+      // Simulate reload(true) returning a new head version v7 that replaces/folds v6.
+      await act(async () => {
+        root.render(
+          createElement(VersionListPopover as never, {
+            anchor,
+            target,
+            list: {
+              target,
+              storeKind: "mind",
+              numbered: true,
+              readOnlyHistory: false,
+              versions: [makeVersion("v7", 7, true, "2027-01-02T07:01:00.000Z")],
+            },
+            activeVersionId: null,
+            onSelect: () => undefined,
+            onClose: () => undefined,
+          }),
+        );
+      });
+      const v7Button = host.querySelector('[data-version-id="v7"] button') as HTMLButtonElement;
+      expect(v7Button).not.toBeNull();
+      expect(document.activeElement).toBe(v7Button);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      proto.showPopover = origShow;
+      proto.hidePopover = origHide;
+      proto.matches = origMatches;
+      proto.closest = origClosest;
+    }
   });
 
   // Point 5 (Seed 148)

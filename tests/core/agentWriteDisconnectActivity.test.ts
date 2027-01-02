@@ -268,17 +268,26 @@ describe("agent write activity across cooperative turn pauses", () => {
     });
     const agent = await connectLegacyAgent(launch);
     try {
-      noteInteractiveEdit();
-      void inCheckTurn(() => spinMs(6));
-      const revokeDone = new Promise<void>((resolve) => {
-        setTimeout(() => {
-          void core.updateAgent(pairing.id, { folderIds: [] }).then(() => resolve());
-        }, 5);
-      });
-      const result = await agent.callTool({
+      // Warm up the MCP connection so the next tool frame arrives immediately over the local socket.
+      await agent.callTool({ name: "list_minds", arguments: {} });
+      // Hold the main thread for 50 ms while the MCP shim writes read_mind to the socket; as soon
+      // as the spin ends, read_mind passes its initial scope check and enters inCheckTurnGuarded's
+      // 40 ms typing pause, during which revoke runs 15 ms in before delivery.
+      let revokeDone: Promise<unknown> | null = null;
+      const callPromise = agent.callTool({
         name: "read_mind",
         arguments: { mindId: note.id },
       });
+      noteInteractiveEdit();
+      void inCheckTurn(() => {
+        spinMs(50);
+        noteInteractiveEdit();
+        setTimeout(() => {
+          revokeDone = core.updateAgent(pairing.id, { folderIds: [] });
+        }, 15);
+      });
+      const result = await callPromise;
+      await expect.poll(() => revokeDone !== null).toBe(true);
       await revokeDone;
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result)).not.toContain("420k");

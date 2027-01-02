@@ -354,6 +354,7 @@ export function NoteConversationBody({
       lastScrollTop.current = element.scrollTop;
     });
     observer.observe(element);
+    for (const child of element.children) observer.observe(child, { box: "border-box" });
     sizes.current = observer;
     element.addEventListener("scroll", scrolled, { passive: true });
     return () => {
@@ -364,9 +365,8 @@ export function NoteConversationBody({
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: observe turn rows only when the turn list or conversation changes.
   useLayoutEffect(() => {
-    for (const child of body.current?.children ?? []) {
+    for (const child of body.current?.children ?? [])
       sizes.current?.observe(child, { box: "border-box" });
-    }
   }, [displayedTurns?.length, conversationId, mindId]);
 
   return (

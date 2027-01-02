@@ -12,7 +12,7 @@ import { ChevronRightLineIcon } from "../icons";
 type Translate = ReturnType<typeof useT>;
 
 const VIRTUAL_THRESHOLD = 40;
-const VIRTUAL_ROW_PX = 24;
+const VIRTUAL_ROW_PX = 22;
 const VIRTUAL_VIEWPORT_PX = 280;
 const VIRTUAL_OVERSCAN = 6;
 

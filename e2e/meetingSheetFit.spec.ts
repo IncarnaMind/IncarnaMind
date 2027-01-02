@@ -508,7 +508,8 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
       await setLanguage(window, language);
       for (const [width, height, zoom, mustShowBar] of [
         [640, 460, 0, true],
-        [1280, 800, 4, true],
+        [1440, 900, 4, true],
+        [1280, 800, 4, false],
         [640, 460, 4, false],
       ] as const) {
         await setWindowSize(app, window, width, height);

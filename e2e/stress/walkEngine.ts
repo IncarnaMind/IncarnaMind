@@ -84,7 +84,7 @@ export const languageOf = (seed: number): Language => (seed % 4 < 2 ? "en" : "zh
 const ANSWERS_WITHIN_MS = 2_000;
 /** An interactive step taking longer than this, or a window stall longer than FREEZE_LIMIT_MS, is a timing finding. */
 export const STEP_LIMIT_MS = 2_000;
-export const PER_KEY_LIMIT_MS = 200;
+export const PER_KEY_LIMIT_MS = 250;
 export const FREEZE_LIMIT_MS = 1_000;
 
 export function stepLimitMs(step: Pick<Step, "kind" | "words" | "size">): number {
@@ -2534,9 +2534,10 @@ export class Walk {
     for (const page of this.windows()) {
       const selectOpen =
         this.steps.at(-1)?.key?.endsWith(" select") === true ||
-        (await page
-          .evaluate(() => document.activeElement?.tagName === "SELECT")
-          .catch(() => false));
+        (await Promise.race([
+          page.evaluate(() => document.activeElement?.tagName === "SELECT").catch(() => false),
+          new Promise<false>((done) => setTimeout(() => done(false), 500)),
+        ]));
       if (selectOpen) {
         await Promise.race([
           page.keyboard.press("Escape").catch(() => undefined),

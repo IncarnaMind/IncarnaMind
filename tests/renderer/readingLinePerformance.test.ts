@@ -304,7 +304,7 @@ describe("ReadingLine 228-Document re-render cost (Seed 179)", () => {
     expect(list?.hasAttribute("data-virtual")).toBe(true);
     await act(async () => {
       if (list) {
-        list.scrollTop = 200 * 24;
+        list.scrollTop = 200 * 22;
         list.dispatchEvent(new Event("scroll"));
       }
     });
@@ -315,30 +315,38 @@ describe("ReadingLine 228-Document re-render cost (Seed 179)", () => {
       host.querySelector('[data-testid="note-column-reading-doc"][data-document-id="doc-0"]'),
     ).toBeNull();
 
-    // Unrelated updates to an active turn do not re-render unchanged turns' ReadingLine DOM nodes.
-    const doc200Before = host.querySelector(
-      '[data-testid="note-column-reading-doc"][data-document-id="doc-200"]',
-    );
+    // Unrelated updates to documents do not re-render closed ReadingLine components (count via Profiler).
+    const probeHost = document.createElement("div");
+    document.body.appendChild(probeHost);
+    const probeRoot = createRoot(probeHost);
+    const { ReadingLine } = await import("../../src/renderer/src/components/noteAsk/ReadingLine");
+    const stableReading = makeReading(228);
+    let closedRenders = 0;
     await act(async () => {
-      useNoteAsks.setState({
-        byConversation: {
-          [CONV_ID]: {
-            conversationId: CONV_ID,
-            mindId: MIND_ID,
-            pairingId: PAIRING_ID,
-            agent: "Claude Code",
-            turnId: "turn-26",
-            state: "working",
-            changed: 99,
-            questions: [],
-            startedAt: 0,
-          } as never,
-        },
-      });
+      probeRoot.render(
+        createElement(
+          Profiler,
+          {
+            id: "closed-reading-line",
+            onRender: () => {
+              closedRenders += 1;
+            },
+          },
+          createElement(ReadingLine, { reading: stableReading }),
+        ),
+      );
     });
-    expect(
-      host.querySelector('[data-testid="note-column-reading-doc"][data-document-id="doc-200"]'),
-    ).toBe(doc200Before);
+    expect(closedRenders).toBe(1);
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        useAppStore.setState({ documents: makeDocs(600) });
+      });
+    }
+    expect(closedRenders).toBe(1);
+    await act(async () => {
+      probeRoot.unmount();
+    });
+    probeHost.remove();
 
     await act(async () => {
       root.unmount();

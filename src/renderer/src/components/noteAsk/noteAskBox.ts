@@ -50,7 +50,7 @@ export function watchDrawnNoteAskBox(page: ParentNode, changed: () => void): () 
   const observed = new Set<Element>();
   const sizes = new ResizeObserver(changed);
   const follow = () => {
-    const next = new Set<Element>();
+    const next = new Set<Element>([foot]);
     const box = drawnNoteAskBox(page);
     if (box) next.add(box);
     for (const part of page.querySelectorAll(FOOT_PARTS)) next.add(part);
