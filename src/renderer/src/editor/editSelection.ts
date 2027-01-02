@@ -5,8 +5,11 @@
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
-import { FOOTNOTE_NODE, type TextPlace } from "../../../core/api";
+import { FOOTNOTE_NODE, PROPOSAL_ATTRIBUTE, type TextPlace } from "../../../core/api";
+import { readProposalAttribute } from "../../../shared/proposals";
+import { inHiddenBlock } from "./hiddenProposalRanges";
 import { VisibleTextSelection } from "./myNotes";
+import { hiddenProposalRanges, visibleTextBetween } from "./proposalRewrites";
 
 export { QUOTE_CHARACTERS, quoteOf } from "../../../shared/naming";
 
@@ -16,6 +19,10 @@ export interface EditSelection {
   to: TextPlace;
   /** As the core compares it: an inline node as U+FFFC, a line per paragraph or heading. */
   text: string;
+  /** As the User sees and quotes it (new words, never struck or hidden originals), a line per block. */
+  quote: string;
+  /** Block ids touched by the selection, in document order. */
+  blockIds: readonly string[];
   /** Where it is in the editor. */
   range: { from: number; to: number };
 }
@@ -69,25 +76,41 @@ export function selectionForEdit(
     if (to > start - parentOffset + holder.content.size) return null;
     const read = readBlock(holder, start - parentOffset, from, to);
     const id: unknown = holder.attrs.id;
-    return typeof id !== "string" || read.text.trim() === ""
+    const quote = visibleTextBetween(state, from, to, "\n");
+    return typeof id !== "string" || read.text.trim() === "" || quote.trim() === ""
       ? null
       : {
           from: { blockId: id, offset: read.from },
           to: { blockId: id, offset: read.to },
           text: read.text,
+          quote,
+          blockIds: [id],
           range: { from, to },
         };
   }
-  const blocks: { id: string; from: number; to: number; text: string }[] = [];
+  const hidden = hiddenProposalRanges(state);
+  const blocks: {
+    id: string;
+    from: number;
+    to: number;
+    text: string;
+    quote: string;
+    deleted: boolean;
+  }[] = [];
   let refused = false;
   state.doc.nodesBetween(from, to, (node, pos) => {
     if (refused) return false;
     if (node.type.name === "answer" && node.attrs.status === "streaming") refused = true;
     if (refused || NOT_EDITED.has(node.type.name)) return false;
     if (!node.isTextblock) return true;
+    if (inHiddenBlock(hidden, pos)) return false;
     const id: unknown = node.attrs.id;
     if (TEXT_BLOCKS.has(node.type.name) && typeof id === "string") {
-      blocks.push({ id, ...readBlock(node, pos + 1, from, to) });
+      const bStart = pos + 1;
+      const bEnd = pos + node.nodeSize - 1;
+      const deleted = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "delete";
+      const quote = visibleTextBetween(state, Math.max(bStart, from), Math.min(bEnd, to), "\n");
+      blocks.push({ id, ...readBlock(node, bStart, from, to), quote, deleted });
     }
     return false;
   });
@@ -95,11 +118,20 @@ export function selectionForEdit(
   const last = blocks.at(-1);
   if (refused || !first || !last) return null;
   const text = blocks.map((block) => block.text).join("\n");
-  if (text.trim() === "") return null;
+  const keptBlocks = blocks.some((block) => !block.deleted && block.quote.trim() !== "")
+    ? blocks.filter((block) => !block.deleted)
+    : blocks;
+  const quote = keptBlocks
+    .map((block) => block.quote)
+    .filter((line) => line.trim() !== "")
+    .join("\n");
+  if (text.trim() === "" || quote.trim() === "") return null;
   return {
     from: { blockId: first.id, offset: first.from },
     to: { blockId: last.id, offset: last.to },
     text,
+    quote,
+    blockIds: keptBlocks.map((block) => block.id),
     range: { from, to },
   };
 }

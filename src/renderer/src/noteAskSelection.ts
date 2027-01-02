@@ -16,6 +16,8 @@ import type { Language } from "../../core/language";
 import { translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { NODE_CHARACTER, TEXT_BLOCKS } from "../../shared/proposals";
+import { inHiddenBlock } from "./editor/hiddenProposalRanges";
+import { hiddenProposalRanges, visibleTextBetween } from "./editor/proposalRewrites";
 import { isQuestionFolded } from "./editor/questionFold";
 
 /** Whether typed words or a selected quote exceeds `MAX_NOTE_ASK_CHARS` (#822). */
@@ -56,17 +58,22 @@ export function selectionEditRequest(
 }
 const CARET_WORDS = 80;
 
-function caretTextOf(node: ProseMirrorNode): string {
+const caretLeaf = (node: ProseMirrorNode) => (node.type.name === "hardBreak" ? " " : "");
+
+function caretTextOf(state: EditorState, node: ProseMirrorNode, pos: number): string {
   if (node.attrs[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false) return "";
-  if (node.isText) return node.text ?? "";
-  if (node.type.name === "hardBreak") return " ";
+  if (node.isTextblock) {
+    return visibleTextBetween(state, pos, pos + node.nodeSize, " ", caretLeaf);
+  }
   if (node.isLeaf) return "";
   const parts: string[] = [];
+  let childPos = pos + 1;
   node.forEach((child) => {
-    const piece = caretTextOf(child);
+    const piece = caretTextOf(state, child, childPos);
     if (piece !== "") parts.push(piece);
+    childPos += child.nodeSize;
   });
-  return parts.join(node.isTextblock ? "" : " ");
+  return parts.join(" ");
 }
 
 /** The opening words of the paragraph the cursor is in, with nothing selected: where to write. */
@@ -76,7 +83,7 @@ export function caretOf(state: EditorState): string {
   for (let depth = $from.depth; depth >= 1; depth -= 1) {
     if ($from.node(depth).attrs[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false) return "";
   }
-  return caretTextOf(state.doc.child($from.index(0)))
+  return caretTextOf(state, state.doc.child($from.index(0)), $from.before(1))
     .replace(/\s+/gu, " ")
     .trim()
     .slice(0, CARET_WORDS);
@@ -105,11 +112,16 @@ export function selectedForRequest(
 ): { quote: string; selection: NoteSelectionBlock[] } | null {
   const { selection: pmSelection, doc } = state;
   if (pmSelection.empty) return null;
+  const hidden = hiddenProposalRanges(state);
   const selection: NoteSelectionBlock[] = [];
   let skippedFolded = false;
   const quoteParts: string[] = [];
 
   const pushBlock = (node: ProseMirrorNode, pos: number, from: number, to: number) => {
+    if (inHiddenBlock(hidden, pos)) {
+      skippedFolded = true;
+      return;
+    }
     const blockId = node.attrs[BLOCK_ID_ATTRIBUTE];
     if (typeof blockId !== "string" || blockId === "") return;
     if (node.isLeaf) {
@@ -124,10 +136,16 @@ export function selectedForRequest(
     if (end <= from || start >= to) return;
     selection.push({
       blockId,
-      before: doc.textBetween(start, Math.max(start, from), " ", leafOf),
-      after: doc.textBetween(Math.min(end, to), end, " ", leafOf),
+      before: visibleTextBetween(state, start, Math.max(start, from), " ", leafOf),
+      after: visibleTextBetween(state, Math.min(end, to), end, " ", leafOf),
     });
-    const piece = doc.textBetween(Math.max(start, from), Math.min(end, to), " ", "").trim();
+    const piece = visibleTextBetween(
+      state,
+      Math.max(start, from),
+      Math.min(end, to),
+      " ",
+      "",
+    ).trim();
     if (piece !== "") quoteParts.push(piece);
   };
 
@@ -182,6 +200,6 @@ export function selectedForRequest(
   });
   const quote = skippedFolded
     ? quoteParts.join(" ").trim()
-    : doc.textBetween(from, to, " ", "").trim();
+    : visibleTextBetween(state, from, to, " ", "").trim();
   return quote !== "" && selection.length > 0 ? { quote, selection } : null;
 }

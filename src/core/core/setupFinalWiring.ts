@@ -118,6 +118,7 @@ export function setupFinalWiring(ctx: Stage35) {
     },
     allowFixQuote,
     allowDocumentQuote,
+    mindBlocks: (mindId, look) => ctx.content.read(mindId, look),
     sentenceGateFor,
     mind: (mindId) => {
       const mind = minds.list().find((each) => each.id === mindId);

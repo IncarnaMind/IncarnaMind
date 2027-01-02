@@ -196,6 +196,20 @@ export const messages = {
   "agents.ask.selection.translate": "Translate them into {language}. {how}",
   "agents.ask.selection.translateAny":
     "Translate them into the language my message names; if it names none, ask me which. {how}",
+  "agents.ask.selection.waiting.added":
+    "These words are a new paragraph still waiting for review, so they are not in the note’s text yet.",
+  "agents.ask.selection.waiting.addedPart":
+    "Part of the selection is a new paragraph still waiting for review, so it is not in the note’s text yet.",
+  "agents.ask.selection.waiting.removed":
+    "These words are in a paragraph proposed for removal, still waiting for review.",
+  "agents.ask.selection.waiting.removedPart":
+    "Part of the selection is in a paragraph proposed for removal, still waiting for review.",
+  "agents.ask.selection.waiting.rewritten":
+    "These words are from a change still waiting for review; before it, the paragraph read: “{before}”.",
+  "agents.ask.selection.waiting.rewrittenAndAdded":
+    "Part of the selection is from changes still waiting for review (including a new paragraph not in the note’s text yet); before the rewrite, the earlier text read: “{before}”.",
+  "agents.ask.selection.waiting.rewrittenPart":
+    "Part of the selection is from a change still waiting for review; before it, that text read: “{before}”.",
   "agents.ask.verdict.contradicted": "is contradicted by my Documents",
   "agents.ask.verdict.doesnt-add-up": "has a total that isn’t what its rows add to",
   "agents.ask.verdict.not-found": "isn’t found in my Documents",

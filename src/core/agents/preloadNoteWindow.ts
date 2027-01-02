@@ -1,5 +1,6 @@
 import * as Y from "yjs";
-import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
+import { hasMarkIn } from "../../shared/markKeys";
+import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock, PROPOSAL_DELETE_MARK } from "../api";
 import { leftOut } from "../leftOut";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_CARET } from "./ownAiConversations/constants";
@@ -114,25 +115,32 @@ export function windowNamedNote(
   };
 }
 
-/** A Block's words as the page shows them, proposed changes included, as `caretOf` reads them there. */
-function shownText(node: Y.XmlElement | Y.XmlText): string {
+/** A Block's words as the page shows them (new words, not struck ones unless nothing else), matching `caretOf`. */
+function shownText(node: Y.XmlElement | Y.XmlText, includeRemoved = false): string {
   if (node instanceof Y.XmlText) {
-    return (node.toDelta() as { insert?: unknown }[])
+    const runs = node.toDelta() as { insert?: unknown; attributes?: Record<string, unknown> }[];
+    const primary = runs
+      .filter((run) => includeRemoved || !hasMarkIn(PROPOSAL_DELETE_MARK, run.attributes))
       .map((run) => (typeof run.insert === "string" ? run.insert : ""))
       .join("");
+    if (primary !== "" || includeRemoved) return primary;
+    return runs.map((run) => (typeof run.insert === "string" ? run.insert : "")).join("");
   }
   if (leftOut(node)) return "";
   if (node.nodeName === "hardBreak") return " ";
-  return node
-    .toArray()
-    .map((child) =>
-      child instanceof Y.XmlText
-        ? shownText(child)
-        : child instanceof Y.XmlElement
-          ? ` ${shownText(child)}`
-          : "",
-    )
-    .join("");
+  const read = (withRemoved: boolean) =>
+    node
+      .toArray()
+      .map((child) =>
+        child instanceof Y.XmlText
+          ? shownText(child, withRemoved)
+          : child instanceof Y.XmlElement
+            ? ` ${shownText(child, withRemoved)}`
+            : "",
+      )
+      .join("");
+  const primary = read(includeRemoved);
+  return primary.trim() !== "" || includeRemoved ? primary : read(true);
 }
 
 const withoutSpaces = (text: string): string => text.replace(/\s+/gu, "");

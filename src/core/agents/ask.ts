@@ -15,6 +15,7 @@
  * open and the Search scope, as the in-app assistant is given them. The line names the Document in
  * front; the rest waits in the request. Only what the asked agent can read now is named or kept.
  */
+import type * as Y from "yjs";
 import type { MessageKey } from "../../shared/i18n/types";
 import { parseLocation } from "../../shared/locations";
 import { mindName, quotedName, quoteOf as shortQuote } from "../../shared/naming";
@@ -43,6 +44,7 @@ import { frontLinkFor, promptLinkFor } from "./clients";
 import { parseComposedRequest } from "./noteAskComposed";
 import { renderFixWithQuotes } from "./requestFixText";
 import type { RequestNamed } from "./requests";
+import { parseSelectionBlockIds, waitingSelectionForAsk } from "./waitingSelectionNote";
 
 export interface AgentAskOptions extends AskLinkOptions {
   /** The agents the User can ask about this Note now (`createAgents().askable`). */
@@ -81,6 +83,7 @@ export interface AgentAskOptions extends AskLinkOptions {
     mindId: string,
     sentences: readonly AskedSentence[],
   ): AskedSentence[];
+  mindBlocks?<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   say: Say;
 }
 
@@ -567,10 +570,12 @@ function parseSelection(value: Record<string, unknown>): AskedSelection {
   }
   const language = action === "translate" ? said(value.language) : undefined;
   const instruction = action === "edit" ? said(value.instruction) : undefined;
+  const blockIds = documentId === undefined ? parseSelectionBlockIds(value.blockIds) : undefined;
   return {
     kind: "selection",
     action,
     text,
+    ...(blockIds && { blockIds }),
     ...(language && { language }),
     ...(instruction && { instruction }),
     ...(documentId !== undefined && {
@@ -707,11 +712,12 @@ export function createAgentAsk(options: AgentAskOptions) {
       pairing.propose ? "agents.ask.selection.propose" : "agents.ask.selection.reply",
     );
     const [line, task] = selectionTask(ask, title, quote, how, say);
+    const waitingNote = waitingSelectionForAsk(options.mindBlocks, note.mindId, ask.blockIds, say);
     const prefix = say("agents.ask.request.selection", {
       title,
       mindId: note.mindId,
       selection: "",
-      task,
+      task: waitingNote ? `${task}\n\n${waitingNote}` : task,
     });
     return {
       line,

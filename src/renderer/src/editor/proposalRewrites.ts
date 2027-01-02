@@ -2,8 +2,9 @@ import { type Editor, Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { PROPOSAL_ATTRIBUTE, PROPOSAL_DELETE_MARK } from "../../../core/api";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
-import { NODE_CHARACTER } from "../../../shared/proposals";
+import { NODE_CHARACTER, readProposalAttribute } from "../../../shared/proposals";
 import {
   type ChangedBlock,
   LINE_WIDGET,
@@ -126,45 +127,86 @@ function buildRewrites(
 export const hiddenProposalRanges = (state: EditorState): readonly HiddenProposalRange[] =>
   proposalRewritesKey.getState(state)?.hidden ?? [];
 
-/** Plain text in `[from, to)` with hidden Proposal stretches excluded. */
+const isRemovedProposalNode = (node: ProseMirrorNode): boolean =>
+  readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "delete" ||
+  (node.isText && node.marks.some((mark) => mark.type.name === PROPOSAL_DELETE_MARK));
+
+function collectTextBetween(
+  doc: ProseMirrorNode,
+  start: number,
+  end: number,
+  blockSeparator: string | undefined,
+  leafText: string | ((leaf: ProseMirrorNode) => string) | undefined,
+  skip: (node: ProseMirrorNode, from: number, to: number) => boolean,
+): string {
+  const sep = blockSeparator ?? "";
+  let out = "";
+  let separated = true;
+  const leaf = (node: ProseMirrorNode) =>
+    typeof leafText === "function" ? leafText(node) : (leafText ?? "");
+  const emit = (text: string) => {
+    if (text === "") return;
+    if (!separated) {
+      out += sep;
+      separated = true;
+    }
+    out += text;
+  };
+  const walk = (parent: ProseMirrorNode, parentStart: number) => {
+    let pos = parentStart;
+    parent.forEach((child) => {
+      const from = pos;
+      const to = pos + child.nodeSize;
+      pos = to;
+      if (to <= start || from >= end || skip(child, from, to)) return;
+      if (child.isText) {
+        emit(
+          (child.text ?? "").slice(Math.max(0, start - from), Math.min(child.nodeSize, end - from)),
+        );
+        return;
+      }
+      if (child.isLeaf) {
+        emit(leaf(child));
+        return;
+      }
+      const before = out.length;
+      walk(child, from + 1);
+      if (child.isBlock && out.length > before) separated = false;
+    });
+  };
+  walk(doc, 0);
+  return out;
+}
+
+/**
+ * Plain text in `[from, to)` as the User sees and copies it: new and kept words, never struck or
+ * hidden originals. Falls back to shown struck words only when the range holds nothing else (never
+ * hidden originals).
+ */
 export function visibleTextBetween(
   state: EditorState,
   from: number,
   to: number,
   blockSeparator?: string,
+  leafText?: string | ((leaf: ProseMirrorNode) => string),
 ): string {
   const { doc } = state;
   const start = Math.max(0, from);
   const end = Math.min(doc.content.size, to);
   if (end <= start) return "";
+  const primary = collectTextBetween(
+    doc,
+    start,
+    end,
+    blockSeparator,
+    leafText,
+    isRemovedProposalNode,
+  );
+  if (primary !== "") return primary;
   const hidden = hiddenProposalRanges(state).filter((h) => h.from < end && h.to > start);
-  if (hidden.length === 0) return doc.textBetween(start, end, blockSeparator);
-  const parts: { text: string; from: number; to: number }[] = [];
-  let cursor = start;
-  const push = (a: number, b: number) => {
-    if (b <= a) return;
-    const text = doc.textBetween(a, b, blockSeparator);
-    if (text !== "") parts.push({ text, from: a, to: b });
-  };
-  for (const h of hidden) {
-    push(cursor, Math.min(h.from, end));
-    cursor = Math.max(cursor, h.to);
-  }
-  push(cursor, end);
-  if (parts.length <= 1 || !blockSeparator) return parts.map((p) => p.text).join("");
-  let out = parts[0]?.text ?? "";
-  for (let i = 1; i < parts.length; i++) {
-    const prev = parts[i - 1];
-    const next = parts[i];
-    if (!prev || !next) continue;
-    const $prevEnd = doc.resolve(prev.to - 1);
-    const sameBlock =
-      $prevEnd.parent.isTextblock &&
-      next.from < $prevEnd.end() &&
-      $prevEnd.sameParent(doc.resolve(next.from));
-    out += (sameBlock ? "" : blockSeparator) + next.text;
-  }
-  return out;
+  return collectTextBetween(doc, start, end, blockSeparator, leafText, (_node, a, b) =>
+    hidden.some((h) => a >= h.from && b <= h.to),
+  );
 }
 
 const HiddenProposalEdit = Extension.create({

@@ -184,6 +184,17 @@ export const messages = {
   "agents.ask.selection.translate": "请把这段文字翻译为 {language}。{how}",
   "agents.ask.selection.translateAny":
     "请把这段文字翻译为我在消息里说的语言；如果我没说，先问我翻译为哪种语言。{how}",
+  "agents.ask.selection.waiting.added": "这些文字是一段尚待确认的新增段落，尚未出现在笔记正文中。",
+  "agents.ask.selection.waiting.addedPart":
+    "所选内容中有一部分是尚待确认的新增段落，尚未出现在笔记正文中。",
+  "agents.ask.selection.waiting.removed": "这些文字位于一段建议删除、尚待确认的段落中。",
+  "agents.ask.selection.waiting.removedPart": "所选内容中有一部分位于建议删除、尚待确认的段落中。",
+  "agents.ask.selection.waiting.rewritten":
+    "这些文字来自一处尚待确认的修改；修改前，该段原文为：“{before}”。",
+  "agents.ask.selection.waiting.rewrittenAndAdded":
+    "所选内容中有一部分来自尚待确认的修改（包含尚未出现在正文中的新增段落）；改写前，原文为：“{before}”。",
+  "agents.ask.selection.waiting.rewrittenPart":
+    "所选内容中有一部分来自尚待确认的修改；修改前，原文为：“{before}”。",
   "agents.ask.verdict.contradicted": "与我的文档矛盾",
   "agents.ask.verdict.doesnt-add-up": "的合计与各行相加的结果对不上",
   "agents.ask.verdict.not-found": "在我的文档中找不到",
