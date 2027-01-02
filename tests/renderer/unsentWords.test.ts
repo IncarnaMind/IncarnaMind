@@ -3,17 +3,32 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const logged = vi.hoisted(() => [] as string[]);
 const listed = vi.hoisted(() => ({ minds: ["here", "sent"], deleted: ["binned"] }));
+const listeners = vi.hoisted(() => new Map<string, Set<() => void>>());
 
 vi.mock("../../src/renderer/src/errorLog", () => ({
   logCaught: (reason: unknown) => logged.push(reason instanceof Error ? reason.message : ""),
 }));
 vi.mock("../../src/renderer/src/core", () => ({
   core: {
-    on: () => () => undefined,
+    on: (event: string, listener: () => void) => {
+      let group = listeners.get(event);
+      if (!group) {
+        group = new Set();
+        listeners.set(event, group);
+      }
+      group.add(listener);
+      return () => {
+        group.delete(listener);
+      };
+    },
     listMinds: async () => listed.minds.map((id) => ({ id })),
     listDeleted: async () => listed.deleted.map((id) => ({ kind: "mind", id })),
   },
 }));
+
+function emitCore(event: string): void {
+  for (const listener of listeners.get(event) ?? []) listener();
+}
 
 const kept = new Map<string, string>();
 let full = false;
@@ -60,6 +75,7 @@ describe("words typed and not sent", () => {
   beforeEach(() => {
     kept.clear();
     logged.length = 0;
+    listeners.clear();
     full = false;
     listed.deleted = ["binned"];
     vi.stubGlobal("localStorage", store);
@@ -97,6 +113,26 @@ describe("words typed and not sent", () => {
     await after.dropGone();
     expect(after.boxes()).toEqual({ here: "Words of here" });
     expect([...kept.keys()]).toEqual(["incarnamind.unsent.note.here"]);
+  });
+
+  // protects=when a Note expires while the app stays open, its unsent box words are dropped without opening Recently deleted, while a Note still in Recently deleted keeps its words; fails_when=expired Note text remains in localStorage until restart
+  test("are dropped when a Note expires while the app is open, while Recently deleted Notes keep theirs", async () => {
+    listed.deleted = ["expired", "still-deleted"];
+    const app = await start();
+    app.type("here", "Live words");
+    app.type("expired", "Expired draft");
+    app.type("still-deleted", "Waiting draft");
+
+    listed.deleted = ["still-deleted"];
+    emitCore("deleted.changed");
+
+    await vi.waitFor(() =>
+      expect(app.boxes()).toEqual({ here: "Live words", "still-deleted": "Waiting draft" }),
+    );
+    expect([...kept.keys()].sort()).toEqual([
+      "incarnamind.unsent.note.here",
+      "incarnamind.unsent.note.still-deleted",
+    ]);
   });
 
   test("a box shown in two windows holds one text", async () => {

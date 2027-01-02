@@ -22,7 +22,7 @@ Paste the paragraphs under "For your engagement letter" and fill in the brackets
   - To limit what IncarnaMind shares with an AI program, share only that client's Folder. The program's own tools can still reach other files if its settings let them.
   - If you turn on an optional search service (Cohere or Voyage AI), it receives the search query, matching passages and their document names. If you turn on cloud search, it receives the text read from your documents, their names and your search queries. If you choose cloud transcription, that service receives the audio of your meetings.
   - A searchable text copy of each document is kept in the app's data folder.
-  - After an item is deleted for good, it leaves only a small record that it existed.
+  - After an item is deleted for good, it leaves only a small record that it existed. If a deleted document is still cited, the cited text stays until nothing quotes it.
   - The app keeps copies of its database in the data folder to restore your notes from. It keeps the newest copy until another is made. Older copies are normally kept for at most 7 days while you use the app. If a new copy cannot be made, older copies stay until one can. After a restore, what it replaced and files it used stay in “Old data” until you delete that folder. What you delete for good yourself leaves the copies with the next copy, usually within minutes; what goes after 30 days leaves within 7 days of that deletion. Single words from deleted text can remain in unused parts of the search index in the database and its copies on this computer. They stay until the index rewrites those parts.
   - Usage data and crash reports are off unless you agree; test builds you were invited to may send usage data by default.
 

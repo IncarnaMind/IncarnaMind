@@ -269,8 +269,6 @@ export function createRecentlyDeleted(options: {
 }) {
   const { db, now, say, minds, content, conversations, documents, tags, library, documentText } =
     options;
-  let restoring = 0;
-  let deferredExpire: (() => void) | null = null;
 
   const rowOf = (kind: DeletedKind, id: string) =>
     db.get<DeletedRow>(
@@ -429,159 +427,145 @@ export function createRecentlyDeleted(options: {
 
     /** See `CoreApi.restore`. */
     restore(input: unknown, restoreOptions?: unknown): RestoreResult {
-      restoring += 1;
-      try {
-        // Over the bridge the call isn't type-checked: anything but a true `reopen` restores quietly.
-        const reopen = isRecord(restoreOptions) && restoreOptions.reopen === true;
-        const tagSources = parseTagSources(restoreOptions);
-        const refs = parseRefs(input, "restore");
-        const since = earliestRestorable(now());
-        const outcome = db.transaction(() => {
-          const restored = {
-            minds: false,
-            mindIds: [] as string[],
-            mindsDeletedAt: [] as { id: string; deletedAt: string }[],
-            meetings: [] as RestoredMeeting[],
-            conversations: false,
-            documents: [] as string[],
-            folderIds: [] as string[],
-            toTopLevel: [] as string[],
-            tags: false,
-            tagged: new Set<string>(),
-            canvasIds: [] as string[],
-            canvases: false,
-          };
-          const coming = new Set<string>();
-          // Documents go back together, in one statement a table (#1349), before whatever comes
-          // after them in `refs`, so the order stays the order asked.
-          let waiting: string[] = [];
-          const bringBack = () => {
-            documents.restore(waiting);
-            waiting = [];
-          };
-          for (const ref of refs) {
-            const { kind } = ref;
-            if (kind !== "document") bringBack();
-            const row = rowOf(kind, ref.id);
-            if (!row) throw new NotFoundError({ key: "error.restore.unknown" });
-            const name = nameOf(kind, row);
-            if (row.deleted_at !== null) {
-              if (row.purged_at !== null)
-                throw new NotFoundError({ key: "error.restore.deletedPermanently" });
-              if (row.deleted_at < since)
-                throw new NotFoundError({
-                  key: "error.restore.expired",
-                  values: { name, days: RECENTLY_DELETED_DAYS },
-                });
-              if (kind === "mind") {
-                minds.restore(ref.id);
-                content.restore(ref.id, row.deleted_at);
-                restored.minds = true;
-                restored.mindIds.push(ref.id);
-                restored.mindsDeletedAt.push({ id: ref.id, deletedAt: row.deleted_at });
-                // Its Transcripts are found from its Meetings while those are still deleted with it.
-                for (const documentId of documentsWith(ref.id, row.deleted_at)) {
-                  checkDocument(documentId, rowOf("document", documentId)?.name ?? name, coming);
-                  waiting.push(documentId);
-                  restored.documents.push(documentId);
-                }
-                restored.meetings.push(...options.meetings.restoreWith(ref.id, row.deleted_at));
-              } else if (kind === "conversation") {
-                conversations.restore(ref.id);
-                restored.conversations = true;
-              } else if (kind === "document") {
-                // Asked for with its Mind, which brings it back already.
-                if (restored.documents.includes(ref.id)) continue;
-                checkDocument(ref.id, name, coming);
-                waiting.push(ref.id);
-                restored.documents.push(ref.id);
-              } else if (kind === "folder") {
-                const taken = library.restore(ref.id);
-                restored.toTopLevel.push(...taken.toTopLevel);
-                for (const group of taken.minds) {
-                  if (minds.returnToFolder(group.ids, group.folderId)) restored.minds = true;
-                }
-                for (const group of taken.conversations) {
-                  if (conversations.returnToFolder(group.ids, group.folderId)) {
-                    restored.conversations = true;
-                  }
-                }
-                for (const group of taken.canvases) {
-                  if (options.canvases.returnToFolder(group.ids, group.folderId)) {
-                    restored.canvases = true;
-                  }
-                }
-                restored.folderIds.push(...taken.folders);
-              } else if (kind === "canvas") {
-                options.canvases.restore(ref.id);
-                restored.canvasIds.push(ref.id);
-                restored.canvases = true;
-              } else {
-                if (tags.holderOnRestore(row))
-                  throw new InvalidInputError({
-                    key: "error.restore.tagNameTaken",
-                    values: { name },
-                  });
-                for (const id of tags.restore(ref.id, row.deleted_at)) restored.tagged.add(id);
-                restored.tags = true;
+      // Over the bridge the call isn't type-checked: anything but a true `reopen` restores quietly.
+      const reopen = isRecord(restoreOptions) && restoreOptions.reopen === true;
+      const tagSources = parseTagSources(restoreOptions);
+      const refs = parseRefs(input, "restore");
+      const since = earliestRestorable(now());
+      const outcome = db.transaction(() => {
+        const restored = {
+          minds: false,
+          mindIds: [] as string[],
+          mindsDeletedAt: [] as { id: string; deletedAt: string }[],
+          meetings: [] as RestoredMeeting[],
+          conversations: false,
+          documents: [] as string[],
+          folderIds: [] as string[],
+          toTopLevel: [] as string[],
+          tags: false,
+          tagged: new Set<string>(),
+          canvasIds: [] as string[],
+          canvases: false,
+        };
+        const coming = new Set<string>();
+        // Documents go back together, in one statement a table (#1349), before whatever comes
+        // after them in `refs`, so the order stays the order asked.
+        let waiting: string[] = [];
+        const bringBack = () => {
+          documents.restore(waiting);
+          waiting = [];
+        };
+        for (const ref of refs) {
+          const { kind } = ref;
+          if (kind !== "document") bringBack();
+          const row = rowOf(kind, ref.id);
+          if (!row) throw new NotFoundError({ key: "error.restore.unknown" });
+          const name = nameOf(kind, row);
+          if (row.deleted_at !== null) {
+            if (row.purged_at !== null)
+              throw new NotFoundError({ key: "error.restore.deletedPermanently" });
+            if (row.deleted_at < since)
+              throw new NotFoundError({
+                key: "error.restore.expired",
+                values: { name, days: RECENTLY_DELETED_DAYS },
+              });
+            if (kind === "mind") {
+              minds.restore(ref.id);
+              content.restore(ref.id, row.deleted_at);
+              restored.minds = true;
+              restored.mindIds.push(ref.id);
+              restored.mindsDeletedAt.push({ id: ref.id, deletedAt: row.deleted_at });
+              // Its Transcripts are found from its Meetings while those are still deleted with it.
+              for (const documentId of documentsWith(ref.id, row.deleted_at)) {
+                checkDocument(documentId, rowOf("document", documentId)?.name ?? name, coming);
+                waiting.push(documentId);
+                restored.documents.push(documentId);
               }
+              restored.meetings.push(...options.meetings.restoreWith(ref.id, row.deleted_at));
+            } else if (kind === "conversation") {
+              conversations.restore(ref.id);
+              restored.conversations = true;
+            } else if (kind === "document") {
+              // Asked for with its Mind, which brings it back already.
+              if (restored.documents.includes(ref.id)) continue;
+              checkDocument(ref.id, name, coming);
+              waiting.push(ref.id);
+              restored.documents.push(ref.id);
+            } else if (kind === "folder") {
+              const taken = library.restore(ref.id);
+              restored.toTopLevel.push(...taken.toTopLevel);
+              for (const group of taken.minds) {
+                if (minds.returnToFolder(group.ids, group.folderId)) restored.minds = true;
+              }
+              for (const group of taken.conversations) {
+                if (conversations.returnToFolder(group.ids, group.folderId)) {
+                  restored.conversations = true;
+                }
+              }
+              for (const group of taken.canvases) {
+                if (options.canvases.returnToFolder(group.ids, group.folderId)) {
+                  restored.canvases = true;
+                }
+              }
+              restored.folderIds.push(...taken.folders);
+            } else if (kind === "canvas") {
+              options.canvases.restore(ref.id);
+              restored.canvasIds.push(ref.id);
+              restored.canvases = true;
+            } else {
+              if (tags.holderOnRestore(row))
+                throw new InvalidInputError({
+                  key: "error.restore.tagNameTaken",
+                  values: { name },
+                });
+              for (const id of tags.restore(ref.id, row.deleted_at)) restored.tagged.add(id);
+              restored.tags = true;
             }
           }
-          bringBack();
-          if (restored.folderIds.length > 0) options.foldersRestored(restored.folderIds);
-          // Once every ref is back, so a Document restored in the same call counts.
-          const links = refs.flatMap((ref) => ref.links ?? []);
-          checkLinks(links);
-          for (const id of tags.revert(links)) restored.tagged.add(id);
-          let sourcesChanged = false;
-          for (const { tagId, madeByUser, expected } of tagSources) {
-            if (tags.setSource(tagId, madeByUser, expected)) sourcesChanged = true;
-          }
-          return { restored, sourcesChanged };
-        });
-        const done = outcome.restored;
-        const sourcesChanged = outcome.sourcesChanged;
-        for (const { id, deletedAt } of done.mindsDeletedAt) content.restored(id, deletedAt);
-        if (done.minds) options.mindsChanged();
-        if (done.mindIds.length > 0) options.mindsRestored(done.mindIds, reopen);
-        if (done.conversations) options.conversationsChanged();
-        if (done.documents.length > 0) {
-          documents.restored(done.documents);
-          // Their assignments are as they were: said again for a client that read the Library while
-          // they waited. Never claimed anew (#1433).
-          library.announce(done.documents);
         }
-        if (done.folderIds.length > 0) library.restored();
-        if (done.canvases) options.canvases.announce();
-        if (done.canvasIds.length > 0) options.canvasesRestored(done.canvasIds, reopen);
-        if (done.tags || sourcesChanged) options.tagsChanged();
-        if (done.tagged.size > 0) options.tagged([...done.tagged]);
-        const audio = options.meetings.restored(done.meetings);
-        return {
-          audioLost: audio.lost,
-          audioExpired: audio.expired,
-          // Only when a Folder went somewhere: the result keeps its shape for every other restore.
-          ...(done.toTopLevel.length > 0 && { toTopLevel: done.toTopLevel }),
-        };
-      } finally {
-        restoring -= 1;
-        if (restoring === 0 && deferredExpire) {
-          const run = deferredExpire;
-          deferredExpire = null;
-          run();
+        bringBack();
+        if (restored.folderIds.length > 0) options.foldersRestored(restored.folderIds);
+        // Once every ref is back, so a Document restored in the same call counts.
+        const links = refs.flatMap((ref) => ref.links ?? []);
+        checkLinks(links);
+        for (const id of tags.revert(links)) restored.tagged.add(id);
+        let sourcesChanged = false;
+        for (const { tagId, madeByUser, expected } of tagSources) {
+          if (tags.setSource(tagId, madeByUser, expected)) sourcesChanged = true;
         }
+        return { restored, sourcesChanged };
+      });
+      const done = outcome.restored;
+      const sourcesChanged = outcome.sourcesChanged;
+      for (const { id, deletedAt } of done.mindsDeletedAt) content.restored(id, deletedAt);
+      if (done.minds) options.mindsChanged();
+      if (done.mindIds.length > 0) options.mindsRestored(done.mindIds, reopen);
+      if (done.conversations) options.conversationsChanged();
+      if (done.documents.length > 0) {
+        documents.restored(done.documents);
+        // Their assignments are as they were: said again for a client that read the Library while
+        // they waited. Never claimed anew (#1433).
+        library.announce(done.documents);
       }
+      if (done.folderIds.length > 0) library.restored();
+      if (done.canvases) options.canvases.announce();
+      if (done.canvasIds.length > 0) options.canvasesRestored(done.canvasIds, reopen);
+      if (done.tags || sourcesChanged) options.tagsChanged();
+      if (done.tagged.size > 0) options.tagged([...done.tagged]);
+      const audio = options.meetings.restored(done.meetings);
+      return {
+        audioLost: audio.lost,
+        audioExpired: audio.expired,
+        // Only when a Folder went somewhere: the result keeps its shape for every other restore.
+        ...(done.toTopLevel.length > 0 && { toTopLevel: done.toTopLevel }),
+      };
     },
 
     /**
      * Deletes permanently what has waited `RECENTLY_DELETED_DAYS`. Run at start-up and once a day
-     * while open. Defers and returns null while a restore is in progress so the restore wins.
+     * while open.
      */
-    expire(onDeferred?: () => void): PurgedByKind | null {
-      if (restoring > 0) {
-        if (onDeferred) deferredExpire = onDeferred;
-        return null;
-      }
+    expire(): PurgedByKind {
       const purged = purgeExpired(db, now(), documentText);
       for (const mindId of purged.mind) content.forget(mindId);
       return purged;

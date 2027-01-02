@@ -29,7 +29,7 @@ Test builds are not yet signed on every platform (see the [code signing policy](
 
 ## A file couldn't be read
 
-- **What you see:** in `All` or beside a check, `1 file couldn’t be read` with `Show` (expanding the list in place), or `Failed: the file couldn’t be read` / `The scanned pages couldn’t be read` on the Document. Files skipped when added directly appear at the bottom of the sidebar as `Skipped 1 file` with `Show`.
+- **What you see:** in `All` or beside a check, `1 file couldn’t be read` with `Show` (expanding the list in place), or `Failed: the file couldn’t be read` / `The scanned pages couldn’t be read` on the Document. Files skipped when added directly appear as `Skipped 1 file` with `Show` at the bottom of the sidebar (or at the bottom left when the sidebar is hidden).
 - **What to do** depends on the reason shown:
   - `Locked with a password.`: click `Unlock…` and enter the PDF password.
   - `Password-protected. Remove the password and add it again.`: save an unprotected copy and add it again.

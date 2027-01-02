@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CitationAttributes, CoreAdapters } from "../../src/core";
+import { dropPurgedFiles, type PurgedCleanupContext } from "../../src/core/core/purgedCleanup";
 import type { LibraryCopiesAdapter, LibraryCopy } from "../../src/core/libraryCopies";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
@@ -229,7 +230,7 @@ describe("Recently deleted daily cleanup while the app stays open", { timeout: 3
     expect(madeCount).toBe(0);
   });
 
-  test("an item being restored at the 30-day mark wins over daily expiry", async () => {
+  test("a restore just before the daily run keeps the item while expired items are purged", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { core, clock, dataDir } = await start();
     const saved = await core.createMind({ title: "Restored just in time" });
@@ -237,18 +238,12 @@ describe("Recently deleted daily cleanup while the app stays open", { timeout: 3
     await core.deleteMind(saved.id);
     await core.deleteMind(doomed.id);
 
-    // Right at 30 days, restore `saved`; a wake event during `minds.changed` fires after the clock crosses 30 days.
+    // At the 30-day mark, restore `saved` right before the next daily run crosses 30 days.
     clock.advance(30 * DAY);
-    let triggered = false;
-    core.on("minds.changed", () => {
-      if (triggered) return;
-      triggered = true;
-      clock.advance(DAY);
-      core.systemAwake();
-    });
-
     await core.restore([{ kind: "mind", id: saved.id }]);
-    await vi.advanceTimersByTimeAsync(0);
+
+    clock.advance(DAY);
+    await vi.advanceTimersByTimeAsync(DAY);
 
     expect((await core.listMinds()).map((each) => each.id)).toEqual([saved.id]);
     expect(
@@ -260,6 +255,118 @@ describe("Recently deleted daily cleanup while the app stays open", { timeout: 3
       { id: doomed.id, deleted: 1, purged: 1 },
       { id: saved.id, deleted: 0, purged: 0 },
     ]);
+  });
+
+  test("daily file cleanup logs throws from sync steps and finishes the rest, while manual delete rethrows", async () => {
+    const errors: unknown[] = [];
+    const called: string[] = [];
+    const makeCtx = (overrides: {
+      meetingsThrows?: boolean;
+      transcriptsThrows?: boolean;
+      dbThrows?: boolean;
+    }): PurgedCleanupContext =>
+      ({
+        adapters: {
+          requestTraces: {
+            remove: async () => {
+              called.push("requestTraces");
+            },
+          },
+        },
+        canvases: {
+          dropPurged: async () => {
+            called.push("canvases");
+          },
+        },
+        closingWork: {
+          track: <T>(promise: Promise<T>) => promise,
+        },
+        db: {
+          all: () => {
+            if (overrides.dbThrows) throw new Error("db-boom");
+            called.push("forgetGonePlaces");
+            return [];
+          },
+          run: () => {},
+          transaction: <T>(fn: () => T) => fn(),
+        },
+        documentLive: () => false,
+        documents: {
+          dropPurged: async () => {
+            called.push("documents");
+          },
+        },
+        keptDecks: {
+          dropGone: async () => {
+            called.push("keptDecks");
+          },
+        },
+        lifetime: new AbortController(),
+        meetings: {
+          dropPurged: () => {
+            if (overrides.meetingsThrows) throw new Error("meetings-boom");
+            called.push("meetings");
+            return [];
+          },
+        },
+        now: () => "2026-11-10T09:00:00.000Z",
+        ownAiConversations: {
+          dropPurged: async () => {
+            called.push("ownAiConversations");
+          },
+        },
+        sources: {
+          dropPurged: async () => {
+            called.push("sources");
+          },
+        },
+        transcripts: {
+          dropPurged: () => {
+            if (overrides.transcriptsThrows) throw new Error("transcripts-boom");
+            called.push("transcripts");
+          },
+        },
+        webPages: {
+          dropPurged: async () => {
+            called.push("webPages");
+          },
+        },
+        wordImports: {
+          dropPurged: async () => {
+            called.push("wordImports");
+          },
+        },
+      }) as unknown as PurgedCleanupContext;
+
+    await expect(
+      dropPurgedFiles(
+        makeCtx({ meetingsThrows: true, transcriptsThrows: true, dbThrows: true }),
+        ["m1"],
+        {
+          ignoreErrors: true,
+          reportError: (error) => errors.push(error),
+        },
+      ),
+    ).resolves.toEqual([]);
+    expect(called).toEqual([
+      "webPages",
+      "sources",
+      "wordImports",
+      "documents",
+      "canvases",
+      "ownAiConversations",
+      "requestTraces",
+      "keptDecks",
+    ]);
+    expect(errors.map((error) => (error as Error).message)).toEqual([
+      "meetings-boom",
+      "transcripts-boom",
+      "db-boom",
+    ]);
+
+    await expect(dropPurgedFiles(makeCtx({ meetingsThrows: true }), ["m1"])).rejects.toThrow(
+      "meetings-boom",
+    );
   });
 
   test("forgets disconnected agent activity rows after 30 days while open", async () => {

@@ -62,27 +62,38 @@ export async function dropPurgedFiles(
   const reportError =
     options?.reportError ??
     ((error: unknown) => console.error("Removing files of deleted items failed.", error));
-  const settle = (promise: Promise<unknown> | undefined) =>
-    promise && options?.ignoreErrors ? promise.catch(reportError) : promise;
-  const notRemoved = meetings.dropPurged();
+  const attempt = <T>(step: () => T, fallback: T): T => {
+    if (!options?.ignoreErrors) return step();
+    try {
+      return step();
+    } catch (error) {
+      reportError(error);
+      return fallback;
+    }
+  };
+  const settle = (step: () => Promise<unknown> | undefined) => {
+    const promise = attempt(step, undefined);
+    return promise && options?.ignoreErrors ? promise.catch(reportError) : promise;
+  };
+  const notRemoved = attempt(() => meetings.dropPurged(), []);
   const removals: (Promise<unknown> | undefined)[] = [
-    settle(webPages.dropPurged()),
-    settle(sources.dropPurged()),
-    settle(wordImports.dropPurged()),
-    settle(documents.dropPurged()),
-    settle(canvases.dropPurged()),
-    settle(ownAiConversations.dropPurged()),
-    ...purgedMindIds.map((mindId) => settle(adapters.requestTraces?.remove(mindId))),
+    settle(() => webPages.dropPurged()),
+    settle(() => sources.dropPurged()),
+    settle(() => wordImports.dropPurged()),
+    settle(() => documents.dropPurged()),
+    settle(() => canvases.dropPurged()),
+    settle(() => ownAiConversations.dropPurged()),
+    ...purgedMindIds.map((mindId) => settle(() => adapters.requestTraces?.remove(mindId))),
   ];
   for (const removal of removals) {
     if (removal) closingWork.track(removal);
   }
   await Promise.all(removals);
-  const decks = keptDecks.dropGone(documentLive, undefined, lifetime.signal);
-  await closingWork.track(options?.ignoreErrors ? decks.catch(reportError) : decks);
+  const decks = settle(() => keptDecks.dropGone(documentLive, undefined, lifetime.signal));
+  if (decks) await closingWork.track(decks);
   if (!lifetime.signal.aborted) {
-    transcripts?.dropPurged();
-    forgetGonePlaces(db, now());
+    attempt(() => transcripts?.dropPurged(), undefined);
+    attempt(() => forgetGonePlaces(db, now()), undefined);
   }
   return notRemoved;
 }
@@ -127,8 +138,7 @@ export function createDailyPurgeCleanup(ctx: PurgedCleanupContext) {
     }
     let purgedMinds: string[] = [];
     try {
-      const purged = recentlyDeleted.expire(runNow);
-      if (purged === null) return;
+      const purged = recentlyDeleted.expire();
       purgedMinds = purged.mind;
       const withTabs = [...purged.mind, ...purged.canvas];
       if (withTabs.length > 0) {
@@ -151,7 +161,7 @@ export function createDailyPurgeCleanup(ctx: PurgedCleanupContext) {
       }
     }
     inFlight = dropPurgedFiles(ctx, purgedMinds, { ignoreErrors: true, reportError })
-      .then(() => undefined)
+      .then(() => undefined, reportError)
       .finally(() => {
         inFlight = null;
         if (rerun && !closed && !lifetime.signal.aborted) {

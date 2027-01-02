@@ -91,5 +91,8 @@ export function installUnsentWords(): void {
     }
   });
 
+  core.on("deleted.changed", () => {
+    dropUnsentOfGoneNotes().catch(logCaught);
+  });
   dropUnsentOfGoneNotes().catch(logCaught);
 }
