@@ -45,6 +45,8 @@ async function makeFixture(window: Page, place: Place): Promise<string> {
   return seedNote(window, `Boundary ${place}`, (doc, blocks) => {
     const changed = rewrittenBlock(doc, OLD, NEW, {
       id: "changed",
+      proposalId: "main-change",
+      request: "main-request",
       nodeName: place === "heading" || place === "pair" ? "heading" : "paragraph",
     });
     const before = plainParagraph("Before the change.", "before");
@@ -125,7 +127,9 @@ async function clickEdge(window: Page, edge: "start" | "end"): Promise<void> {
 async function rejectOriginal(window: Page, id: string): Promise<void> {
   const editor = frontMind(window).getByTestId("mind-editor");
   await pointAndClick(window, editor.locator("ins.proposal-insert:visible").first());
-  const reject = frontMind(window).getByTestId("change-reject").first();
+  const reject = frontMind(window)
+    .locator('[data-proposal-id="main-change"]')
+    .getByTestId("change-reject");
   await expect(reject).toBeVisible();
   await pointAndClick(window, reject);
   const rejected = await savedCompositionNote(window, id);

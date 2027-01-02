@@ -9,6 +9,7 @@
  * Every case verifies: visible text, hidden text kept intact, Accept, Refuse, and 1 Undo back to start.
  */
 import type { Editor } from "@tiptap/core";
+import { macBaseKeymap } from "@tiptap/pm/commands";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -545,6 +546,32 @@ describe("hidden Proposal zero-width editing table", () => {
     // protects=collapsed rewritten paragraphs treat hidden originals as zero-width for every deleting key, beforeinput, Enter, typing, and IME, while expanded originals behave normally; fails_when=hidden original text is deleted or Accept/Refuse/1-Undo breaks
     it(tc.name, () => runTableCase(tc));
   }
+
+  it("keeps a rewritten original when the macOS keymap joins at its visible start", () => {
+    const oldText = "Old original words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const { editor } = openFixture((blocks) => {
+      const changed = new Y.XmlElement("paragraph");
+      changed.setAttribute(BLOCK_ID_ATTRIBUTE, "changed");
+      const text = new Y.XmlText();
+      text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      text.insert(oldText.length, "New replacement words.", {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+        [GENERATED_MARK]: {},
+      });
+      changed.insert(0, [text]);
+      blocks.insert(0, [makeParagraph("before", [{ text: "Before." }]), changed]);
+    });
+    const block = findBlock(editor, 1);
+    setPos(editor, block.start + oldText.length);
+    const view = {
+      state: editor.state,
+      dispatch: (tr: Transaction) => editor.view.dispatch(tr),
+      endOfTextblock: () => true,
+    } as unknown as EditorView;
+    expect(macBaseKeymap["Alt-Backspace"]?.(view.state, view.dispatch, view)).toBe(true);
+    expect(allText(editor)).toContain(oldText);
+  });
 
   it.each([
     ["Backspace", { altKey: true }, "start"],
@@ -1418,6 +1445,32 @@ describe("hidden Proposal zero-width editing table", () => {
         editor.state.tr.delete(p2.pos - 1, p2.start + "Old original words.".length),
       );
       expect(allText(editor)).toBe(before);
+    });
+
+    it("accepts a whole-Block removal from another editor", () => {
+      const oldText = "Old original words.";
+      const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+      const { doc, editor } = openFixture((blocks) => {
+        const changed = new Y.XmlElement("paragraph");
+        changed.setAttribute(BLOCK_ID_ATTRIBUTE, "changed");
+        const text = new Y.XmlText();
+        text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.insert(oldText.length, "New words.", {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        changed.insert(0, [text]);
+        blocks.insert(0, [makeParagraph("before", [{ text: "Before." }]), changed]);
+      });
+      const changed = findBlock(editor, 1);
+      setPos(editor, changed.start + oldText.length);
+      const remote = new Y.Doc();
+      Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+      const before = Y.encodeStateVector(doc);
+      remote.getXmlFragment(MIND_CONTENT_FIELD).delete(1, 1);
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote, before), "other-editor");
+      expect(allText(editor)).toBe("Before.");
+      remote.destroy();
     });
 
     // protects=Enter over a single-paragraph selection overlapping hidden original collapses caret into the new paragraph so typing after Enter never removes hidden original; fails_when=selection stays non-empty after split
