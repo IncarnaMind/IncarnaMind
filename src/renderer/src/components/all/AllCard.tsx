@@ -147,7 +147,7 @@ export const AllCard = memo(function AllCard({
         <div className="flex min-w-0 shrink-0 flex-col px-3.5 pt-2.5 pb-3">
           <div className="flex min-w-0 items-start gap-2">
             <AllKindMark kind={item.kind} size="card" />
-            <div className="min-w-0 flex-1">
+            <div className="h-[40px] min-w-0 flex-1">
               {row.rename.renaming ? (
                 <InlineName
                   value={item.name}

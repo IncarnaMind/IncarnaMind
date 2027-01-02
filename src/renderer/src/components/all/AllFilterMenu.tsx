@@ -71,17 +71,21 @@ export function AllFilterMenu({
   folders,
   hasUnfiled,
   kinds,
+  folderTitle = false,
 }: {
   folders: readonly FilterFolder[];
   hasUnfiled: boolean;
   kinds: readonly AllKind[];
+  /** True when the page's title already names the single active Folder or Linked folder. */
+  folderTitle?: boolean;
 }) {
   const t = useT();
   const view = useAllView();
   const language = useLanguage();
   const deleted = useDeleted((state) => state.items?.length ?? 0);
   const menu = usePopoverMenu({ focus: "first", align: "end" });
-  const active = view.folderIds.size + view.kinds.size;
+  const active = (folderTitle ? 0 : view.folderIds.size) + view.kinds.size;
+  const anyFilter = view.folderIds.size + view.kinds.size > 0;
   const label = active > 0 ? `${t("all.filterSort")} (${active})` : t("all.filterSort");
   return (
     <>
@@ -96,6 +100,7 @@ export function AllFilterMenu({
         <FilterLineIcon />
         {active > 0 && (
           <span
+            data-testid="all-filter-dot"
             aria-hidden="true"
             className="absolute top-1 right-1 size-1.5 rounded-full bg-accent"
           />
@@ -202,7 +207,7 @@ export function AllFilterMenu({
                 </button>
               </>
             )}
-            {active > 0 && (
+            {anyFilter && (
               <>
                 <div className={menuRuleClass} />
                 <button
