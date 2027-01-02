@@ -14,7 +14,7 @@ import { Fragment, Slice } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -369,12 +369,17 @@ describe("hidden Proposal zero-width editing table", () => {
       rejected: "First line.Old original words.\nLast line.",
     },
     {
-      name: "rewritten(en, collapsed): Ctrl+H at visual start joins with previous paragraph",
+      name: "rewritten(en, collapsed): Ctrl+H at visual start joins with previous paragraph on macOS",
       build: buildRewrittenEn,
       act: (ed) => {
         const p2 = findBlock(ed, 1);
         setPos(ed, p2.start + "Old original words.".length);
-        pressKey(ed, "h", { ctrlKey: true });
+        vi.stubGlobal("navigator", { platform: "MacIntel" });
+        try {
+          pressKey(ed, "h", { ctrlKey: true });
+        } finally {
+          vi.unstubAllGlobals();
+        }
       },
       visible: "First line.Old original words.New replacement words.\nLast line.",
       accepted: "First line.New replacement words.\nLast line.",
@@ -743,9 +748,60 @@ describe("hidden Proposal zero-width editing table", () => {
         visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), true),
       ).toBe(1);
       expect(
-        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), false),
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), true),
       ).toBe(-1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), false),
+      ).toBeNull();
     }
+  });
+
+  it("leaves Ctrl+H untouched on non-macOS systems beside a rewritten paragraph", () => {
+    const { editor } = openFixture(buildRewrittenEn);
+    const p2 = findBlock(editor, 1);
+    setPos(editor, p2.start + "Old original words.".length);
+    const before = editor.getJSON();
+    vi.stubGlobal("navigator", { platform: "Win32" });
+    try {
+      expect(pressKey(editor, "h", { ctrlKey: true })).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(editor.getJSON()).toEqual(before);
+  });
+
+  it("skips a hidden deleted picture right before a rewritten paragraph and joins the nearest shown paragraph", () => {
+    const oldHeading = "Old section";
+    const newHeading = "New section";
+    const oldBody = "Old body.";
+    const newBody = "New body.";
+    const { editor } = openFixture((blocks) => {
+      const heading = makeHeading("h1", 2, [
+        { text: oldHeading, kind: "delete", id: "chg-h" },
+        { text: newHeading, kind: "insert", id: "chg-h" },
+      ]);
+      const hiddenPicture = new Y.XmlElement("picture");
+      hiddenPicture.setAttribute(BLOCK_ID_ATTRIBUTE, "hidden-pic");
+      hiddenPicture.setAttribute("src", "data:image/png;base64,AA==");
+      hiddenPicture.setAttribute("alt", "Hidden picture");
+      setProposal(
+        hiddenPicture,
+        blockProposal({ id: "chg-pic", request: REQ }, "delete", NODE_CHARACTER),
+      );
+      const rewritten = makeParagraph("rw-after-pic", [
+        { text: oldBody, kind: "delete", id: "chg-p" },
+        { text: newBody, kind: "insert", id: "chg-p" },
+      ]);
+      blocks.insert(0, [heading, hiddenPicture, rewritten]);
+    });
+    const before = editor.getJSON();
+    const block = findBlock(editor, 1);
+    setPos(editor, block.start + oldBody.length);
+    expect(pressKey(editor, "Backspace")).toBe(true);
+    expect(allText(editor)).toBe(`${oldHeading}${newHeading}${oldBody}${newBody}`);
+    expect(JSON.stringify(editor.getJSON())).toContain('"id":"hidden-pic"');
+    undoOnce(editor);
+    expect(editor.getJSON()).toEqual(before);
   });
 
   const checkMappedBoundary = (
@@ -787,7 +843,14 @@ describe("hidden Proposal zero-width editing table", () => {
     expect(
       applyTargetRangeDelete(editor.view, hiddenProposalRanges(editor.state), target, dir, unit),
     ).toBe(true);
-    expect(allText(editor)).toContain(oldText);
+    const middleText = oldSide === "before" ? `${oldText}${shown}` : `${shown}${oldText}`;
+    const expectedAll =
+      unit === "line"
+        ? `Before.\n${middleText}\nAfter.`
+        : edge === "start"
+          ? `Before.${middleText}\nAfter.`
+          : `Before.\n${middleText}After.`;
+    expect(allText(editor)).toBe(expectedAll);
     expect(proposalsIn(editor.state.doc).some((proposal) => proposal.id === ref.id)).toBe(true);
     const after = editor.getJSON();
     undoOnce(editor);

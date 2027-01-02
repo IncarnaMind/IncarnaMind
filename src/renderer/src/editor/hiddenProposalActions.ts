@@ -142,6 +142,7 @@ export function applyVisibleDelete(
     atEdge &&
     unit !== "line" &&
     inline.length > 0 &&
+    !adj?.crossedHiddenBlock &&
     selectBeside(view, dir === -1 ? "before" : "after", rendered, true)
   )
     return true;

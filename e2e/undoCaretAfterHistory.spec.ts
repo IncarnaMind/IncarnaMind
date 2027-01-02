@@ -437,7 +437,7 @@ test("Undo and Redo keep the caret at the changed Block without unfolding sectio
     await window.waitForTimeout(600);
     const foldButton = editor.locator(".question-fold").first();
     await foldButton.click();
-    await expect(editor.locator('[data-id="a1"]')).toHaveClass(/answer-folded/);
+    await expect(editor.locator(".answer-folded")).toHaveCount(1);
     await clickBlockEnd(window, "beside-folded");
     await window.waitForTimeout(600);
     await window.keyboard.press("Enter");
@@ -453,17 +453,17 @@ test("Undo and Redo keep the caret at the changed Block without unfolding sectio
       });
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await caretOf(window)).parentId).not.toBe("ans-body");
-    await expect(editor.locator('[data-id="a1"]')).toHaveClass(/answer-folded/);
+    await expect(editor.locator(".answer-folded")).toHaveCount(1);
     // Redo once -> redoes " more" inside folded Answer, caret stays outside and section stays folded!
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect.poll(async () => (await caretOf(window)).parentId).not.toBe("ans-body");
-    await expect(editor.locator('[data-id="a1"]')).toHaveClass(/answer-folded/);
+    await expect(editor.locator(".answer-folded")).toHaveCount(1);
     // Redo twice -> redoes Enter after beside-folded, caret in new paragraph!
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect.poll(() => caretOf(window)).toMatchObject({ parentType: "paragraph", text: "" });
     await window.keyboard.type("F");
     await expect.poll(() => caretOf(window)).toMatchObject({ parentType: "paragraph", text: "F" });
-    await expect(editor.locator('[data-id="a1"]')).toHaveClass(/answer-folded/);
+    await expect(editor.locator(".answer-folded")).toHaveCount(1);
   } finally {
     await app.close();
     for (const folder of [data, home]) await removeDataFolder(folder);
