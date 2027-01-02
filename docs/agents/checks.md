@@ -129,7 +129,7 @@ A test build runs three engines as stand-ins, so a spec needs no download: the s
 To try one real engine by hand, name it: `launchApp(dataDir, { real: ["ocr"] })`, or `"embedder"` or `"transcriber"` (several may be named together). Its model downloads into the test's data folder the first time something needs it: about 21 MB for OCR, 135 MB for the search model and 990 MB for speech. Without `real`, a test build reaches no host outside this computer; with it, only the model hosts (Hugging Face, its CDN and its mirror).
 
 - **Smoke specs never use `real`.** The packaged app's checks (above) load the real engines.
-- **Check the disk first** (`df -h /System/Volumes/Data`). A fresh data folder downloads the models again; copy them in first, as `seedModels` in `e2e/demo/workspace.ts` does.
+- **Check the disk first** (`df -h /System/Volumes/Data`). A fresh data folder downloads the models again; copy them in from an existing data folder first when running repeatedly.
 - **Only temporary folders:** `launchApp` refuses a data folder or a `home` outside `os.tmpdir()`, so a check by hand never touches the User's own data or home. Make the data folder with `createDataFolder()`.
 - **To run one by hand:** put a throwaway spec in `e2e/` that launches with `real`, add a Document and read what the engine made; build with `npx electron-vite build --mode test`; run `npx playwright test e2e/<spec> --workers=1`; delete the spec afterwards. For OCR, `(await coreOf(window)).evaluate((core, id) => core.readScannedText(id), documentId)` gives each page's text and `label.scan.reader`, which is "PP-OCRv5 mobile/2" for the real model. `getTextRecognitionModel()`, `getEmbeddingModel()` and `getTranscriptionModel()` say which models downloaded.
 
