@@ -127,8 +127,13 @@ for (const language of LANGUAGES) {
     await w1.evaluate(async (id) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const blocks = Array.from({ length: 45 }, (_, i) => ({
-        kind: "paragraph" as const,
-        runs: [{ text: `Paragraph ${i + 1}: steady research record for update scroll check.` }],
+        type: "paragraph" as const,
+        content: [
+          {
+            type: "text" as const,
+            text: `Paragraph ${i + 1}: steady research record for update scroll check.`,
+          },
+        ],
       }));
       await core.addToNote({ mindId: id, blocks, origin: null, model: null });
     }, noteAId);
@@ -376,8 +381,8 @@ for (const language of LANGUAGES) {
             mindId: id,
             blocks: [
               {
-                kind: "paragraph",
-                runs: [{ text: "Harbour depth reading is 12 meters." }],
+                type: "paragraph",
+                content: [{ type: "text", text: "Harbour depth reading is 12 meters." }],
               },
             ],
             origin: null,
@@ -595,7 +600,7 @@ test("Audit C (Item 6): live Electron net.request headers, cookies, redirects, a
     if (url.endsWith(".atom")) {
       res.writeHead(200, {
         "Content-Type": "application/atom+xml",
-        "Set-Cookie": "gh_tracking=secret-cookie-123; Path=/",
+        "Set-Cookie": "gh_tracking=audit-cookie-123; Path=/",
       });
       res.end(`<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
@@ -653,11 +658,13 @@ releaseDate: "2027-01-01T00:00:00.000Z"
   try {
     const result = await launched.app.evaluate(
       async ({ app }, { port: srvPort, rootDir }) => {
-        const { mkdirSync, writeFileSync, existsSync } =
-          require("node:fs") as typeof import("node:fs");
-        const { join: pjoin } = require("node:path") as typeof import("node:path");
-        const { ElectronHttpExecutor } = require("electron-updater/out/electronHttpExecutor");
-        const { NsisUpdater } = require("electron-updater/out/NsisUpdater");
+        const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
+        const { join: pjoin } = await import("node:path");
+        const { randomUUID } = await import("node:crypto");
+        const { createRequire } = await import("node:module");
+        const req = createRequire(pjoin(process.cwd(), "package.json"));
+        const { ElectronHttpExecutor } = req("electron-updater/out/electronHttpExecutor");
+        const { NsisUpdater } = req("electron-updater/out/NsisUpdater");
 
         const cfgDir = pjoin(rootDir, "live-updater-cfg");
         mkdirSync(pjoin(cfgDir, "data"), { recursive: true });
@@ -687,7 +694,6 @@ releaseDate: "2027-01-01T00:00:00.000Z"
         updater.httpExecutor = new ElectronHttpExecutor();
         updater.verifyUpdateCodeSignature = async () => null;
         // Apply the exact same stripInstallId logic as src/main/autoUpdater.ts
-        const { randomUUID } = require("node:crypto") as typeof import("node:crypto");
         updater.stagingUserIdPromise = { value: Promise.resolve(randomUUID()) };
         const origFinal = updater.computeFinalHeaders.bind(updater);
         updater.computeFinalHeaders = (h: Record<string, string>) => {
