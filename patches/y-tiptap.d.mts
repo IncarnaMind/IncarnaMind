@@ -8,8 +8,12 @@ export interface Parts {
 }
 export const VERSION: string;
 export const LIBRARY_ATTRIBUTES_TO_MARKS: string;
+export const LIBRARY_UNDO_APPLY: string;
+export const PATCHED_UNDO_APPLY: string;
 export const LIBRARY_UNDO_VIEW: string;
 export const PATCHED_UNDO_VIEW: string;
+export function libraryRestoreSelection(y: string): string;
+export function patchedRestoreSelection(y: string, sel: string): string;
 export const LIBRARY_RECOVER_SELECTION_ENDPOINT: string;
 export const LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE: string;
 export const LIBRARY_REBUILD: string;

@@ -13,16 +13,20 @@ import {
   LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
   LIBRARY_REBUILD,
   LIBRARY_RECOVER_SELECTION_ENDPOINT,
+  LIBRARY_UNDO_APPLY,
   LIBRARY_UNDO_VIEW,
   libraryIsMisresolvedTextPosition,
   libraryMarksToAttributes,
+  libraryRestoreSelection,
   libraryUpdateYText,
   PATCHED_FORCE_RERENDER,
   PATCHED_REBUILD,
+  PATCHED_UNDO_APPLY,
   PATCHED_UNDO_VIEW,
   partsOf,
   patchBuild,
   patchedIsMisresolvedTextPosition,
+  patchedRestoreSelection,
   patchedUpdateYText,
   replacementsOf,
   VERSION,
@@ -62,7 +66,9 @@ const build = (diff = "simpleDiff", map = "map", y = "Y") =>
     libraryMarksToAttributes(map),
     libraryIsMisresolvedTextPosition(y),
     LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
+    LIBRARY_UNDO_APPLY,
     LIBRARY_UNDO_VIEW,
+    libraryRestoreSelection(y),
     LIBRARY_REBUILD,
     LIBRARY_FORCE_RERENDER,
     "const hashedMarkNameRegex = 1;",
@@ -71,9 +77,15 @@ const build = (diff = "simpleDiff", map = "map", y = "Y") =>
 
 describe("each build the package ships", () => {
   test.each([
-    ["the ES build", "simpleDiff", "map", "Y"],
-    ["the CommonJS build", "diff.simpleDiff", "map__namespace", "Y__namespace"],
-  ])("%s gets each of our functions in place of the library's, once", (_, diff, map, y) => {
+    ["the ES build", "simpleDiff", "map", "Y", "Selection"],
+    [
+      "the CommonJS build",
+      "diff.simpleDiff",
+      "map__namespace",
+      "Y__namespace",
+      "prosemirrorState.Selection",
+    ],
+  ])("%s gets each of our functions in place of the library's, once", (_, diff, map, y, sel) => {
     const patched = patchBuild(build(diff, map, y), parts);
     expect(patched.status).toBe("patched");
     expect(patched.text).toContain(patchedUpdateYText(diff, parts.format));
@@ -90,8 +102,12 @@ describe("each build the package ships", () => {
     expect(patched.text).not.toContain(LIBRARY_RECOVER_SELECTION_ENDPOINT);
     expect(patched.text).not.toContain(LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE);
     expect(patched.text).not.toContain(libraryIsMisresolvedTextPosition(y));
+    expect(patched.text).toContain(PATCHED_UNDO_APPLY);
+    expect(patched.text).not.toContain(LIBRARY_UNDO_APPLY);
     expect(patched.text).toContain(PATCHED_UNDO_VIEW);
     expect(patched.text).not.toContain(LIBRARY_UNDO_VIEW);
+    expect(patched.text).toContain(patchedRestoreSelection(y, sel));
+    expect(patched.text).not.toContain(libraryRestoreSelection(y));
     expect(patched.text).toContain(PATCHED_REBUILD);
     expect(patched.text).not.toContain(LIBRARY_REBUILD);
     expect(patched.text).toContain(PATCHED_FORCE_RERENDER);
@@ -122,7 +138,9 @@ describe("each build the package ships", () => {
       .replace(libraryUpdateYText("simpleDiff"), patchedUpdateYText("simpleDiff", parts.format))
       .replace(LIBRARY_ATTRIBUTES_TO_MARKS, parts.attributesToMarks)
       .replace(libraryMarksToAttributes("map"), parts.marksToAttributes)
-      .replace(LIBRARY_UNDO_VIEW, PATCHED_UNDO_VIEW);
+      .replace(LIBRARY_UNDO_APPLY, PATCHED_UNDO_APPLY)
+      .replace(LIBRARY_UNDO_VIEW, PATCHED_UNDO_VIEW)
+      .replace(libraryRestoreSelection("Y"), patchedRestoreSelection("Y", "Selection"));
     const patched = patchBuild(earlier, parts);
     expect(patched.status).toBe("patched");
     expect(patched.text).toBe(
@@ -142,12 +160,14 @@ describe("each build the package ships", () => {
   });
 
   test("the undo view ends only a history it made, and takes off only its own listeners", () => {
+    expect(PATCHED_UNDO_VIEW).toContain("doc.off('beforeObserverCalls', beforeObserver);");
+    expect(PATCHED_UNDO_VIEW).toContain("doc.off('afterAllTransactions', afterAll);");
     expect(PATCHED_UNDO_VIEW).toContain("undoManager.off('stack-item-added', added);");
-    expect(PATCHED_UNDO_VIEW).toContain("undoManager.off('stack-item-popped', popped);");
+    expect(PATCHED_UNDO_VIEW).toContain("undoManager.off('stack-item-updated', updated);");
     expect(PATCHED_UNDO_VIEW).toMatch(
       /if \(undoManager\._yTiptapDocDestroyListeners === undefined\) return;\n\s+undoManager\.destroy\(\);\n$/,
     );
-    expect(PATCHED_UNDO_VIEW.match(/meta\.(set|get)\(binding\.type/g)).toHaveLength(2);
+    expect(PATCHED_UNDO_VIEW.match(/meta\.(set|get)\(binding\.type/g)).toHaveLength(3);
   });
 
   test("Windows line endings are matched and kept", () => {
@@ -171,12 +191,11 @@ describe("each build the package ships", () => {
   const cases = replacementsOf(parts).flatMap(({ name, issue, variants }) => {
     const [first] = variants;
     if (!first) return [];
+    const mutated = first.library.includes("=>")
+      ? first.library.replace("=>", "=> 0 ||")
+      : first.library.replace("(", "(/* changed */ ");
     return [
-      [
-        `${name} changed`,
-        issue,
-        build().replace(first.library, first.library.replace("=>", "=> 0 ||")),
-      ],
+      [`${name} changed`, issue, build().replace(first.library, mutated)],
       [`${name} twice`, issue, build() + first.library],
       [
         `an older form of our ${name}`,

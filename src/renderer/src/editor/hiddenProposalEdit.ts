@@ -106,10 +106,13 @@ function clampHiddenSelection(
   before: EditorState,
   state: EditorState,
   hidden: readonly HiddenProposalRange[],
+  isUndoRedo = false,
 ): Transaction | null {
   const { selection, doc } = state;
-  if (!(selection instanceof TextSelection) || !selection.empty) return null;
-  const movingLeft = before.selection.empty && before.selection.from > selection.from;
+  if (!(selection instanceof TextSelection)) return null;
+  if (!selection.empty && !isUndoRedo) return null;
+  const movingLeft =
+    !isUndoRedo && before.selection.empty && before.selection.from > selection.from;
   const inlineHit = hidden.find((h) => {
     if (h.kind !== "inline") return false;
     if (selection.from > h.from && selection.from < h.to) return true;
@@ -134,14 +137,31 @@ function clampHiddenSelection(
       .setMeta("addToHistory", false);
   }
   const blockHit = hidden.find(
-    (h) => h.kind === "block" && selection.from >= h.from && selection.from <= h.to,
+    (h) =>
+      h.kind === "block" &&
+      (selection.empty
+        ? selection.from >= h.from && selection.from <= h.to
+        : selection.from < h.to && selection.to > h.from),
   );
   if (!blockHit) return null;
+  const scan = (start: number, dir: -1 | 1): Selection | null => {
+    let at = start;
+    while (at >= 0 && at <= doc.content.size) {
+      const found = Selection.findFrom(doc.resolve(at), dir, true);
+      if (!found) return null;
+      const hit = hidden.find(
+        (h) => h.kind === "block" && found.from >= h.from && found.from <= h.to,
+      );
+      if (!hit) return found;
+      const nextAt = dir === -1 ? hit.from : hit.to;
+      if (nextAt === at) return null;
+      at = nextAt;
+    }
+    return null;
+  };
   const next = movingLeft
-    ? (Selection.findFrom(doc.resolve(blockHit.from), -1, true) ??
-      Selection.findFrom(doc.resolve(blockHit.to), 1, true))
-    : (Selection.findFrom(doc.resolve(blockHit.to), 1, true) ??
-      Selection.findFrom(doc.resolve(blockHit.from), -1, true));
+    ? (scan(blockHit.from, -1) ?? scan(blockHit.to, 1))
+    : (scan(blockHit.to, 1) ?? scan(blockHit.from, -1));
   return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
 }
 
@@ -205,9 +225,11 @@ export function hiddenProposalEditPlugin(
       const hidden = getHidden(state);
       return hidden.length === 0 || !touchesHiddenStep(tr, hidden);
     },
-    appendTransaction(_trs, before, state) {
+    appendTransaction(trs, before, state) {
       const hidden = getHidden(state);
-      return hidden.length > 0 ? clampHiddenSelection(before, state, hidden) : null;
+      if (hidden.length === 0) return null;
+      const isUndoRedo = trs.some((tr) => tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation === true);
+      return clampHiddenSelection(before, state, hidden, isUndoRedo);
     },
     props: {
       handleDrop(view, event, slice, moved) {

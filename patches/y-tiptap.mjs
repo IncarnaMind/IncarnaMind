@@ -26,6 +26,10 @@ const BUILDS = ["dist/y-tiptap.js", "dist/y-tiptap.cjs"];
 const DIFFS = ["simpleDiff", "diff.simpleDiff"];
 const MAPS = ["map", "map__namespace"];
 const YJS = ["Y", "Y__namespace"];
+const YJS_AND_SELECTION = [
+  ["Y", "Selection"],
+  ["Y__namespace", "prosemirrorState.Selection"],
+];
 
 const updateYText = (diff, format) => `const updateYText = (ytext, ptexts, meta) => {
   meta.mapping.set(ytext, ptexts);
@@ -84,6 +88,29 @@ export const libraryMarksToAttributes = (map) => `const marksToAttributes = (mar
 };
 `;
 
+/** The undo plugin's apply, the same in both builds. */
+export const LIBRARY_UNDO_APPLY = `      if (binding) {
+        return {
+          undoManager,
+          prevSel: getRelativeSelection(binding, oldState),
+          hasUndoOps,
+          hasRedoOps
+        }
+      } else {
+`;
+
+/** Keep prevSel across appended and Yjs-origin transactions, where binding does not match oldState. */
+export const PATCHED_UNDO_APPLY = `      if (binding) {
+        const keepPrevSel = tr.getMeta('appendedTransaction') !== undefined || Boolean(tr.getMeta(ySyncPluginKey)?.isChangeOrigin);
+        return {
+          undoManager,
+          prevSel: keepPrevSel ? val.prevSel : getRelativeSelection(binding, oldState),
+          hasUndoOps,
+          hasRedoOps
+        }
+      } else {
+`;
+
 /** The undo plugin view's listeners and the start of its end, the same in both builds. */
 export const LIBRARY_UNDO_VIEW = `    undoManager.on('stack-item-added', ({ stackItem }) => {
       const binding = ystate.binding;
@@ -102,7 +129,8 @@ export const LIBRARY_UNDO_VIEW = `    undoManager.on('stack-item-added', ({ stac
         undoManager.destroy();
 `;
 
-export const PATCHED_UNDO_VIEW = `    const added = ({ stackItem }) => {
+/** Our earlier #3115 undo view, which an install that kept node_modules still has. */
+const EARLIER_UNDO_VIEW = `    const added = ({ stackItem }) => {
       const binding = ystate.binding;
       if (binding) {
         stackItem.meta.set(binding.type, yUndoPluginKey.getState(view.state).prevSel);
@@ -123,6 +151,76 @@ export const PATCHED_UNDO_VIEW = `    const added = ({ stackItem }) => {
         // A history given to the plugin is its giver's to end (#3115).
         if (undoManager._yTiptapDocDestroyListeners === undefined) return;
         undoManager.destroy();
+`;
+
+export const PATCHED_UNDO_VIEW = `    let poppedMeta = null;
+    const beforeObserver = (transaction) => {
+      const binding = ystate.binding;
+      if (!binding || transaction.origin !== undoManager || undoManager.currStackItem == null) return;
+      const current = undoManager.currStackItem;
+      const saved = current.meta.get(binding.type);
+      const savedAfter = current.meta.get('afterSelection') || null;
+      poppedMeta = {
+        before: savedAfter || binding.beforeTransactionSelection,
+        after: saved || binding.beforeTransactionSelection,
+      };
+      if (saved) {
+        binding.beforeTransactionSelection = saved;
+        binding._undoRedoSelection = true;
+      }
+    };
+    const afterAll = () => {
+      poppedMeta = null;
+      if (ystate.binding) ystate.binding._undoRedoSelection = false;
+    };
+    const added = ({ stackItem, origin }) => {
+      const binding = ystate.binding;
+      if (!binding) return;
+      if ((undoManager.undoing || undoManager.redoing) && poppedMeta) {
+        stackItem.meta.set(binding.type, poppedMeta.before);
+        stackItem.meta.set('afterSelection', poppedMeta.after);
+        return;
+      }
+      const before = origin === ySyncPluginKey
+        ? yUndoPluginKey.getState(view.state).prevSel
+        : (binding.beforeTransactionSelection || yUndoPluginKey.getState(view.state).prevSel);
+      stackItem.meta.set(binding.type, before);
+      stackItem.meta.set('afterSelection', getRelativeSelection(binding, view.state));
+    };
+    const updated = ({ stackItem }) => {
+      const binding = ystate.binding;
+      if (!binding || undoManager.undoing || undoManager.redoing) return;
+      stackItem.meta.set('afterSelection', getRelativeSelection(binding, view.state));
+    };
+    const doc = ystate.doc;
+    doc.on('beforeObserverCalls', beforeObserver);
+    doc.on('afterAllTransactions', afterAll);
+    undoManager.on('stack-item-added', added);
+    undoManager.on('stack-item-updated', updated);
+    return {
+      destroy: () => {
+        doc.off('beforeObserverCalls', beforeObserver);
+        doc.off('afterAllTransactions', afterAll);
+        undoManager.off('stack-item-added', added);
+        undoManager.off('stack-item-updated', updated);
+        // A history given to the plugin is its giver's to end (#3115).
+        if (undoManager._yTiptapDocDestroyListeners === undefined) return;
+        undoManager.destroy();
+`;
+
+/** The library's selection restore in _typeChanged, in the build calling Yjs `y`. */
+export const libraryRestoreSelection = (y) => `      restoreRelativeSelection(tr, this.beforeTransactionSelection, this, oldDoc);
+      tr = tr.setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: transaction.origin instanceof ${y}.UndoManager });
+`;
+
+/** Skip oldDoc structural recovery for Undo/Redo selections whose absAnchor came from an earlier doc. */
+export const patchedRestoreSelection = (y, sel) => `      const isUndoRedo = Boolean(this._undoRedoSelection);
+      restoreRelativeSelection(tr, this.beforeTransactionSelection, this, isUndoRedo ? null : oldDoc);
+      if (isUndoRedo && !tr.selectionSet && this.beforeTransactionSelection?.absHead != null) {
+        const at = Math.max(0, Math.min(this.beforeTransactionSelection.absHead, tr.doc.content.size));
+        tr.setSelection(${sel}.near(tr.doc.resolve(at)));
+      }
+      tr = tr.setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: transaction.origin instanceof ${y}.UndoManager });
 `;
 
 /** The library's own recoverSelectionEndpoint, the same in both builds. */
@@ -372,9 +470,25 @@ export const replacementsOf = (parts) => [
     })),
   },
   {
+    name: "the undo plugin's apply",
+    issue: "#3115",
+    variants: [{ library: LIBRARY_UNDO_APPLY, ours: PATCHED_UNDO_APPLY }],
+  },
+  {
     name: "the undo plugin's view",
     issue: "#3115",
-    variants: [{ library: LIBRARY_UNDO_VIEW, ours: PATCHED_UNDO_VIEW }],
+    variants: [
+      { library: LIBRARY_UNDO_VIEW, ours: PATCHED_UNDO_VIEW },
+      { library: EARLIER_UNDO_VIEW, ours: PATCHED_UNDO_VIEW },
+    ],
+  },
+  {
+    name: "the selection restore in _typeChanged",
+    issue: "#3115",
+    variants: YJS_AND_SELECTION.map(([y, sel]) => ({
+      library: libraryRestoreSelection(y),
+      ours: patchedRestoreSelection(y, sel),
+    })),
   },
   {
     name: "recoverSelectionEndpoint",
