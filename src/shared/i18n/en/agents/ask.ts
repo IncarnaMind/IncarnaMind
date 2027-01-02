@@ -205,11 +205,11 @@ export const messages = {
   "agents.ask.selection.waiting.removedPart":
     "Part of the selection is in a paragraph proposed for removal, still waiting for review.",
   "agents.ask.selection.waiting.rewritten":
-    "These words are from a change still waiting for review; before it, the paragraph read: “{before}”.",
+    "This is a suggestion I haven’t accepted yet, and it is what I see in the note: the paragraph now reads “{now}”. Reading the note still gives the words it replaces: “{before}”. Answer about the words I see, not the replaced ones.",
   "agents.ask.selection.waiting.rewrittenAndAdded":
-    "Part of the selection is from changes still waiting for review (including a new paragraph not in the note’s text yet); before the rewrite, the earlier text read: “{before}”.",
+    "Part of the selection is suggestions I haven’t accepted yet (including a new paragraph not in the note’s text yet), and they are what I see in the note: the rewritten text now reads “{now}”. Reading the note still gives the words it replaces: “{before}”. Answer about the words I see, not the replaced ones.",
   "agents.ask.selection.waiting.rewrittenPart":
-    "Part of the selection is from a change still waiting for review; before it, that text read: “{before}”.",
+    "Part of the selection is a suggestion I haven’t accepted yet, and it is what I see in the note: that text now reads “{now}”. Reading the note still gives the words it replaces: “{before}”. Answer about the words I see, not the replaced ones.",
   "agents.ask.verdict.contradicted": "is contradicted by my Documents",
   "agents.ask.verdict.doesnt-add-up": "has a total that isn’t what its rows add to",
   "agents.ask.verdict.not-found": "isn’t found in my Documents",

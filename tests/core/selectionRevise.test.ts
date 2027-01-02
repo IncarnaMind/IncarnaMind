@@ -9,6 +9,7 @@ import {
   ALL_SHARED_ID,
   BLOCK_ID_ATTRIBUTE,
   GENERATED_MARK,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MIND_CONTENT_FIELD,
   type MindUpdate,
   type NoteSelectionBlock,
@@ -19,6 +20,7 @@ import {
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { agentOwnChangeRequestId } from "../../src/shared/agentOwnChanges";
+import { translate } from "../../src/shared/i18n";
 import {
   outOfDateProposals,
   pendingProposals,
@@ -50,6 +52,11 @@ const AT = "2026-12-28T10:00:00.000Z";
 function statusOf(result: AgentToolResult | null): string | undefined {
   expect(result?.isError ?? false, result?.content?.[0]?.text).toBe(false);
   return (result?.structuredContent as { status?: string } | undefined)?.status;
+}
+
+function whyOf(result: AgentToolResult | null): string | undefined {
+  expect(result?.isError ?? false, result?.content?.[0]?.text).toBe(false);
+  return (result?.structuredContent as { why?: string } | undefined)?.why;
 }
 
 function refusalText(result: AgentToolResult | null): string {
@@ -309,9 +316,12 @@ describe("Selection-scoped revision of waiting changes through core public API",
       selection: [{ blockId: "blk-1", before: "", after: "" }],
     });
 
-    // Item A wording + waiting note, and NOT a card follow-up.
+    // Item A/3 wording + waiting note, and NOT a card follow-up.
     expect(seenPrompt).toContain(
-      "If they ask for a change, change only those words unless they ask for more.",
+      "If they ask for a change, change only those words, unless they ask for more: send their paragraph whole, with its other sentences word for word.\nIf they ask a question, answer it and leave the note as it is.",
+    );
+    expect(seenPrompt).toContain(
+      `This is a suggestion the User hasn't accepted yet, and it is what they see in the note: the paragraph now reads “${FIRST}”. Reading the note still gives the words it replaces: “${OLD}”. Answer about the words they see, not the replaced ones.`,
     );
     expect(seenPrompt).not.toContain("Change this proposed edit");
     expect(ended.state).toBe("landed");
@@ -326,6 +336,8 @@ describe("Selection-scoped revision of waiting changes through core public API",
     expect(turns[0]?.request).toBe("Make this shorter");
 
     expect(statusOf(proposeResult)).toBe("waiting");
+    expect(whyOf(proposeResult)).toBe(translate("en", "agents.propose.revisesWaiting"));
+    expect(whyOf(proposeResult)).not.toBe(translate("en", "agents.propose.outsideSelection"));
 
     // Revised waiting state: outOfDate is 0, Reject gives OLD, Accept gives REVISED.
     const revisedBytes = await mindStateOf(core, mind.id);
@@ -1037,5 +1049,321 @@ describe("Selection-scoped revision of waiting changes through core public API",
       pairingId: otherPairing.id,
     });
     undoDoc.destroy();
+  });
+
+  it.each([
+    {
+      language: "en" as const,
+      s1: "Revenue for the quarter was about $40 million.",
+      s2: "Cold-chain freight brought in $19.6 million.",
+      shortS1: "Q3 revenue was about $40M.",
+      sep: " ",
+      otherPara: "Harbour fees stayed flat.",
+      otherEdit: "Harbour fees rose slightly.",
+    },
+    {
+      language: "zh-CN" as const,
+      s1: "本季度营收约 4000 万元。",
+      s2: "冷链货运收入 1960 万元。",
+      shortS1: "本季度营收约四千万元。",
+      sep: "",
+      otherPara: "港口费用基本持平。",
+      otherEdit: "港口费用略有上涨。",
+    },
+  ])(
+    "reports dropped unselected sentences, allows a second call to restore them cleanly with Refuse and one Undo each ($language)",
+    async ({ language, s1, s2, shortS1, sep, otherPara, otherEdit }) => {
+      const FULL = `${s1}${sep}${s2}`;
+      const RESTORED = `${shortS1}${sep}${s2}`;
+      const box: {
+        first: AgentToolResult | null;
+        second: AgentToolResult | null;
+        other: AgentToolResult | null;
+      } = { first: null, second: null, other: null };
+
+      const { core, mind, ownSteps, askAndWait } = await setupCore(async (agent) => {
+        const read = await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mind.id, named: true },
+        });
+        const { version: v1 } = read.structuredContent as { version: string };
+        // Call 1: drops unselected sentence s2 -> waits with droppedOutsideSelection naming s2.
+        box.first = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: v1,
+            changes: [{ paragraph: "¶1", text: shortS1 }],
+          },
+        });
+        const v2 = (box.first.structuredContent as { version: string }).version;
+        // Call 2: sends ¶1 again whole, restoring s2 -> revises the waiting change cleanly.
+        box.second = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: v2,
+            changes: [{ paragraph: "¶1", text: RESTORED }],
+          },
+        });
+        return { kind: "finished", reply: "Restored the unselected sentence." };
+      });
+
+      if (language !== "en") await core.updateSettings({ user: { language } });
+      await core.applyMindUpdate(
+        mind.id,
+        makeInlineRewriteDoc([
+          { id: "blk-1", plain: FULL },
+          { id: "blk-2", plain: otherPara },
+        ]),
+      );
+
+      await askAndWait({
+        words: language === "en" ? "Make this shorter" : "写短一点",
+        quote: s1,
+        selection: [{ blockId: "blk-1", before: "", after: `${sep}${s2}` }],
+      });
+
+      expect(statusOf(box.first)).toBe("waiting");
+      expect(whyOf(box.first)).toBe(
+        translate(language, "agents.propose.droppedOutsideSelection", {
+          quote: s2,
+          paragraph: "¶1",
+        }),
+      );
+      expect(whyOf(box.first)).not.toBe(translate(language, "agents.propose.outsideSelection"));
+
+      expect(statusOf(box.second)).toBe("waiting");
+      expect(whyOf(box.second)).toBe(translate(language, "agents.propose.revisesWaiting"));
+
+      // One waiting change stays; Accept gives RESTORED, Refuse gives FULL.
+      const finalBytes = await mindStateOf(core, mind.id);
+      const { doc: checkDoc, blocks: checkBlocks } = readDocOf(finalBytes);
+      const waiting = pendingProposals(checkBlocks);
+      expect(new Set(waiting.map((each) => each.request)).size).toBe(1);
+      checkDoc.destroy();
+
+      const { doc: accDoc, blocks: accBlocks } = readDocOf(finalBytes);
+      accDoc.transact(() => resolveProposals(accBlocks, () => true, "accept"));
+      expect(paragraphTexts(accBlocks)).toEqual([RESTORED, otherPara]);
+      accDoc.destroy();
+
+      const { doc: rejDoc, blocks: rejBlocks } = readDocOf(finalBytes);
+      rejDoc.transact(() => resolveProposals(rejBlocks, () => true, "reject"));
+      expect(paragraphTexts(rejBlocks)).toEqual([FULL, otherPara]);
+      rejDoc.destroy();
+
+      // One Undo each: first Undo reverts Call 2 back to Call 1; second Undo reverts Call 1 to original.
+      expect(ownSteps).toHaveLength(2);
+      expect(await core.undoAgentChange(ownSteps[1] ?? "")).toBe("done");
+      const { doc: afterUndo2, blocks: blocksUndo2 } = readDocOf(await mindStateOf(core, mind.id));
+      afterUndo2.transact(() => resolveProposals(blocksUndo2, () => true, "accept"));
+      expect(paragraphTexts(blocksUndo2)).toEqual([shortS1, otherPara]);
+      afterUndo2.destroy();
+
+      expect(await core.undoAgentChange(ownSteps[0] ?? "")).toBe("done");
+      const { doc: afterUndo1, blocks: blocksUndo1 } = readDocOf(await mindStateOf(core, mind.id));
+      expect(pendingProposals(blocksUndo1)).toEqual([]);
+      expect(paragraphTexts(blocksUndo1)).toEqual([FULL, otherPara]);
+      afterUndo1.destroy();
+
+      // Ordinary change beyond the selection (editing an unselected paragraph) still carries outsideSelection.
+      const {
+        core: coreOther,
+        mind: mindOther,
+        askAndWait: askOther,
+      } = await setupCore(async (agent) => {
+        const read = await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mindOther.id, named: true },
+        });
+        const { version } = read.structuredContent as { version: string };
+        box.other = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mindOther.id,
+            version,
+            changes: [{ paragraph: "¶2", text: otherEdit }],
+          },
+        });
+        return { kind: "finished", reply: "Edited paragraph 2." };
+      });
+      if (language !== "en") await coreOther.updateSettings({ user: { language } });
+      await coreOther.applyMindUpdate(
+        mindOther.id,
+        makeInlineRewriteDoc([
+          { id: "blk-1", plain: FULL },
+          { id: "blk-2", plain: otherPara },
+        ]),
+      );
+      await askOther({
+        words: language === "en" ? "Edit this" : "改一下",
+        quote: s1,
+        selection: [{ blockId: "blk-1", before: "", after: `${sep}${s2}` }],
+      });
+      expect(statusOf(box.other)).toBe("waiting");
+      expect(whyOf(box.other)).toBe(translate(language, "agents.propose.outsideSelection"));
+    },
+  );
+
+  it("clips long dropped sentences, counts more missing and reworded sentences, and never names text of a left-out paragraph", async () => {
+    const LONG_UNSELECTED =
+      "Cold-chain freight across all twelve northern coastal terminals brought in $19.6 million during the third quarter after accounting for seasonal rebates and winter storage adjustments.";
+    const SECOND_UNSELECTED = "Harbour fees rose 4% across all berths.";
+    const THIRD_UNSELECTED = "Crew overtime fell by 9%.";
+    const SELECTED = "Revenue was about $40 million.";
+    const FULL = `${SELECTED} ${LONG_UNSELECTED} ${SECOND_UNSELECTED} ${THIRD_UNSELECTED}`;
+
+    // 1. Multiple dropped sentences + clipping to ~120 chars.
+    const box: {
+      multi: AgentToolResult | null;
+      reworded: AgentToolResult | null;
+      leftOut: AgentToolResult | null;
+    } = {
+      multi: null,
+      reworded: null,
+      leftOut: null,
+    };
+    const { core, mind, askAndWait } = await setupCore(async (agent) => {
+      const read = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: mind.id, named: true },
+      });
+      const { version } = read.structuredContent as { version: string };
+      box.multi = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version,
+          changes: [{ paragraph: "¶1", text: "Q3 revenue was $40M." }],
+        },
+      });
+      return { kind: "finished", reply: "Shortened." };
+    });
+    await core.applyMindUpdate(mind.id, makeInlineRewriteDoc([{ id: "blk-1", plain: FULL }]));
+    await askAndWait({
+      words: "Shorten this",
+      quote: SELECTED,
+      selection: [
+        {
+          blockId: "blk-1",
+          before: "",
+          after: ` ${LONG_UNSELECTED} ${SECOND_UNSELECTED} ${THIRD_UNSELECTED}`,
+        },
+      ],
+    });
+    const multiWhy = whyOf(box.multi) ?? "";
+    expect(multiWhy).toContain("and 2 more sentences");
+    expect(multiWhy).toContain("…");
+    expect(multiWhy).not.toContain("winter storage adjustments");
+    expect(multiWhy).toContain("¶1");
+
+    // 2. A sentence that is only reworded counts as gone.
+    const {
+      core: core2,
+      mind: mind2,
+      askAndWait: ask2,
+    } = await setupCore(async (agent) => {
+      const read = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: mind2.id, named: true },
+      });
+      const { version } = read.structuredContent as { version: string };
+      box.reworded = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind2.id,
+          version,
+          changes: [
+            {
+              paragraph: "¶1",
+              text: "Q3 revenue was $40M. Cold-chain freight earned $19.6 million.",
+            },
+          ],
+        },
+      });
+      return { kind: "finished", reply: "Shortened." };
+    });
+    await core2.applyMindUpdate(
+      mind2.id,
+      makeInlineRewriteDoc([
+        {
+          id: "blk-1",
+          plain: `${SELECTED} Cold-chain freight brought in $19.6 million.`,
+        },
+      ]),
+    );
+    await ask2({
+      words: "Shorten this",
+      quote: SELECTED,
+      selection: [
+        {
+          blockId: "blk-1",
+          before: "",
+          after: " Cold-chain freight brought in $19.6 million.",
+        },
+      ],
+    });
+    expect(whyOf(box.reworded)).toBe(
+      translate("en", "agents.propose.droppedOutsideSelection", {
+        quote: "Cold-chain freight brought in $19.6 million.",
+        paragraph: "¶1",
+      }),
+    );
+
+    // 3. Left-out paragraph: nothing of its unselected words is ever named.
+    const {
+      core: core3,
+      mind: mind3,
+      askAndWait: ask3,
+    } = await setupCore(async (agent) => {
+      const read = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: mind3.id, named: true },
+      });
+      const { version } = read.structuredContent as { version: string };
+      box.leftOut = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind3.id,
+          version,
+          changes: [
+            { paragraph: "¶1", text: "Q3 revenue was $40M." },
+            { paragraph: "¶2", text: "Public footnote updated." },
+          ],
+        },
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+    const leftDoc = new Y.Doc();
+    leftDoc.transact(() => {
+      const blocks = leftDoc.getXmlFragment(MIND_CONTENT_FIELD);
+      const p1 = new Y.XmlElement("paragraph");
+      p1.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-secret");
+      p1.setAttribute(INCLUDE_IN_CONTEXT_ATTRIBUTE, false as unknown as string);
+      const t1 = new Y.XmlText(`${SELECTED} Confidential board number is 99.`);
+      p1.insert(0, [t1]);
+      const p2 = new Y.XmlElement("paragraph");
+      p2.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-public");
+      const t2 = new Y.XmlText("Public footnote.");
+      p2.insert(0, [t2]);
+      blocks.insert(0, [p1, p2]);
+    });
+    await core3.applyMindUpdate(mind3.id, Y.encodeStateAsUpdate(leftDoc));
+    leftDoc.destroy();
+    await ask3({
+      words: "Shorten this",
+      quote: SELECTED,
+      selection: [
+        {
+          blockId: "blk-secret",
+          before: "",
+          after: " Confidential board number is 99.",
+        },
+      ],
+    });
+    expect(statusOf(box.leftOut)).toBe("waiting");
+    expect(whyOf(box.leftOut)).toBe(translate("en", "agents.propose.outsideSelection"));
+    expect(whyOf(box.leftOut)).not.toContain("Confidential board number");
   });
 });

@@ -1,6 +1,7 @@
 import type * as Y from "yjs";
 import type { NoteReviseProposal } from "../../api";
 import type { SelectedInBlock } from "../askedChecks";
+import { type DroppedOutsideSelection, droppedOutsideSelection } from "../droppedOutsideSelection";
 import type { AskedChange, Say } from "../noteWritePlace";
 import { invalidNoteWrite, refusedChangeProblem } from "../noteWriteRefusal";
 import {
@@ -55,6 +56,7 @@ export function resolveWriteScope(
 ): {
   askedHere: boolean;
   revisesSelection: boolean;
+  droppedOutside: DroppedOutsideSelection | null;
   writeNote: NamedNote;
   writePlaced: readonly NamedChange[];
   writeOwn: OwnProposals | undefined;
@@ -68,6 +70,10 @@ export function resolveWriteScope(
     reviseTarget === null &&
     sel === null &&
     askedChangeApplies(front, placed, note, blocks, requestOwn);
+  const droppedOutside =
+    mode === "standard" && reviseTarget === null && sel === null && !askedHere && front !== null
+      ? droppedOutsideSelection(placed, note, front.selection)
+      : null;
   const overOwn =
     mode !== "standard" || askedHere || reviseTarget !== null
       ? []
@@ -91,13 +97,14 @@ export function resolveWriteScope(
   return {
     askedHere,
     revisesSelection: sel !== null,
+    droppedOutside,
     writeNote: sel?.note ?? note,
     writePlaced: sel?.placed ?? placed,
     writeOwn,
   };
 }
 
-/** Runs a standard write through `editOwnMind` when revising a waiting change, so Undo reverts it. */
+/** Runs a standard write through `editOwnMind` when revising a waiting change or dropping unselected words, so Undo reverts each step. */
 export function writeStandard<T>(
   deps: {
     mindBlocks<R>(mindId: string, look: (blocks: Y.XmlFragment) => R): R;
@@ -118,7 +125,10 @@ export function writeStandard<T>(
     (Boolean(selection?.length) &&
       deps.mindBlocks(mindId, (blocks) => {
         const { note, placed } = place(blocks);
-        return targetedSelectionEntries(blocks, selection, note, placed).size > 0;
+        return (
+          targetedSelectionEntries(blocks, selection, note, placed).size > 0 ||
+          droppedOutsideSelection(placed, note, selection) !== null
+        );
       }));
   return undoable
     ? deps.editOwnMind(mindId, run)

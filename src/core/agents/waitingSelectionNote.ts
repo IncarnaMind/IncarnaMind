@@ -5,6 +5,7 @@ import {
   BLOCK_ID_ATTRIBUTE,
   type NoteSelectionBlock,
   PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../api";
 import { NotFoundError } from "../errors";
@@ -44,7 +45,10 @@ function isLeftOutAnywhere(element: Y.XmlElement): boolean {
  * Plain prose of `element` before its waiting inline additions (excluding `PROPOSAL_INSERT_MARK`
  * and inline nodes such as Document chips or footnotes so walled items never appear here).
  */
-function priorPlainText(element: Y.XmlElement): string {
+function plainTextWithout(
+  element: Y.XmlElement,
+  mark: typeof PROPOSAL_INSERT_MARK | typeof PROPOSAL_DELETE_MARK,
+): string {
   let text = "";
   for (const { node } of layout(element)) {
     if (!(node instanceof Y.XmlText)) continue;
@@ -52,7 +56,7 @@ function priorPlainText(element: Y.XmlElement): string {
       insert: unknown;
       attributes?: Record<string, unknown>;
     }[]) {
-      if (typeof run.insert === "string" && !hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)) {
+      if (typeof run.insert === "string" && !hasMarkIn(mark, run.attributes)) {
         text += readRaised(run.insert, verticalIn(run.attributes));
       }
     }
@@ -88,6 +92,7 @@ interface WaitingSelectionSummary {
     | "removedPart"
     | "rewrittenAndAdded";
   readonly before?: string;
+  readonly now?: string;
 }
 
 function summarizeWaitingSelection(
@@ -100,6 +105,7 @@ function summarizeWaitingSelection(
   if (elements.length === 0) return null;
 
   const rewrittenBefores: string[] = [];
+  const rewrittenNows: string[] = [];
   let rewrittenCount = 0;
   let addedCount = 0;
   let removedCount = 0;
@@ -123,12 +129,13 @@ function summarizeWaitingSelection(
       ordinaryCount += 1;
       continue;
     }
-    const before = priorPlainText(element);
+    const before = plainTextWithout(element, PROPOSAL_INSERT_MARK);
     if (before === "") {
       addedCount += 1;
     } else {
       rewrittenCount += 1;
       rewrittenBefores.push(before);
+      rewrittenNows.push(plainTextWithout(element, PROPOSAL_DELETE_MARK));
     }
   }
 
@@ -141,8 +148,9 @@ function summarizeWaitingSelection(
 
   if (rewrittenCount > 0) {
     const before = clip(rewrittenBefores.join(" / "));
-    if (addedCount > 0) return { kind: "rewrittenAndAdded", before };
-    return { kind: partial ? "rewrittenPart" : "rewritten", before };
+    const now = clip(rewrittenNows.join(" / "));
+    if (addedCount > 0) return { kind: "rewrittenAndAdded", before, now };
+    return { kind: partial ? "rewrittenPart" : "rewritten", before, now };
   }
   if (addedCount > 0) {
     return { kind: partial || removedCount > 0 ? "addedPart" : "added" };
@@ -159,9 +167,9 @@ export function waitingSelectionPromptLine(
   if (!summary) return null;
   switch (summary.kind) {
     case "rewritten":
-      return `These words are from a change still waiting for review; before it, the paragraph read: “${summary.before}”.`;
+      return `This is a suggestion the User hasn't accepted yet, and it is what they see in the note: the paragraph now reads “${summary.now}”. Reading the note still gives the words it replaces: “${summary.before}”. Answer about the words they see, not the replaced ones.`;
     case "rewrittenPart":
-      return `Part of the selection is from a change still waiting for review; before it, that text read: “${summary.before}”.`;
+      return `Part of the selection is a suggestion the User hasn't accepted yet, and it is what they see in the note: that text now reads “${summary.now}”. Reading the note still gives the words it replaces: “${summary.before}”. Answer about the words they see, not the replaced ones.`;
     case "added":
       return "These words are a new paragraph still waiting for review, so they are not in the note’s text yet.";
     case "addedPart":
@@ -171,7 +179,7 @@ export function waitingSelectionPromptLine(
     case "removedPart":
       return "Part of the selection is in a paragraph proposed for removal, still waiting for review.";
     case "rewrittenAndAdded":
-      return `Part of the selection is from changes still waiting for review (including a new paragraph not in the note’s text yet); before the rewrite, the earlier text read: “${summary.before}”.`;
+      return `Part of the selection is suggestions the User hasn't accepted yet (including a new paragraph not in the note’s text yet), and they are what the User sees in the note: the rewritten text now reads “${summary.now}”. Reading the note still gives the words it replaces: “${summary.before}”. Answer about the words they see, not the replaced ones.`;
   }
 }
 
@@ -185,7 +193,9 @@ export function waitingSelectionAskLine(
   if (!summary) return null;
   return say(
     `agents.ask.selection.waiting.${summary.kind}`,
-    summary.before !== undefined ? { before: summary.before } : undefined,
+    summary.before !== undefined
+      ? { before: summary.before, ...(summary.now !== undefined && { now: summary.now }) }
+      : undefined,
   );
 }
 

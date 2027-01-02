@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { keyedMarkOf } from "../../shared/markKeys";
 import {
+  NODE_CHARACTER,
   outOfDateProposals,
   pendingProposals,
   proposalRequestOf,
@@ -114,16 +115,26 @@ function collectTouchedInlineProposals(
   if (!TEXT_BLOCKS.has(element.nodeName) && element.nodeName !== "codeBlock") return;
   const fallback = !hasVisibleNonDeletedContent(element);
   const spans: { id: string; request: string; start: number; end: number }[] = [];
+  const delSpots: { id: string; request: string; at: number }[] = [];
   let visPos = 0;
+  let visText = "";
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlText) {
       for (const run of child.toDelta() as Run[]) {
         const ins = markRefsOf(run.attributes, PROPOSAL_INSERT_MARK);
         const del = markRefsOf(run.attributes, PROPOSAL_DELETE_MARK);
-        if (!fallback && del.length > 0 && ins.length === 0) continue;
-        const len = typeof run.insert === "string" ? run.insert.length : 1;
+        if (!fallback && del.length > 0 && ins.length === 0) {
+          for (const ref of del) {
+            if (isWaitingAiProposal(doc, ref)) {
+              delSpots.push({ id: ref.id, request: ref.request, at: visPos });
+            }
+          }
+          continue;
+        }
+        const piece = typeof run.insert === "string" ? run.insert : NODE_CHARACTER;
         const start = visPos;
-        visPos += len;
+        visPos += piece.length;
+        visText += piece;
         for (const ref of ins.length > 0 ? ins : fallback ? del : []) {
           if (isWaitingAiProposal(doc, ref)) {
             spans.push({ id: ref.id, request: ref.request, start, end: visPos });
@@ -132,20 +143,52 @@ function collectTouchedInlineProposals(
       }
     } else if (child instanceof Y.XmlElement) {
       const prop = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
-      if (!fallback && prop?.kind === "delete") continue;
+      if (!fallback && prop?.kind === "delete") {
+        if (isWaitingAiProposal(doc, prop)) {
+          delSpots.push({ id: prop.id, request: prop.request, at: visPos });
+        }
+        continue;
+      }
       const start = visPos;
       visPos += 1;
+      visText += child.nodeName === "hardBreak" ? " " : NODE_CHARACTER;
       if (prop && isWaitingAiProposal(doc, prop)) {
         spans.push({ id: prop.id, request: prop.request, start, end: visPos });
       }
     }
   }
-  if (spans.length === 0) return;
+  if (spans.length === 0 && delSpots.length === 0) return;
+  const normVis = visText.replace(/\s+/gu, " ");
+  const normBefore = before.replace(/\s+/gu, " ").trimStart();
+  const normAfter = after.replace(/\s+/gu, " ").trimEnd();
   const whole = before === "" && after === "";
-  const selStart = whole ? 0 : Math.min(before.length, visPos);
-  const selEnd = whole ? visPos : Math.max(selStart, visPos - after.length);
+  const beforeFits = normBefore === "" || normVis.startsWith(normBefore);
+  const afterFits = normAfter === "" || normVis.endsWith(normAfter);
+  const selStart = whole || !beforeFits ? 0 : Math.min(before.length, visPos);
+  const selEnd = whole || !afterFits ? visPos : Math.max(selStart, visPos - after.length);
+  const requestsInElement = new Set<string>();
   for (const span of spans) {
-    if (span.start < selEnd && span.end > selStart) touched.set(span.id, span.request);
+    if (span.start < selEnd && span.end > selStart) {
+      touched.set(span.id, span.request);
+      requestsInElement.add(span.request);
+    }
+  }
+  for (const spot of delSpots) {
+    if (
+      (!beforeFits && spot.at <= selEnd) ||
+      (!afterFits && spot.at >= selStart) ||
+      (spot.at > selStart && spot.at < selEnd)
+    ) {
+      touched.set(spot.id, spot.request);
+      requestsInElement.add(spot.request);
+    }
+  }
+  if (requestsInElement.size > 0) {
+    for (const ref of pendingProposals(element)) {
+      if (requestsInElement.has(ref.request) && isWaitingAiProposal(doc, ref)) {
+        touched.set(ref.id, ref.request);
+      }
+    }
   }
 }
 

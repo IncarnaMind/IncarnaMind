@@ -5256,6 +5256,9 @@ export function createAgentAccess(
         // the assistant does; with words selected, only a change inside them (ADR-0034).
         const front = immediate ? null : madeFor;
         let askedHere = false;
+        let revisesSelection = false;
+        let droppedOutside: ReturnType<typeof selectionWrite.resolveWriteScope>["droppedOutside"] =
+          null;
         const fromFixAsk =
           (activeFront?.fixAsk === true && activeFront.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
@@ -5384,6 +5387,8 @@ export function createAgentAccess(
             t,
           );
           askedHere = scope.askedHere;
+          revisesSelection = scope.revisesSelection;
+          droppedOutside = scope.droppedOutside;
           // What the request itself applied: the run's other requests' changes, though they read as
           // in, are theirs to count and to take back (#3765).
           if (!draftLanded) {
@@ -5793,6 +5798,8 @@ export function createAgentAccess(
             held,
             hasFront: front !== null,
             askedHere,
+            revisesSelection,
+            droppedOutside,
             isConversation: grant?.kind === "conversation",
             removed: takenOutLine(written.takenOut, !applied, t),
             removedShown: applied && !appliedNow ? removedStillShown(written, t) : undefined,

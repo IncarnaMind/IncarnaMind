@@ -190,11 +190,11 @@ export const messages = {
   "agents.ask.selection.waiting.removed": "这些文字位于一段建议删除、尚待确认的段落中。",
   "agents.ask.selection.waiting.removedPart": "所选内容中有一部分位于建议删除、尚待确认的段落中。",
   "agents.ask.selection.waiting.rewritten":
-    "这些文字来自一处尚待确认的修改；修改前，该段原文为：“{before}”。",
+    "这是一处我尚未确认的建议，也是我在笔记里看到的内容：该段现在写的是“{now}”。读取笔记时拿到的仍是它要替换的原话：“{before}”。请针对我看到的内容作答，不要按被替换的原话回答。",
   "agents.ask.selection.waiting.rewrittenAndAdded":
-    "所选内容中有一部分来自尚待确认的修改（包含尚未出现在笔记正文中的新增段落）；改写前，原文为：“{before}”。",
+    "所选内容中有一部分是我尚未确认的建议（包含尚未出现在笔记正文中的新增段落），也是我在笔记里看到的内容：改写后的部分现在写的是“{now}”。读取笔记时拿到的仍是它要替换的原话：“{before}”。请针对我看到的内容作答，不要按被替换的原话回答。",
   "agents.ask.selection.waiting.rewrittenPart":
-    "所选内容中有一部分来自尚待确认的修改；修改前，原文为：“{before}”。",
+    "所选内容中有一部分是我尚未确认的建议，也是我在笔记里看到的内容：那部分现在写的是“{now}”。读取笔记时拿到的仍是它要替换的原话：“{before}”。请针对我看到的内容作答，不要按被替换的原话回答。",
   "agents.ask.verdict.contradicted": "与我的文档矛盾",
   "agents.ask.verdict.doesnt-add-up": "的合计与各行相加的结果对不上",
   "agents.ask.verdict.not-found": "在我的文档中找不到",

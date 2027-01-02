@@ -281,8 +281,11 @@ export function conversationFilesPromptOf(
       : [
           `The words they selected in it: “${quote}”`,
           ...(options?.waitingSelection ? [options.waitingSelection] : []),
-          "If they ask for a change, change only those words unless they ask for more.",
+          "If they ask for a change, change only those words, unless they ask for more: send their paragraph whole, with its other sentences word for word.",
         ]),
+    ...(empty || wholeNoteCheck || preloadedCheckTask !== undefined
+      ? []
+      : ["If they ask a question, answer it and leave the note as it is."]),
     ...(quote === "" && empty
       ? ["This note is empty (no version needed)."]
       : quote === "" && caret !== ""

@@ -145,6 +145,13 @@ export const messages = {
     "已列出 {shown}/{total} 个标题：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
   "agents.propose.outlineLeft.tables":
     "已列出 {shown}/{total} 个表格：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
+  "agents.propose.droppedOutsideSelection":
+    "它在笔记里等用户确认，并且删掉了用户没有选中的文字：“{quote}”。如果用户没有要求删掉这些内容，请重新发送完整的 {paragraph}，把这些文字保留在内。",
+  "agents.propose.droppedOutsideSelection.one":
+    "它在笔记里等用户确认，并且删掉了用户没有选中的文字：“{quote}”（另有 1 句）。如果用户没有要求删掉这些内容，请重新发送完整的 {paragraph}，把这些文字保留在内。",
+  "agents.propose.droppedOutsideSelection.other":
+    "它在笔记里等用户确认，并且删掉了用户没有选中的文字：“{quote}”（另有 {count} 句）。如果用户没有要求删掉这些内容，请重新发送完整的 {paragraph}，把这些文字保留在内。",
+  "agents.propose.revisesWaiting": "它替换了所选的那条建议，和原来一样，等待用户确认。",
   "agents.propose.outsideSelection":
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
   "agents.propose.ownOutsideSelection":

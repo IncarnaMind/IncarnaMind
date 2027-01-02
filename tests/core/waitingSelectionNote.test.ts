@@ -138,12 +138,17 @@ describe("waitingSelectionNote", () => {
     // Whole rewritten paragraph (or some new words in it)
     const rewrittenLine = waitingSelectionPromptLine(blocks, ["blk-rewritten"]);
     expect(rewrittenLine).toBe(
-      `These words are from a change still waiting for review; before it, the paragraph read: “${OLD_REWRITE}”.`,
+      `This is a suggestion the User hasn't accepted yet, and it is what they see in the note: the paragraph now reads “${NEW_REWRITE}”. Reading the note still gives the words it replaces: “${OLD_REWRITE}”. Answer about the words they see, not the replaced ones.`,
     );
 
     // Selection across ordinary + rewritten
     expect(waitingSelectionPromptLine(blocks, ["blk-ordinary", "blk-rewritten"])).toBe(
-      `Part of the selection is from a change still waiting for review; before it, that text read: “${OLD_REWRITE}”.`,
+      `Part of the selection is a suggestion the User hasn't accepted yet, and it is what they see in the note: that text now reads “${NEW_REWRITE}”. Reading the note still gives the words it replaces: “${OLD_REWRITE}”. Answer about the words they see, not the replaced ones.`,
+    );
+
+    // Selection across rewritten + added paragraph
+    expect(waitingSelectionPromptLine(blocks, ["blk-rewritten", "blk-added"])).toBe(
+      `Part of the selection is suggestions the User hasn't accepted yet (including a new paragraph not in the note’s text yet), and they are what the User sees in the note: the rewritten text now reads “${NEW_REWRITE}”. Reading the note still gives the words it replaces: “${OLD_REWRITE}”. Answer about the words they see, not the replaced ones.`,
     );
 
     // Whole paragraph proposed new (absent from read_mind)
@@ -210,18 +215,28 @@ describe("waitingSelectionNote", () => {
     expect(waitingSelectionPromptLine(blocks, ["blk-ordinary", "blk-left-out"])).toBeNull();
     expect(waitingSelectionAskLine(blocks, ["blk-ordinary", "blk-left-out"], sayEn)).toBeNull();
 
-    // Left out and rewritten together with another rewritten paragraph: describes only the shared one.
+    // Left out and rewritten together with another rewritten paragraph: describes only the shared one,
+    // never leaking either the old OR the new words of the left-out paragraph.
     const withShared = waitingSelectionPromptLine(blocks, ["blk-rewritten", "blk-left-out"]);
     expect(withShared).toBe(
-      `Part of the selection is from a change still waiting for review; before it, that text read: “${OLD_REWRITE}”.`,
+      `Part of the selection is a suggestion the User hasn't accepted yet, and it is what they see in the note: that text now reads “${NEW_REWRITE}”. Reading the note still gives the words it replaces: “${OLD_REWRITE}”. Answer about the words they see, not the replaced ones.`,
     );
     expect(withShared).not.toContain("Secret private text");
+    expect(withShared).not.toContain("Updated private text");
     expect(withShared).not.toContain("new paragraph");
+    for (const say of [sayEn, sayZh]) {
+      const sharedAsk = waitingSelectionAskLine(blocks, ["blk-rewritten", "blk-left-out"], say);
+      expect(sharedAsk).toContain(NEW_REWRITE);
+      expect(sharedAsk).toContain(OLD_REWRITE);
+      expect(sharedAsk).not.toContain("Secret private text");
+      expect(sharedAsk).not.toContain("Updated private text");
+    }
 
     // Rewritten paragraph with a Document chip: never leaks the Document name.
     const chipLine = waitingSelectionPromptLine(blocks, ["blk-with-chip"]);
     expect(chipLine).not.toContain("Confidential Board Deck");
     expect(chipLine).toContain("See for numbers.");
+    expect(chipLine).toContain("Updated summary.");
   });
 
   test("adds the localized waiting-change line to selection handoff requests in EN and ZH", async () => {
@@ -291,8 +306,18 @@ describe("waitingSelectionNote", () => {
         translate(lang, key, params),
       );
       expect(expectedLine).toBeTruthy();
+      expect(expectedLine).toContain(NEW_REWRITE);
+      expect(expectedLine).toContain(OLD_REWRITE);
       expect(keptText).toContain(expectedLine ?? "");
       expect(keptText.slice(selectionStart)).toBe(NEW_REWRITE);
+
+      const combinedLine = waitingSelectionAskLine(
+        blocks,
+        ["blk-rewritten", "blk-added"],
+        (key, params) => translate(lang, key, params),
+      );
+      expect(combinedLine).toContain(NEW_REWRITE);
+      expect(combinedLine).toContain(OLD_REWRITE);
     }
   });
 });
