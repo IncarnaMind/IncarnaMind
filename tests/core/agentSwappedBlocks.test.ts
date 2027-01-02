@@ -103,6 +103,7 @@ interface ExportAudit {
   problems: string[];
   docXml: string;
   fields: { instr: string; display: string }[];
+  bookmarks: string[];
   oMath: number;
   drawings: number;
   footnotes: number;
@@ -176,7 +177,15 @@ async function auditWordExport(bytes: Uint8Array, label: string): Promise<Export
 
   const pkg = await openWordPackage(bytes);
   await readWordDocument(pkg, await reviewOf(pkg), new Set(), false);
-  return { problems, docXml, fields, oMath, drawings, footnotes };
+  return {
+    problems,
+    docXml,
+    fields,
+    bookmarks: [...bmStarts.keys()],
+    oMath,
+    drawings,
+    footnotes,
+  };
 }
 
 function blockTextsOf(doc: Y.Doc): string[] {
@@ -549,6 +558,35 @@ describe("Swapped inline pieces across multiple Blocks through propose_changes",
               "Clause 7.4",
               "Clause 7",
             ]);
+            expect(exported.bookmarks).toEqual(["10"]);
+          },
+        },
+        {
+          name: "en-short-number-not-embedded-in-year",
+          body: paragraph(
+            `${run("Under ")}${field("REF c7", "Clause 7")}${run(" see note ")}${field("REF n2", "2")}${run(".")}`,
+          ),
+          replacement: "- In 2025 Clause 7 applies.\n- See note 2.",
+          assertAccepted: ({ blocks, atoms, exported }) => {
+            expect(blocks).toEqual(["In 2025 {Clause 7} applies.", "See note {2}."]);
+            expect(atoms.map((a) => a.text)).toEqual(["Clause 7", "2"]);
+            expect(exported.fields.map((f) => f.display)).toEqual(["Clause 7", "2"]);
+          },
+        },
+        {
+          name: "en-leading-bookmark-table-then-heading",
+          body: paragraph(
+            `<w:bookmarkStart w:id="10" w:name="bm_lead"/>${field("REF cA", "Clause A")}<w:bookmarkEnd w:id="10"/>${run(" and ")}${field("REF cB", "Clause B")}${run(".")}`,
+          ),
+          replacement: "| Ref |\n| --- |\n| Clause B |\n\n## Clause A",
+          assertAccepted: ({ atoms, exported }) => {
+            expect(atoms.filter((a) => a.kind === "field").map((a) => a.text)).toEqual([
+              "Clause B",
+              "Clause A",
+            ]);
+            expect(exported.docXml).toContain("Clause B");
+            expect(exported.fields.map((f) => f.display)).toContain("Clause A");
+            expect(exported.bookmarks).toEqual(["10"]);
           },
         },
         {
