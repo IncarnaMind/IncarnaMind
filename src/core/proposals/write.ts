@@ -2171,6 +2171,7 @@ function writeHunks(
     written,
     wordsIn,
     allowEmphasisRemoval,
+    format?.movedSources?.allFromOther ? format.movedSources.otherTokens : undefined,
   );
   if (stayed) {
     const kept = new Set(tokens.filter((t) => t.node).map((t) => t.key));
@@ -2188,9 +2189,10 @@ function writeHunks(
   );
   let hunks = hunksOf(steps, joinsAcross(segment.tokens));
   const collapsed =
-    segment.whole &&
-    hunks.length > 0 &&
-    (segment.kind.startsWith("heading:") || rewritten(steps, segment.tokens));
+    format?.movedSources?.allFromOther === true ||
+    (segment.whole &&
+      hunks.length > 0 &&
+      (segment.kind.startsWith("heading:") || rewritten(steps, segment.tokens)));
   if (collapsed) {
     hunks = [{ oldFrom: 0, oldTo: segment.tokens.length, newFrom: 0, newTo: tokens.length }];
   }
@@ -2207,16 +2209,18 @@ function writeHunks(
       !looked,
       format?.extraOldTokens,
       format?.usedOldTokens,
+      format?.movedSources,
     );
     const end = removed.at(-1)?.to ?? segment.tokens[hunk.oldFrom]?.from ?? segment.end;
-    const firstWords = removed.find((token) => token.text !== undefined);
+    const look = format?.movedSources?.allFromOther ? format.movedSources.otherTokens : removed;
+    const firstWords = look.find((token) => token.text !== undefined);
     const marks = collapsed
-      ? collapsedMarksOf(removed, added)
+      ? collapsedMarksOf(look, added)
       : firstWords
         ? marksFrom(firstWords)
         : besideMarks(segment, end);
     if (stayed && !looked && !keptEmphasis && hasAddedEmphasis(added, marks)) keptEmphasis = true;
-    insertTokens(segment.element, end, ...keptComments(removed, added, marks), ref, newId);
+    insertTokens(segment.element, end, ...keptComments(look, added, marks), ref, newId);
     if (removed.length > 0) markRemoved(segment.element, removed[0]?.from ?? end, end, ref);
     for (const token of removed) noteCitation(notes.removed, token);
     for (const token of added) noteCitation(notes.added, token);
@@ -2720,9 +2724,7 @@ export function createRewriteStream(
     removesOnly = false,
     addsNothing = false,
     oneForOne = false,
-    extraOldTokens,
-    orderedOldTokens,
-    usedOldTokens,
+    ...format
   }: {
     leftOut?: "keep" | "remove";
     named?: boolean;
@@ -3002,11 +3004,9 @@ export function createRewriteStream(
   /** The selection's paragraphs the text wrote over or moved, each with its new words as a quote is compared. */
   const writtenOver = new Map<Segment, Reading>();
 
+  const { orderedOldTokens, usedOldTokens } = format;
   const writeSegment = (segment: Segment, tokens: readonly NewToken[]) =>
-    writeHunks(segment, tokens, next, newId, notes, stayed, !addsNothing, {
-      extraOldTokens,
-      usedOldTokens,
-    });
+    writeHunks(segment, tokens, next, newId, notes, stayed, !addsNothing, format);
 
   const pairWith = (paragraph: NewParagraph, index: number) => {
     const segment = segments[index];

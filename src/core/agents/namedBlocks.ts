@@ -5,11 +5,13 @@ import * as Y from "yjs";
 import { readChart } from "../../shared/charts";
 import { hasMarkIn } from "../../shared/markKeys";
 import {
+  isEmptyLine,
   pendingProposals,
   readProposalAttribute,
   TEXT_BLOCKS,
   targetHash,
 } from "../../shared/proposals";
+import { enclosingTable } from "../../shared/tableRows";
 import {
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
@@ -206,6 +208,50 @@ export function onlyOwn(element: Y.XmlElement, own: OwnProposals | undefined): b
   if (!hasOwnProposals(own)) return false;
   const refs = pendingIn(element);
   return refs.length > 0 && refs.every((ref) => matchesOwnProposal(ref, own));
+}
+
+export function emptyLines(blocks: Y.XmlFragment): Y.XmlElement[] | null {
+  const all = blocks.toArray();
+  const lines = all.filter(
+    (block): block is Y.XmlElement =>
+      block instanceof Y.XmlElement &&
+      isEmptyLine(block) &&
+      !block.getAttribute(PROPOSAL_ATTRIBUTE),
+  );
+  return lines.length > 0 && lines.length === all.length ? lines : null;
+}
+
+export const isEmptyNoteForFirstWrite = (blocks: Y.XmlFragment): boolean =>
+  pendingProposals(blocks).length === 0 &&
+  blocks
+    .toArray()
+    .every(
+      (child, index) =>
+        child instanceof Y.XmlElement &&
+        ((index === 0 && child.nodeName === "heading") || isEmptyLine(child)),
+    );
+
+export function namedElements(blocks: Y.XmlFragment): Map<string, Y.XmlElement> {
+  const elements = new Map<string, Y.XmlElement>();
+  const isDeleted = (element: Y.XmlElement): boolean => {
+    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
+      if (readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "delete")
+        return true;
+    }
+    return false;
+  };
+  const add = (element: Y.XmlElement) => {
+    const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+    if (typeof id !== "string") return;
+    const existing = elements.get(id);
+    if (!existing || (isDeleted(existing) && !isDeleted(element))) elements.set(id, element);
+  };
+  for (const { element } of namedBlocks(blocks)) {
+    const table = enclosingTable(element);
+    if (table) add(table);
+    add(element);
+  }
+  return elements;
 }
 
 export function tabLines(

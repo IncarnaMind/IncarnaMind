@@ -34,7 +34,7 @@ export interface ClaimedKeep {
   readonly figure?: Y.XmlElement;
 }
 
-const POOL_WIN_SHARE = 0.6;
+export const POOL_WIN_SHARE = 0.6;
 const handleKey = (kind: KeptHandleKind, n: number) => `${kind}:${n}`;
 
 const hasInSelection = (sel: KeptSelection, kind: KeptHandleKind, n: number): boolean =>

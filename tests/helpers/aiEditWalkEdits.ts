@@ -54,7 +54,9 @@ export type EditKind =
   | "table_add_sort_row"
   | "replace_all_names"
   | "same_text"
-  | "remove_bold";
+  | "remove_bold"
+  | "list_kind_convert"
+  | "swap_paragraphs";
 
 export interface PlannedEdit {
   readonly kind: EditKind;
@@ -362,6 +364,8 @@ const ALL_EDIT_KINDS: readonly EditKind[] = [
   "replace_all_names",
   "same_text",
   "remove_bold",
+  "list_kind_convert",
+  "swap_paragraphs",
 ];
 
 /** Plans one realistic model edit from the current `read_mind` snapshot. */
@@ -868,6 +872,87 @@ export function planModelEdit(
           droppedSentences: [],
           intentionalRemovals: [],
           boldRemoved: true,
+          heavyRewrite: false,
+          expectedNoOp: false,
+        };
+      }
+
+      case "list_kind_convert": {
+        // Find a contiguous run of list items (`listItem` or `taskItem`) and convert whole or 1 item.
+        const runs: ParsedBlock[][] = [];
+        let cur: ParsedBlock[] = [];
+        for (const b of editable) {
+          if (b.kind === "listItem" || b.kind === "taskItem") {
+            const prev = cur.at(-1);
+            if (prev && b.index === prev.index + 1) cur.push(b);
+            else {
+              if (cur.length >= 2) runs.push(cur);
+              cur = [b];
+            }
+          } else {
+            if (cur.length >= 2) runs.push(cur);
+            cur = [];
+          }
+        }
+        if (cur.length >= 2) runs.push(cur);
+        if (runs.length === 0) return null;
+        const run = rng.pick(runs);
+        const firstRaw = run[0]?.raw.trimStart() ?? "";
+        const isOrdered = /^\d+[.)]\s/.test(firstRaw);
+        const isTask = /^[-*]\s+\[[ xX]\]\s/.test(firstRaw);
+        const targets: ("ordered" | "bullet" | "task")[] = isOrdered
+          ? ["bullet", "task"]
+          : isTask
+            ? ["ordered", "bullet"]
+            : ["ordered", "task"];
+        const targetKind = rng.pick(targets);
+        const partial = run.length >= 3 && rng.next() < 0.35;
+        const slice = partial ? [run[1] as ParsedBlock] : run;
+        const changes: ProposeChange[] = slice.map((item, idx) => {
+          const body = stripLeadingMarker(item.raw);
+          const prefix =
+            targetKind === "ordered"
+              ? `${idx + 1}. `
+              : targetKind === "task"
+                ? idx % 2 === 0
+                  ? "- [ ] "
+                  : "- [x] "
+                : "- ";
+          return { paragraph: item.name, text: `${prefix}${body}` };
+        });
+        return {
+          kind,
+          habits: [],
+          changes,
+          droppedSentences: [],
+          intentionalRemovals: [],
+          boldRemoved: false,
+          heavyRewrite: false,
+          expectedNoOp: false,
+        };
+      }
+
+      case "swap_paragraphs": {
+        const swappable = plainParas.filter((p) => !/!\[/.test(p.raw));
+        if (swappable.length < 2) return null;
+        // Prefer pairing a bold/styled paragraph with a distinct plain paragraph.
+        const swappableBold = swappable.filter((p) => /\*\*[^*]+\*\*/.test(p.raw));
+        const first = swappableBold.length > 0 ? rng.pick(swappableBold) : rng.pick(swappable);
+        const others = swappable.filter(
+          (p) => p.name !== first.name && p.raw.trim() !== first.raw.trim(),
+        );
+        if (others.length === 0) return null;
+        const second = rng.pick(others);
+        return {
+          kind,
+          habits: [],
+          changes: [
+            { paragraph: first.name, text: second.raw },
+            { paragraph: second.name, text: first.raw },
+          ],
+          droppedSentences: [],
+          intentionalRemovals: [],
+          boldRemoved: false,
           heavyRewrite: false,
           expectedNoOp: false,
         };

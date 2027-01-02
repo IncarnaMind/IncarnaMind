@@ -246,27 +246,26 @@ export function prepareRewriteTokens<T extends InlineNewToken>(
   written: readonly T[],
   tokenize: (text: string) => string[],
   allowEmphasisRemoval = true,
+  alignTokens?: readonly InlineOldToken[],
 ): { tokens: T[]; looked: boolean; heldPairs: HeldPair[] } {
-  const reconciled = alignRunBoundaries(oldTokens, written, tokenize);
+  const ref = alignTokens ?? oldTokens;
+  const reconciled = alignRunBoundaries(ref, written, tokenize);
   const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, reconciled, tokenize);
   const looked = aligned.some((token) => token.look);
   if (!looked) {
-    const cleared = clearEmphasisOnly(oldTokens, aligned, allowEmphasisRemoval);
+    const cleared = clearEmphasisOnly(ref, aligned, allowEmphasisRemoval);
     return { tokens: cleared ?? aligned, looked: cleared !== null, heldPairs };
   }
   const steps = diffWithHeldPairs(
-    oldTokens.map((token) => token.key),
-    aligned.map((token) => token.key),
-    heldPairs,
+    ref.map((t) => t.key),
+    aligned.map((t) => t.key),
+    alignTokens ? [] : heldPairs,
   );
   const kept = [...aligned];
-  let from = 0;
-  let to = 0;
-  for (const step of steps) {
-    const was = oldTokens[from];
-    const now = kept[to];
-    if (step === "equal" && now?.look && was?.attributes && INLINE_CODE_MARK in was.attributes) {
-      kept[to] = { ...now, look: {} };
+  for (let from = 0, to = 0, i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    if (step === "equal" && kept[to]?.look && INLINE_CODE_MARK in (ref[from]?.attributes ?? {})) {
+      kept[to] = { ...(kept[to] as T), look: {} };
     }
     if (step !== "insert") from++;
     if (step !== "delete") to++;

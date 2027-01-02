@@ -1,9 +1,15 @@
 import type { ChainedCommands, Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import type { Transaction } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { liftTarget } from "@tiptap/pm/transform";
 import { PROPOSAL_ATTRIBUTE } from "../../../core/api";
 import { readProposalAttribute } from "../../../shared/proposals";
+import {
+  continueSplitOrderedLists,
+  joinAdjacentLists,
+  sharedNestedItemFloor,
+  splitOrderedAfterPositions,
+} from "./turnListHelpers";
 
 const TURN_WRAPPERS: ReadonlySet<string> = new Set([
   "bulletList",
@@ -47,11 +53,10 @@ function wholeNodeOwnedBy(
 }
 
 /**
- * Lifts every selected textblock out of lists (including nested lists) and quotes bottom-up,
- * then turns them into plain paragraphs. Lifting deepest-last avoids Tiptap's `clearNodes()`
- * crash when a selected `listItem` holds a nested list.
+ * Lifts every selected textblock out of lists (including nested lists) and quotes strictly deeper
+ * than `floorDepth` bottom-up, then turns them into plain paragraphs.
  */
-function resetBlocksToParagraphs(tr: Transaction): boolean {
+function resetBlocksToParagraphs(tr: Transaction, floorDepth = 0): boolean {
   for (let guard = 0; guard < 64; guard++) {
     let pick: { pos: number; depth: number } | null = null;
     for (const { $from, $to } of tr.selection.ranges) {
@@ -59,7 +64,7 @@ function resetBlocksToParagraphs(tr: Transaction): boolean {
         if (!node.isTextblock) return true;
         const $at = tr.doc.resolve(pos + 1);
         let inWrapper = false;
-        for (let d = $at.depth - 1; d >= 1; d--) {
+        for (let d = $at.depth - 1; d > floorDepth; d--) {
           const name = $at.node(d).type.name;
           if (TURN_WRAPPERS.has(name)) {
             inWrapper = true;
@@ -81,7 +86,7 @@ function resetBlocksToParagraphs(tr: Transaction): boolean {
     const range = tr.doc.resolve(chosen.pos + 1).blockRange();
     if (!range) break;
     const target = liftTarget(range);
-    if (target === null) break;
+    if (target === null || target < floorDepth) break;
     tr.lift(range, target);
   }
   const paragraph = tr.doc.type.schema.nodes.paragraph;
@@ -93,6 +98,66 @@ function resetBlocksToParagraphs(tr: Transaction): boolean {
   return true;
 }
 
+/** Turns the selection into a bulleted or numbered list, keeping nested selections inside their outer list item. */
+export function turnIntoList(editor: Editor, listName: "bulletList" | "orderedList"): boolean {
+  const floorDepth = sharedNestedItemFloor(editor.state.doc, editor.state.selection);
+  if (floorDepth === 0) {
+    return turnBlocks(editor, (chain) =>
+      listName === "bulletList" ? chain.toggleBulletList() : chain.toggleOrderedList(),
+    );
+  }
+  return turnBlocks(
+    editor,
+    (chain) =>
+      chain
+        .command(({ tr, commands }) => {
+          const $from = tr.selection.$from;
+          const targetType = tr.doc.type.schema.nodes[listName];
+          if (!targetType) return false;
+          for (let d = $from.depth; d > floorDepth; d--) {
+            const listNode = $from.node(d);
+            const name = listNode.type.name;
+            if (name === "bulletList" || name === "orderedList" || name === "taskList") {
+              if (name === listName) return true;
+              const listPos = $from.before(d);
+              if (name === "taskList") {
+                const listItemType = tr.doc.type.schema.nodes.listItem;
+                if (!listItemType) return false;
+                const items: ProseMirrorNode[] = [];
+                listNode.forEach((child) => {
+                  items.push(
+                    child.type.name === "taskItem"
+                      ? listItemType.create(null, child.content)
+                      : child,
+                  );
+                });
+                const selFrom = tr.selection.from;
+                const selTo = tr.selection.to;
+                tr.replaceWith(
+                  listPos,
+                  listPos + listNode.nodeSize,
+                  targetType.create(null, items),
+                );
+                const maxPos = tr.doc.content.size;
+                tr.setSelection(
+                  TextSelection.create(tr.doc, Math.min(selFrom, maxPos), Math.min(selTo, maxPos)),
+                );
+              } else {
+                tr.setNodeMarkup(listPos, targetType);
+              }
+              return true;
+            }
+          }
+          return commands.wrapInList(listName);
+        })
+        .command(({ tr }) => {
+          joinAdjacentLists(tr, listName);
+          return true;
+        }),
+    { floorDepth },
+  );
+}
+
 /**
  * Lifts the selection out of lists and quotes first, then applies `apply`, preserving any block
  * `PROPOSAL_ATTRIBUTE` that lifting or `setBlockType()` would otherwise drop, placed on
@@ -101,6 +166,7 @@ function resetBlocksToParagraphs(tr: Transaction): boolean {
 export function turnBlocks(
   editor: Editor,
   apply: (chain: ChainedCommands) => ChainedCommands = (chain) => chain,
+  options?: { floorDepth?: number },
 ): boolean {
   const saved: { inside: number; id: string; proposal: unknown }[] = [];
   const seen = new Set<number>();
@@ -137,12 +203,17 @@ export function turnBlocks(
       return false;
     });
   }
+  const splitAfter = splitOrderedAfterPositions(editor.state.selection);
+  const floorDepth = options?.floorDepth ?? 0;
   const chain = apply(
     editor
       .chain()
       .focus()
-      .command(({ tr }) => resetBlocksToParagraphs(tr)),
-  );
+      .command(({ tr }) => resetBlocksToParagraphs(tr, floorDepth)),
+  ).command(({ tr }) => {
+    continueSplitOrderedLists(tr, splitAfter);
+    return true;
+  });
   if (saved.length === 0) return chain.run();
   return chain
     .command(({ tr }) => {

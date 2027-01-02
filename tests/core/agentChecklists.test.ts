@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
-  ChangeRefused,
+  HeldParagraph,
   type NamedChange,
   namedNote,
   proposeNamed,
@@ -14,7 +14,7 @@ import {
 import { createElement, type NodeJSON, nodeOf } from "../../src/core/answers/blocks";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
-import { decideProposals } from "../../src/shared/proposals";
+import { decideProposals, pendingProposals } from "../../src/shared/proposals";
 import { harbours, optionsWith } from "../helpers/agentChanges";
 
 let ids = 0;
@@ -200,8 +200,8 @@ describe("a checklist, as an AI reads and changes it (#3602)", () => {
     ]);
   });
 
-  // protects=a list the AI rewrites with a box on every item becomes one checklist in order with its Citations, and one box in a list is refused in plain words; fails_when=the boxes land as words, the items come in reverse or apart, or a Citation is lost
-  it("makes a list a checklist whole, and refuses a part of one", () => {
+  // protects=a list the AI rewrites with a box on every item becomes one checklist in order with its Citations, and a single item boxed converts only that item while keeping siblings untouched; fails_when=the boxes land as words, the items come in reverse or apart, or a Citation is lost
+  it("makes a list a checklist whole, and converts a single item cleanly", () => {
     const cited: NodeJSON = {
       type: "listItem",
       content: [
@@ -232,11 +232,10 @@ describe("a checklist, as an AI reads and changes it (#3602)", () => {
       "[ ] Call the harbour",
     ]);
     const part = made();
-    expect(() => change(part, [rewrite(2, "- [ ] Send the rota")])).toThrow(ChangeRefused);
-    expect(lines(part.blocks)).toEqual([
+    expect(change(part, [rewrite(2, "- [ ] Send the rota")])).toEqual([
       "Actions",
       "- Book the room ‹C›",
-      "- Send the rota",
+      "[ ] Send the rota",
       "- Call the harbour",
     ]);
   });
@@ -247,6 +246,26 @@ describe("a checklist, as an AI reads and changes it (#3602)", () => {
     expect(
       change(made(), [rewrite(0, "- \\[ ] typed by me"), rewrite(1, "- Send the rota on Friday")]),
     ).toEqual(["- [ ] typed by me", "- Send the rota on Friday"]);
+  });
+
+  // protects=rebuilding a list never strips another request's waiting Proposal on an untouched sibling; fails_when=a second request duplicates or clears a pending sibling tick
+  it("holds a list conversion when an untouched sibling already has another request's waiting change", () => {
+    const { doc, blocks } = noteOf(tasks(task("Send the rota"), task("Book the room")));
+    doc.transact(() =>
+      proposeNamed(blocks, read(blocks), [rewrite(0, "- [x] Send the rota")], {
+        ...optionsWith(nextId),
+        request: "req-first",
+      }),
+    );
+    expect(() =>
+      doc.transact(() =>
+        proposeNamed(blocks, read(blocks), [rewrite(1, "1. Book the room")], {
+          ...optionsWith(nextId),
+          request: "req-second",
+        }),
+      ),
+    ).toThrow(HeldParagraph);
+    expect(pendingProposals(blocks).every((p) => p.request === "req-first")).toBe(true);
   });
 
   // protects=an AI writing on an older reading can't undo a tick the User has just made; fails_when=the Note reads as the same version after a tick
@@ -303,5 +322,303 @@ describe("Markdown with boxes (#3602)", () => {
       expect(shape(`- [ ] Send the rota\n${start}`, true)).toEqual(["[ ] Send the rota"]);
     }
     expect(shape("- [ ] Send the rota\n- [x] B", true)).toEqual(["[ ] Send the rota", "[x] B"]);
+  });
+});
+
+describe("list rebuild preserves untouched paragraphs beside removed children and cited removals", () => {
+  const collectTexts = (blocks: Y.XmlFragment): string[] => {
+    const out: string[] = [];
+    const visit = (node: NodeJSON) => {
+      if (node.type === "paragraph") {
+        const joined = (node.content ?? []).map((c) => c.text ?? "").join("");
+        if (joined) out.push(joined);
+        return;
+      }
+      for (const child of node.content ?? []) visit(child);
+    };
+    for (const child of blocks.toArray()) {
+      if (child instanceof Y.XmlElement) visit(nodeOf(child));
+    }
+    return out;
+  };
+
+  const orderedCount = (blocks: Y.XmlFragment): number => {
+    let n = 0;
+    const visit = (node: NodeJSON) => {
+      if (node.type === "orderedList") n += 1;
+      for (const child of node.content ?? []) visit(child);
+    };
+    for (const child of blocks.toArray()) {
+      if (child instanceof Y.XmlElement) visit(nodeOf(child));
+    }
+    return n;
+  };
+
+  const runBothOutcomes = (build: () => NodeJSON[], changes: readonly NamedChange[]) => {
+    const run = (outcome: "accept" | "reject") => {
+      const { doc, blocks } = noteOf(...build());
+      doc.transact(() => proposeNamed(blocks, read(blocks), changes, optionsWith(nextId)));
+      doc.transact(() => decideProposals(blocks, () => true, outcome));
+      return { blocks, texts: collectTexts(blocks), ordered: orderedCount(blocks) };
+    };
+    return { accepted: run("accept"), rejected: run("reject") };
+  };
+
+  it("keeps Tail and numbers Inner when Extra is removed from the same bullet item (EN, between two nested lists, ZH, and checklist)", () => {
+    // 1. English: Outer, Extra (removed), nested bullet Inner, Tail; sibling Sibling
+    const en = runBothOutcomes(
+      () => [
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [words("Outer"), words("Extra"), bullets("Inner"), words("Tail")],
+            },
+            { type: "listItem", content: [words("Sibling")] },
+          ],
+        },
+      ],
+      [
+        rewrite(0, "1. Outer"),
+        { kind: "remove", at: 1 },
+        rewrite(2, "1. Inner"),
+        rewrite(4, "2. Sibling"),
+      ],
+    );
+    expect(en.accepted.texts).toEqual(["Outer", "Inner", "Tail", "Sibling"]);
+    expect(en.accepted.ordered).toBe(2);
+    expect(en.rejected.texts).toEqual(["Outer", "Extra", "Inner", "Tail", "Sibling"]);
+    expect(en.rejected.ordered).toBe(0);
+
+    // 2. Extra between two nested lists
+    const between = runBothOutcomes(
+      () => [
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [
+                words("Outer"),
+                bullets("Inner A"),
+                words("Extra"),
+                bullets("Inner B"),
+                words("Tail"),
+              ],
+            },
+            { type: "listItem", content: [words("Sibling")] },
+          ],
+        },
+      ],
+      [
+        rewrite(0, "1. Outer"),
+        rewrite(1, "1. Inner A"),
+        { kind: "remove", at: 2 },
+        rewrite(3, "1. Inner B"),
+        rewrite(5, "2. Sibling"),
+      ],
+    );
+    expect(between.accepted.texts).toEqual(["Outer", "Inner A", "Inner B", "Tail", "Sibling"]);
+    expect(between.accepted.ordered).toBe(3);
+    expect(between.rejected.texts).toEqual([
+      "Outer",
+      "Inner A",
+      "Extra",
+      "Inner B",
+      "Tail",
+      "Sibling",
+    ]);
+
+    // 3. Chinese: 外层条目, 多余段落 (removed), 嵌套 内层条目, 尾部保留句; 兄弟 同行条目
+    const zh = runBothOutcomes(
+      () => [
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [
+                words("外层条目"),
+                words("多余段落"),
+                bullets("内层条目"),
+                words("尾部保留句"),
+              ],
+            },
+            { type: "listItem", content: [words("同行条目")] },
+          ],
+        },
+      ],
+      [
+        rewrite(0, "1. 外层条目"),
+        { kind: "remove", at: 1 },
+        rewrite(2, "1. 内层条目"),
+        rewrite(4, "2. 同行条目"),
+      ],
+    );
+    expect(zh.accepted.texts).toEqual(["外层条目", "内层条目", "尾部保留句", "同行条目"]);
+    expect(zh.accepted.ordered).toBe(2);
+    expect(zh.rejected.texts).toEqual([
+      "外层条目",
+      "多余段落",
+      "内层条目",
+      "尾部保留句",
+      "同行条目",
+    ]);
+
+    // 4. Checklist item with Extra removed, nested checklist converted, Tail preserved
+    const checklist = runBothOutcomes(
+      () => [
+        tasks(
+          task(
+            "Outer task",
+            false,
+            words("Extra note"),
+            tasks(task("Inner task")),
+            words("Tail note"),
+          ),
+          task("Second task"),
+        ),
+      ],
+      [
+        rewrite(0, "1. Outer task"),
+        { kind: "remove", at: 1 },
+        rewrite(2, "1. Inner task"),
+        rewrite(4, "2. Second task"),
+      ],
+    );
+    expect(checklist.accepted.texts).toEqual([
+      "Outer task",
+      "Inner task",
+      "Tail note",
+      "Second task",
+    ]);
+    expect(checklist.accepted.ordered).toBe(2);
+    expect(checklist.rejected.texts).toEqual([
+      "Outer task",
+      "Extra note",
+      "Inner task",
+      "Tail note",
+      "Second task",
+    ]);
+  });
+
+  it("updates the Citation tally when removing a cited bullet while converting a sibling to numbered", () => {
+    const citedAlpha: NodeJSON = {
+      type: "paragraph",
+      attrs: { id: nextId() },
+      content: [
+        { type: "text", text: "Alpha cited claim." },
+        {
+          type: CITATION_NODE,
+          attrs: {
+            id: nextId(),
+            documentId: "doc-1",
+            documentName: "Filing.pdf",
+            quote: "Alpha cited claim.",
+          },
+        },
+      ],
+    };
+    const { accepted, rejected } = runBothOutcomes(
+      () => [
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [citedAlpha] },
+            { type: "listItem", content: [words("Beta plain item.")] },
+          ],
+        },
+      ],
+      [{ kind: "remove", at: 0 }, rewrite(1, "1. Beta plain item.")],
+    );
+    expect(accepted.texts).toEqual(["Beta plain item."]);
+    expect(accepted.ordered).toBe(1);
+    expect(rejected.texts).toEqual(["Alpha cited claim.", "Beta plain item."]);
+  });
+
+  it("property guard: every unnamed sentence survives exactly once on accept and reject across 40 seeded nested list edits", () => {
+    let seed = 4242;
+    const rnd = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const listKinds = ["bulletList", "orderedList", "taskList"] as const;
+    for (let trial = 0; trial < 40; trial++) {
+      const outerKind = listKinds[rnd(3)] as (typeof listKinds)[number];
+      const itemType = outerKind === "taskList" ? "taskItem" : "listItem";
+      let seq = 0;
+      const tag = (label: string) => `${label}-t${trial}-${++seq}`;
+      const buildDoc = (): NodeJSON[] => {
+        const items: NodeJSON[] = [];
+        const itemCount = 2 + rnd(3);
+        for (let i = 0; i < itemCount; i++) {
+          const children: NodeJSON[] = [words(tag("lead"))];
+          if (rnd(2) === 0) children.push(words(tag("extra")));
+          if (rnd(2) === 0) {
+            const innerKind = listKinds[rnd(3)] as (typeof listKinds)[number];
+            const innerItem = innerKind === "taskList" ? "taskItem" : "listItem";
+            children.push({
+              type: innerKind,
+              content: Array.from({ length: 1 + rnd(2) }, () => ({
+                type: innerItem,
+                ...(innerKind === "taskList" ? { attrs: { checked: rnd(2) === 0 } } : {}),
+                content: [words(tag("inner"))],
+              })),
+            });
+          }
+          if (rnd(2) === 0) children.push(words(tag("tail")));
+          items.push({
+            type: itemType,
+            ...(outerKind === "taskList" ? { attrs: { checked: rnd(2) === 0 } } : {}),
+            content: children,
+          });
+        }
+        return [{ type: outerKind, content: items }];
+      };
+
+      const template = buildDoc();
+      const { blocks: probeBlocks } = noteOf(...structuredClone(template));
+      const named = read(probeBlocks);
+      const changes: NamedChange[] = [];
+      const namedIndices = new Set<number>();
+      const targetPrefix = outerKind === "orderedList" ? "- " : "1. ";
+      for (let at = 0; at < named.paragraphs.length; at++) {
+        const raw = named.paragraphs[at]?.text ?? "";
+        const body = raw.replace(/^(?:[-*] \[[ xX]\] |[-*] |\d+\. )/, "");
+        const roll = rnd(4);
+        if (roll === 0) {
+          namedIndices.add(at);
+          const isListLine = raw !== body;
+          changes.push(rewrite(at, isListLine ? `${targetPrefix}${body}` : `${body} edited`));
+        } else if (roll === 1 && changes.length > 0 && named.paragraphs.length > 2) {
+          namedIndices.add(at);
+          changes.push({ kind: "remove", at });
+        }
+      }
+      if (changes.length === 0) {
+        namedIndices.add(0);
+        const body = (named.paragraphs[0]?.text ?? "").replace(
+          /^(?:[-*] \[[ xX]\] |[-*] |\d+\. )/,
+          "",
+        );
+        changes.push(rewrite(0, `${targetPrefix}${body}`));
+      }
+      const unnamed = named.paragraphs
+        .filter((_, idx) => !namedIndices.has(idx))
+        .map((p) => p.text.replace(/^(?:[-*] \[[ xX]\] |[-*] |\d+\. )/, ""));
+
+      const { accepted, rejected } = runBothOutcomes(() => structuredClone(template), changes);
+      for (const kept of unnamed) {
+        expect(
+          accepted.texts.filter((t) => t === kept).length,
+          `trial ${trial} accept missing/duplicated ${kept}`,
+        ).toBe(1);
+        expect(
+          rejected.texts.filter((t) => t === kept).length,
+          `trial ${trial} reject missing/duplicated ${kept}`,
+        ).toBe(1);
+      }
+    }
   });
 });
