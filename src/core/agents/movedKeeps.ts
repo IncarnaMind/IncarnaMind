@@ -39,6 +39,49 @@ function overlapScore(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   return score;
 }
 
+export function hasHandleInPool(
+  pool: readonly RemovedKeepsEntry[] | undefined,
+  kind: KeptHandleKind,
+  n: number,
+): boolean {
+  if (!pool || n < 1) return false;
+  return pool.some((entry) =>
+    kind === "note"
+      ? entry.selection.footnotes[n - 1] !== undefined
+      : kind === "figure"
+        ? entry.selection.figures[n - 1] !== undefined
+        : entry.selection.citations[n - 1] !== undefined,
+  );
+}
+
+/** Resolves a `[kept:n]`, `[note:n]`, or `[figure:n]` handle in a paragraph rewrite. */
+export function resolveRewriteHandle(params: {
+  kind: KeptHandleKind;
+  n: number;
+  context: string;
+  selection: Selection;
+  removedPool: readonly RemovedKeepsEntry[] | undefined;
+  once: (marker: string) => string | null;
+  claimPool: (kind: KeptHandleKind, n: number, context: string) => string | null;
+}): { status: "resolved"; marker: string } | { status: "duplicate" } | { status: "missing" } {
+  const { kind, n, context, selection, removedPool, once, claimPool } = params;
+  const existsOwn =
+    kind === "note"
+      ? selection.footnotes[n - 1] !== undefined
+      : kind === "figure"
+        ? selection.figures[n - 1] !== undefined
+        : selection.citations[n - 1] !== undefined;
+  const own = existsOwn
+    ? once(kind === "note" ? `[^${n}]` : kind === "figure" ? `[=${n}]` : `[${n}]`)
+    : null;
+  if (own) return { status: "resolved", marker: own };
+  const claimed = claimPool(kind, n, context);
+  const moved = claimed ? once(claimed) : null;
+  if (moved) return { status: "resolved", marker: moved };
+  if (existsOwn || hasHandleInPool(removedPool, kind, n)) return { status: "duplicate" };
+  return { status: "missing" };
+}
+
 /**
  * Claims an unused `[kept:n]`, `[note:n]`, or `[figure:n]` from `pool`, preferring the removed
  * paragraph whose words best match `context` when more than one removed paragraph holds handle `n`.
@@ -201,31 +244,37 @@ export interface HandleKeeps {
   removedPool?: readonly RemovedKeepsEntry[];
 }
 
+export type NewBlockHandleResult =
+  | { readonly status: "claimed"; readonly keep: ClaimedKeep & { moved?: boolean } }
+  | { readonly status: "duplicate" }
+  | { readonly status: "missing" };
+
 /** Resolves a `[kept:n]`, `[note:n]`, or `[figure:n]` handle from `keeps` or its `removedPool`. */
 export function claimNewBlockHandle(
   keeps: HandleKeeps | undefined,
   handle: string,
   context = "",
-): (ClaimedKeep & { moved?: boolean }) | null {
+): NewBlockHandleResult {
   const read = /^\[(note|kept|figure):(\d+)(?: [^\]\n]*)?\]$/.exec(handle);
-  if (!keeps || !read) return null;
+  if (!keeps || !read) return { status: "missing" };
   const kind = (read[1] ?? "kept") as KeptHandleKind;
   const n = Number(read[2]);
   const key = handleKey(kind, n);
-  if (!keeps.named.has(key)) {
-    const own: ClaimedKeep =
-      kind === "note"
-        ? { footnote: keeps.selection.footnotes[n - 1] }
-        : kind === "figure"
-          ? { figure: keeps.selection.figures[n - 1] }
-          : { citation: keeps.selection.citations[n - 1] };
-    if (own.footnote ?? own.citation ?? own.figure) {
-      keeps.named.add(key);
-      return own;
-    }
+  const own: ClaimedKeep =
+    kind === "note"
+      ? { footnote: keeps.selection.footnotes[n - 1] }
+      : kind === "figure"
+        ? { figure: keeps.selection.figures[n - 1] }
+        : { citation: keeps.selection.citations[n - 1] };
+  const hasOwn = Boolean(own.footnote ?? own.citation ?? own.figure);
+  if (hasOwn && !keeps.named.has(key)) {
+    keeps.named.add(key);
+    return { status: "claimed", keep: own };
   }
   const moved = claimFromRemovedPool(keeps.removedPool, kind, n, context);
-  return moved ? { ...moved, moved: true } : null;
+  if (moved) return { status: "claimed", keep: { ...moved, moved: true } };
+  if (hasOwn || hasHandleInPool(keeps.removedPool, kind, n)) return { status: "duplicate" };
+  return { status: "missing" };
 }
 
 /** Records a removed paragraph's kept nodes into `pool` for section moves and merges. */
@@ -270,4 +319,17 @@ export function tallyKept(
   if (rewritten instanceof Y.XmlElement) tallyCiting(placed, rewritten, request, -1);
   else tallyBack(placed, rewritten, request, -1);
   tallyBack(placed, kept, request);
+}
+
+/** Queued single-paragraph rewrite resolved once every removal in the call has populated `removedPool`. */
+export interface PendingRewrite<P, K> {
+  at: number;
+  element: Y.XmlElement;
+  part: P;
+  selection: Selection;
+  keeps: K;
+  name: string;
+  text: string;
+  inAnyTable: boolean;
+  remove: boolean;
 }

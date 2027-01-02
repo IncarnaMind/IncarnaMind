@@ -159,7 +159,7 @@ describe("moving a nested list keeps nesting and checklist ticks", () => {
         words("Outro"),
       );
 
-    // Flat lines with boxes as read_mind shows them
+    // Flat lines with boxes as read_mind shows them keep nesting and ticks
     expect(
       apply(make(), [
         { kind: "remove", at: 1 },
@@ -181,7 +181,7 @@ describe("moving a nested list keeps nesting and checklist ticks", () => {
       "[ ] Send invites",
     ]);
 
-    // Plain bullets (boxes dropped by model) still keep checklist and ticks
+    // Plain bullets written for a former nested checklist change it to bullets while keeping nesting
     expect(
       apply(make(), [
         { kind: "remove", at: 1 },
@@ -197,10 +197,10 @@ describe("moving a nested list keeps nesting and checklist ticks", () => {
     ).toEqual([
       "Intro",
       "Outro",
-      "[x] Book venue",
-      "  [x] Confirm projector",
-      "  [ ] Order coffee",
-      "[ ] Send invites",
+      "- Book venue",
+      "  - Confirm projector",
+      "  - Order coffee",
+      "- Send invites",
     ]);
 
     // Already indented in Markdown does not double-nest
@@ -282,6 +282,105 @@ describe("moving a nested list keeps nesting and checklist ticks", () => {
       "- Phase two",
       "1. First step",
       "  - Detail A",
+    ]);
+  });
+
+  it("honours list kind conversions via remove+add and rewrite-first+remove-rest", () => {
+    const rm = (...at: number[]): NamedChange[] => at.map((n) => ({ kind: "remove", at: n }));
+    const five = () =>
+      noteOf(
+        words("Shopping"),
+        bullets(bulletItem("Buy milk"), bulletItem("Call Anna"), bulletItem("Send the lease")),
+        words("Outro"),
+      );
+    const num = () =>
+      noteOf(
+        words("Steps"),
+        ordered(bulletItem("Open the file"), bulletItem("Check it"), bulletItem("Send it")),
+        words("Outro"),
+      );
+    const chk = () =>
+      noteOf(
+        words("Tasks"),
+        tasks(task("Buy milk", true), task("Call Anna"), task("Send the lease")),
+        words("Outro"),
+      );
+
+    // bullets -> numbers (remove + add, and rewrite first + remove rest)
+    expect(
+      apply(five(), [
+        ...rm(1, 2, 3),
+        { kind: "add", after: 0, text: "1. Buy milk\n2. Call Anna\n3. Send the lease" },
+      ]),
+    ).toEqual(["Shopping", "1. Buy milk", "1. Call Anna", "1. Send the lease", "Outro"]);
+    expect(
+      apply(five(), [
+        { kind: "rewrite", at: 1, text: "1. Buy milk\n2. Call Anna\n3. Send the lease" },
+        ...rm(2, 3),
+      ]),
+    ).toEqual(["Shopping", "1. Buy milk", "1. Call Anna", "1. Send the lease", "Outro"]);
+
+    // numbers -> bullets (remove + add, and rewrite first + remove rest)
+    expect(
+      apply(num(), [
+        ...rm(1, 2, 3),
+        { kind: "add", after: 0, text: "- Open the file\n- Check it\n- Send it" },
+      ]),
+    ).toEqual(["Steps", "- Open the file", "- Check it", "- Send it", "Outro"]);
+    expect(
+      apply(num(), [
+        { kind: "rewrite", at: 1, text: "- Open the file\n- Check it\n- Send it" },
+        ...rm(2, 3),
+      ]),
+    ).toEqual(["Steps", "- Open the file", "- Check it", "- Send it", "Outro"]);
+
+    // checklist -> bullets (remove + add; note in-place rewrite of a task item with `- ` keeps the checklist per #3602)
+    expect(
+      apply(chk(), [
+        ...rm(1, 2, 3),
+        { kind: "add", after: 0, text: "- Buy milk\n- Call Anna\n- Send the lease" },
+      ]),
+    ).toEqual(["Tasks", "- Buy milk", "- Call Anna", "- Send the lease", "Outro"]);
+
+    // checklist -> numbers (remove + add, and rewrite first + remove rest)
+    expect(
+      apply(chk(), [
+        ...rm(1, 2, 3),
+        { kind: "add", after: 0, text: "1. Buy milk\n2. Call Anna\n3. Send the lease" },
+      ]),
+    ).toEqual(["Tasks", "1. Buy milk", "1. Call Anna", "1. Send the lease", "Outro"]);
+    expect(
+      apply(chk(), [
+        { kind: "rewrite", at: 1, text: "1. Buy milk\n2. Call Anna\n3. Send the lease" },
+        ...rm(2, 3),
+      ]),
+    ).toEqual(["Tasks", "1. Buy milk", "1. Call Anna", "1. Send the lease", "Outro"]);
+
+    // bullets -> checklist (remove + add)
+    expect(
+      apply(five(), [
+        ...rm(1, 2, 3),
+        { kind: "add", after: 0, text: "- [ ] Buy milk\n- [ ] Call Anna\n- [ ] Send the lease" },
+      ]),
+    ).toEqual(["Shopping", "[ ] Buy milk", "[ ] Call Anna", "[ ] Send the lease", "Outro"]);
+
+    // three bullets as 1. plus one new 1. -> four numbered
+    expect(
+      apply(five(), [
+        ...rm(1, 2, 3),
+        {
+          kind: "add",
+          after: 0,
+          text: "1. Call Anna\n2. Buy milk\n3. Send the lease\n4. Pay rent",
+        },
+      ]),
+    ).toEqual([
+      "Shopping",
+      "1. Call Anna",
+      "1. Buy milk",
+      "1. Send the lease",
+      "1. Pay rent",
+      "Outro",
     ]);
   });
 });

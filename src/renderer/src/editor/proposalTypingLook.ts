@@ -13,8 +13,9 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
-import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -127,13 +128,62 @@ function liveSelectionOf(view: EditorView): Selection {
   }
 }
 
-function insertedTextSpans(transactions: readonly Transaction[]): TextSpan[] {
+/**
+ * Returns inserted text spans from `transactions`. When `typedSelection` is given (non-composition
+ * edits), every doc-changing step must be a plain inline `ReplaceStep` bounded by that selection
+ * and inserting only text nodes; commands, Replace all, Tidy, moves, renumbering, paste/drop, and
+ * Undo/Redo return an empty list so User formatting elsewhere is left alone.
+ */
+function insertedSpans(
+  transactions: readonly Transaction[],
+  typedSelection?: Selection,
+): TextSpan[] {
   const ranges: TextSpan[] = [];
-  transactions.forEach((tr, txIndex) => {
-    if (!tr.docChanged || tr.getMeta(ySyncPluginKey)?.isChangeOrigin) return;
+  let selFrom = typedSelection?.from ?? 0;
+  let selTo = typedSelection?.to ?? 0;
+  for (let txIndex = 0; txIndex < transactions.length; txIndex++) {
+    const tr = transactions[txIndex];
+    if (!tr) continue;
+    if (tr.getMeta(ySyncPluginKey)?.isChangeOrigin) return typedSelection ? [] : ranges;
+    if (
+      typedSelection &&
+      (tr.getMeta(yUndoPluginKey) !== undefined ||
+        tr.getMeta("paste") ||
+        tr.getMeta("uiEvent") === "paste" ||
+        tr.getMeta("uiEvent") === "drop")
+    ) {
+      return [];
+    }
+    if (!tr.docChanged) continue;
     const local: TextSpan[] = [];
-    tr.mapping.maps.forEach((map, stepIndex) => {
-      if (isMarkupOnlyStep(tr.steps[stepIndex])) return;
+    for (let stepIndex = 0; stepIndex < tr.steps.length; stepIndex++) {
+      const step = tr.steps[stepIndex];
+      const map = tr.mapping.maps[stepIndex];
+      if (!step || !map) continue;
+      if (isMarkupOnlyStep(step)) {
+        if (typedSelection) {
+          selFrom = map.map(selFrom, -1);
+          selTo = map.map(selTo, 1);
+        }
+        continue;
+      }
+      if (typedSelection) {
+        if (
+          !(step instanceof ReplaceStep) ||
+          step.from < selFrom ||
+          step.to > selTo ||
+          step.slice.openStart !== 0 ||
+          step.slice.openEnd !== 0 ||
+          step.slice.content.childCount === 0
+        ) {
+          return [];
+        }
+        let allText = true;
+        step.slice.content.forEach((child) => {
+          if (!child.isText) allText = false;
+        });
+        if (!allText) return [];
+      }
       const afterStep = tr.mapping.slice(stepIndex + 1);
       map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
         if (newEnd <= newStart) return;
@@ -141,7 +191,11 @@ function insertedTextSpans(transactions: readonly Transaction[]): TextSpan[] {
         const to = afterStep.map(newEnd, -1);
         if (from < to) local.push({ from, to });
       });
-    });
+      if (typedSelection) {
+        selFrom = map.map(selFrom, -1);
+        selTo = map.map(selTo, 1);
+      }
+    }
     for (const later of transactions.slice(txIndex + 1)) {
       for (const range of local) {
         range.from = later.mapping.map(range.from, 1);
@@ -151,7 +205,7 @@ function insertedTextSpans(transactions: readonly Transaction[]): TextSpan[] {
     for (const range of local) {
       if (range.from < range.to) ranges.push(range);
     }
-  });
+  }
   return ranges;
 }
 
@@ -237,7 +291,7 @@ export function proposalTypingLookPlugin(): Plugin {
         }
         pending.ranges = pending.ranges.filter((span) => span.from < span.to);
         if (hasComposition) {
-          pending.ranges.push(...insertedTextSpans(transactions));
+          pending.ranges.push(...insertedSpans(transactions));
         }
         if (view && !view.composing && hasComposition) {
           pendingByView.delete(view);
@@ -246,24 +300,14 @@ export function proposalTypingLookPlugin(): Plugin {
         return null;
       }
 
-      // Non-composition local typing/input (never strip real formatting from paste or drop).
+      // Non-composition local typing directly inside the selection (commands are left alone).
       if (hasComposition) return null;
-      const isPasteOrDrop = transactions.some(
-        (tr) =>
-          tr.getMeta("paste") ||
-          tr.getMeta("uiEvent") === "paste" ||
-          tr.getMeta("uiEvent") === "drop",
-      );
-      if (isPasteOrDrop) return null;
-      const hasLocalChange = transactions.some(
-        (tr) => tr.docChanged && !tr.getMeta(ySyncPluginKey)?.isChangeOrigin,
-      );
-      if (!hasLocalChange || !selectionTouchesProposal(before, before.selection)) return null;
+      if (!selectionTouchesProposal(before, before.selection)) return null;
 
       const allowed = realLooksAt(before, before.selection);
       const disallowed = GUARDED_LOOKS.filter((name) => !allowed.has(name));
       if (disallowed.length === 0) return null;
-      const ranges = insertedTextSpans(transactions);
+      const ranges = insertedSpans(transactions, before.selection);
       if (ranges.length === 0) return null;
       return stripDisallowed(state, ranges, disallowed, false);
     },

@@ -571,3 +571,111 @@ describe("Point 6 (Fault 9): no-op call never claims applied", () => {
     }
   });
 });
+
+describe("formattingStayed notice fires only when emphasized words actually remain emphasized", () => {
+  test("does not report formattingStayed when bold words are deleted or rewritten anew", async () => {
+    const cases: readonly {
+      name: string;
+      text: string;
+      expectStayed: boolean;
+    }[] = [
+      {
+        name: "bold words gone, paragraph shortened",
+        text: "The fee is paid in advance by the tenant.",
+        expectStayed: false,
+      },
+      {
+        name: "bold words gone, written anew",
+        text: "Tenants pay before they move in.",
+        expectStayed: false,
+      },
+      {
+        name: "bold words stay, unbold asked",
+        text: "The fee is £500 per month and it is paid in advance by the tenant.",
+        expectStayed: false,
+      },
+      {
+        name: "bold words stay, other words change",
+        text: "The fee is £500 per month, payable in advance.",
+        expectStayed: true,
+      },
+      {
+        name: "bold words changed",
+        text: "The fee is £650 per month and it is paid in advance by the tenant.",
+        expectStayed: true,
+      },
+      {
+        name: "kept bold",
+        text: "The fee is **£500 per month**, payable in advance.",
+        expectStayed: false,
+      },
+    ];
+    for (const c of cases) {
+      const env = await openTestNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-fee" },
+          content: [
+            { type: "text", text: "The fee is " },
+            { type: "text", text: "£500 per month", marks: [{ type: "bold" }] },
+            { type: "text", text: " and it is paid in advance by the tenant." },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "p-outro" },
+          content: [{ type: "text", text: "Outro" }],
+        },
+      ]);
+      try {
+        const r = await env.read();
+        const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+          { paragraph: "¶1", text: c.text },
+        ]);
+        expect(res.isError, c.name).not.toBe(true);
+        const stayed = String(res.structuredContent?.stayed ?? "");
+        if (c.expectStayed) {
+          expect(stayed, c.name).toContain("formatting");
+        } else {
+          expect(stayed, c.name).toBe("");
+        }
+      } finally {
+        await env.close();
+      }
+    }
+  });
+
+  test("read_mind leaves literal [1] alone beside a real Citation in the same paragraph", async () => {
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-lit-cit" },
+        content: [
+          { type: "text", text: "See " },
+          { type: "text", text: "clause", marks: [{ type: "bold" }] },
+          { type: "text", text: " [1] and verified " },
+          {
+            type: "citation",
+            attrs: { id: "cit-lit-1", documentId: "doc-1", passageId: "pas-1" },
+          },
+          { type: "text", text: " notes." },
+        ],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const readText = String(r.content?.[0]?.text ?? "");
+      expect(readText).toContain("[1]");
+      expect(readText.match(/\[kept:1\]/g)?.length).toBe(1);
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        { paragraph: "¶1", text: "See clause [1] and verified [kept:1] notes." },
+      ]);
+      expect(res.isError).not.toBe(true);
+      expect(res.structuredContent?.status).toBe("applied");
+      expect(marksOn(env.editor, "clause")).not.toContain("bold");
+      expect(env.editor.state.doc.textContent).toContain("[1]");
+    } finally {
+      await env.close();
+    }
+  });
+});

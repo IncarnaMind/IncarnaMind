@@ -40,6 +40,7 @@ import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
 import { outsideAgentRequestOf } from "./outsideAgentRequest";
 import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
+import { captureDecisionOwnedNodes, deduplicateStandingIds } from "./proposalIds";
 import {
   deepestFirst,
   keepTypedColumns,
@@ -516,6 +517,7 @@ function resolveExactly(
 ): ResolvedProposal[] {
   const stale = outcome === "accept" ? outOfDateProposals(blocks) : new Set<string>();
   const wanted = (proposal: ProposalRef) => picked(proposal) && !stale.has(proposal.id);
+  const ownedBefore = captureDecisionOwnedNodes(blocks, wanted, outcome, readProposalAttribute);
   const resolved = new Map<string, ResolvedProposal>();
   const order: string[] = [];
   /** Where each request's first top-level Block removed by a reject was: what it revised goes back there. */
@@ -653,6 +655,7 @@ function resolveExactly(
       restoreOrigins(blocks.doc, done, [top]);
     }
   }
+  deduplicateStandingIds(blocks, ownedBefore, outcome, readProposalAttribute);
   // Walked from the end: the first one met is the last in the Mind.
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
 }

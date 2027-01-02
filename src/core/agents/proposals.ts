@@ -134,7 +134,7 @@ import {
   type WithheldFigure,
   wrongFigureShown,
 } from "./figureHandles";
-import { markersRead, sameMarkers } from "./inlineEmphasis";
+import { markersRead, replaceNodeMarkers, sameMarkers } from "./inlineEmphasis";
 import { hasExtraInlineVisual } from "./inlineKeep";
 import { createFormatTracker, holdsOtherBlocksFor, insertAroundKept } from "./keptBlockMatch";
 import type { FormattingOldToken } from "./keptFormatting";
@@ -155,7 +155,9 @@ import {
   type KeptHandleKind,
   markOwnRewriteHandles,
   noteRemovedKeeps,
+  type PendingRewrite,
   type RemovedKeepsEntry,
+  resolveRewriteHandle,
   tallyBack,
   tallyKept,
 } from "./movedKeeps";
@@ -535,14 +537,10 @@ function readerOnceIn(
 function shownText(selection: Selection, words: NamedWords, held?: HeldIds): string {
   const numbered = (list: readonly string[] | undefined, id: unknown, n: number) =>
     list === undefined ? n : typeof id === "string" ? list.indexOf(id) + 1 : 0;
-  return escapeHandles(escapeNames(selection.text)).replace(
-    /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]/g,
-    (
-      whole,
-      footnote: string | undefined,
-      citation: string | undefined,
-      figure: string | undefined,
-    ) => {
+  return replaceNodeMarkers(
+    escapeHandles(escapeNames(selection.text)),
+    selection.segments,
+    (whole, footnote, citation, figure) => {
       if (figure !== undefined) {
         const node = selection.figures[Number(figure) - 1];
         if (!node) return whole;
@@ -1509,19 +1507,19 @@ function rewriteText(
       for (const match of part.matchAll(HANDLE)) {
         out += guardWords(plain(part.slice(at, match.index)));
         const kind = (match[1] ?? "kept") as KeptHandleKind;
-        const n = Number(match[2]);
-        const own =
-          kind === "note"
-            ? selection.footnotes[n - 1] && once(`[^${n}]`)
-            : kind === "figure"
-              ? selection.figures[n - 1] && once(`[=${n}]`)
-              : selection.citations[n - 1] && once(`[${n}]`);
-        const claimed =
-          own ||
-          pool.claimHandle(kind, n, part.slice(Math.max(0, match.index - 80), match.index + 80));
-        const resolved = own ? own : claimed ? once(claimed) : null;
-        if (!resolved) refuseKeptHandle(name, match[0], false);
-        out += resolved;
+        const resolved = resolveRewriteHandle({
+          kind,
+          n: Number(match[2]),
+          context: part.slice(Math.max(0, match.index - 80), match.index + 80),
+          selection,
+          removedPool,
+          once,
+          claimPool: (k, num, ctx) => pool.claimHandle(k, num, ctx),
+        });
+        if (resolved.status === "resolved") out += resolved.marker;
+        else if (kind === "figure") refuseFigure(name, match[0]);
+        else if (resolved.status === "duplicate") out += inertBrackets(match[0]);
+        else refuseKeptHandle(name, match[0], false);
         at = match.index + match[0].length;
       }
       return out + guardWords(plain(part.slice(at)));
@@ -1608,16 +1606,26 @@ export function newBlocks(
     back: boolean;
   }[] = [];
   const keep = (handle: string, context = ""): string | null => {
-    const claimed = claimNewBlockHandle(keeps, handle, context);
-    if (!claimed) return null;
-    handles.push({ ...claimed, back: false });
+    const res = claimNewBlockHandle(keeps, handle, context);
+    if (res.status !== "claimed") return null;
+    handles.push({ ...res.keep, back: false });
     return heldKept(handles.length - 1);
   };
-  const unkept = (handle: string) => refuseKeptHandle(name, handle, keeps?.strict === true);
   const holdHandles = (part: string): string =>
     part.replace(HANDLE, (handle, _kind, _num, offset: number) => {
-      const context = part.slice(Math.max(0, offset - 80), offset + 80);
-      return keep(handle, context) ?? unkept(handle);
+      const ctx = part.slice(Math.max(0, offset - 80), offset + 80);
+      const res = claimNewBlockHandle(keeps, handle, ctx);
+      if (res.status === "claimed") {
+        handles.push({ ...res.keep, back: false });
+        return heldKept(handles.length - 1);
+      }
+      if (res.status === "duplicate")
+        return keeps?.strict
+          ? refuseHandle(name, handle)
+          : handle.startsWith("[figure:")
+            ? refuseFigure(name, handle)
+            : handle;
+      return refuseKeptHandle(name, handle, keeps?.strict === true);
     });
   const tokens: { token: string; attributes: Attributes | null; held: number; back: number }[] = [];
   const held = new Map<string, number>();
@@ -2368,17 +2376,7 @@ function writeChanges(
   const formats = createFormatTracker();
   const removedLists: RemovedListItem[] = [];
   const usedMovedLists = new Set<RemovedListItem>();
-  const pendingRewrites: {
-    at: number;
-    element: Y.XmlElement;
-    part: ChosenPart;
-    selection: Selection;
-    keeps: Keeps;
-    name: string;
-    text: string;
-    inAnyTable: boolean;
-    remove: boolean;
-  }[] = [];
+  const pendingRewrites: PendingRewrite<ChosenPart, Keeps>[] = [];
   for (const change of changes) {
     if (change.kind === "add") {
       if (change.after !== null) elementAt(change.after);

@@ -132,3 +132,81 @@ export function markersRead(
 /** The same markers, each as often. */
 export const sameMarkers = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
+const LITERAL_MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]/g;
+
+/**
+ * Counts how many literal `[n]`, `[^n]`, or `[=n]` text occurrences precede each real Citation,
+ * footnote, or figure marker in `segments`, so `shownText` turns only the real node into a handle
+ * and leaves a User's literal `[1]` untouched.
+ */
+export function literalMarkerCountsBefore(
+  segments: readonly {
+    tokens: readonly { key: string; text?: string; node?: { name: string } }[];
+  }[],
+): Map<string, number> {
+  const seen = new Map<string, number>();
+  const before = new Map<string, number>();
+  let buf = "";
+  const flush = () => {
+    if (buf === "") return;
+    LITERAL_MARKER.lastIndex = 0;
+    for (let m = LITERAL_MARKER.exec(buf); m !== null; m = LITERAL_MARKER.exec(buf)) {
+      const tag = m[1] !== undefined ? `^${m[1]}` : m[3] !== undefined ? `=${m[3]}` : (m[2] ?? "");
+      seen.set(tag, (seen.get(tag) ?? 0) + 1);
+    }
+    buf = "";
+  };
+  for (const seg of segments) {
+    for (const tok of seg.tokens) {
+      if (tok.text !== undefined) {
+        buf += tok.text;
+        continue;
+      }
+      flush();
+      if (tok.key.startsWith("\u0000c")) {
+        const tag = tok.key.slice(2);
+        before.set(tag, seen.get(tag) ?? 0);
+      } else if (tok.key.startsWith("\u0000f")) {
+        const tag = `^${tok.key.slice(2)}`;
+        before.set(tag, seen.get(tag) ?? 0);
+      } else if (tok.key.startsWith("\u0000g")) {
+        const tag = `=${tok.key.slice(2)}`;
+        before.set(tag, seen.get(tag) ?? 0);
+      }
+    }
+    flush();
+  }
+  return before;
+}
+
+/**
+ * Replaces only the real Citation, footnote, and figure markers in `text` (skipping literal User
+ * `[1]` / `[^1]` / `[=1]` text that shares the same number), delegating each real node to `replace`.
+ */
+export function replaceNodeMarkers(
+  text: string,
+  segments: readonly {
+    tokens: readonly { key: string; text?: string; node?: { name: string } }[];
+  }[],
+  replace: (
+    whole: string,
+    footnote: string | undefined,
+    citation: string | undefined,
+    figure: string | undefined,
+  ) => string,
+): string {
+  const targetAt = literalMarkerCountsBefore(segments);
+  const seen = new Map<string, number>();
+  return text.replace(LITERAL_MARKER, (whole, footnote, citation, figure) => {
+    const tag =
+      footnote !== undefined
+        ? `^${footnote}`
+        : figure !== undefined
+          ? `=${figure}`
+          : (citation ?? "");
+    const idx = seen.get(tag) ?? 0;
+    seen.set(tag, idx + 1);
+    return targetAt.get(tag) === idx ? replace(whole, footnote, citation, figure) : whole;
+  });
+}

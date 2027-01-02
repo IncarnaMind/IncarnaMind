@@ -18,8 +18,13 @@ import {
   PROPOSAL_INSERT_MARK,
   TEXT_COLOR_MARK,
 } from "../../src/core/api";
+import { replaceMatches } from "../../src/renderer/src/editor/findInMindReplace";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { setNumbering } from "../../src/renderer/src/editor/numbering";
 import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
+import { TURN_INTO } from "../../src/renderer/src/editor/selectionCommands";
+import { tidyNote } from "../../src/renderer/src/editor/tidyNote";
+import { turnBlocks } from "../../src/renderer/src/editor/turnBlocks";
 import { BRIDGE_KEY, FILES_BRIDGE_KEY } from "../../src/shared/bridge";
 
 function domDocument() {
@@ -231,4 +236,162 @@ test("an underline the User's own text really has stays", () => {
     "strike",
   ]);
   expect(marksOnText(editor, "潮汐")).toEqual(["underline"]);
+});
+
+function posOf(editor: Editor, needle: string): number {
+  let found = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (found < 0 && node.isText && node.text?.includes(needle)) {
+      found = pos + node.text.indexOf(needle);
+    }
+  });
+  return found;
+}
+
+function styledNoteWithProposal(): JSONContent[] {
+  return [
+    {
+      type: "paragraph",
+      attrs: { id: "p-wait" },
+      content: [
+        { type: "text", text: "The rent is due " },
+        {
+          type: "text",
+          text: "on Monday",
+          marks: [{ type: PROPOSAL_INSERT_MARK, attrs: REF }, { type: GENERATED_MARK }],
+        },
+        { type: "text", text: " each month." },
+      ],
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "p-styled" },
+      content: [
+        { type: "text", text: "See " },
+        { type: "text", text: "the lease agreement", marks: [{ type: "underline" }] },
+        { type: "text", text: " and " },
+        { type: "text", text: "old tenant terms", marks: [{ type: "strike" }] },
+        { type: "text", text: " from tenant records." },
+      ],
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "p-color" },
+      content: [
+        { type: "text", text: "The tenant " },
+        {
+          type: "text",
+          text: "must pay",
+          marks: [{ type: TEXT_COLOR_MARK, attrs: { color: "#b84a39" } }],
+        },
+        { type: "text", text: " tenant fees." },
+      ],
+    },
+  ];
+}
+
+function placeCaretInProposal(editor: Editor): void {
+  const pos = posOf(editor, "Monday") + 2;
+  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, pos)));
+}
+
+test("commands keep real underline, strike, and colour elsewhere while caret sits in a waiting change", () => {
+  // 1. Replace all
+  const eReplace = mountEditor(styledNoteWithProposal());
+  placeCaretInProposal(eReplace);
+  const matches: { from: number; to: number; parts: { from: number; to: number }[] }[] = [];
+  eReplace.state.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    const text = node.textContent;
+    let idx = text.indexOf("tenant");
+    while (idx >= 0) {
+      const span = { from: pos + 1 + idx, to: pos + 1 + idx + "tenant".length };
+      matches.push({ ...span, parts: [span] });
+      idx = text.indexOf("tenant", idx + 1);
+    }
+    return false;
+  });
+  replaceMatches(eReplace, matches, "renter");
+  expect(marksOnText(eReplace, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eReplace, "old renter terms")).toEqual(["strike"]);
+  expect(marksOnText(eReplace, "must pay")).toEqual([TEXT_COLOR_MARK]);
+
+  // 2. Tidy
+  const eTidy = mountEditor([
+    ...styledNoteWithProposal(),
+    {
+      type: "paragraph",
+      attrs: { id: "p-messy" },
+      content: [{ type: "text", text: "Extra   spaces   here." }],
+    },
+  ]);
+  placeCaretInProposal(eTidy);
+  tidyNote(eTidy);
+  expect(marksOnText(eTidy, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eTidy, "old tenant terms")).toEqual(["strike"]);
+  expect(marksOnText(eTidy, "must pay")).toEqual([TEXT_COLOR_MARK]);
+
+  // 3. Moving a paragraph (top-level reorder transaction while caret is in waiting change)
+  const eMove = mountEditor(styledNoteWithProposal());
+  placeCaretInProposal(eMove);
+  const second = eMove.state.doc.child(1);
+  const secondFrom = eMove.state.doc.child(0).nodeSize;
+  const secondTo = secondFrom + second.nodeSize;
+  const moveTr = eMove.state.tr.delete(secondFrom, secondTo);
+  moveTr.insert(moveTr.doc.content.size, second);
+  eMove.view.dispatch(moveTr);
+  expect(marksOnText(eMove, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eMove, "old tenant terms")).toEqual(["strike"]);
+  expect(marksOnText(eMove, "must pay")).toEqual([TEXT_COLOR_MARK]);
+
+  // 4. Turning a paragraph into a list, and Select All -> turn into table
+  const eList = mountEditor(styledNoteWithProposal());
+  eList.view.dispatch(
+    eList.state.tr.setSelection(
+      TextSelection.create(eList.state.doc, 1, eList.state.doc.content.size - 1),
+    ),
+  );
+  turnBlocks(eList, (chain) => chain.toggleBulletList());
+  expect(marksOnText(eList, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eList, "old tenant terms")).toEqual(["strike"]);
+  expect(marksOnText(eList, "must pay")).toEqual([TEXT_COLOR_MARK]);
+
+  const eTable = mountEditor(styledNoteWithProposal());
+  eTable.view.dispatch(
+    eTable.state.tr.setSelection(
+      TextSelection.create(eTable.state.doc, 1, eTable.state.doc.content.size - 1),
+    ),
+  );
+  TURN_INTO.find((item) => item.id === "table")?.run(eTable);
+  expect(marksOnText(eTable, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eTable, "old tenant terms")).toEqual(["strike"]);
+  expect(marksOnText(eTable, "must pay")).toEqual([TEXT_COLOR_MARK]);
+
+  // 5. Renumbering an ordered list
+  const eNum = mountEditor([
+    {
+      type: "orderedList",
+      attrs: { start: 1 },
+      content: [
+        { type: "listItem", content: [styledNoteWithProposal()[0] as JSONContent] },
+        { type: "listItem", content: [styledNoteWithProposal()[1] as JSONContent] },
+        { type: "listItem", content: [styledNoteWithProposal()[2] as JSONContent] },
+      ],
+    },
+  ]);
+  placeCaretInProposal(eNum);
+  setNumbering(eNum, "outline");
+  expect(marksOnText(eNum, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eNum, "old tenant terms")).toEqual(["strike"]);
+  expect(marksOnText(eNum, "must pay")).toEqual([TEXT_COLOR_MARK]);
+
+  // 6. Undo and Redo after Replace all keep real formatting
+  eReplace.commands.undo();
+  expect(marksOnText(eReplace, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eReplace, "old tenant terms")).toEqual(["strike"]);
+  expect(marksOnText(eReplace, "must pay")).toEqual([TEXT_COLOR_MARK]);
+  eReplace.commands.redo();
+  expect(marksOnText(eReplace, "the lease agreement")).toEqual(["underline"]);
+  expect(marksOnText(eReplace, "old renter terms")).toEqual(["strike"]);
+  expect(marksOnText(eReplace, "must pay")).toEqual([TEXT_COLOR_MARK]);
 });

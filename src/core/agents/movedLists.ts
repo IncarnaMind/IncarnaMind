@@ -1,13 +1,14 @@
 /**
- * Preserves list nesting, list kinds (bullet, ordered, checklist), and checklist ticks when an AI
- * moves a list by removing its items and adding them elsewhere in the same `propose_changes` call.
+ * Preserves list nesting depth when an AI moves a nested list by removing its items and adding
+ * them elsewhere in the same `propose_changes` call. List kind (`bulletList`, `orderedList`,
+ * `taskList`) and checklist ticks always come from the Markdown the AI wrote, since `read_mind`
+ * shows every item's marker and tick.
  */
 import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { LIST_ITEMS, LISTS } from "../../shared/emptiedLists";
 import { plainSpaces } from "../../shared/plainSpaces";
 import { listMarker } from "../answers/markdownLines";
-import { isTicked } from "../proposals/blockKinds";
 import { diffSteps, splitWords } from "../proposals/diff";
 
 export type ListType = "bulletList" | "orderedList" | "taskList";
@@ -15,9 +16,6 @@ export type ListType = "bulletList" | "orderedList" | "taskList";
 export interface RemovedListItem {
   readonly rootList: Y.XmlElement;
   readonly depth: number;
-  readonly listType: ListType;
-  readonly start: number;
-  readonly checked?: boolean;
   readonly norm: string;
   readonly words: readonly string[];
 }
@@ -41,7 +39,7 @@ const nodeText = (node: NodeJSON): string =>
 const itemLeadText = (item: NodeJSON): string =>
   item.content?.[0] ? nodeText(item.content[0]) : "";
 
-/** Captures a removed paragraph's list nesting and tick metadata when it leads a list item. */
+/** Captures a removed paragraph's list nesting depth when it leads a list item. */
 export function removedListItemOf(
   element: Y.XmlElement,
   plainText: string,
@@ -62,28 +60,7 @@ export function removedListItemOf(
   }
   const norm = normalizeText(plainText);
   if (norm === "") return null;
-  const rawStart = Number(immediateList.getAttribute("start"));
-  return {
-    rootList,
-    depth,
-    listType: immediateList.nodeName,
-    start: Number.isFinite(rawStart) && rawStart >= 1 ? rawStart : 1,
-    ...(item.nodeName === "taskItem" && { checked: isTicked(item) }),
-    norm,
-    words: wordListOf(norm),
-  };
-}
-
-/** Extracts ordered explicit `[ ]`/`[x]` tick flags per list line in the raw Markdown text. */
-function explicitTicksIn(texts: readonly string[]): (boolean | undefined)[] {
-  const out: (boolean | undefined)[] = [];
-  for (const text of texts) {
-    for (const line of text.split(/\r?\n/)) {
-      const marker = listMarker(line);
-      if (marker) out.push(marker.ticked);
-    }
-  }
-  return out;
+  return { rootList, depth, norm, words: wordListOf(norm) };
 }
 
 function hasNestedList(node: NodeJSON): boolean {
@@ -127,51 +104,38 @@ function matchRemovedItem(
   return best;
 }
 
-function restoreTicksInNested(
-  listNode: NodeJSON,
-  removed: readonly RemovedListItem[],
-  used: Set<RemovedListItem>,
-  ticks: readonly (boolean | undefined)[],
-  cursor: { i: number },
-): NodeJSON {
-  if (!isListType(listNode.type)) return listNode;
-  const origType = listNode.type;
-  const items = (listNode.content ?? []).map((item) => {
-    const explicitTick = ticks[cursor.i++];
-    const matched = matchRemovedItem(normalizeText(itemLeadText(item)), removed, used);
-    const content = (item.content ?? []).map((child) =>
-      isListType(child.type) ? restoreTicksInNested(child, removed, used, ticks, cursor) : child,
-    );
-    const wantTask =
-      explicitTick !== undefined ||
-      (matched ? matched.listType === "taskList" : origType === "taskList");
-    if (wantTask) {
-      const checked =
-        explicitTick !== undefined
-          ? explicitTick
-          : (matched?.checked ?? item.attrs?.checked === true);
-      return { type: "taskItem", attrs: { checked }, content };
+interface WrittenLineKind {
+  readonly listType: ListType;
+  readonly checked?: boolean;
+}
+
+function writtenListKinds(texts: readonly string[]): WrittenLineKind[] {
+  const out: WrittenLineKind[] = [];
+  for (const text of texts) {
+    for (const line of text.split(/\r?\n/)) {
+      const marker = listMarker(line);
+      if (!marker) continue;
+      if (marker.ticked !== undefined) out.push({ listType: "taskList", checked: marker.ticked });
+      else if (/\d/.test(marker.marker)) out.push({ listType: "orderedList" });
+      else out.push({ listType: "bulletList" });
     }
-    return { type: "listItem", content };
-  });
-  const allTask = items.length > 0 && items.every((each) => each.type === "taskItem");
-  const nextType: ListType = allTask
-    ? "taskList"
-    : origType === "taskList"
-      ? "bulletList"
-      : origType;
-  return {
-    type: nextType,
-    ...(nextType === "orderedList" && listNode.attrs ? { attrs: listNode.attrs } : {}),
-    content: items,
-  };
+  }
+  return out;
+}
+
+function countListItems(node: NodeJSON): number {
+  let n = 0;
+  for (const child of node.content ?? []) {
+    if (child.type === "listItem" || child.type === "taskItem") n += 1;
+    if (child.content) n += countListItems(child);
+  }
+  return n;
 }
 
 interface FlatEntry {
   readonly itemNode: NodeJSON;
-  readonly origListType: ListType;
-  readonly origListAttrs?: Record<string, unknown>;
-  readonly explicitTick: boolean | undefined;
+  readonly listType: ListType;
+  readonly listAttrs?: Record<string, unknown>;
   readonly matched: RemovedListItem | null;
 }
 
@@ -179,32 +143,36 @@ function rebuildFlatRun(
   run: readonly NodeJSON[],
   removed: readonly RemovedListItem[],
   used: Set<RemovedListItem>,
-  ticks: readonly (boolean | undefined)[],
+  writtenKinds: readonly WrittenLineKind[],
   cursor: { i: number },
 ): NodeJSON[] {
   const entries: FlatEntry[] = [];
   for (const listNode of run) {
     if (!isListType(listNode.type)) continue;
     for (const itemNode of listNode.content ?? []) {
-      const explicitTick = ticks[cursor.i++];
+      const written = writtenKinds[cursor.i++];
+      const listType = written?.listType ?? listNode.type;
+      const content = [...(itemNode.content ?? [])];
+      const exactItem: NodeJSON =
+        listType === "taskList"
+          ? {
+              type: "taskItem",
+              attrs: { checked: written?.checked ?? itemNode.attrs?.checked === true },
+              content,
+            }
+          : { type: "listItem", content };
       const matched = matchRemovedItem(normalizeText(itemLeadText(itemNode)), removed, used);
       entries.push({
-        itemNode,
-        origListType: listNode.type,
-        origListAttrs: listNode.attrs,
-        explicitTick,
+        itemNode: exactItem,
+        listType,
+        listAttrs: listNode.attrs,
         matched,
       });
     }
   }
-  const needsRebuild = entries.some(
-    (entry) =>
-      entry.matched !== null &&
-      (entry.matched.depth > 0 ||
-        entry.matched.listType !== entry.origListType ||
-        (entry.matched.listType === "taskList" && entry.explicitTick === undefined)),
-  );
-  if (!needsRebuild) return [...run];
+  if (!entries.some((entry) => entry.matched !== null && entry.matched.depth > 0)) {
+    return [...run];
+  }
 
   const minDepthByRoot = new Map<Y.XmlElement, number>();
   for (const entry of entries) {
@@ -228,27 +196,8 @@ function rebuildFlatRun(
 
   for (const entry of entries) {
     const matched = entry.matched;
-    const listType: ListType =
-      entry.explicitTick !== undefined
-        ? "taskList"
-        : matched
-          ? matched.listType
-          : entry.origListType;
-    const content = [...(entry.itemNode.content ?? [])];
-    const itemNode: NodeJSON =
-      listType === "taskList"
-        ? {
-            type: "taskItem",
-            attrs: {
-              checked:
-                entry.explicitTick !== undefined
-                  ? entry.explicitTick
-                  : (matched?.checked ?? entry.itemNode.attrs?.checked === true),
-            },
-            content,
-          }
-        : { type: "listItem", content };
-
+    const listType = entry.listType;
+    const itemNode: NodeJSON = { ...entry.itemNode, content: [...(entry.itemNode.content ?? [])] };
     const rootList = matched ? matched.rootList : (stack.at(-1)?.rootList ?? null);
     const depth = matched
       ? matched.depth - (minDepthByRoot.get(matched.rootList) ?? 0)
@@ -270,9 +219,7 @@ function rebuildFlatRun(
 
     const newList: NodeJSON = {
       type: listType,
-      ...(listType === "orderedList"
-        ? { attrs: { ...(entry.origListAttrs ?? {}), start: matched?.start ?? 1 } }
-        : {}),
+      ...(listType === "orderedList" && entry.listAttrs ? { attrs: { ...entry.listAttrs } } : {}),
       content: [itemNode],
     };
 
@@ -290,8 +237,8 @@ function rebuildFlatRun(
 }
 
 /**
- * Re-nests flat list blocks and restores checklist ticks in `nodes` whenever items match list items
- * removed earlier in the same `propose_changes` call.
+ * Re-nests flat list blocks in `nodes` whenever items match nested (`depth > 0`) list items
+ * removed earlier in the same `propose_changes` call, keeping each item's written kind and tick.
  */
 export function restoreMovedLists(
   nodes: readonly NodeJSON[],
@@ -299,8 +246,10 @@ export function restoreMovedLists(
   removed: readonly RemovedListItem[],
   used: Set<RemovedListItem>,
 ): NodeJSON[] {
-  if (removed.length === 0 || !nodes.some((n) => isListType(n.type))) return [...nodes];
-  const ticks = explicitTicksIn(rawTexts);
+  if (!removed.some((item) => item.depth > 0) || !nodes.some((n) => isListType(n.type))) {
+    return [...nodes];
+  }
+  const writtenKinds = writtenListKinds(rawTexts);
   const cursor = { i: 0 };
   const out: NodeJSON[] = [];
   let i = 0;
@@ -312,7 +261,8 @@ export function restoreMovedLists(
       continue;
     }
     if (hasNestedList(node)) {
-      out.push(restoreTicksInNested(node, removed, used, ticks, cursor));
+      cursor.i += countListItems(node);
+      out.push(node);
       i += 1;
       continue;
     }
@@ -323,7 +273,7 @@ export function restoreMovedLists(
       run.push(cur);
       i += 1;
     }
-    out.push(...rebuildFlatRun(run, removed, used, ticks, cursor));
+    out.push(...rebuildFlatRun(run, removed, used, writtenKinds, cursor));
   }
   return out;
 }

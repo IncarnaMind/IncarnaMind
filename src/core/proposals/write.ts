@@ -59,13 +59,19 @@ import {
   prepareRewriteTokens,
   splitHunksAroundKept,
 } from "../agents/inlineKeep";
-import { hasEmphasis, keepsLaterOf } from "../agents/keptFormatting";
+import { keepsLaterOf } from "../agents/keptFormatting";
 import {
   carryHunkFormatting,
   collapsedMarksOf,
   type RewriteFormatOptions,
 } from "../agents/keptFormattingBlocks";
-import { collectOmittedKept, FORMATTING_STAYED, unplacedKeptTokens } from "../agents/stayedInPlace";
+import {
+  collectOmittedKept,
+  FORMATTING_STAYED,
+  hasAddedEmphasis,
+  hasUntouchedEmphasis,
+  unplacedKeptTokens,
+} from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   escapeEmphasis,
@@ -1328,9 +1334,8 @@ function newParagraphs(
     const now = fresh.get(n) ?? was;
     if (!now) return null;
     const key = `${keyOf.citation(n)}${fresh.has(n) ? "*" : ""}`;
-    if (selection.movedCitations?.has(n)) {
+    if (selection.movedCitations?.has(n))
       return { key, node: { name: CITATION_NODE, attributes: now, preserveId: true } };
-    }
     const { [BLOCK_ID_ATTRIBUTE]: _, ...attributes } = now;
     const cites = was?.[BLOCK_ID_ATTRIBUTE];
     return {
@@ -1341,14 +1346,14 @@ function newParagraphs(
   const footnoteNode = (n: number): NewToken | null => {
     const source = selection.footnotes[n - 1];
     if (!source) return null;
-    const preserve = selection.movedFootnotes?.has(n) ? { preserveId: true as const } : {};
+    const attributes = source.getAttributes() as Attributes;
     return {
       key: keyOf.footnote(n),
       node: {
         name: FOOTNOTE_NODE,
-        attributes: source.getAttributes() as Attributes,
+        attributes,
         source,
-        ...preserve,
+        ...(selection.movedFootnotes?.has(n) && { preserveId: true as const }),
       },
     };
   };
@@ -2170,9 +2175,6 @@ function writeHunks(
   if (stayed) {
     const kept = new Set(tokens.filter((t) => t.node).map((t) => t.key));
     collectOmittedKept(segment.tokens, kept, stayed);
-    if (!looked && segment.tokens.some((t) => hasEmphasis(t.attributes))) {
-      stayed.push(FORMATTING_STAYED);
-    }
   }
   const steps = diffWithHeldPairs(
     segment.tokens.map((token) =>
@@ -2193,6 +2195,7 @@ function writeHunks(
     hunks = [{ oldFrom: 0, oldTo: segment.tokens.length, newFrom: 0, newTo: tokens.length }];
   }
   hunks = splitHunksAroundKept(hunks, segment.tokens, tokens);
+  let keptEmphasis = Boolean(stayed && !looked && hasUntouchedEmphasis(segment.tokens, hunks));
   const refs = hunks.map((hunk) => next(targetOf(segment.tokens.slice(hunk.oldFrom, hunk.oldTo))));
   for (let at = hunks.length - 1; at >= 0; at--) {
     const hunk = hunks[at] as (typeof hunks)[number];
@@ -2212,6 +2215,7 @@ function writeHunks(
       : firstWords
         ? marksFrom(firstWords)
         : besideMarks(segment, end);
+    if (stayed && !looked && !keptEmphasis && hasAddedEmphasis(added, marks)) keptEmphasis = true;
     insertTokens(segment.element, end, ...keptComments(removed, added, marks), ref, newId);
     if (removed.length > 0) markRemoved(segment.element, removed[0]?.from ?? end, end, ref);
     for (const token of removed) noteCitation(notes.removed, token);
@@ -2219,6 +2223,7 @@ function writeHunks(
     notes.characters.removed += lengthOf(removed);
     notes.characters.added += lengthOf(added);
   }
+  if (stayed && keptEmphasis) stayed.push(FORMATTING_STAYED);
 }
 
 /** A Proposal maker: each new Proposal of `request`, recording the text it changes, in order. */
