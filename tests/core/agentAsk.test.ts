@@ -991,7 +991,7 @@ describe("asking the User's own AI to check a Note, with no model set up in Inca
 
 const SELECTED = "Fuel cost doubled over the year.";
 const PROPOSE =
-  "Change only these words: read the note with read_mind and named, then call propose_changes on each paragraph that holds them, with the rest of that paragraph word for word as it is. Change nothing else in the note.";
+  "If a change is asked for, change only these words unless asked for more: read the note with read_mind and named, then call propose_changes on each paragraph that holds them, with the rest of that paragraph word for word as it is.";
 const selectedRequest = (mindId: string, task: string, selection = SELECTED) =>
   `My message is about my note “${TITLE}” in IncarnaMind (mindId: ${mindId}). ${task}\n\nThese are the words I selected in it, a line for each paragraph:\n\n${selection}`;
 
@@ -1130,7 +1130,7 @@ describe("handing the User's own AI the words they selected (#3612)", () => {
       text: `关于我在 IncarnaMind 中的笔记“${TITLE}”：把“燃油成本全年翻了一番”翻译为 English，直接改到笔记里。`,
     });
     expect(await requestRead(agent)).toMatchObject({
-      request: `我这条消息说的是我在 IncarnaMind 中的笔记“${TITLE}”（mindId：${mind.id}）。请把这段文字翻译为 English。只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。笔记的其他内容不要改动。\n\n下面是我在笔记里选中的文字，每段一行：\n\n燃油成本全年翻了一番。`,
+      request: `我这条消息说的是我在 IncarnaMind 中的笔记“${TITLE}”（mindId：${mind.id}）。请把这段文字翻译为 English。如果要求修改，除非另有要求，只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。\n\n下面是我在笔记里选中的文字，每段一行：\n\n燃油成本全年翻了一番。`,
     });
   });
 

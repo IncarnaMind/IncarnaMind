@@ -281,7 +281,7 @@ export function conversationFilesPromptOf(
       : [
           `The words they selected in it: “${quote}”`,
           ...(options?.waitingSelection ? [options.waitingSelection] : []),
-          "Change those words and nothing else unless asked for more.",
+          "If they ask for a change, change only those words unless they ask for more.",
         ]),
     ...(quote === "" && empty
       ? ["This note is empty (no version needed)."]

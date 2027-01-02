@@ -13,6 +13,7 @@ import { originMaps } from "../../shared/blockOrigins";
 import {
   type AgentChangeStep,
   MIND_CONTENT_FIELD,
+  MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_REVISIONS_FIELD,
   MIND_TEXT_ORIGINS_FIELD,
 } from "../api";
@@ -142,6 +143,7 @@ export function createOwnChanges(
           ...originMaps(note.doc),
           note.doc.getMap(MIND_TEXT_ORIGINS_FIELD),
           note.doc.getMap(MIND_REVISIONS_FIELD),
+          note.doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD),
         ],
         { captureTimeout: 0, trackedOrigins: new Set([origin]) },
       );

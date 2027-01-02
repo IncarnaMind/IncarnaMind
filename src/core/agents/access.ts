@@ -103,7 +103,6 @@ import {
   NOT_KEPT_LINES,
   paragraphStretches,
   parseChanges,
-  rowsSaid,
   takenOutLine,
 } from "./access/changeParse";
 import { countsByRequest, countsMoved, removedStillShown } from "./access/changeResults";
@@ -224,6 +223,7 @@ import type {
 } from "./access/readTypes";
 import { createAccessScope } from "./access/scope";
 import { createAccessSearch } from "./access/search";
+import * as selectionWrite from "./access/selectionWrite";
 import { createAccessShow } from "./access/show";
 import {
   bestSentence,
@@ -281,11 +281,7 @@ import {
   stoppedCheckMindId,
 } from "./newerVersionCheck";
 import { type AskedChange, isFirstWriteAddOnly, placeChanges, type Say } from "./noteWritePlace";
-import {
-  invalidNoteWrite,
-  noteWriteProblemForTool,
-  refusedChangeProblem,
-} from "./noteWriteRefusal";
+import { invalidNoteWrite, noteWriteProblemForTool } from "./noteWriteRefusal";
 import { resolveBuiltOnTold } from "./noteWriteVersion";
 import {
   createOtherLanguageSearch,
@@ -330,14 +326,7 @@ import {
   type SilentPreloadState,
 } from "./preloadCheckTask";
 import { createAccessPreloadStates } from "./preloadMeetingTranscript";
-import {
-  ChangeRefused,
-  HeldParagraph,
-  namedNote,
-  proposeNamed,
-  settledOf,
-  writtenByChange,
-} from "./proposals";
+import { namedNote, proposeNamed, settledOf, writtenByChange } from "./proposals";
 import {
   annotateCitationParagraphs,
   buildNoteChangedPayload,
@@ -5224,7 +5213,15 @@ export function createAgentAccess(
         let own = wrote(pairing, mind.id);
         // Outside-app changes apply at once to any Note (AI-written or User-written, #3839);
         // a Note's input writing into another User Note or revising a waiting change keeps waiting for review.
-        const immediate = !reviseTarget && (own || grant === undefined);
+        const immediate = selectionWrite.isImmediateWrite(
+          deps,
+          mind.id,
+          reviseTarget,
+          own,
+          grant !== undefined,
+          madeFor?.selection,
+          asked,
+        );
         // Prepare the open editor only after picture and file-citation waits finish so window
         // tokens are never held across slow file indexing (#3753, #3839).
         const prepared =
@@ -5267,26 +5264,8 @@ export function createAgentAccess(
         const request = deps.newId();
         const mine = (ref: { request: string }) => ref.request === request;
         const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
-        const mapWriteError = (error: unknown): never => {
-          if (error instanceof ChangeRefused) {
-            const line = error.left ? visuals.line(error.left) : "";
-            const { rows } = error.values;
-            throw invalidNoteWrite(t, refusedChangeProblem(error.key), error.key, {
-              ...error.values,
-              command: t("question.context.include"),
-              ...(typeof rows === "number" && { rows: rowsSaid(rows, t) }),
-              name: error.paragraph,
-              line,
-            });
-          }
-          if (!(error instanceof HeldParagraph)) throw error;
-          throw new AgentRefusedError(
-            "waiting",
-            t(error.held === "busy" ? "agents.problem.busy" : "agents.problem.waiting", {
-              paragraph: error.paragraph.name,
-            }),
-          );
-        };
+        const mapWriteError = (error: unknown): never =>
+          selectionWrite.mapWriteError(error, visuals, t);
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const words = namedWords(pairing, inScope, [], undefined, mind.id);
         assertEditableMind(mind.id);
@@ -5390,43 +5369,39 @@ export function createAgentAccess(
             placedAfterAccepted,
             elsewhere,
           } = assertVersionAndPlace(blocks);
-          askedHere =
-            mode === "standard" &&
-            reviseTarget === null &&
-            askedChangeApplies(front, placed, note, blocks, hears?.own ?? ownPending);
-          // A change that waits for the User never takes back this run's own, which applies: rejected,
-          // it would leave neither.
-          const overOwn =
-            mode !== "standard" || askedHere || reviseTarget !== null
-              ? []
-              : placed.flatMap((change) =>
-                  change.kind === "add" || note.paragraphs[change.at]?.yours === undefined
-                    ? []
-                    : [note.paragraphs[change.at]?.name ?? ""],
-                );
-          if (overOwn[0] !== undefined) {
-            throw new AgentRefusedError(
-              "waiting",
-              t("agents.propose.ownOutsideSelection", { paragraph: overOwn[0] }),
-            );
-          }
+          const requestOwn = hears?.own ?? ownPending;
+          const scope = selectionWrite.resolveWriteScope(
+            blocks,
+            mode,
+            reviseTarget,
+            front,
+            madeFor?.selection,
+            note,
+            placed,
+            requestOwn,
+            words,
+            naming,
+            t,
+          );
+          askedHere = scope.askedHere;
           // What the request itself applied: the run's other requests' changes, though they read as
           // in, are theirs to count and to take back (#3765).
           if (!draftLanded) {
             draftLanded = true;
             hears?.landingDraft?.(mind.id, request, callId);
           }
-          const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const isStage = mode === "editor-stage";
           const staging = isStage ? recordStaging(blocks.doc) : null;
-          const proposed = proposeNamed(blocks, note, placed, {
+          const proposed = proposeNamed(blocks, scope.writeNote, scope.writePlaced, {
             ...proposeBase,
             made: {
               ...revise.outsideAgentMade(
                 pairing,
                 deps.now(),
-                !reviseTarget && ((askedHere && front) || (own && madeFor !== null))
+                !reviseTarget &&
+                  !scope.revisesSelection &&
+                  ((askedHere && front) || (own && madeFor !== null))
                   ? (front ?? madeFor)?.words
                   : undefined,
                 mode,
@@ -5437,9 +5412,7 @@ export function createAgentAccess(
             },
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(isStage && { allowEmptyTab: true }),
-            ...((askedHere || reviseTarget !== null) && {
-              own: revise.withReviseTarget(requestOwn, reviseTarget),
-            }),
+            ...(scope.writeOwn !== undefined && { own: scope.writeOwn }),
           });
           const kinds = changeKinds(blocks, mine);
           const isAccept = mode === "core-accept";
@@ -5666,7 +5639,14 @@ export function createAgentAccess(
             ));
             appliedNow = true;
           } else {
-            written = deps.editMind(mind.id, (blocks) => write(blocks, "standard"));
+            ({ value: written, step } = selectionWrite.writeStandard(
+              deps,
+              mind.id,
+              reviseTarget,
+              madeFor?.selection,
+              assertVersionAndPlace,
+              (blocks) => write(blocks, "standard"),
+            ));
           }
         } catch (error) {
           if (error instanceof AgentRefusedError) throw error;

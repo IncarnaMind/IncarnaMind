@@ -178,7 +178,7 @@ export const messages = {
   "agents.ask.selection.explain": "请在对话中给我解释这段文字，需要时参考我的文档。笔记不要改动。",
   "agents.ask.selection.improve": "请润色这段文字，让它更清楚、更好读，意思不变。{how}",
   "agents.ask.selection.propose":
-    "只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。笔记的其他内容不要改动。",
+    "如果要求修改，除非另有要求，只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。",
   "agents.ask.selection.reply": "你不能修改这篇笔记，请把改好的文字写在对话中，我自己粘贴。",
   "agents.ask.selection.shorten": "请精简这段文字，保留原意。{how}",
   "agents.ask.selection.translate": "请把这段文字翻译为 {language}。{how}",

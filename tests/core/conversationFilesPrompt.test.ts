@@ -126,12 +126,12 @@ describe("short conversation-files request text (#4392)", () => {
   it("table row 2: includes the selection and change-nothing-else line only when words are selected", () => {
     const withQuote = plainPrompt({ empty: false, quote: "first quarter revenue" });
     expect(withQuote).toContain(
-      "The words they selected in it: “first quarter revenue”\nChange those words and nothing else unless asked for more.",
+      "The words they selected in it: “first quarter revenue”\nIf they ask for a change, change only those words unless they ask for more.",
     );
 
     const withoutQuote = plainPrompt({ empty: false, quote: "" });
     expect(withoutQuote).not.toContain("The words they selected");
-    expect(withoutQuote).not.toContain("Change those words and nothing else");
+    expect(withoutQuote).not.toContain("If they ask for a change");
   });
 
   it("table row 3: includes the English cursor line only when nothing is selected, the Note has text, and the cursor paragraph is known", () => {

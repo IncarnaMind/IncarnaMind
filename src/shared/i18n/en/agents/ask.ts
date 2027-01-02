@@ -189,7 +189,7 @@ export const messages = {
   "agents.ask.selection.improve":
     "Improve their writing: clearer and easier to read, saying the same thing. {how}",
   "agents.ask.selection.propose":
-    "Change only these words: read the note with read_mind and named, then call propose_changes on each paragraph that holds them, with the rest of that paragraph word for word as it is. Change nothing else in the note.",
+    "If a change is asked for, change only these words unless asked for more: read the note with read_mind and named, then call propose_changes on each paragraph that holds them, with the rest of that paragraph word for word as it is.",
   "agents.ask.selection.reply":
     "You may not change this note, so write the new words here in chat for me to paste.",
   "agents.ask.selection.shorten": "Make them shorter, keeping what they say. {how}",
