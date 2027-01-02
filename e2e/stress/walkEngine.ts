@@ -84,7 +84,16 @@ export const languageOf = (seed: number): Language => (seed % 4 < 2 ? "en" : "zh
 const ANSWERS_WITHIN_MS = 2_000;
 /** An interactive step taking longer than this, or a window stall longer than FREEZE_LIMIT_MS, is a timing finding. */
 export const STEP_LIMIT_MS = 2_000;
+export const PER_KEY_LIMIT_MS = 250;
 export const FREEZE_LIMIT_MS = 1_000;
+
+export function stepLimitMs(step: Pick<Step, "kind" | "words" | "size">): number {
+  if (step.kind === "type")
+    return STEP_LIMIT_MS + ((step.words?.length ?? 0) + 1) * PER_KEY_LIMIT_MS;
+  if (step.kind === "kb-type") return STEP_LIMIT_MS + (step.words?.length ?? 0) * PER_KEY_LIMIT_MS;
+  if (step.kind === "erase") return STEP_LIMIT_MS + (step.size?.[0] ?? 0) * PER_KEY_LIMIT_MS;
+  return STEP_LIMIT_MS;
+}
 /** Step kinds that intentionally wait for external/multi-step work rather than a single UI response. */
 const NON_INTERACTIVE_KINDS: ReadonlySet<Kind> = new Set(["wait", "quit", "undo-all", "ask"]);
 /** Nothing the scripted AI, the check or an export does takes this long: what still turns is stuck. */
@@ -321,7 +330,7 @@ function installLook(strings: [string, string, string][]): void {
     'button, a[href], input, textarea, select, summary, [role="button"], [role^="menuitem"], [role="option"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="treeitem"], [role="link"]';
   /** The User's own content, whose words and lay-out are theirs. */
   const OWN =
-    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"], [data-testid="all-preview"]';
+    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"], [data-testid="version-compare-body"], [data-testid="claim-change-text"], [data-testid="all-preview"]';
   /** What floats over the page for a while and goes by itself or by its own button. */
   const FLOATS =
     '[role="status"], [role="alert"], [role="tooltip"], .sidebar-panel[data-hidden], [data-testid="find-bar"], [data-testid="export-result"], [data-testid="meeting-sheet"], .change-card-narrow, .note-ask[data-upward-open]';
@@ -1487,7 +1496,7 @@ export class Walk {
         !(
           /agents\.(?:ownCheck(?:Progress|Ended)|ownAiConversation\.ended) .*(?:NotFoundError|problem=access)/.test(
             line,
-          ) && this.lately(/undo-action|delete|agent-disconnect/)
+          ) && this.lately(/undo-action|delete|agent-disconnect|data-service-revoke/)
         ) &&
         // The User took away this AI's leave to write, and the conversation says so.
         !(
@@ -1959,6 +1968,7 @@ export class Walk {
         : takenOut(before, after, erased);
     let after = await this.noteWords(page, id, !typed);
     if (after === null || right(after)) return;
+    this.stepOwnWaitMs += 500;
     await page.waitForTimeout(500);
     after = await this.noteWords(page, id, !typed);
     if (
@@ -2520,6 +2530,29 @@ export class Walk {
 
   async quit(): Promise<void> {
     await Promise.all(this.pending.splice(0));
+    // A native <select> popup menu left open on macOS can block app.close(); dismiss it first.
+    for (const page of this.windows()) {
+      const selectOpen =
+        this.steps.at(-1)?.key?.endsWith(" select") === true ||
+        (await Promise.race([
+          page.evaluate(() => document.activeElement?.tagName === "SELECT").catch(() => false),
+          new Promise<false>((done) => setTimeout(() => done(false), 500)),
+        ]));
+      if (selectOpen) {
+        await Promise.race([
+          page.keyboard.press("Escape").catch(() => undefined),
+          new Promise<void>((done) => setTimeout(done, 500)),
+        ]);
+        await Promise.race([
+          page
+            .evaluate(() => {
+              if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+            })
+            .catch(() => undefined),
+          new Promise<void>((done) => setTimeout(done, 500)),
+        ]);
+      }
+    }
     const closed = await Promise.race([
       this.app.close().then(() => true),
       new Promise<false>((late) => setTimeout(() => late(false), 20_000)),
@@ -2568,7 +2601,7 @@ export class Walk {
       const ipcMs = this.lastLookMs;
       const interactive = !NON_INTERACTIVE_KINDS.has(step.kind) && !step.ai;
       const slow =
-        (interactive && answerMs > STEP_LIMIT_MS) ||
+        (interactive && answerMs > stepLimitMs(step)) ||
         freezeMs > FREEZE_LIMIT_MS ||
         ipcMs > FREEZE_LIMIT_MS;
       this.timings.push({

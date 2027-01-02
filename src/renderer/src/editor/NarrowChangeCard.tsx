@@ -94,12 +94,16 @@ export function NarrowAnchoredCard({
         right: page.right,
         bottom: page.bottom,
       };
+      const footTop = pageOf ? noteFootTop(pageOf) : page.bottom;
+      const footCeiling = Math.min(input ? input.top : page.bottom, footTop);
       const expectedFootTop =
-        footBar && input ? input.top - 8 - footBar.height : (footBar?.top ?? page.bottom);
+        footBar && footCeiling < page.bottom
+          ? footCeiling - 8 - footBar.height
+          : (footBar?.top ?? page.bottom);
       const bottomLimit = Math.min(
         page.bottom,
         footBar ? Math.min(footBar.top, expectedFootTop) : page.bottom,
-        input ? input.top : page.bottom,
+        footCeiling,
       );
       const paragraph = paragraphBoxOf(editor, live.from, live.end) ?? box;
       const changedBoxes = [

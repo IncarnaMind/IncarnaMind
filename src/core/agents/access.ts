@@ -920,10 +920,30 @@ export function createAgentAccess(
       const reads = deliveredReads(done.reads, done.result, bounded);
       restOfSource.read(reads);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
+      let delivered: T = bounded;
       await inCheckTurnGuarded(
         (done.effects ?? effects).every((each) => each.action === "read"),
-        () => (uniqueDocIds.length > 0 ? stillReaching(uniqueDocIds) : deps.admit(pairingId)),
-        () =>
+        () => {
+          const current =
+            uniqueDocIds.length > 0 ? stillReaching(uniqueDocIds) : deps.admit(pairingId);
+          for (const effect of done.effects ?? effects) {
+            if (effect.action !== "read" || effect.scope.kind !== "mind" || !effect.scope.mindId)
+              continue;
+            const id = effect.scope.mindId;
+            if (tool !== "read_mind" && grant?.kind === "check") {
+              if (grant.reply && id === grant.mindId)
+                checkTargetsMod.checkTargetInScope(current, grant.reply.scopeMindId);
+              else checkTargetsMod.pressedTargetInScope(current, id);
+            } else checkTargetsMod.checkTargetInScope(current, id);
+          }
+        },
+        () => {
+          const replacement = done.commit?.();
+          if (replacement !== undefined) {
+            delivered = replacement;
+            record("done", { count: 0, documentIds: [], effects: done.effects ?? effects });
+            return;
+          }
           record(
             done.failed ? "failed" : "done",
             {
@@ -951,13 +971,14 @@ export function createAgentAccess(
             done.canvasVersion,
             done.fileId,
             done.fileVersion,
-          ),
+          );
+        },
       );
       if (done.nothingAsked && grant?.kind === "check" && grant.nothingAsked) {
-        grant.requestTrace?.()?.endTool?.(tool, { structuredContent: bounded });
+        grant.requestTrace?.()?.endTool?.(tool, { structuredContent: delivered });
         await grant.nothingAsked();
       }
-      return bounded;
+      return delivered;
     } catch (error) {
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
@@ -7994,26 +8015,25 @@ export function createAgentAccess(
                 };
               })()
             : chosen.named;
+        const deliver = (
+          result: AgentReadRequest,
+          namedForMark: RequestNamed | null | undefined,
+        ) => ({
+          result,
+          count: 1,
+          documentIds: [],
+          ...requestDisclosures(chosen, looking),
+          requestId: chosen.id,
+          summary: title,
+          usageMeta: { ...(askedCheckHolds && { askedCheckHolds: true }), fixAskMindId },
+          commit: () => {
+            if (!deps.requests.markRead(chosen.id, fullRequest, namedForMark)) return none.result;
+            requestRead(chosen, selBody);
+            return undefined;
+          },
+        });
         if (resultFits(wholeResult)) {
-          const read = deps.requests.markRead(
-            chosen.id,
-            fullRequest,
-            fixRedacted !== null ? baseNamed : undefined,
-          );
-          if (!read) return none;
-          requestRead(chosen, selBody);
-          return {
-            result: wholeResult,
-            count: 1,
-            documentIds: [],
-            ...requestDisclosures(chosen, looking),
-            requestId: read.id,
-            summary: title,
-            usageMeta: {
-              ...(askedCheckHolds && { askedCheckHolds: true }),
-              fixAskMindId,
-            },
-          };
+          return deliver(wholeResult, fixRedacted !== null ? baseNamed : undefined);
         }
         const placeholder = Math.max(999_999, fullRequest.length);
         const scopeHow = (nextFrom: number) =>
@@ -8358,21 +8378,7 @@ export function createAgentAccess(
                 paged: pagedCoords(baseOffset),
               }
             : baseNamed;
-        const read = deps.requests.markRead(chosen.id, fullRequest, updatedNamed);
-        if (!read) return none;
-        requestRead(chosen, selBody);
-        return {
-          result,
-          count: 1,
-          documentIds: [],
-          ...requestDisclosures(chosen, looking),
-          requestId: read.id,
-          summary: title,
-          usageMeta: {
-            ...(askedCheckHolds && { askedCheckHolds: true }),
-            fixAskMindId,
-          },
-        };
+        return deliver(result, updatedNamed);
       });
     },
   };

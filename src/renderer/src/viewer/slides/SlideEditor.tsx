@@ -676,6 +676,7 @@ export function SlideEditor({
             data-path={path}
             data-edge={side}
             className={`slide-editor-edge-side slide-editor-edge-side--${side}`}
+            onMouseDown={(event) => event.preventDefault()}
             onPointerDown={(event) => start(event, path, null)}
           />
         ))}
@@ -702,6 +703,7 @@ export function SlideEditor({
           height: Math.max(box.h, 6),
           transform: rotated(item.box),
         }}
+        onMouseDown={(event) => event.preventDefault()}
         onPointerDown={(event) => start(event, path, null)}
       />
     );

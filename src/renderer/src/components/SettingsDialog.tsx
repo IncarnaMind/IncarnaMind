@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import type { Language, LanguagePreference } from "../../../core/language";
 import type { MessageKey } from "../../../shared/i18n";
 import { settingsPageIcons } from "../commands/commandIcons";
 import { core, files } from "../core";
+import { dismissPopoversOutside } from "../editor/Popover";
 import { useLanguage, useT } from "../i18n";
 import { allNotes, useNotesExport } from "../notesExport";
 import { type SettingsPage, settingsPageLabels, settingsPages } from "../settingsPages";
@@ -54,6 +55,9 @@ export function SettingsDialog() {
   const close = useAppStore((state) => state.closeSettings);
   const dialog = useModal(open);
   useBackdropClose(dialog, close);
+  useLayoutEffect(() => {
+    if (open && dialog.current) dismissPopoversOutside(dialog.current);
+  }, [open, dialog]);
   /** The pages shown since Settings opened. Closing forgets them. */
   const [visited, setVisited] = useState<readonly SettingsPage[]>([]);
   if (open && !visited.includes(page)) setVisited([...visited, page]);
