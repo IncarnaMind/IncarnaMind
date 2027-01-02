@@ -500,19 +500,22 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
     app: Awaited<ReturnType<typeof launchWithOwnAi>>["app"],
     window: Page,
     meetingLocators: readonly Locator[],
-    captureName?: string,
+    options?: { captureName?: string; includeZoom?: boolean },
   ) => {
     const bw = await app.browserWindow(window);
     const footBar = window.getByTestId("changes-foot-bar");
+    const sizes =
+      options?.includeZoom === false
+        ? ([[640, 460, 0, true]] as const)
+        : ([
+            [640, 460, 0, true],
+            [1440, 900, 4, true],
+            [1280, 800, 4, false],
+            [640, 460, 4, false],
+          ] as const);
     for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
-      for (const [width, height, zoom, mustShowBar] of [
-        [640, 460, 0, true],
-        [1440, 900, 4, true],
-        [1280, 800, 4, false],
-        [640, 460, 4, false],
-      ] as const) {
-        await bw.evaluate((win) => win.webContents.setZoomLevel(0));
+      for (const [width, height, zoom, mustShowBar] of sizes) {
         await setWindowSize(app, window, width, height);
         if (zoom !== 0) {
           await bw.evaluate((win, level) => win.webContents.setZoomLevel(level), zoom);
@@ -538,14 +541,25 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
             ).toBeLessThanOrEqual(targetBox.y + 1);
           }
         }
-        if (captureName && language === "en" && width === 640 && height === 460 && zoom === 0) {
-          const shotPath = testInfo.outputPath(`${captureName}.png`);
+        if (
+          options?.captureName &&
+          language === "en" &&
+          width === 640 &&
+          height === 460 &&
+          zoom === 0
+        ) {
+          const shotPath = testInfo.outputPath(`${options.captureName}.png`);
           await window.screenshot({ path: shotPath });
-          await testInfo.attach(captureName, { path: shotPath, contentType: "image/png" });
-          await shot(window, captureName);
+          await testInfo.attach(options.captureName, { path: shotPath, contentType: "image/png" });
+          await shot(window, options.captureName);
+        }
+        if (zoom !== 0) {
+          await bw.evaluate((win) => win.webContents.setZoomLevel(0));
+          await expect
+            .poll(() => window.evaluate(() => globalThis.innerWidth))
+            .toBeGreaterThanOrEqual(width - 2);
         }
       }
-      await bw.evaluate((win) => win.webContents.setZoomLevel(0));
     }
   };
 
@@ -599,11 +613,14 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
     await askNoteOwnAi(first.window, "Rewrite the three schedule lines clearly");
     await expect(first.window.getByTestId("changes-foot-bar")).toBeVisible({ timeout: 30_000 });
 
-    // 1. Recording state
-    await checkClear(first.app, first.window, [
-      control,
-      first.window.locator(".meeting-foot-over"),
-    ]);
+    // 1. Recording state at narrowest window (keep zoom=0 before forceQuit so Chromium Preferences
+    //    never persists zoom=4 across the forced crash; zoomed recording is checked after Resume).
+    await checkClear(
+      first.app,
+      first.window,
+      [control, first.window.locator(".meeting-foot-over")],
+      { includeZoom: false },
+    );
 
     // 2. Paused (interrupted) state with Resume recording line (Seed 151)
     await forceQuit(first.app);
@@ -620,10 +637,18 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
         second.app,
         second.window,
         [resumedControl, resumeLine, second.window.locator(".meeting-foot-over")],
-        "meeting-proposals-paused-narrow-en",
+        { captureName: "meeting-proposals-paused-narrow-en" },
       );
 
-      // 3. Writing state (stopped with Write notes button)
+      // 3. Resumed recording state including zoom level 4
+      await pointAndClick(second.window, second.window.getByTestId("meeting-line-resume"));
+      await expect(resumedControl).toHaveAttribute("data-status", "recording", { timeout: 30_000 });
+      await checkClear(second.app, second.window, [
+        resumedControl,
+        second.window.locator(".meeting-foot-over"),
+      ]);
+
+      // 4. Writing state (stopped with Write notes button)
       await stopMeeting(second.window);
       const writeBtn = second.window.getByTestId("meeting-write-notes");
       await expect(writeBtn).toBeVisible({ timeout: 30_000 });
