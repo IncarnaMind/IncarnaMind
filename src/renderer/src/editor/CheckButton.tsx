@@ -53,23 +53,58 @@ function useHeldWidth(
   room: RefObject<HTMLElement | null>,
   held: boolean,
   measureKey: string,
+  structuralKey: string,
+  running: boolean,
 ): number | null {
   const [width, setWidth] = useState<number | null>(null);
+  const widthRef = useRef<number | null>(null);
   const lastKey = useRef<string | null>(null);
+  const lastStructural = useRef<string | null>(null);
+  useEffect(() => {
+    const element = room.current;
+    if (!held || !running || !element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1];
+      const measured =
+        box?.borderBoxSize?.[0]?.inlineSize ??
+        box?.contentRect.width ??
+        element.getBoundingClientRect().width;
+      const next = nextHeldWidth(widthRef.current, measured);
+      if (next !== widthRef.current) {
+        widthRef.current = next;
+        setWidth(next);
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [room, held, running]);
   useLayoutEffect(() => {
     if (!held) {
       lastKey.current = null;
+      lastStructural.current = null;
+      widthRef.current = null;
       setWidth((prev) => (prev === null ? prev : null));
       return;
     }
     if (lastKey.current === measureKey) return;
     lastKey.current = measureKey;
+    // While a check runs and a width is already held, progress ticks only grow or hold steady:
+    // ResizeObserver picks up any wider digit count after paint instead of forcing synchronous
+    // full-document layout on every checked sentence.
+    if (
+      running &&
+      widthRef.current !== null &&
+      lastStructural.current === structuralKey &&
+      typeof ResizeObserver !== "undefined"
+    ) {
+      return;
+    }
+    lastStructural.current = structuralKey;
     const measured = room.current?.getBoundingClientRect().width ?? 0;
-    setWidth((prev) => {
-      const next = nextHeldWidth(prev, measured);
-      return next === prev ? prev : next;
-    });
-  }, [room, held, measureKey]);
+    const next = nextHeldWidth(widthRef.current, measured);
+    widthRef.current = next;
+    setWidth((prev) => (next === prev ? prev : next));
+  }, [room, held, measureKey, structuralKey, running]);
   return width;
 }
 
@@ -145,8 +180,9 @@ export function CheckButton({
   const t = useT();
   const room = useRef<HTMLSpanElement>(null);
   const ghost = useRef<HTMLSpanElement>(null);
-  const heldKey = `${view.kind}\0${view.mark}\0${view.words}\0${view.count ?? ""}\0${view.short ?? ""}\0${onStop !== null ? 1 : 0}\0${place}`;
-  const held = useHeldWidth(room, view.fresh, heldKey);
+  const structuralKey = `${view.kind}\0${view.mark}\0${view.count ?? ""}\0${view.short ?? ""}\0${onStop !== null ? 1 : 0}\0${place}`;
+  const heldKey = `${structuralKey}\0${view.words}`;
+  const held = useHeldWidth(room, view.fresh, heldKey, structuralKey, view.kind === "checking");
   useLayoutEffect(() => {
     const element = room.current;
     const sample = ghost.current;

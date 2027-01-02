@@ -302,7 +302,7 @@ import { areMonthsOfOne } from "./ownPeriodPassages";
 import { workedFrom } from "./ownWorking";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
-import { createCheckTurns } from "./passagesWithPauses";
+import { createCheckTurns, inCheckTurnGuarded } from "./passagesWithPauses";
 import {
   createPassageWindowFormatter,
   excerpt,
@@ -892,15 +892,14 @@ export function createAgentAccess(
       checkedItem.heard(done.rules, hears);
       return uniqueDocIds;
     };
+    const fitDone = (done: Done<T>) =>
+      RAW_BEFORE_TELL.has(tool) ? done.result : (fitResult(done.result as object, done.bound) as T);
     if (silentPreload) {
       return runSilentPreload({
         preload: grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined,
         silent: silentPreload,
         run: (preloadHears) => run(pairing, preloadHears),
-        fit: (done) =>
-          RAW_BEFORE_TELL.has(tool)
-            ? done.result
-            : (fitResult(done.result as object, done.bound) as T),
+        fit: fitDone,
       });
     }
     const initial =
@@ -916,40 +915,43 @@ export function createAgentAccess(
     try {
       if (deps.beforeCall) await deps.beforeCall(tool, startSummary);
       const done = await run(pairing, hears);
-      const bounded = RAW_BEFORE_TELL.has(tool)
-        ? done.result
-        : (fitResult(done.result as object, done.bound) as T);
+      const bounded = fitDone(done);
       const uniqueDocIds = commitDone(done);
       const reads = deliveredReads(done.reads, done.result, bounded);
       restOfSource.read(reads);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
-      record(
-        done.failed ? "failed" : "done",
-        {
-          count: done.count,
-          documentIds: uniqueDocIds,
-          effects: done.effects ?? effects,
-          ...(done.summary !== undefined && { summary: clip(done.summary, SUMMARY_CHARS) }),
-        },
-        done.requestId,
-        done.saved,
-        done.checkReport,
-        done.usageMeta,
-        done.handed,
-        done.nothingLeft,
-        reads,
-        done.declared,
-        done.touchedDocuments,
-        done.changeRequest,
-        done.heldRequests,
-        done.changeCounts,
-        done.changeFilled,
-        done.blockIds,
-        done.readCursor,
-        done.canvasId,
-        done.canvasVersion,
-        done.fileId,
-        done.fileVersion,
+      await inCheckTurnGuarded(
+        (done.effects ?? effects).every((each) => each.action === "read"),
+        () => (uniqueDocIds.length > 0 ? stillReaching(uniqueDocIds) : deps.admit(pairingId)),
+        () =>
+          record(
+            done.failed ? "failed" : "done",
+            {
+              count: done.count,
+              documentIds: uniqueDocIds,
+              effects: done.effects ?? effects,
+              ...(done.summary !== undefined && { summary: clip(done.summary, SUMMARY_CHARS) }),
+            },
+            done.requestId,
+            done.saved,
+            done.checkReport,
+            done.usageMeta,
+            done.handed,
+            done.nothingLeft,
+            reads,
+            done.declared,
+            done.touchedDocuments,
+            done.changeRequest,
+            done.heldRequests,
+            done.changeCounts,
+            done.changeFilled,
+            done.blockIds,
+            done.readCursor,
+            done.canvasId,
+            done.canvasVersion,
+            done.fileId,
+            done.fileVersion,
+          ),
       );
       if (done.nothingAsked && grant?.kind === "check" && grant.nothingAsked) {
         grant.requestTrace?.()?.endTool?.(tool, { structuredContent: bounded });

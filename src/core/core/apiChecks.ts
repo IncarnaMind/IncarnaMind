@@ -1,4 +1,5 @@
 import { fingerprintOfBlocks } from "../../shared/mindState";
+import { yieldTurnIfLong } from "../agents/passagesWithPauses";
 import { confirmCheckQuote } from "../answers/checks/confirmQuote";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { judgedNowSliced, waitForTypingPause } from "../answers/checks/judgedNowAsync";
@@ -119,7 +120,17 @@ export function apiChecks(
       ),
     stopItemCheck: async (item) => checkItems.stopItemCheck(item),
     listItemCheckers: (item) => checkItems.itemCheckers(item),
-    checkStates: async (items) => checkItems.checkStates(items),
+    checkStates: async (items) => {
+      if (!Array.isArray(items) || items.length <= 1) return checkItems.checkStates(items);
+      const results: ReturnType<typeof checkItems.checkStates> = [];
+      let turnStarted = Date.now();
+      for (const item of items) {
+        turnStarted = await yieldTurnIfLong(turnStarted);
+        if (lifetime.signal.aborted) return results;
+        results.push(...checkItems.checkStates([item]));
+      }
+      return results;
+    },
     readCheckDoc: async (item) => checkItems.readCheckDoc(item),
     fixedSince: async (item) => checkItems.fixedSince(item),
     confirmCheckQuote: async (input) => confirmCheckQuote(fileChecks.content, input),

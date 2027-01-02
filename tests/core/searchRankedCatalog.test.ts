@@ -12,13 +12,17 @@ import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
 import { keywordQuery, keywordText } from "../../src/core/documents/keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "../../src/core/documents/processing";
 import { DOCUMENT_NAME_WEIGHT, rankedPage } from "../../src/core/documents/search";
+import {
+  bestPassagesCatalog,
+  shouldUseBestPassagesCatalog,
+} from "../../src/core/documents/searchBestPassages";
 import { documentDataStamp, passageCatalog } from "../../src/core/documents/searchCatalog";
 import {
   CATALOG_RANK_MIN_DOCS,
   CATALOG_RANK_MIN_SCOPE,
   rankedPageCatalog,
 } from "../../src/core/documents/searchRankedCatalog";
-import { rankedPageSql } from "../../src/core/documents/searchSql";
+import { bestPassagesSql, rankedPageSql } from "../../src/core/documents/searchSql";
 import { openDatabase } from "../../src/core/storage";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
@@ -326,6 +330,120 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
       expect(new Set(copies.passages.map((passage) => passage.documentId))).toEqual(
         new Set(insertedIds.slice(0, 4)),
       );
+    } finally {
+      await agent.close();
+    }
+  });
+
+  it("bestPassagesCatalog matches bestPassagesSql bit-for-bit for per-Document top passages", async () => {
+    const { core, dataDir } = await startAgentsCore(replyingModel());
+    const dir = await createSourceFolder();
+    const para = (n: number, extra: string) =>
+      `Paragraph ${n}. ${extra} ${"background harbour maintenance notes ".repeat(35)}`;
+    for (let i = 0; i < 12; i += 1) {
+      await writeSourceFile(
+        dir,
+        `Berth Report ${String(i + 1).padStart(2, "0")}.md`,
+        [
+          `# Berth Report ${i + 1}`,
+          para(1, i % 2 === 0 ? "Quillon crane load 412 tonnes." : "Routine tidal record."),
+          para(2, "Quillon berth clearance inspection schedule."),
+          para(3, i % 3 === 0 ? "Quillon crane crane clearance verified." : "South quay summary."),
+          para(4, "Final quillon crane sign-off."),
+        ].join("\n\n"),
+      );
+    }
+    const docs = await linkWithoutFolderAndProcess(core, dir);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const stamp = documentDataStamp(db);
+      const cat = passageCatalog(db, stamp);
+      const subset = docs.filter((_, idx) => idx % 2 === 0).map((d) => d.id);
+      for (const query of ["quillon crane", "clearance", "berth"]) {
+        const match = keywordQuery(query);
+        if (!match) continue;
+        for (const fetchLimit of [1, 2, 6]) {
+          const { scoredSql, rangesSql } = bestPassagesSql(false);
+          const rows = db.all<{ seq: number; documentId: string; position: number; text: string }>(
+            `WITH ranges AS MATERIALIZED (${rangesSql}),
+             scored AS MATERIALIZED (${scoredSql}),
+             ranked AS (
+               SELECT seq, document_id, position,
+                 row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
+               FROM scored
+             )
+             SELECT r.seq, r.document_id AS documentId, r.position, p.text
+             FROM ranked r JOIN passages p ON p.seq = r.seq
+             WHERE r.nth <= ?3 ORDER BY r.document_id, r.nth`,
+            [match, JSON.stringify(subset), fetchLimit],
+          );
+          const expectedBest = new Map<string, number[]>();
+          const expectedRaw = new Map<
+            number,
+            { documentId: string; position: number; text: string }
+          >();
+          for (const row of rows) {
+            const seqs = expectedBest.get(row.documentId);
+            if (seqs) seqs.push(row.seq);
+            else expectedBest.set(row.documentId, [row.seq]);
+            expectedRaw.set(row.seq, {
+              documentId: row.documentId,
+              position: row.position,
+              text: row.text,
+            });
+          }
+          const actual = bestPassagesCatalog(db, match, cat, subset, fetchLimit);
+          expect(actual.best, `query=${query} limit=${fetchLimit}`).toEqual(expectedBest);
+          expect(actual.preloadedRaw, `raw query=${query} limit=${fetchLimit}`).toEqual(
+            expectedRaw,
+          );
+        }
+      }
+      expect(shouldUseBestPassagesCatalog(cat, subset)).toBe(true);
+      const sparseHuge = {
+        ...cat,
+        totalPassages: 160_000,
+        docIndex: new Map([
+          ["a", 0],
+          ["b", 1],
+        ]),
+        minSeqOfDoc: Int32Array.from([1, 159_990]),
+        maxSeqOfDoc: Int32Array.from([10, 160_000]),
+      };
+      expect(shouldUseBestPassagesCatalog(sparseHuge, ["a", "b"])).toBe(false);
+      const denseHuge = {
+        ...cat,
+        totalPassages: 160_000,
+        docIndex: new Map([
+          ["a", 0],
+          ["b", 1],
+        ]),
+        minSeqOfDoc: Int32Array.from([100, 200]),
+        maxSeqOfDoc: Int32Array.from([150, 250]),
+      };
+      expect(shouldUseBestPassagesCatalog(denseHuge, ["a", "b"])).toBe(true);
+    } finally {
+      db.close();
+    }
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Passage Parity",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const searched = JSON.parse(
+        resultText(
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "quillon crane" },
+          }),
+        ),
+      ) as Searched;
+      expect(searched.passages.length).toBeGreaterThanOrEqual(4);
+      expect(searched.passages.some((p) => p.text.includes("412 tonnes"))).toBe(true);
     } finally {
       await agent.close();
     }

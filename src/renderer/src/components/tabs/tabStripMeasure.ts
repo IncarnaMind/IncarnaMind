@@ -1,11 +1,29 @@
-import { nextHeldWidth } from "../../editor/checkButtonState";
 import { fitStrip } from "../../tabStripFit";
+import {
+  applyRun,
+  checkModeOf,
+  END_GAP,
+  FADE_PX,
+  type FitCache,
+  type FitOutcome,
+  ghostWidthOf,
+  ghostWordsOf,
+  SHOW_ALL_PX,
+  SHOWN_LEAST_PX,
+  START_GAP,
+  tryCachedStripFit,
+} from "./tabStripCache";
 
-export const END_GAP = 10;
-export const START_GAP = 10;
-export const FADE_PX = 32;
-export const SHOW_ALL_PX = 32;
-const SHOWN_LEAST_PX = 132;
+export {
+  END_GAP,
+  FADE_PX,
+  type FitCache,
+  type FitOutcome,
+  SHOW_ALL_PX,
+  START_GAP,
+  tryCachedStripFit,
+};
+
 const CHECK_KEPT_PX = 26;
 
 /** The shown tab without its name: its icon, its ✕ and their padding. */
@@ -49,106 +67,6 @@ function measureStripTabs(list: HTMLElement, tabs: readonly HTMLElement[]) {
       name: { left: name.left + offset, right: name.right + offset },
     };
   });
-}
-
-/** The room a run will hold, rounded as the run rounds it: 1px less and the press moves Export (#5185). */
-const ghostWidthOf = (controls: HTMLElement | null) => {
-  const ghost = controls?.querySelector<HTMLElement>(".note-check-ghost");
-  if (!ghost) return 0;
-  return nextHeldWidth(null, Number.parseFloat(getComputedStyle(ghost).width) || 0) ?? 0;
-};
-
-function applyRun(element: HTMLElement, run: number | null, gap: number): void {
-  if (run !== null) {
-    element.style.setProperty("--tab-run", `${run}px`);
-    element.style.setProperty("--tab-run-gap", `${gap}px`);
-  } else {
-    element.style.removeProperty("--tab-run");
-    element.style.removeProperty("--tab-run-gap");
-  }
-}
-
-export interface FitCache {
-  bandWidth: number;
-  controlsWidth: number;
-  ghostWidth: number;
-  room: number;
-  reservedRoom: number;
-  run: number | null;
-  gap: number;
-  hiding: number;
-  measured: ReturnType<typeof measureStripTabs>;
-}
-
-export interface FitOutcome {
-  hiding: number;
-  restedAt: number;
-  first: number;
-  last: number;
-  cache: FitCache | null;
-}
-
-/**
- * Reuses the last strip measurement on a tab switch when neither the strip width nor the Note
- * controls width changed, avoiding DOM attribute resets and per-tab Range measurements (#3188).
- */
-export function tryCachedStripFit(
-  cache: FitCache | null,
-  element: HTMLElement,
-  band: HTMLElement,
-  controlsEl: HTMLElement | null,
-  tabs: readonly HTMLElement[],
-  leadNow: number,
-  was: number,
-  bring: number,
-): FitOutcome | null {
-  if (
-    !cache ||
-    tabs.length !== cache.measured.length ||
-    cache.reservedRoom < SHOWN_LEAST_PX + END_GAP + leadNow ||
-    band.clientWidth !== cache.bandWidth
-  ) {
-    return null;
-  }
-  const controlsEmpty = controlsEl !== null && controlsEl.childElementCount === 0;
-  const controlsWidth = controlsEl?.offsetWidth ?? 0;
-  const sameControls =
-    (controlsWidth === cache.controlsWidth && ghostWidthOf(controlsEl) === cache.ghostWidth) ||
-    (controlsEmpty && cache.controlsWidth > 0);
-  if (!sameControls || controlsEl?.querySelector(".note-check:is([data-running], [data-held])")) {
-    return null;
-  }
-  const result = fitStrip({
-    tabs: cache.measured,
-    room: cache.room,
-    endGap: END_GAP,
-    fade: FADE_PX,
-    scrollLeft: was,
-    shown: bring,
-  });
-  if (result.squeezed || (result.run !== null && result.first === result.last)) return null;
-  const hiding = result.run === null ? 0 : tabs.length - (result.last - result.first + 1);
-  const runChanged = result.run !== cache.run || result.gap !== cache.gap;
-  if (runChanged) {
-    applyRun(element, result.run, result.gap);
-    cache.run = result.run;
-    cache.gap = result.gap;
-  }
-  const currentScroll = runChanged ? element.scrollLeft : was;
-  const scrollChanged = Math.abs(currentScroll - result.scrollLeft) >= 0.5;
-  if (scrollChanged) element.scrollLeft = result.scrollLeft;
-  if (hiding > 0) {
-    if (band.dataset.fit !== "cut") band.dataset.fit = "cut";
-  } else if ("fit" in band.dataset) {
-    band.removeAttribute("data-fit");
-  }
-  return {
-    hiding,
-    restedAt: scrollChanged ? element.scrollLeft : currentScroll,
-    first: result.first,
-    last: result.last,
-    cache,
-  };
 }
 
 /** The steps a strip short of room takes, in order, each leaving the ones before it on (styles.css). */
@@ -291,19 +209,27 @@ export function fitStripLayout(
   }
   if (hiding > 0) band.dataset.fit = "cut";
   else band.removeAttribute("data-fit");
-  const cache =
-    !stepped && !outcome.squeezed && !controlsEmpty
-      ? {
-          bandWidth: band.clientWidth,
-          controlsWidth: controlsEl?.offsetWidth ?? 0,
-          ghostWidth: ghostWidthOf(controlsEl),
-          room: outcome.free,
-          reservedRoom: reservedRoom - outcome.taken,
-          run: result.run,
-          gap: result.gap,
-          hiding,
-          measured: outcome.measured,
-        }
-      : null;
-  return { hiding, restedAt: element.scrollLeft, first: result.first, last: result.last, cache };
+  const restedAt = element.scrollLeft;
+  const cache = !controlsEmpty
+    ? {
+        bandWidth: band.clientWidth,
+        controlsWidth: controlsEl?.offsetWidth ?? 0,
+        ghostWidth: ghostWidthOf(controlsEl),
+        ghostWords: ghostWordsOf(controlsEl),
+        checkMode: checkModeOf(controlsEl),
+        stepped,
+        squeezed: outcome.squeezed,
+        shown,
+        scrollLeft: restedAt,
+        first: result.first,
+        last: result.last,
+        room: outcome.free,
+        reservedRoom: reservedRoom - outcome.taken,
+        run: result.run,
+        gap: result.gap,
+        hiding,
+        measured: outcome.measured,
+      }
+    : null;
+  return { hiding, restedAt, first: result.first, last: result.last, cache };
 }

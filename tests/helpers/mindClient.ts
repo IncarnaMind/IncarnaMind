@@ -29,7 +29,17 @@ export async function connectToMind(core: CoreBridge, mindId: string): Promise<M
   // A handed-over file's check is kept with the file (#4170), read as the file's tab reads it.
   if (mindId.startsWith("file:")) {
     const check = await connectToHandedCheck(core, mindId);
-    return { ...check, goOffline: () => undefined, goOnline: check.settled };
+    return {
+      get doc() {
+        return check.doc;
+      },
+      get blocks() {
+        return check.blocks;
+      },
+      settled: check.settled,
+      goOffline: () => undefined,
+      goOnline: check.settled,
+    };
   }
   const doc = new Y.Doc();
   const sent: Promise<void>[] = [];

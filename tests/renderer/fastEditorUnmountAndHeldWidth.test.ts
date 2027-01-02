@@ -153,6 +153,109 @@ describe("CheckButton useHeldWidth dependencies", () => {
     });
     expect(rectSpy).toHaveBeenCalledTimes(1);
   });
+
+  test("skips synchronous getBoundingClientRect on subsequent running progress ticks once width is held and ResizeObserver is active", async () => {
+    const { CheckButton } = await import("../../src/renderer/src/editor/CheckButton");
+    const callbacks: ResizeObserverCallback[] = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 148,
+      height: 24,
+      top: 0,
+      left: 0,
+      bottom: 24,
+      right: 148,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const baseView = {
+      kind: "checking" as const,
+      mark: "running" as const,
+      tone: "neutral" as const,
+      words: "Checking 1/500…",
+      count: null,
+      short: null,
+      title: "Checking 1/500…",
+      widest: "Checking 500/500…",
+      fresh: true,
+      outdated: false,
+      disabled: false,
+    };
+    const onPress = vi.fn();
+    const onStop = vi.fn();
+    try {
+      await act(() => {
+        root?.render(
+          createElement(CheckButton, {
+            view: baseView,
+            open: false,
+            onPress,
+            onStop,
+            place: "line",
+          }),
+        );
+      });
+      const initialCalls = rectSpy.mock.calls.length;
+      expect(initialCalls).toBe(1);
+
+      for (const words of ["Checking 2/500…", "Checking 3/500…", "Checking 10/500…"]) {
+        await act(() => {
+          root?.render(
+            createElement(CheckButton, {
+              view: { ...baseView, words },
+              open: false,
+              onPress,
+              onStop,
+              place: "line",
+            }),
+          );
+        });
+      }
+      expect(rectSpy.mock.calls.length).toBe(initialCalls);
+
+      // ResizeObserver growth still widens --note-check-held without a synchronous layout read.
+      const span = container.querySelector<HTMLElement>('[data-testid="note-check-line"]');
+      await act(() => {
+        callbacks[0]?.(
+          [
+            {
+              borderBoxSize: [{ inlineSize: 162, blockSize: 24 }],
+              contentRect: { width: 162 } as DOMRectReadOnly,
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      expect(span?.style.getPropertyValue("--note-check-held")).toBe("162px");
+
+      // Finishing the run (kind/onStop change) still measures once synchronously.
+      await act(() => {
+        root?.render(
+          createElement(CheckButton, {
+            view: { ...baseView, kind: "checked", mark: "checked", words: "Checked" },
+            open: false,
+            onPress,
+            onStop: null,
+            place: "line",
+          }),
+        );
+      });
+      expect(rectSpy.mock.calls.length).toBe(initialCalls + 1);
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = OriginalRO;
+    }
+  });
 });
 
 describe("useMountedTurns progressive older-turn mounting", () => {
