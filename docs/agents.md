@@ -59,6 +59,8 @@ Menu names can differ a little between versions of each app.
 
 Click **Connect**. Claude opens and shows IncarnaMind: click **Install**. Then start a new chat. Every Claude plan works, the free one included.
 
+In this app Claude keeps what it makes in its own documents and pages unless you name IncarnaMind, so say where it goes. “In IncarnaMind, write a report on our Q3 suppliers.” makes a Note, and “In IncarnaMind, make a landing page for our bakery.” makes a page. Asking it to use your IncarnaMind Library only says what to read. To have it happen unasked, click **Copy the line** next to the connection in Settings → AI and paste it in Claude under Settings → Your Claude → Instructions.
+
 IncarnaMind keeps the file Claude installs until Claude has connected, so there is no hurry, and closing IncarnaMind doesn't lose it. If Claude says it can't find the file, click **Open the install in Claude again** next to the connection in Settings → AI.
 
 <a id="claude-code"></a>
