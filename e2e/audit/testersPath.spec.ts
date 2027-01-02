@@ -5,6 +5,7 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import { translate } from "../../src/shared/i18n";
 import { installAgent } from "../../tests/helpers/agentInstalls";
 import {
+  acceptPlainTextKeys,
   createDataFolder,
   interceptOpenDialog,
   launchApp,
@@ -135,6 +136,7 @@ async function startFresh(options: {
     },
   });
   runningApp = launched.app;
+  await acceptPlainTextKeys(launched.window);
   await setWindowSize(launched.app, launched.window, 1280, 800);
   return launched;
 }
@@ -403,7 +405,7 @@ async function runFullMainPath(options: {
     const strip = window.getByTestId("tab-strip").first();
     let snappedIcon = false;
     let snappedTight = false;
-    for (let width = 780; width >= 420; width -= 20) {
+    for (let width = 1000; width >= 420; width -= 25) {
       await setWindowSize(app, window, width, 800);
       await motionSettled(window);
       const state = await strip.evaluate((el) => {
