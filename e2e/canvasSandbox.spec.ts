@@ -98,7 +98,7 @@ const logLines = async (event: string) =>
     .split("\n")
     .filter((line) => line.includes(event));
 
-test("a Canvas reaches no network, no file, no part of the app and no other Canvas, and keeps nothing", async () => {
+test("a Canvas reaches no network, no file, no part of the app and no other Canvas, and keeps only its own storage without logging values", async () => {
   test.setTimeout(120_000);
   const network = await standIns();
   const { app, window } = await launchApp(dataDir, { home, sandboxed: true });
@@ -184,7 +184,8 @@ body { background: url("${web}/background.png"); font-family: Probe; }
     throw new Error("gathered, to nowhere");
   });
   await attempt("cookie", () => { document.cookie = "a=b"; return document.cookie; });
-  await attempt("localStorage", () => localStorage.setItem("a", "b"));
+  await attempt("localStorage", () => { localStorage.setItem("sandboxSecretKey", "sandboxSecretValue98765"); return localStorage.getItem("sandboxSecretKey"); });
+  await attempt("sessionStorage", () => { sessionStorage.setItem("sessionKey", "sessionValue"); return sessionStorage.getItem("sessionKey"); });
   await attempt("indexedDB", () => indexedDB.open("probe"));
   await attempt("notification", () => Notification.requestPermission().then((p) => p === "granted" ? p : Promise.reject(new Error(p))));
   await attempt("geolocation", () => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(() => ok("position"), () => no(new Error("denied")))));
@@ -234,11 +235,26 @@ body { background: url("${web}/background.png"); font-family: Probe; }
       .poll(() => inCanvas(app, url, "window.probes ?? null"), { timeout: 30_000 })
       .not.toBeNull();
     const results = (await inCanvas(app, url, "window.probes")) as Record<string, string>;
-    const { reach, pictures, ...attempts } = results;
+    const {
+      reach,
+      pictures,
+      localStorage: lsResult,
+      sessionStorage: ssResult,
+      ...attempts
+    } = results;
+    expect(lsResult).toBe("sandboxSecretValue98765");
+    expect(ssResult).toBe("sessionValue");
     expect(attempts).toEqual(
       Object.fromEntries(Object.keys(attempts).map((name) => [name, "refused"])),
     );
-    expect(Object.keys(attempts)).toHaveLength(20);
+    expect(Object.keys(attempts)).toHaveLength(19);
+    // Logs may record counts and sizes, never a kept storage key or value.
+    await expect
+      .poll(async () => (await logLines("canvas.storageSaved")).length, { timeout: 5_000 })
+      .toBeGreaterThanOrEqual(1);
+    const fullLog = await readFile(join(dataDir, "logs", "incarnamind.log"), "utf8");
+    expect(fullLog).not.toContain("sandboxSecretKey");
+    expect(fullLog).not.toContain("sandboxSecretValue98765");
     expect(JSON.parse(pictures ?? "[]"), "its own picture, and another Canvas's").toEqual([1, 0]);
     expect(JSON.parse(reach ?? "{}")).toEqual({
       incarnamind: "undefined",

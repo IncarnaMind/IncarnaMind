@@ -4,8 +4,10 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CANVAS_STORAGE_LIMIT_CHARS,
   canvasFrameUrl,
   canvasHostOf,
+  mergeCanvasStorageDelta,
   offeredLink,
   readCanvasMessage,
 } from "../../src/shared/canvases";
@@ -46,6 +48,92 @@ describe("A message from a Canvas", () => {
     for (const [shape, reason] of shapes) {
       expect(readCanvasMessage(shape), JSON.stringify(shape)).toEqual({ dropped: reason });
     }
+  });
+
+  it("accepts valid storage deltas and drops malformed or oversized ones", () => {
+    expect(
+      readCanvasMessage({
+        kind: "storage",
+        clear: false,
+        changes: [
+          ["a", "1"],
+          ["b", null],
+        ],
+      }),
+    ).toEqual({
+      message: {
+        kind: "storage",
+        clear: false,
+        changes: [
+          ["a", "1"],
+          ["b", null],
+        ],
+      },
+    });
+    expect(readCanvasMessage({ kind: "storage", clear: true, changes: [] })).toEqual({
+      message: { kind: "storage", clear: true, changes: [] },
+    });
+
+    const bad: [unknown, string][] = [
+      [{ kind: "storage", clear: false }, "extra-fields"],
+      [{ kind: "storage", clear: false, changes: [["a", "1"]], extra: 1 }, "extra-fields"],
+      [{ kind: "storage", clear: "no", changes: [["a", "1"]] }, "bad-storage"],
+      [{ kind: "storage", clear: false, changes: [] }, "bad-storage"],
+      [{ kind: "storage", clear: false, changes: "a" }, "bad-storage"],
+      [{ kind: "storage", clear: false, changes: [["a"]] }, "bad-storage"],
+      [{ kind: "storage", clear: false, changes: [[1, "a"]] }, "bad-storage"],
+      [{ kind: "storage", clear: false, changes: [["a", 1]] }, "bad-storage"],
+      [
+        {
+          kind: "storage",
+          clear: false,
+          changes: [["k", "x".repeat(CANVAS_STORAGE_LIMIT_CHARS)]],
+        },
+        "bad-storage",
+      ],
+    ];
+    for (const [shape, reason] of bad) {
+      expect(readCanvasMessage(shape), JSON.stringify(shape)).toEqual({ dropped: reason });
+    }
+  });
+});
+
+describe("Gathering Canvas storage deltas", () => {
+  it("keeps the last value per key and respects clear", () => {
+    const first = mergeCanvasStorageDelta(null, {
+      clear: false,
+      changes: [
+        ["a", "1"],
+        ["b", "2"],
+      ],
+    });
+    const second = mergeCanvasStorageDelta(first, {
+      clear: false,
+      changes: [
+        ["a", "3"],
+        ["b", null],
+        ["c", "4"],
+      ],
+    });
+    expect(second).toEqual({
+      clear: false,
+      changes: [
+        ["a", "3"],
+        ["b", null],
+        ["c", "4"],
+      ],
+    });
+    const cleared = mergeCanvasStorageDelta(second, {
+      clear: true,
+      changes: [
+        ["x", "9"],
+        ["y", null],
+      ],
+    });
+    expect(cleared).toEqual({
+      clear: true,
+      changes: [["x", "9"]],
+    });
   });
 });
 

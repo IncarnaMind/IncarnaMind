@@ -1,3 +1,4 @@
+import type { CanvasStorageDelta, CanvasStorageOutcome } from "../../shared/canvases";
 import type { DrawnPage } from "../../shared/citedPage";
 import type {
   ChatModelChoice,
@@ -50,6 +51,11 @@ export interface Core extends CoreApi, CoreEventSource {
    * by name; null for anything else. For the host's scheme handler, so not on the bridge.
    */
   serveCanvas(host: string, path: string): Promise<{ bytes: Uint8Array; type: string } | null>;
+  /**
+   * Applies a validated batch of `localStorage` changes from a live writable Canvas showing; null
+   * for an earlier version, an unseen showing or a Canvas gone since. Host-only, not on the bridge.
+   */
+  writeCanvasStorage(host: string, delta: CanvasStorageDelta): CanvasStorageOutcome | null;
   /**
    * Rewrites the keyword rows of Documents an older version indexed, one
    * Document per transaction, on the Document-processing worker and never on

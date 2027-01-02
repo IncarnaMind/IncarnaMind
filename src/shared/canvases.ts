@@ -56,13 +56,34 @@ export interface CanvasLine {
   heading: boolean;
 }
 
+/** The most characters of keys and values one Canvas's `localStorage` or `sessionStorage` holds. */
+export const CANVAS_STORAGE_LIMIT_CHARS = 5_000_000;
+/** Upper bound on entries carried in one storage batch message. */
+export const CANVAS_STORAGE_MAX_KEYS = 50_000;
+/** DOM event and temporary element tag used by the Canvas storage shim to hand deltas to preload. */
+export const CANVAS_STORAGE_EVENT = "incarnamind-canvas-storage";
+export const CANVAS_STORAGE_TAG = "incarnamind-storage";
+
+/** A batch of key changes from a Canvas's `localStorage`: `null` deletes that key. */
+export interface CanvasStorageDelta {
+  clear: boolean;
+  changes: [string, string | null][];
+}
+
+/** Counts and total size after applying a Canvas storage batch, or `"quota"` when over the limit. */
+export type CanvasStorageOutcome =
+  | { ok: true; written: number; removed: number; totalChars: number }
+  | { ok: false; reason: "quota" };
+
 /**
- * What a Canvas sends: the User pressed the marker of the Citation with this token; or the text its
- * page shows, with how many charts it draws, which the window asked of it to check it (#4170).
+ * What a Canvas sends: the User pressed the marker of the Citation with this token; the text its
+ * page shows, with how many charts it draws, which the window asked of it to check it (#4170); or
+ * a batch of changed keys from its `localStorage`.
  */
 export type CanvasMessage =
   | { kind: "cite"; token: string }
-  | { kind: "text"; lines: CanvasLine[]; charts: number };
+  | { kind: "text"; lines: CanvasLine[]; charts: number }
+  | ({ kind: "storage" } & CanvasStorageDelta);
 
 /** What the window asks of a Canvas it shows: its text, or to bring a sentence into view a moment. */
 export type CanvasAsk = { kind: "read" } | { kind: "show"; text: string };
@@ -75,6 +96,7 @@ export type CanvasDrop =
   | "extra-fields"
   | "bad-token"
   | "bad-text"
+  | "bad-storage"
   | "too-many";
 
 const TOKEN = /^[a-z0-9]{1,32}$/;
@@ -90,6 +112,7 @@ export function readCanvasMessage(
   if (prototype !== Object.prototype && prototype !== null) return { dropped: "not-an-object" };
   const record = value as Record<string, unknown>;
   if (record.kind === "text") return readText(record);
+  if (record.kind === "storage") return readStorage(record);
   if (record.kind !== "cite") return { dropped: "unknown-kind" };
   if (Object.keys(record).length !== 2 || !("token" in record)) return { dropped: "extra-fields" };
   return typeof record.token === "string" && TOKEN.test(record.token)
@@ -121,6 +144,63 @@ function readText(
     read.push({ text, heading });
   }
   return { message: { kind: "text", lines: read, charts } };
+}
+
+/** Total characters carried by a storage delta (keys plus non-null values). */
+export function canvasStorageDeltaChars(delta: CanvasStorageDelta): number {
+  let chars = 0;
+  for (const [key, value] of delta.changes) {
+    chars += key.length + (value === null ? 0 : value.length);
+  }
+  return chars;
+}
+
+/** Merges `next` onto `into` by key so gathered deltas keep the last write for every key. */
+export function mergeCanvasStorageDelta(
+  into: CanvasStorageDelta | null,
+  next: CanvasStorageDelta,
+): CanvasStorageDelta {
+  if (!into || next.clear) {
+    const map = new Map<string, string | null>();
+    for (const [key, value] of next.changes) {
+      if (next.clear && value === null) map.delete(key);
+      else map.set(key, value);
+    }
+    return { clear: next.clear, changes: [...map.entries()] };
+  }
+  const map = new Map<string, string | null>(into.changes);
+  for (const [key, value] of next.changes) {
+    if (into.clear && value === null) map.delete(key);
+    else map.set(key, value);
+  }
+  return { clear: into.clear, changes: [...map.entries()] };
+}
+
+function readStorage(
+  record: Record<string, unknown>,
+): { message: CanvasMessage } | { dropped: CanvasDrop } {
+  const { clear, changes } = record;
+  if (Object.keys(record).length !== 3 || !("clear" in record) || !("changes" in record)) {
+    return { dropped: "extra-fields" };
+  }
+  if (typeof clear !== "boolean" || !Array.isArray(changes)) return { dropped: "bad-storage" };
+  if (changes.length > CANVAS_STORAGE_MAX_KEYS || (!clear && changes.length === 0)) {
+    return { dropped: "bad-storage" };
+  }
+  let chars = 0;
+  const deduped = new Map<string, string | null>();
+  for (const entry of changes) {
+    if (!Array.isArray(entry) || entry.length !== 2) return { dropped: "bad-storage" };
+    const [key, val] = entry as [unknown, unknown];
+    if (typeof key !== "string" || (typeof val !== "string" && val !== null)) {
+      return { dropped: "bad-storage" };
+    }
+    chars += key.length + (val === null ? 0 : val.length);
+    if (chars > CANVAS_STORAGE_LIMIT_CHARS) return { dropped: "bad-storage" };
+    if (clear && val === null) deduped.delete(key);
+    else deduped.set(key, val);
+  }
+  return { message: { kind: "storage", clear, changes: [...deduped.entries()] } };
 }
 
 /** What the window asks of a Canvas, checked by its shape; null for anything else. */

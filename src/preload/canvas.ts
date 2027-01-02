@@ -13,14 +13,21 @@ import { ipcRenderer } from "electron";
 import {
   CANVAS_CHANNEL,
   CANVAS_IN_CHANNEL,
+  CANVAS_STORAGE_EVENT,
+  CANVAS_STORAGE_TAG,
   CANVAS_TEXT_LIMITS,
   type CanvasLine,
+  type CanvasStorageDelta,
+  mergeCanvasStorageDelta,
   readCanvasAsk,
+  readCanvasMessage,
 } from "../shared/canvases";
 
 const MARKER = "incarnamind-cite[data-token]";
 /** A chart: drawn on a canvas, or a picture drawn in SVG at least this big. */
 const CHART_SIZE = { width: 120, height: 80 };
+/** Changes to a Canvas's `localStorage` gather over this window so rapid writes stay well below the channel limit. */
+const STORAGE_GATHER_MS = 300;
 
 function pressed(event: Event): void {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
@@ -95,6 +102,76 @@ window.addEventListener(
   "keydown",
   (event) => {
     if (event.key === "Enter" || event.key === " ") pressed(event);
+  },
+  true,
+);
+
+let pendingStorage: CanvasStorageDelta | null = null;
+let storageTimer: ReturnType<typeof setTimeout> | null = null;
+let lastStorageSentAt = 0;
+
+function flushStorage(): void {
+  if (storageTimer !== null) {
+    clearTimeout(storageTimer);
+    storageTimer = null;
+  }
+  const delta = pendingStorage;
+  if (!delta) return;
+  pendingStorage = null;
+  lastStorageSentAt = Date.now();
+  ipcRenderer.send(CANVAS_CHANNEL, {
+    kind: "storage",
+    clear: delta.clear,
+    changes: delta.changes,
+  });
+}
+
+function scheduleStorageFlush(): void {
+  if (!pendingStorage) return;
+  const elapsed = Date.now() - lastStorageSentAt;
+  if (elapsed >= STORAGE_GATHER_MS) {
+    flushStorage();
+    return;
+  }
+  if (storageTimer === null) {
+    storageTimer = setTimeout(flushStorage, STORAGE_GATHER_MS - elapsed);
+  }
+}
+
+window.addEventListener(
+  CANVAS_STORAGE_EVENT,
+  (event) => {
+    const target = event.target;
+    if (!(target instanceof Element) || target.tagName.toLowerCase() !== CANVAS_STORAGE_TAG) return;
+    const raw = target.textContent;
+    if (!raw) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const read = readCanvasMessage(parsed);
+    if ("dropped" in read || read.message.kind !== "storage") return;
+    pendingStorage = mergeCanvasStorageDelta(pendingStorage, {
+      clear: read.message.clear,
+      changes: read.message.changes,
+    });
+    scheduleStorageFlush();
+  },
+  true,
+);
+
+const flushTrusted = (event: Event) => {
+  if (event.isTrusted) flushStorage();
+};
+window.addEventListener("pagehide", flushTrusted, true);
+window.addEventListener("beforeunload", flushTrusted, true);
+window.addEventListener("blur", flushTrusted, true);
+document.addEventListener(
+  "visibilitychange",
+  (event) => {
+    if (event.isTrusted && document.visibilityState === "hidden") flushStorage();
   },
   true,
 );

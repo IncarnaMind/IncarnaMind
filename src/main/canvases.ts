@@ -12,7 +12,6 @@
  * preload, for its check: the window asks it for its text, or to show a sentence (./canvasAsks).
  */
 import { createServer, type Server } from "node:net";
-import { join } from "node:path";
 import {
   app,
   type BrowserWindow,
@@ -31,19 +30,26 @@ import {
   CANVAS_SCHEME,
   type CanvasDrop,
   type CanvasFrameNews,
+  type CanvasStorageDelta,
   canvasFrameUrl,
   canvasHostOf,
+  canvasStorageDeltaChars,
+  mergeCanvasStorageDelta,
   offeredLink,
   readCanvasMessage,
 } from "../shared/canvases";
 import { KEYS_FROM_CANVASES } from "../shared/commands";
 import { keysForm } from "../shared/keyForms";
+import {
+  CANVAS_MEMORY_LIMIT_MB,
+  canvasResponseHeaders,
+  canvasWebPreferences,
+} from "./canvasPolicy";
 import { createCanvasRequests } from "./canvasRequests";
+import { createCanvasStorageQueue } from "./canvasStorageQueue";
 
 export { CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 
-/** A page using more than this is stopped: far past what a report or a dashboard needs. */
-const MEMORY_LIMIT_MB = 1024;
 const MEMORY_CHECK_MS = 1000;
 /** Messages a Canvas may send in a second; past it, they are dropped. */
 const MESSAGES_A_SECOND = 30;
@@ -69,63 +75,6 @@ const formOf = (input: Electron.Input) =>
   ]
     .filter(Boolean)
     .join("+");
-
-const policy = (host: string) => {
-  const own = `${CANVAS_SCHEME}://${host}`;
-  return [
-    // Scripts, forms (stopped from leaving by form-action 'none'), and new windows so their
-    // addresses reach the handler that refuses them.
-    "sandbox allow-scripts allow-forms allow-popups",
-    "default-src 'none'",
-    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${own}`,
-    `style-src 'unsafe-inline' ${own}`,
-    `img-src ${own} data: blob:`,
-    `font-src ${own} data:`,
-    `media-src ${own} data: blob:`,
-    "connect-src 'none'",
-    "frame-src 'none'",
-    "child-src 'none'",
-    "worker-src 'none'",
-    "object-src 'none'",
-    "manifest-src 'none'",
-    "form-action 'none'",
-    "base-uri 'none'",
-  ].join("; ");
-};
-
-const FEATURES_OFF = [
-  "camera",
-  "microphone",
-  "geolocation",
-  "display-capture",
-  "clipboard-read",
-  "clipboard-write",
-  "fullscreen",
-  "payment",
-  "usb",
-  "serial",
-  "hid",
-  "bluetooth",
-  "midi",
-  "publickey-credentials-get",
-  "screen-wake-lock",
-  "web-share",
-  "xr-spatial-tracking",
-  "idle-detection",
-  "local-fonts",
-  "window-management",
-]
-  .map((feature) => `${feature}=()`)
-  .join(", ");
-
-const headers = (host: string, type: string) => ({
-  "Content-Type": type,
-  "Content-Security-Policy": policy(host),
-  "Permissions-Policy": FEATURES_OFF,
-  "Referrer-Policy": "no-referrer",
-  "X-Content-Type-Options": "nosniff",
-  "Cache-Control": "no-store",
-});
 
 /** What a Canvas's guest is, while it is drawn. */
 interface Guest {
@@ -164,12 +113,12 @@ async function startRefusingProxy(): Promise<Server> {
  */
 export async function serveCanvases(core: Core, options: CanvasOptions): Promise<void> {
   const { log } = options;
-  const limitKb = (options.memoryLimitMb ?? MEMORY_LIMIT_MB) * 1024;
+  const limitKb = (options.memoryLimitMb ?? CANVAS_MEMORY_LIMIT_MB) * 1024;
   const guests = new Map<number, Guest>();
   const canvasSession = session.fromPartition(CANVAS_PARTITION, { cache: false });
 
   const notFound = (host: string) =>
-    new Response("Not found", { status: 404, headers: headers(host, "text/plain") });
+    new Response("Not found", { status: 404, headers: canvasResponseHeaders(host, "text/plain") });
   canvasSession.protocol.handle(CANVAS_SCHEME, async (request) => {
     const host = canvasHostOf(request.url) ?? "invalid";
     if (request.method !== "GET" || host === "invalid") return notFound(host);
@@ -178,7 +127,9 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
       return null;
     });
     return served
-      ? new Response(Buffer.from(served.bytes), { headers: headers(host, served.type) })
+      ? new Response(Buffer.from(served.bytes), {
+          headers: canvasResponseHeaders(host, served.type),
+        })
       : notFound(host);
   });
   // A page asks only for its own showing's address, never another Canvas's.
@@ -200,7 +151,24 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
     proxyRules: `socks5://127.0.0.1:${port}`,
     proxyBypassRules: "<-loopback>",
   });
-  app.once("will-quit", () => proxy.close());
+  const commitStorage = (host: string, delta: CanvasStorageDelta) => {
+    const outcome = core.writeCanvasStorage(host, delta);
+    if (!outcome) return;
+    if (outcome.ok) {
+      log.info("canvas.storageSaved", {
+        written: outcome.written,
+        removed: outcome.removed,
+        chars: outcome.totalChars,
+      });
+    } else {
+      log.warn("canvas.storageQuota", { chars: canvasStorageDeltaChars(delta) });
+    }
+  };
+  const storageQueue = createCanvasStorageQueue(commitStorage);
+  app.once("will-quit", () => {
+    storageQueue.flushAll();
+    proxy.close();
+  });
 
   const tell = (contents: WebContents, news: CanvasFrameNews) => {
     const window = contents.hostWebContents;
@@ -268,6 +236,7 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
       });
     });
     contents.once("destroyed", () => {
+      storageQueue.flush(contents.id);
       guests.delete(contents.id);
       requests.forget(contents.id);
     });
@@ -329,16 +298,38 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
     }
     const now = Date.now();
     guest.sent = guest.sent.filter((at) => now - at < 1000);
-    if (guest.sent.length >= MESSAGES_A_SECOND) {
+    const overLimit = guest.sent.length >= MESSAGES_A_SECOND;
+    const isStorageShape =
+      typeof value === "object" &&
+      value !== null &&
+      (value as Record<string, unknown>).kind === "storage";
+    if (overLimit && !isStorageShape) {
       dropped(guest, "too-many");
       return;
     }
-    guest.sent.push(now);
     const read = readCanvasMessage(value);
     if ("dropped" in read) {
       dropped(guest, read.dropped);
       return;
     }
+    if (read.message.kind === "storage") {
+      const delta: CanvasStorageDelta = {
+        clear: read.message.clear,
+        changes: read.message.changes,
+      };
+      if (overLimit) {
+        const delayMs = Math.max(10, 1000 - (now - (guest.sent[0] ?? now)));
+        if (!storageQueue.enqueue(guest.contents.id, host, delta, delayMs)) {
+          dropped(guest, "bad-storage");
+        }
+        return;
+      }
+      guest.sent.push(now);
+      const queued = storageQueue.take(guest.contents.id, host);
+      commitStorage(host, queued ? mergeCanvasStorageDelta(queued, delta) : delta);
+      return;
+    }
+    guest.sent.push(now);
     log.info(read.message.kind === "cite" ? "canvas.citationAsked" : "canvas.textRead");
     tell(event.sender, { host, ...read.message });
   });
@@ -360,30 +351,6 @@ export function allowCanvases(
       return;
     }
     for (const key of Object.keys(preferences) as (keyof WebPreferences)[]) delete preferences[key];
-    Object.assign(preferences, {
-      preload: join(__dirname, "../preload/canvas.js"),
-      partition: CANVAS_PARTITION,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      nodeIntegrationInSubFrames: false,
-      nodeIntegrationInWorker: false,
-      webviewTag: false,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      experimentalFeatures: false,
-      plugins: false,
-      javascript: true,
-      disableDialogs: true,
-      navigateOnDragDrop: false,
-      spellcheck: false,
-      // Opaque white base for the guest WebContents so unstyled Canvases render on white paper in
-      // both themes while Chromium still paints its dark canvas for dark color-scheme documents.
-      transparent: false,
-      devTools: !app.isPackaged,
-      autoplayPolicy: "document-user-activation-required",
-      // A DNS prefetch hint would look a name up through the User's resolver, past every proxy.
-      additionalArguments: ["--blink-settings=dnsPrefetchingEnabled=false"],
-    } satisfies WebPreferences);
+    Object.assign(preferences, canvasWebPreferences());
   });
 }

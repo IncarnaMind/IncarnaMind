@@ -212,7 +212,9 @@ describe("Canvases an outside agent publishes", () => {
     expect(core.canvasShowing("0".repeat(32))).toBeNull();
 
     const page = await core.serveCanvas(host, "/");
-    expect(new TextDecoder().decode(page?.bytes)).toBe(PAGE);
+    const pageHtml = new TextDecoder().decode(page?.bytes);
+    expect(pageHtml.startsWith("<!doctype html>")).toBe(true);
+    expect(pageHtml).toContain('<title>Tides</title><img src="chart.png"><p>Spring tides.</p>');
     expect(page?.type).toBe("text/html; charset=utf-8");
     expect((await core.serveCanvas(host, "/chart.png"))?.type).toBe("image/png");
     for (const path of ["/../chart.png", "/%2e%2e/incarnamind.db", "/missing.png", "/%E0%A4%A"]) {
@@ -446,7 +448,7 @@ describe("Canvases an outside agent publishes", () => {
     const first = await core.showCanvas(canvasId, 1);
     expect(first.version).toBe(1);
     const shown = await core.serveCanvas(new URL(first.url).hostname, "/");
-    expect(new TextDecoder().decode(shown?.bytes)).toBe("<p>First.</p>");
+    expect(new TextDecoder().decode(shown?.bytes)).toContain("<p>First.</p>");
 
     const restored = await core.restoreCanvasVersion(canvasId, 1);
     expect(restored).toMatchObject({ version: 3, title: "Tides" });
