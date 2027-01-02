@@ -1104,13 +1104,24 @@ test("All cards show PDF pictures, 4-column sheets, and a Folder carries its tit
     await addDocuments(window, [pdfPath, missingPdfPath, sheetPath, deckPath, wordPath]);
     await rm(missingPdfPath);
 
-    await (await coreOf(window)).evaluate(async (core) => {
+    const mindId = await (await coreOf(window)).evaluate(async (core) => {
       const folder = await core.createLibraryGroup({ name: "Clients", description: "" });
-      await core.createMind({ title: "Harbour notes", headed: true, folderId: folder.id });
+      const mind = await core.createMind({
+        title: "Harbour notes",
+        headed: true,
+        folderId: folder.id,
+      });
       const docs = await core.listDocuments();
       const budget = docs.find((each) => each.name.includes("Quarterly budget"));
       if (budget) await core.assignDocumentGroup(budget.id, folder.id);
+      return mind.id;
     });
+    await writeNote(window, mindId, [
+      { heading: "Harbour notes", level: 1 },
+      { text: "Q3 berth summary" },
+      { text: "High water reached 4.2 metres at the south quay during spring tides." },
+      { text: "Dredging resumes in October once the seasonal survey closes." },
+    ]);
 
     await openAll(window);
     await showAllAs(window, "grid");

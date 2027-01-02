@@ -67,6 +67,20 @@ export function apiConversations(
     scopeDocuments,
     versionsFor,
   } = ctx;
+  const parseMindIds = (mindIds: unknown): string[] => {
+    if (!Array.isArray(mindIds)) {
+      throw new InvalidInputError("A list of Note ids must be an array.");
+    }
+    const ids: string[] = [];
+    for (const mindId of mindIds) {
+      if (typeof mindId !== "string") {
+        throw new InvalidInputError("A Note id must be text.");
+      }
+      ids.push(mindId);
+    }
+    return ids;
+  };
+
   return {
     countScopeDocuments: async (scope) =>
       documents.searchableCount(scopeDocuments(parseSearchScope(scope)) ?? undefined),
@@ -97,20 +111,7 @@ export function apiConversations(
       });
     },
     readMindPreviews: async (mindIds) => {
-      if (!Array.isArray(mindIds)) {
-        throw new InvalidInputError("A list of Note ids must be an array.");
-      }
-      const unique: string[] = [];
-      const seen = new Set<string>();
-      for (const mindId of mindIds) {
-        if (typeof mindId !== "string") {
-          throw new InvalidInputError("A Note id must be text.");
-        }
-        if (!seen.has(mindId)) {
-          seen.add(mindId);
-          unique.push(mindId);
-        }
-      }
+      const unique = [...new Set(parseMindIds(mindIds))];
       const leading = mindIndex.leadingLinesFor(unique);
       const byId = new Map(minds.list().map((mind) => [mind.id, mind]));
       return unique.flatMap((mindId) => {
@@ -122,14 +123,9 @@ export function apiConversations(
       });
     },
     readMindContents: async (mindIds) => {
-      if (!Array.isArray(mindIds)) {
-        throw new InvalidInputError("A list of Note ids must be an array.");
-      }
+      const ids = parseMindIds(mindIds);
       const found: MindContentSnapshot[] = [];
-      for (const mindId of mindIds) {
-        if (typeof mindId !== "string") {
-          throw new InvalidInputError("A Note id must be text.");
-        }
+      for (const mindId of ids) {
         let mind: Mind;
         try {
           mind = minds.get(mindId);

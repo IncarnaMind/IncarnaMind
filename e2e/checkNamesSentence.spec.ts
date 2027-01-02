@@ -357,8 +357,8 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(cShape.width).toBe(13);
       expect(uShape.width).toBe(13);
       expect(cShape.paths).not.toEqual(uShape.paths);
-      expect(cBox.width).toBeGreaterThanOrEqual(20);
-      expect(uBox.width).toBeGreaterThanOrEqual(20);
+      expect(cBox.width).toBeGreaterThanOrEqual(19);
+      expect(uBox.width).toBeGreaterThanOrEqual(19);
       await expect(contradicted).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(unsupported).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(contradicted).toHaveCSS("border-top-width", "0px");

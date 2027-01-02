@@ -87,7 +87,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(folderNewBtn).toHaveText(expectedLabel);
     expect(await folderNewBtn.evaluate((el) => el.tagName)).toBe("BUTTON");
 
-    // Placed after the name/state and before the ⋯ menu button, and fits cleanly at the narrowest window width.
+    // ⋯ sits beside the folder's name and New note sits at the right, fitting cleanly at 900px.
     await setWindowSize(app, window, 900, 700);
     const layoutCheck = await folderLine.evaluate((line) => {
       const btn = line.querySelector<HTMLElement>('[data-testid="all-folder-new-note"]');
@@ -97,11 +97,11 @@ for (const language of ["en", "zh-CN"] as const) {
       const btnRect = btn.getBoundingClientRect();
       const moreRect = more.getBoundingClientRect();
       return {
-        beforeMore: btnRect.right <= moreRect.left + 1,
+        afterMore: moreRect.right <= btnRect.left + 1,
         fitsLine: btnRect.right <= lineRect.right + 1 && btnRect.height <= 32,
       };
     });
-    expect(layoutCheck).toEqual({ beforeMore: true, fitsLine: true });
+    expect(layoutCheck).toEqual({ afterMore: true, fitsLine: true });
     await setWindowSize(app, window, 1280, 800);
 
     // One press opens a new Note filed in that Folder with focus in its ask box and the Folder chip.

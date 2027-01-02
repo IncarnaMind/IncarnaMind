@@ -300,10 +300,11 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
     const repeated = renderHtml(
       createElement(MiniPage, {
         name: "Harbour report",
-        text: "harbour report\nRevenue grew 12% in Q3.\nCosts stayed flat.",
+        text: "harbour report\nKey findings\nRevenue grew 12% in Q3.\nCosts stayed flat.",
       }),
     );
-    expect(repeated).not.toContain("<b");
+    expect(repeated).toContain("<b");
+    expect(repeated).toContain("Key findings");
     expect(repeated).not.toContain("harbour report");
     expect(repeated).toContain("Revenue grew 12% in Q3.");
   });
@@ -337,8 +338,8 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
     expect(slide).toContain("Q4 Board Review");
 
     const pic = renderHtml(createElement(PdfPagePicture, { src: "blob:page-1" }));
-    expect(pic).toContain("bg-white");
-    expect(pic).not.toContain("bg-sheet");
+    expect(pic).toContain("bg-sheet");
+    expect(pic).toContain("[color-scheme:light]");
   });
 });
 

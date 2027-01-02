@@ -6,7 +6,10 @@ const sameTitle = (line: string, name: string): boolean =>
 /** A drawn first page of a PDF Document, kept paper-white in light and dark themes. */
 export function PdfPagePicture({ src }: { src: string }) {
   return (
-    <div data-testid="all-pdf-picture" className={`${pageFrame} w-[78%] bg-white`}>
+    <div
+      data-testid="all-pdf-picture"
+      className={`${pageFrame} w-[78%] bg-sheet [color-scheme:light]`}
+    >
       <img src={src} alt="" className="block w-full" draggable={false} />
     </div>
   );
@@ -32,17 +35,18 @@ export function MiniPage({ text, name }: { text: string; name: string }) {
     .map((line) => line.trim())
     .filter((line) => line !== "");
   const first = lines[0];
-  const repeatsName = first !== undefined && sameTitle(first, name);
-  const headed = first !== undefined && first.length <= 90 && lines.length > 1;
-  const body = headed || repeatsName ? lines.slice(1) : lines;
+  const rest = first !== undefined && sameTitle(first, name) ? lines.slice(1) : lines;
+  const lead = rest[0];
+  const headed = lead !== undefined && lead.length <= 90 && rest.length > 1;
+  const body = headed ? rest.slice(1) : rest;
   return (
     <div
       data-testid="all-page-preview"
       className={`${pageFrame} w-[78%] bg-sheet px-4 pt-3.5 text-[9px] leading-[14px] text-ink-secondary`}
     >
-      {headed && !repeatsName && (
+      {headed && (
         <b className="mb-1 line-clamp-2 text-[11px] leading-[15px] font-semibold text-ink">
-          {first}
+          {lead}
         </b>
       )}
       {body.map((line, index) => (

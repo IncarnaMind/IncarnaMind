@@ -144,16 +144,6 @@ export const AllCard = memo(function AllCard({
         } ${row.dragged ? draggedRowClass : ""}`}
       >
         <AllPreview item={item} snippet={snippet} scroller={scroller} />
-        {!row.rename.renaming && (
-          <div className="absolute top-2 right-2 z-10 rounded-md border border-rule bg-sheet opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
-            <ObjectMenu
-              target={row.object}
-              label={t("all.more", { name })}
-              tabIndex={-1}
-              here={row.here}
-            />
-          </div>
-        )}
         <div className="flex min-w-0 shrink-0 flex-col px-3.5 pt-2.5 pb-3">
           <div className="flex min-w-0 items-start gap-2">
             <AllKindMark kind={item.kind} size="card" />
@@ -230,6 +220,16 @@ export const AllCard = memo(function AllCard({
             )}
           </div>
         </div>
+        {!row.rename.renaming && (
+          <div className="absolute top-2 right-2 z-10 rounded-md border border-rule bg-sheet opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+            <ObjectMenu
+              target={row.object}
+              label={t("all.more", { name })}
+              tabIndex={-1}
+              here={row.here}
+            />
+          </div>
+        )}
       </div>
       {row.citing && item.ref.kind === "document" && (
         <AllCiteAs documentId={item.ref.id} anchor={card.current} onClose={row.closeCiting} />
