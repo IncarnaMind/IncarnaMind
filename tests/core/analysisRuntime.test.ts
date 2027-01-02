@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { runAnalysis } from "../../src/core/analysis";
-import { createFakeAnalysisRuntime, FAKE_PYTHON } from "../../src/core/analysis/fake";
 import {
   ANALYSIS_LIMITS,
   type AnalysisInput,
@@ -9,6 +8,7 @@ import {
   type AnalysisTable,
 } from "../../src/shared/analysis";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { createFakeAnalysisRuntime, FAKE_PYTHON } from "../helpers/fakeAnalysis";
 
 const SALES: AnalysisInput = {
   kind: "table",

@@ -2,8 +2,10 @@
  * FTS5 queries over `mind_blocks` / `mind_blocks_fts`: both whole-Library ⌘K search and scoped
  * closest-Block search for Note conversations (#4854).
  */
+import { NOTE_TAB_NODE } from "./api";
 import { countMatchedTerms, isKeywordHitClose } from "./documents/closestSearch";
 import { keywordQueryFromTerms, keywordTerms } from "./documents/keywords";
+import { type LeadingLine, leadingLinesOf } from "./mindSearchText";
 import type { Database } from "./storage";
 import { holdsNumbers, phraseTerm, termQuery } from "./wordSearch";
 
@@ -207,4 +209,31 @@ export function searchScopedMindBlocks(
     if (hits.length >= limit) break;
   }
   return { hits, searchedMindIds };
+}
+
+/** First `limit` non-empty lines per Mind from `mind_blocks`, for all Minds or just `mindIds`. */
+export function leadingLinesFromBlocks(
+  db: Database,
+  limit: number,
+  mindIds?: readonly string[],
+): Map<string, LeadingLine[]> {
+  const filled = new Map<string, LeadingLine[]>();
+  if (mindIds && mindIds.length === 0) return filled;
+  const rows = db.all<{ mind_id: string; kind: string; text: string }>(
+    `SELECT mind_id, kind, text FROM (
+       SELECT b.mind_id, b.kind, b.text,
+         ROW_NUMBER() OVER (PARTITION BY b.mind_id ORDER BY b.position) AS n
+       FROM mind_blocks b JOIN minds m ON m.id = b.mind_id
+       WHERE ${mindIds ? `b.mind_id ${IN} AND ` : ""}b.deleted_at IS NULL AND m.deleted_at IS NULL
+         AND b.kind <> ? AND trim(b.text) <> '')
+     WHERE n <= ?
+     ORDER BY mind_id, n`,
+    [...(mindIds ? [JSON.stringify(mindIds)] : []), NOTE_TAB_NODE, BigInt(limit)],
+  );
+  for (const row of rows) {
+    const lines = filled.get(row.mind_id) ?? [];
+    lines.push(...leadingLinesOf([row], limit));
+    filled.set(row.mind_id, lines);
+  }
+  return filled;
 }

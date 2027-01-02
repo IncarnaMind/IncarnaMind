@@ -6,16 +6,20 @@
 export const drawnNoteAskBox = (page: ParentNode): HTMLElement | null =>
   page.querySelector<HTMLElement>(".note-ask > .note-ask-box");
 
+const FOOT_PARTS =
+  ".note-ask-foot > .note-foot-ask, .note-ask-foot .meeting-foot-stack, .note-ask-foot .meeting-foot-over";
+
 /**
- * Where the Note's foot starts on `page` when the input isn't shown there: the pill or the line in
- * its place, or a meeting's control. `page`'s own bottom with none.
+ * Highest top among the Note's visible foot pieces (the Ask pill or line, a meeting's control and
+ * Write notes button, and any status or resume card floating above it). `page`'s own bottom with none.
  */
 export function noteFootTop(page: Element): number {
-  const { bottom } = page.getBoundingClientRect();
-  const foot = page
-    .querySelector(".note-ask-foot > .note-foot-ask, .note-ask-foot .meeting-foot-stack")
-    ?.getBoundingClientRect();
-  return foot && foot.height > 0 ? Math.min(bottom, foot.top) : bottom;
+  let top = page.getBoundingClientRect().bottom;
+  for (const part of page.querySelectorAll(FOOT_PARTS)) {
+    const rect = part.getBoundingClientRect();
+    if (rect.height > 0 && rect.top < top) top = rect.top;
+  }
+  return top;
 }
 
 /** The Note's own scroller on the page `element` is on, which the box grows over upward. */
@@ -43,16 +47,31 @@ export function observeFootHeight(
 export function watchDrawnNoteAskBox(page: ParentNode, changed: () => void): () => void {
   const foot = page.querySelector(".note-ask-foot");
   if (!foot) return () => {};
-  let box: HTMLElement | null = null;
+  const observed = new Set<Element>();
   const sizes = new ResizeObserver(changed);
   const follow = () => {
-    const next = drawnNoteAskBox(page);
-    if (next === box) return;
-    if (box) sizes.unobserve(box);
-    box = next;
-    // Observing calls `changed` once the box is laid out.
-    if (box) sizes.observe(box);
-    else changed();
+    const next = new Set<Element>([foot]);
+    const box = drawnNoteAskBox(page);
+    if (box) next.add(box);
+    for (const part of page.querySelectorAll(FOOT_PARTS)) next.add(part);
+    let added = false;
+    let removed = false;
+    for (const existing of observed) {
+      if (!next.has(existing)) {
+        sizes.unobserve(existing);
+        observed.delete(existing);
+        removed = true;
+      }
+    }
+    for (const element of next) {
+      if (!observed.has(element)) {
+        sizes.observe(element);
+        observed.add(element);
+        added = true;
+      }
+    }
+    // Observing an element triggers ResizeObserver once laid out; notify right away when something left or nothing is observed.
+    if (removed || (!added && observed.size === 0)) changed();
   };
   const mounts = new MutationObserver(follow);
   mounts.observe(foot, { childList: true, subtree: true });

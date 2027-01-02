@@ -18,6 +18,7 @@ import {
   ANSWER_BLOCK,
   CALCULATED_FIGURE_NODE,
   GENERATED_MARK,
+  KEPT_USER_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -133,9 +134,11 @@ export function mindJson(
         const attributes = run.attributes ?? {};
         const added = markValueOf(PROPOSAL_INSERT_MARK, attributes);
         if (added !== undefined && !pendingOf(added, review)) continue;
-        if (childOmit && GENERATED_MARK in attributes) continue;
+        if (childOmit && (GENERATED_MARK in attributes || KEPT_USER_MARK in attributes)) continue;
         if (typeof run.insert !== "string" || run.insert === "") continue;
-        const marks: MarkJSON[] = marksOfRun(attributes);
+        const marks: MarkJSON[] = marksOfRun(attributes).filter(
+          (mark) => mark.type !== KEPT_USER_MARK,
+        );
         // An outside agent's inert brackets read as written in the file (#352).
         content.push({
           type: "text",

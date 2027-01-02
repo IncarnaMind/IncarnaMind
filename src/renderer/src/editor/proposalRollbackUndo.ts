@@ -13,6 +13,7 @@ import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import {
   GENERATED_MARK,
+  KEPT_USER_MARK,
   MIND_CONTENT_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
   PROPOSAL_ATTRIBUTE,
@@ -90,7 +91,10 @@ function formatsAt(item: Y.Item): Map<string, unknown> {
  * text, AI words, as a writing's words always are; another window's typing can arrive with it.
  */
 function inWriting(item: Y.Item, request: string, before: Y.Snapshot): boolean {
-  if (isText(item) && formatsAt(item).get(GENERATED_MARK) == null) return false;
+  if (isText(item)) {
+    const fmts = formatsAt(item);
+    if (fmts.get(GENERATED_MARK) == null && fmts.get(KEPT_USER_MARK) == null) return false;
+  }
   for (const [key, value] of formatsAt(item)) {
     const mark = keyedMarkOf(key) === PROPOSAL_INSERT_MARK ? readProposalRef(value) : null;
     if (mark?.request === request) return true;

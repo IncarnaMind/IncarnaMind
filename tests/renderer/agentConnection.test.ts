@@ -10,12 +10,7 @@ import type {
   SetUpAgent,
   SetUpAgentInput,
 } from "../../src/core/api";
-import {
-  type AgentBridge,
-  agentConnector,
-  createAgentConnectors,
-  manyAgentsConnector,
-} from "../../src/renderer/src/agentConnection";
+import { type AgentBridge, createAgentConnectors } from "../../src/renderer/src/agentConnection";
 import { doneWords, setupProblem } from "../../src/renderer/src/components/agents/agentWords";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
@@ -63,7 +58,7 @@ function bridgeOf() {
     return waiting.get(client) as { connect(): void; fail(): void };
   };
   const rollbackProblems: unknown[] = [];
-  const connect = agentConnector(bridge, (error) => rollbackProblems.push(error));
+  const connect = createAgentConnectors(bridge, (error) => rollbackProblems.push(error)).connectOne;
   return { state, bridge, connect, started, rollbackProblems };
 }
 
@@ -154,7 +149,9 @@ describe("connecting several AI apps in one press (#3644)", () => {
       },
     };
     const rollbackProblems: unknown[] = [];
-    const connectMany = manyAgentsConnector(bridge, (error) => rollbackProblems.push(error));
+    const connectMany = createAgentConnectors(bridge, (error) =>
+      rollbackProblems.push(error),
+    ).connectMany;
     const outcomes = await connectMany(
       [clientOf("codex"), clientOf("cursor", "link"), clientOf("claude-code")],
       { folderIds: ["not-in-a-folder"], propose: true },
@@ -188,7 +185,7 @@ describe("connecting several AI apps in one press (#3644)", () => {
         return connected(state, each.client);
       },
     };
-    const connectMany = manyAgentsConnector(bridge, () => undefined);
+    const connectMany = createAgentConnectors(bridge, () => undefined).connectMany;
     const outcomes = await connectMany(
       [clientOf("codex"), clientOf("claude-code")],
       { folderIds: ["not-in-a-folder"], propose: true },
@@ -211,7 +208,7 @@ describe("connecting several AI apps in one press (#3644)", () => {
         throw new Error("Permission denied.");
       },
     };
-    const connectMany = manyAgentsConnector(bridge, () => undefined);
+    const connectMany = createAgentConnectors(bridge, () => undefined).connectMany;
     const outcomes = await connectMany(
       [clientOf("codex"), clientOf("claude-code")],
       { folderIds: ["not-in-a-folder"], propose: true },
@@ -224,7 +221,9 @@ describe("connecting several AI apps in one press (#3644)", () => {
 
   test("concurrent Try again keeps connecting agents on when one fails and the other connects", async () => {
     const { state, bridge, started, rollbackProblems } = bridgeOf();
-    const connectMany = manyAgentsConnector(bridge, (error) => rollbackProblems.push(error));
+    const connectMany = createAgentConnectors(bridge, (error) =>
+      rollbackProblems.push(error),
+    ).connectMany;
     const first = connectMany(
       [clientOf("claude-code")],
       { folderIds: ["not-in-a-folder"], propose: true },
@@ -261,7 +260,7 @@ describe("connecting several AI apps in one press (#3644)", () => {
         throw new Error("Should not run.");
       },
     };
-    const connectMany = manyAgentsConnector(bridge, () => undefined);
+    const connectMany = createAgentConnectors(bridge, () => undefined).connectMany;
     await expect(
       connectMany(
         [clientOf("codex"), clientOf("claude-code")],

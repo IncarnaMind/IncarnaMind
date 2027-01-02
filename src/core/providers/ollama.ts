@@ -9,7 +9,6 @@
  */
 import type { ExternalService, OllamaPullProgress, OllamaStatus } from "../api";
 import { isRecord } from "../errors";
-import { LOCAL_MODELS } from "./catalog/local";
 import { catalogProvider } from "./catalog/providers";
 import { isCloudModelName, isRemoteEntry } from "./ollamaCloud";
 
@@ -36,12 +35,6 @@ export const OLLAMA_REGISTRY: Readonly<ExternalService> = {
  * checks they agree).
  */
 export const RECOMMENDED_OLLAMA_MODEL: string = catalogProvider("ollama")?.roles.answers ?? "";
-
-/** Its download in Ollama's library (the GGUF build), in GB to one decimal, as the one-click copy names it. */
-export const RECOMMENDED_OLLAMA_DOWNLOAD_GB =
-  Math.round(
-    (LOCAL_MODELS.find((model) => model.tag === RECOMMENDED_OLLAMA_MODEL)?.download.gguf ?? 0) * 10,
-  ) / 10;
 
 const DETECT_TIMEOUT_MS = 2_000;
 

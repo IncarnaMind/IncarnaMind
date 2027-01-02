@@ -641,7 +641,9 @@ function OpenClaimPopoverBody({
 
   return (
     <>
-      {outlineLayer && <ClaimOutline editor={editor} id={markKey} layer={outlineLayer} />}
+      {outlineLayer && (
+        <ClaimOutline editor={editor} id={markKey} state={state} layer={outlineLayer} />
+      )}
       {createPortal(
         <Popover
           anchor={button}

@@ -60,8 +60,7 @@ describe("Checking engine modules", () => {
 });
 
 // Node imports each module itself, through the app's own loader, as the built engine processes do:
-// no bundler's interop (#1233, #1239). sandbox-runtime, an ES module, loads alike either way
-// (tests/main/sandbox.test.ts).
+// no bundler's interop (#1233, #1239).
 const LOAD = `
   const { CANVAS, checkEngineModules, ONNX_RUNTIME, TOKENIZERS } = await import("./src/core/engineModules.ts");
   const { SHERPA, SHERPA_ADDON } = await import("./src/core/transcription/sherpa.ts");

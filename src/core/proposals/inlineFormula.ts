@@ -1,5 +1,7 @@
+import { plainSpaces } from "../../shared/plainSpaces";
 import { closingDollar } from "../answers/markdown";
 import { latexToMathMl } from "../exports/math";
+import { diffSteps } from "./diff";
 
 const MATH_NODE = "inlineMath";
 
@@ -52,4 +54,159 @@ export function inlineFormulaClose(
   if (found <= at || (nl !== -1 && found >= nl)) return -1;
   if (/\[(?:\^|=)?\d+\]/.test(paragraph.slice(at, found))) return -1;
   return latexToMathMl(paragraph.slice(at, found), false) !== null ? found : -1;
+}
+
+export interface PlainLook {
+  bold?: true;
+  italic?: true;
+  strike?: true;
+}
+
+const samePlainLook = (a: PlainLook | undefined, b: PlainLook | undefined) =>
+  a?.bold === b?.bold && a?.italic === b?.italic && a?.strike === b?.strike;
+
+/**
+ * Buffers plain slices of a paragraph across non-node markers and flushes them to `wordsIn`,
+ * splitting at emphasis boundaries when `looks` is present so uniform amounts stay whole while
+ * partial emphasis (e.g. plain "$" before bold digits) matches the Note's runs.
+ */
+export function createPlainBuffer<L extends PlainLook>(
+  paragraph: string,
+  looks: readonly L[] | null,
+  wordsIn: (text: string) => readonly string[],
+  push: (word: string, look?: L) => void,
+): { append(from: number, to: number): void; flush(): void } {
+  let plain = "";
+  const offsets: number[] = [];
+  const emit = (text: string, look?: L) => {
+    for (const word of wordsIn(text)) push(word, look);
+  };
+  return {
+    append(from: number, to: number) {
+      if (to <= from) return;
+      plain += paragraph.slice(from, to);
+      if (looks) for (let i = from; i < to; i++) offsets.push(i);
+    },
+    flush() {
+      if (plain === "") return;
+      if (!looks) emit(plain);
+      else {
+        let start = 0;
+        let runLook = looks[offsets[0] ?? 0] ?? ({} as L);
+        for (let i = 1; i <= plain.length; i++) {
+          const nextLook = i < plain.length ? (looks[offsets[i] ?? i] ?? ({} as L)) : undefined;
+          if (i === plain.length || !samePlainLook(runLook, nextLook)) {
+            emit(plain.slice(start, i), runLook);
+            start = i;
+            if (nextLook) runLook = nextLook;
+          }
+        }
+      }
+      plain = "";
+      offsets.length = 0;
+    },
+  };
+}
+
+/**
+ * Splits a single new `$`-amount token along stored formatting-run boundaries when `oldTokens`
+ * broke that same amount across runs (e.g. plain "$" before highlighted "48.2"), keeping
+ * uniformly formatted amounts whole so unchanged amounts preserve both formatting and AI marks.
+ */
+export function alignRunBoundaries<
+  O extends { key: string; text?: string; node?: unknown },
+  N extends { key: string; text?: string },
+>(
+  oldTokens: readonly O[],
+  written: readonly N[],
+  tokenize: (text: string) => readonly string[],
+): N[] {
+  if (!oldTokens.some((token) => token.text?.includes("$"))) return [...written];
+  const groups: { key: string; pieces: readonly O[] }[] = [];
+  let hasSplit = false;
+  for (let i = 0; i < oldTokens.length; ) {
+    const token = oldTokens[i];
+    if (!token || token.text === undefined || token.node !== undefined) {
+      if (token) groups.push({ key: token.key, pieces: [token] });
+      i++;
+      continue;
+    }
+    let end = i;
+    let plain = "";
+    const starts = new Map<number, number>();
+    const ends = new Map<number, number>();
+    while (end < oldTokens.length) {
+      const each = oldTokens[end];
+      if (!each || each.text === undefined || each.node !== undefined) break;
+      starts.set(plain.length, end);
+      plain += each.text;
+      ends.set(plain.length, end + 1);
+      end++;
+    }
+    let emitted = i;
+    let pos = 0;
+    for (const word of tokenize(plain)) {
+      const wordEnd = pos + word.length;
+      const oldFrom = starts.get(pos);
+      const oldTo = ends.get(wordEnd);
+      if (
+        word.includes("$") &&
+        oldFrom !== undefined &&
+        oldTo !== undefined &&
+        oldFrom >= emitted &&
+        oldTo - oldFrom > 1
+      ) {
+        for (let k = emitted; k < oldFrom; k++) {
+          const single = oldTokens[k];
+          if (single) groups.push({ key: single.key, pieces: [single] });
+        }
+        groups.push({ key: plainSpaces(word), pieces: oldTokens.slice(oldFrom, oldTo) });
+        hasSplit = true;
+        emitted = oldTo;
+      }
+      pos = wordEnd;
+    }
+    for (let k = emitted; k < end; k++) {
+      const single = oldTokens[k];
+      if (single) groups.push({ key: single.key, pieces: [single] });
+    }
+    i = end;
+  }
+  if (!hasSplit) return [...written];
+
+  const steps = diffSteps(
+    groups.map((group) => group.key),
+    written.map((token) => token.key),
+  );
+  const out: N[] = [];
+  let oldIdx = 0;
+  let newIdx = 0;
+  for (const step of steps) {
+    if (step === "insert") {
+      const token = written[newIdx];
+      if (token) out.push(token);
+      newIdx++;
+      continue;
+    }
+    if (step === "delete") {
+      oldIdx++;
+      continue;
+    }
+    const group = groups[oldIdx];
+    const token = written[newIdx];
+    if (group && token && group.pieces.length > 1 && token.text !== undefined) {
+      let at = 0;
+      for (const piece of group.pieces) {
+        const len = piece.text?.length ?? 0;
+        const text = token.text.slice(at, at + len);
+        at += len;
+        out.push({ ...token, key: piece.key, text });
+      }
+    } else if (token) {
+      out.push(token);
+    }
+    oldIdx++;
+    newIdx++;
+  }
+  return out;
 }

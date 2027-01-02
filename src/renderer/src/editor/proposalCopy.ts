@@ -2,11 +2,20 @@ import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model"
 import { NodeSelection, Selection } from "@tiptap/pm/state";
 import { dropPoint } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
-import { PROPOSAL_ATTRIBUTE, PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../../../core/api";
+import {
+  KEPT_USER_MARK,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+} from "../../../core/api";
 import { NODE_CHARACTER, readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { type ChangedBlock, originalShown, rewrittenSections } from "./changeOriginals";
 
-const PROPOSAL_MARKS: ReadonlySet<string> = new Set([PROPOSAL_INSERT_MARK, PROPOSAL_DELETE_MARK]);
+const PROPOSAL_MARKS: ReadonlySet<string> = new Set([
+  PROPOSAL_INSERT_MARK,
+  PROPOSAL_DELETE_MARK,
+  KEPT_USER_MARK,
+]);
 const KEEP_WHEN_EMPTIED: ReadonlySet<string> = new Set(["tableCell", "tableHeader"]);
 const LEADING_PARAGRAPH_CONTAINERS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
 

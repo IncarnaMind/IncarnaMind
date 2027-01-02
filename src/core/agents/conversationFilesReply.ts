@@ -83,11 +83,10 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
 }
 
 export function conversationInstructions(
-  language: string | null,
   _files?: ConversationFilesTurnHooks,
   options?: ConversationFilesPromptOptions,
 ): string {
-  return conversationFilesInstructionsOf(language, options);
+  return conversationFilesInstructionsOf(options);
 }
 
 export function conversationPrompt(
@@ -98,7 +97,6 @@ export function conversationPrompt(
   quote: string,
   caret: string,
   meeting: OwnAiLiveMeeting | null,
-  language: string | null,
   checkAsItLands: boolean,
   empty: boolean,
   wholeNoteCheck: boolean,
@@ -116,7 +114,6 @@ export function conversationPrompt(
     quote,
     caret,
     meeting,
-    language,
     checkAsItLands,
     empty,
     wholeNoteCheckForTurn(wholeNoteCheck, empty, quote, request, isCheckPurpose),

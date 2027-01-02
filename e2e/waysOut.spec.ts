@@ -182,7 +182,7 @@ test("a refused key: Check the key opens its field with the refusal, and once a 
     await expect(page.getByTestId("provider-page-title")).toHaveText("Anthropic");
     await expect(key).toBeFocused();
     await expect(key).toBeInViewport();
-    await expect(refusal).toHaveText("Anthropic refused this key.");
+    await expect(refusal).toHaveText(/^Anthropic refused this key \(Today, .+\)\.$/);
 
     await window.keyboard.type("sk-ant-new-key");
     await window.keyboard.press("Enter");

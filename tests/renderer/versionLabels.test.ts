@@ -176,17 +176,25 @@ describe("One version list labels (EN & zh-CN)", () => {
     });
   });
 
-  test("check badges map Checked, N to look at, and Not checked with semantic tones", () => {
+  test("check badges map Checked, N need a look, and Not checked with semantic tones", () => {
     expect(versionCheckBadge({ status: "checked" }, "en", en)).toEqual({
       label: "Checked",
       tone: "ok",
     });
+    expect(versionCheckBadge({ status: "issues", count: 1 }, "en", en)).toEqual({
+      label: "1 needs a look",
+      tone: "warn",
+    });
+    expect(versionCheckBadge({ status: "issues", count: 1 }, "zh-CN", zh)).toEqual({
+      label: "1 处需要留意",
+      tone: "warn",
+    });
     expect(versionCheckBadge({ status: "issues", count: 2 }, "en", en)).toEqual({
-      label: "2 to look at",
+      label: "2 need a look",
       tone: "warn",
     });
     expect(versionCheckBadge({ status: "issues", count: 2 }, "zh-CN", zh)).toEqual({
-      label: "2 处要看",
+      label: "2 处需要留意",
       tone: "warn",
     });
     expect(versionCheckBadge({ status: "unchecked" }, "zh-CN", zh)).toEqual({

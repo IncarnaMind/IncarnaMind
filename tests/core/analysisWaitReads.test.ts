@@ -4,12 +4,12 @@ import { createInterface } from "node:readline";
 import { expect, onTestFinished, test, vi } from "vitest";
 import type { AnalysisRuntime, OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
-import { FAKE_PYTHON } from "../../src/core/analysis/fake";
 import type { AgentLaunch } from "../../src/core/api";
 import { handshakeLine } from "../../src/shared/agentSocket";
 import { endedBefore, noAnalysisOutput } from "../../src/shared/analysis";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { FAKE_PYTHON } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 

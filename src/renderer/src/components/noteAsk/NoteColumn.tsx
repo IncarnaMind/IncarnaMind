@@ -1,6 +1,6 @@
 import { type Editor, useEditorState } from "@tiptap/react";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   MIND_PROPOSAL_REQUESTS_FIELD,
   type NoteQuestion,
@@ -77,7 +77,7 @@ import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
-import { turnAgentName } from "./turnAgent";
+import { showTurnNoteLabel, turnAgentName } from "./turnAgent";
 import { ConversationReplyContext, useConversationReplyContext } from "./useMountedTurns";
 
 type Translate = ReturnType<typeof useT>;
@@ -217,7 +217,10 @@ export function NoteConversationBody({
   });
   const [frontDocFlag = "0", pendingKey = "", acceptedKey = ""] = frontProposalKey.split("\u0001");
   const frontHasDoc = frontDocFlag === "1";
-  const pendingRequests = pendingKey === "" ? [] : pendingKey.split("\0");
+  const pendingRequests = useMemo(
+    () => (pendingKey === "" ? [] : pendingKey.split("\0")),
+    [pendingKey],
+  );
   const acceptedByRequest = useMemo(() => {
     const map = new Map<string, number>();
     if (acceptedKey === "") return map;
@@ -351,6 +354,7 @@ export function NoteConversationBody({
       lastScrollTop.current = element.scrollTop;
     });
     observer.observe(element);
+    for (const child of element.children) observer.observe(child, { box: "border-box" });
     sizes.current = observer;
     element.addEventListener("scroll", scrolled, { passive: true });
     return () => {
@@ -359,11 +363,11 @@ export function NoteConversationBody({
       element.removeEventListener("scroll", scrolled);
     };
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: observe turn rows only when the turn list or conversation changes.
   useLayoutEffect(() => {
-    for (const child of body.current?.children ?? []) {
+    for (const child of body.current?.children ?? [])
       sizes.current?.observe(child, { box: "border-box" });
-    }
-  });
+  }, [displayedTurns?.length, conversationId, mindId]);
 
   return (
     <FrontMindContext.Provider value={mindId}>
@@ -381,7 +385,7 @@ export function NoteConversationBody({
               editor={editor}
               inPanel={className === "note-ask-panel-body"}
               turn={turn}
-              showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
+              showNoteLabel={showTurnNoteLabel(displayedTurns, index, mindId)}
               trail={trails[turn.id]}
               liveAsk={working && ask?.turnId === turn.id ? ask : null}
               agent={turnAgentName(turn, agent)}
@@ -438,7 +442,7 @@ export function NoteConversationBody({
   );
 }
 
-function Turn({
+const Turn = memo(function Turn({
   mindId,
   pairingId,
   conversationId,
@@ -902,7 +906,7 @@ function Turn({
       {accept && <div className="note-column-accept">{accept}</div>}
     </div>
   );
-}
+});
 
 /**
  * Under a sent request, shown while it is pointed at or holds the focus (#3765): when it was sent,

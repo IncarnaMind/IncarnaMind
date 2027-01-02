@@ -1156,7 +1156,7 @@ describe("Change Card follow-up revision helpers", () => {
       acceptedDoc.transact(() => resolveProposals(acceptedBlocks, () => true, "accept"));
       const acceptedText = acceptedBlocks
         .toArray()
-        .map((each) => each.toString())
+        .map((each) => each.toString().replace(/<[^>]+>/g, ""))
         .join("\n");
       if (acceptedContains) expect(acceptedText).toContain(acceptedContains);
       else expect(acceptedText).not.toContain(userTyped);

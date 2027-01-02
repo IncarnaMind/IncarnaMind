@@ -21,11 +21,6 @@ export interface TableColumnState {
   inherited: ReadonlyMap<Y.XmlElement, ProposalAttribute>;
 }
 
-export interface OmittedColumnCells {
-  dropped: ReadonlySet<Y.XmlElement>;
-  narrowed: ReadonlyMap<Y.XmlElement, number>;
-}
-
 const EMPTY_STATE: TableColumnState = {
   dropped: new Set(),
   narrowed: new Map(),
@@ -185,13 +180,4 @@ export function tableColumnState(
   }
 
   return { dropped, narrowed, keptUserCells, inherited };
-}
-
-/** Convenience wrapper returning only dropped and narrowed cells for left-out columns. */
-export function omittedColumnCells(
-  table: Y.XmlElement,
-  isOmitted: (ref: ProposalAttribute) => boolean,
-): OmittedColumnCells {
-  const { dropped, narrowed } = tableColumnState(table, isOmitted);
-  return { dropped, narrowed };
 }

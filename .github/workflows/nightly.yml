@@ -59,8 +59,7 @@ jobs:
   # Engine failures appear only in the package, while every test passes on the fakes: each engine
   # module loads the way the app runs it (#1239), scans are read with the real OCR (#1819) and a
   # meeting is transcribed with the real speech engine and model (#1239). Ad-hoc signed, as the
-  # release signs a build without its certificate. The macOS sweep and Seatbelt sandbox tests
-  # (ADR-0025) run in the same job so Nightly uses one macOS runner, even if an earlier step fails.
+  # release signs a build without its certificate.
   packaged-macos:
     name: Packaged app (macOS)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
@@ -81,29 +80,17 @@ jobs:
       - name: The packaged app's real engines
         id: packaged
         uses: ./.github/actions/packaged-transcription
-      # The sweep of a run's leftover processes and the OS sandbox's profile are Seatbelt's, so
-      # their tests run only on macOS (ADR-0025); on Linux, bubblewrap ends a run's processes
-      # itself.
-      - name: The sweep and the OS sandbox (macOS)
-        id: sandbox
-        if: ${{ !cancelled() }}
-        run: npx vitest run tests/main/runLeftovers.test.ts tests/main/sandbox.test.ts
-        env:
-          INCARNAMIND_TEST_OS_SANDBOX: required
-          INCARNAMIND_TEST_ATTACH_VOLUME: "1"
       - name: Summarize macOS checks
         if: ${{ always() }}
         shell: bash
         env:
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           PACKAGED_OUTCOME: ${{ steps.packaged.outcome }}
-          SANDBOX_OUTCOME: ${{ steps.sandbox.outcome }}
         run: |
           {
             echo "| Check | Outcome |"
             echo "|---|---|"
             echo "| Packaged app (macOS) | ${PACKAGED_OUTCOME} (build: ${BUILD_OUTCOME}) |"
-            echo "| The sweep and the OS sandbox (macOS) | ${SANDBOX_OUTCOME} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The engines load (#1239), the speech engine runs on the app's own ONNX Runtime library, which
@@ -246,9 +233,9 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # The OS sandbox's own tests and the app's bundled Python/pandas checks (Linux).
-  sandbox-and-python-linux:
-    name: OS sandbox and bundled Python (Linux)
+  # The app's bundled Python/pandas checks and seeded nightly runs (Linux).
+  python-and-seeded-linux:
+    name: Bundled Python and seeded checks (Linux)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 105
@@ -261,22 +248,6 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: bubblewrap socat ripgrep
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # The sandbox's own tests, here because the unit shards run on a newer image where the
-      # sandbox doesn't start and they are skipped (#2350, #2351). The tmpfs is the volume a script
-      # mustn't read: a test can't mount one without root.
-      - name: Mount a volume for the sandbox test
-        run: |
-          sudo mkdir -p /mnt/incarnamind-test-volume
-          sudo mount -t tmpfs -o size=2m tmpfs /mnt/incarnamind-test-volume
-          sudo chmod 777 /mnt/incarnamind-test-volume
-      - run: npx vitest run tests/main/sandbox.test.ts
-        env:
-          INCARNAMIND_TEST_OS_SANDBOX: required
-          INCARNAMIND_TEST_VOLUME: /mnt/incarnamind-test-volume
       # The Python and pandas the app bundles, written as its build writes them (resources/python), for
       # the test that checks the cells a figure skips against pandas itself (#2577).
       - name: Build the app's Python
@@ -915,7 +886,7 @@ jobs:
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, table-words, given-files, kept-inside, at-once, ai-edit, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, python-and-seeded-linux, acp-real-macos, sent-files, table-words, given-files, kept-inside, at-once, ai-edit, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

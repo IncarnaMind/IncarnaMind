@@ -177,6 +177,7 @@ import { createNoteCreate } from "./access/noteCreate";
 import { createNotePaging } from "./access/notePaging";
 import { createNoteReadWrite } from "./access/noteReadWrite";
 import { createNoteTold } from "./access/noteTold";
+import { toldWriteUpdate } from "./access/noteToldGiven";
 import type {
   AdmittedPairing,
   AgentHeldCall,
@@ -268,11 +269,12 @@ import {
   sentenceRefKey,
   sentenceRefTag,
 } from "./inlineCitations";
+import { touchedRewriteIds } from "./keptBlockMatch";
 import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
 import { howBeside } from "./monthFiles";
 import { takenOutBeyond } from "./movedNames";
-import { changeEndOf, nextKnownNames, resolveChangeEnd } from "./namedNotePlaces";
+import { changeEndOf, nextKnownNames } from "./namedNotePlaces";
 import {
   buildCheckReportUsage,
   createNewerVersionCheckStopper,
@@ -920,10 +922,30 @@ export function createAgentAccess(
       const reads = deliveredReads(done.reads, done.result, bounded);
       restOfSource.read(reads);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
+      let delivered: T = bounded;
       await inCheckTurnGuarded(
         (done.effects ?? effects).every((each) => each.action === "read"),
-        () => (uniqueDocIds.length > 0 ? stillReaching(uniqueDocIds) : deps.admit(pairingId)),
-        () =>
+        () => {
+          const current =
+            uniqueDocIds.length > 0 ? stillReaching(uniqueDocIds) : deps.admit(pairingId);
+          for (const effect of done.effects ?? effects) {
+            if (effect.action !== "read" || effect.scope.kind !== "mind" || !effect.scope.mindId)
+              continue;
+            const id = effect.scope.mindId;
+            if (tool !== "read_mind" && grant?.kind === "check") {
+              if (grant.reply && id === grant.mindId)
+                checkTargetsMod.checkTargetInScope(current, grant.reply.scopeMindId);
+              else checkTargetsMod.pressedTargetInScope(current, id);
+            } else checkTargetsMod.checkTargetInScope(current, id);
+          }
+        },
+        () => {
+          const replacement = done.commit?.();
+          if (replacement !== undefined) {
+            delivered = replacement;
+            record("done", { count: 0, documentIds: [], effects: done.effects ?? effects });
+            return;
+          }
           record(
             done.failed ? "failed" : "done",
             {
@@ -951,13 +973,14 @@ export function createAgentAccess(
             done.canvasVersion,
             done.fileId,
             done.fileVersion,
-          ),
+          );
+        },
       );
       if (done.nothingAsked && grant?.kind === "check" && grant.nothingAsked) {
-        grant.requestTrace?.()?.endTool?.(tool, { structuredContent: bounded });
+        grant.requestTrace?.()?.endTool?.(tool, { structuredContent: delivered });
         await grant.nothingAsked();
       }
-      return bounded;
+      return delivered;
     } catch (error) {
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
@@ -5259,8 +5282,7 @@ export function createAgentAccess(
         const front = immediate ? null : madeFor;
         let askedHere = false;
         let revisesSelection = false;
-        let droppedOutside: ReturnType<typeof selectionWrite.resolveWriteScope>["droppedOutside"] =
-          null;
+        let dropped: ReturnType<typeof selectionWrite.resolveWriteScope>["dropped"] = null;
         const fromFixAsk =
           (activeFront?.fixAsk === true && activeFront.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
@@ -5390,7 +5412,7 @@ export function createAgentAccess(
           );
           askedHere = scope.askedHere;
           revisesSelection = scope.revisesSelection;
-          droppedOutside = scope.droppedOutside;
+          dropped = scope.dropped;
           // What the request itself applied: the run's other requests' changes, though they read as
           // in, are theirs to count and to take back (#3765).
           if (!draftLanded) {
@@ -5422,6 +5444,7 @@ export function createAgentAccess(
             ...(scope.writeOwn !== undefined && { own: scope.writeOwn }),
           });
           const kinds = changeKinds(blocks, mine);
+          const touchedBlockIds = touchedRewriteIds(blocks, placed, note.paragraphs, mine);
           const isAccept = mode === "core-accept";
           const removedIds = new Set(
             placed.flatMap((change) =>
@@ -5494,11 +5517,7 @@ export function createAgentAccess(
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
             ...(rewrittenBefore && { rewrittenBefore }),
-            rewrittenIds: new Set(
-              placed.flatMap((change) =>
-                change.kind === "rewrite" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
-              ),
-            ),
+            rewrittenIds: touchedBlockIds,
             moved,
             holds,
             earlier,
@@ -5666,16 +5685,19 @@ export function createAgentAccess(
           reportHookError("citationsMade", mind.id, pairing, error),
         );
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
-        const applied = appliedNow || (askedHere && written.holds === null);
+        const unchanged = written.unchanged === true;
+        const applied = !unchanged && (appliedNow || (askedHere && written.holds === null));
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
-        reportMeetingWrite(
-          madeFor?.meetingNotes,
-          hears,
-          written,
-          writtenInfo.blockIds,
-          request,
-          appliedNow,
-        );
+        if (!unchanged) {
+          reportMeetingWrite(
+            madeFor?.meetingNotes,
+            hears,
+            written,
+            writtenInfo.blockIds,
+            request,
+            appliedNow,
+          );
+        }
         const blockIds = [
           ...new Set([
             ...(written.summary?.firstBlockId ? [written.summary.firstBlockId] : []),
@@ -5709,26 +5731,19 @@ export function createAgentAccess(
           key,
           written.now,
           written.settled,
-          applied
-            ? {
-                act: "applied",
-                endedAt: written.adds ? resolveChangeEnd(written.adds, written.now) : null,
-                known: nextKnown.known,
-                movedFrom: nextKnown.movedFrom,
-                rawVersion: written.rawVersion,
-                neutralSettled: written.neutralSettled,
-              }
-            : {
-                act: "waiting",
-                waitingRequest: request,
-                waitingEnd: written.adds,
-                known: nextKnown.known,
-                movedFrom: nextKnown.movedFrom,
-                rawVersion: written.rawVersion,
-                neutralSettled: written.neutralSettled,
-              },
+          toldWriteUpdate({
+            unchanged,
+            applied,
+            request,
+            now: written.now,
+            adds: written.adds,
+            known: nextKnown.known,
+            movedFrom: nextKnown.movedFrom,
+            rawVersion: written.rawVersion,
+            neutralSettled: written.neutralSettled,
+          }),
         );
-        if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
+        if (!unchanged && appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           try {
             deps.recordAiUse?.(written.aiUse);
           } catch (error) {
@@ -5737,8 +5752,8 @@ export function createAgentAccess(
         }
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
-          own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);
-        if ((askedHere || ownFront) && hears) {
+          !unchanged && own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);
+        if (!unchanged && (askedHere || ownFront) && hears) {
           try {
             hears.asked({
               mindId: mind.id,
@@ -5752,7 +5767,7 @@ export function createAgentAccess(
             reportHookError("hears.asked", mind.id, pairing, error);
           }
         }
-        if (appliedNow && (step !== null || appliedInEditor)) {
+        if (!unchanged && appliedNow && (step !== null || appliedInEditor)) {
           if (fromFixAsk) deps.onFixAskLanded?.(request);
           const { summary } = written;
           try {
@@ -5801,7 +5816,7 @@ export function createAgentAccess(
             hasFront: front !== null,
             askedHere,
             revisesSelection,
-            droppedOutside,
+            dropped,
             isConversation: grant?.kind === "conversation",
             removed: takenOutLine(written.takenOut, !applied, t),
             removedShown: applied && !appliedNow ? removedStillShown(written, t) : undefined,
@@ -7995,26 +8010,25 @@ export function createAgentAccess(
                 };
               })()
             : chosen.named;
+        const deliver = (
+          result: AgentReadRequest,
+          namedForMark: RequestNamed | null | undefined,
+        ) => ({
+          result,
+          count: 1,
+          documentIds: [],
+          ...requestDisclosures(chosen, looking),
+          requestId: chosen.id,
+          summary: title,
+          usageMeta: { ...(askedCheckHolds && { askedCheckHolds: true }), fixAskMindId },
+          commit: () => {
+            if (!deps.requests.markRead(chosen.id, fullRequest, namedForMark)) return none.result;
+            requestRead(chosen, selBody);
+            return undefined;
+          },
+        });
         if (resultFits(wholeResult)) {
-          const read = deps.requests.markRead(
-            chosen.id,
-            fullRequest,
-            fixRedacted !== null ? baseNamed : undefined,
-          );
-          if (!read) return none;
-          requestRead(chosen, selBody);
-          return {
-            result: wholeResult,
-            count: 1,
-            documentIds: [],
-            ...requestDisclosures(chosen, looking),
-            requestId: read.id,
-            summary: title,
-            usageMeta: {
-              ...(askedCheckHolds && { askedCheckHolds: true }),
-              fixAskMindId,
-            },
-          };
+          return deliver(wholeResult, fixRedacted !== null ? baseNamed : undefined);
         }
         const placeholder = Math.max(999_999, fullRequest.length);
         const scopeHow = (nextFrom: number) =>
@@ -8359,21 +8373,7 @@ export function createAgentAccess(
                 paged: pagedCoords(baseOffset),
               }
             : baseNamed;
-        const read = deps.requests.markRead(chosen.id, fullRequest, updatedNamed);
-        if (!read) return none;
-        requestRead(chosen, selBody);
-        return {
-          result,
-          count: 1,
-          documentIds: [],
-          ...requestDisclosures(chosen, looking),
-          requestId: read.id,
-          summary: title,
-          usageMeta: {
-            ...(askedCheckHolds && { askedCheckHolds: true }),
-            fixAskMindId,
-          },
-        };
+        return deliver(result, updatedNamed);
       });
     },
   };

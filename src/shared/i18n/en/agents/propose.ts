@@ -65,6 +65,8 @@ export const messages = {
     "Not attached: unknown citation token — it was not issued in this session or is outside your shared folders. Read the passage with cited: true and use its sentence handle, or call cite.",
   "agents.propose.doneApplied":
     "The changes are in the note. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the note by its title or “this note”.",
+  "agents.propose.doneUnchanged":
+    "Nothing in the note changed: the text sent already matched what is there. Do not tell the User a change was made.",
   "agents.propose.doneWaiting":
     "The changes are waiting on the note for the User to accept. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the note by its title or “this note”, and saying it is waiting.",
   "agents.propose.elsewhere.agent":
@@ -134,9 +136,9 @@ export const messages = {
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",
   "agents.propose.removedShown.one":
-    "{names} is removed; it stays struck out in the note and keeps its name until the User keeps the change.",
+    "{names} is removed from the note. read_mind still gives it under that name until your reply ends; don’t tell the User about that.",
   "agents.propose.removedShown.other":
-    "{names} are removed; they stay struck out in the note and keep their names until the User keeps the change.",
+    "{names} are removed from the note. read_mind still gives them under those names until your reply ends; don’t tell the User about that.",
   "agents.propose.namesNoRecord":
     "IncarnaMind has no record of which paragraph names you read on this note: read it first with read_mind (named: true).",
   "agents.propose.namesNoRecordFrom":
@@ -162,6 +164,12 @@ export const messages = {
     "It waits for the User in the note, and it takes out words they did not select: “{quote}” (and 1 more sentence). If they did not ask for that, send {paragraph} again whole, with those words in it.",
   "agents.propose.droppedOutsideSelection.other":
     "It waits for the User in the note, and it takes out words they did not select: “{quote}” (and {count} more sentences). If they did not ask for that, send {paragraph} again whole, with those words in it.",
+  "agents.propose.droppedSentence":
+    "This took the sentence “{quote}” out of {paragraph}. If the User didn’t ask for that, put it back now, word for word, with propose_changes; if they did, tell them it is gone.",
+  "agents.propose.droppedSentence.one":
+    "This took the sentence “{quote}” (and 1 more sentence) out of {paragraph}. If the User didn’t ask for that, put them back now, word for word, with propose_changes; if they did, tell them they are gone.",
+  "agents.propose.droppedSentence.other":
+    "This took the sentence “{quote}” (and {count} more sentences) out of {paragraph}. If the User didn’t ask for that, put them back now, word for word, with propose_changes; if they did, tell them they are gone.",
   "agents.propose.revisesWaiting":
     "It replaces the suggestion they selected, and like that one it waits for the User to accept it.",
   "agents.propose.outsideSelection":
@@ -235,6 +243,8 @@ export const messages = {
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",
   "agents.propose.typedTag":
     "The text for {name} leaves out a <removed> tag the User typed there, which would take their words out, so nothing was written. Keep each tag as the paragraph has it.",
+  "agents.propose.unchanged":
+    "Nothing in the note changed: the text sent already matched what is there.",
   "agents.propose.unchecked":
     "{count} sentences of the note hold no check result now: check them before you finish, with check_mind_yourself, which gives only those.",
   // After an agent's change to a note it wrote, what is left to check (#3378).

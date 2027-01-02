@@ -78,11 +78,6 @@ export function findBlock(
   return null;
 }
 
-/** An attribute of an element, or null when it isn't set. */
-export function attribute(element: Y.XmlElement, name: string): unknown {
-  return element.getAttribute(name) ?? null;
-}
-
 export function textAttribute(element: Y.XmlElement, name: string): string | null {
   const value = element.getAttribute(name);
   return typeof value === "string" ? value : null;

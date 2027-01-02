@@ -3229,7 +3229,12 @@ test("the conversation follows across Notes at rest and during a run, marks Note
     );
     await expect(column.getByTestId("conversation-history-button")).toBeVisible();
     await expect(column.getByTestId("note-ask-note-chip")).toHaveText("Harbour notes");
-    await expect(column.getByTestId("note-column-turn-note")).toHaveText(["Harbour notes"]);
+    // While every turn belongs to the Note on screen, the Note's name isn't repeated above it.
+    await expect(column.getByTestId("note-column-turn-note")).toHaveCount(0);
+    await test.info().attach("conversation-single-note-open.png", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
 
     // Selection chip names the Note and the selected quote; × drops only the selection.
     await slideSelect(window, frontMind(window).locator("p").first(), "weekdays.");
@@ -3241,10 +3246,11 @@ test("the conversation follows across Notes at rest and during a run, marks Note
     await expect(column.getByTestId("note-ask-note-chip")).toHaveText("Harbour notes");
 
     // Switch at rest across three Notes: same conversation stays open, chip flips, model and mode
-    // follow, and Note labels appear above bubbles only on the first turn and when the Note changes.
+    // follow, and Note labels appear above bubbles once the Note isn't on screen or another joins.
     await open(window, pier);
     await expect(column).toBeVisible();
     await expect(column.getByTestId("note-ask-note-chip")).toHaveText("Pier inspection");
+    await expect(column.getByTestId("note-column-turn-note")).toHaveText(["Harbour notes"]);
     await expect(column.getByTestId("note-ask-model")).toHaveText("Sonnet 5.5");
     await expect(column.getByTestId("note-ask-mode-choice")).toHaveText("Asks first");
     await send(pier, "Check the pier piles", "timetable");

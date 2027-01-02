@@ -1,5 +1,18 @@
+import { INLINE_CODE_MARK } from "../../shared/aiText";
 import { keyedMarkOf } from "../../shared/markKeys";
-import { COMMENT_MARK, PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../api";
+import type { Look } from "../answers/markdown";
+import {
+  CLAIM_CHECK_MARK,
+  COMMENT_MARK,
+  GENERATED_MARK,
+  KEPT_USER_MARK,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+  SUBSCRIPT_MARK,
+  SUPERSCRIPT_MARK,
+} from "../api";
+import { isRaised } from "../raisedDigits";
 
 type Attributes = Record<string, unknown>;
 
@@ -18,9 +31,76 @@ export function withoutProposals(attributes: Attributes | undefined): Attributes
   const kept: Attributes = {};
   for (const [key, value] of Object.entries(attributes ?? {})) {
     const mark = keyedMarkOf(key);
-    if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK) kept[key] = value;
+    if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK && key !== KEPT_USER_MARK) {
+      kept[key] = value;
+    }
   }
   return kept;
+}
+
+/** The marks of words a Proposal adds: marked as AI text (`GENERATED_MARK`), leaving `KEPT_USER_MARK` runs as carried User text. */
+export const asAiText = (marks: Attributes): Attributes =>
+  KEPT_USER_MARK in marks || GENERATED_MARK in marks ? marks : { ...marks, [GENERATED_MARK]: {} };
+
+export const sameMarks = (a: Attributes, b: Attributes): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+export function withoutProposalAttribute(attributes: Attributes): Attributes {
+  const { [PROPOSAL_ATTRIBUTE]: _proposal, ...rest } = attributes;
+  return rest;
+}
+
+export const withoutCheck = (marks: Attributes): Attributes =>
+  Object.fromEntries(
+    Object.entries(marks).filter(([key]) => keyedMarkOf(key) !== CLAIM_CHECK_MARK),
+  );
+
+const LOOK_MARKS = ["bold", "italic", "strike"] as const;
+
+/**
+ * Words as the model wrote them: bold, italic and strikethrough exactly as it gave them, whatever
+ * the words they replace had; but code, which holds no other look, stays as it is (#2362).
+ */
+export function withLook(marks: Attributes, look: Look): Attributes {
+  if (INLINE_CODE_MARK in marks) return marks;
+  const own = { ...marks };
+  for (const name of LOOK_MARKS) {
+    if (look[name]) own[name] = {};
+    else delete own[name];
+  }
+  return own;
+}
+
+/** The marks words take from `token` beside them: raised for its own digits, never for new words. */
+export function marksFrom(token: ReplacedToken | undefined): Attributes {
+  const marks = withoutProposals(token?.attributes);
+  if (!isRaised(token?.text)) return marks;
+  const { [SUPERSCRIPT_MARK]: _up, [SUBSCRIPT_MARK]: _down, ...plain } = marks;
+  return plain;
+}
+
+/** The marks of the text next to where words are added: no link or code, and no check or comment at its edge. */
+export function besideMarks(
+  segment: { tokens: readonly (ReplacedToken & { from: number; to: number })[] },
+  at: number,
+): Attributes {
+  const before = [...segment.tokens]
+    .reverse()
+    .find((token) => token.text !== undefined && token.to <= at);
+  const after = segment.tokens.find((token) => token.text !== undefined && token.from >= at);
+  const { link: _link, code: _code, ...raw } = marksFrom(before ?? after);
+  return Object.fromEntries(
+    Object.entries(raw).filter(([key]) => {
+      const kind = keyedMarkOf(key);
+      if (kind !== CLAIM_CHECK_MARK && kind !== COMMENT_MARK) return true;
+      return Boolean(
+        before?.attributes &&
+          key in before.attributes &&
+          after?.attributes &&
+          key in after.attributes,
+      );
+    }),
+  );
 }
 
 /** Stands for an inline node in the new words' text, so no comment's words are found across one. */
@@ -39,13 +119,20 @@ export function keptComments<T extends NewWords>(
   replaced: readonly ReplacedToken[],
   added: readonly T[],
   marks: Attributes,
+  skipComments?: ReadonlySet<string>,
 ): [T[], Attributes] {
   if (!replaced.some((token) => token.text !== undefined)) return [[...added], marks];
   const base = withoutComments(marks);
+  const alreadyPlaced = new Set<string>(skipComments);
+  for (const token of added) {
+    for (const key of Object.keys(token.marks ?? {})) {
+      if (keyedMarkOf(key) === COMMENT_MARK) alreadyPlaced.add(key);
+    }
+  }
   const commented = new Map<string, { value: unknown; words: string }>();
   for (const token of replaced) {
     for (const [key, value] of Object.entries(token.attributes ?? {})) {
-      if (keyedMarkOf(key) !== COMMENT_MARK) continue;
+      if (keyedMarkOf(key) !== COMMENT_MARK || alreadyPlaced.has(key)) continue;
       const seen = commented.get(key);
       commented.set(key, { value, words: `${seen?.words ?? ""}${token.text ?? ""}` });
     }

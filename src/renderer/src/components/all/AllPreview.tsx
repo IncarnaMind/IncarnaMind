@@ -1,23 +1,42 @@
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { plainText } from "../../../../shared/plainText";
 import type { AllItem } from "../../allItems";
 import { core } from "../../core";
 import { logCaught } from "../../errorLog";
+import { MiniPage, MiniSheet, MiniSlide, PdfPagePicture } from "./AllPreviewPage";
+import { firstPagePicture, peekFirstPagePicture } from "./firstPagePicture";
 
 /** As much of the first page as a card shows. */
-const KEPT = 240;
+const KEPT = 900;
+const PDF_SETTLE_MS = 150;
+const MAX_CACHED_WORDS = 500;
 
 /** Each Document's first words, by version: read once, as its card first shows (#4169). */
 const firstWords = new Map<string, Promise<string>>();
 
-function wordsOf(documentId: string, contentHash: string): Promise<string> {
-  const key = `${documentId}:${contentHash}`;
+const plainCells = (line: string) =>
+  line
+    .split("\t")
+    .map((cell) => plainText(cell))
+    .join("\t");
+
+export function formatPreviewText(raw: string, sheet: boolean): string {
+  return raw
+    .split("\n")
+    .map((line) => (sheet ? plainCells(line) : plainText(line)))
+    .filter((line) => line.trim() !== "")
+    .join("\n")
+    .slice(0, KEPT);
+}
+
+function wordsOf(documentId: string, contentHash: string, sheet: boolean): Promise<string> {
+  const key = `${documentId}:${contentHash}:${sheet ? "s" : "t"}`;
   let words = firstWords.get(key);
   if (!words) {
     words = core
       .readVersionText({ documentId, contentHash, pageFrom: 1, pageTo: 1 })
       .then((text) =>
-        plainText((text?.pages ?? []).map((page) => page.text).join("\n")).slice(0, KEPT),
+        formatPreviewText((text?.pages ?? []).map((page) => page.text).join("\n"), sheet),
       )
       .catch((error: unknown) => {
         firstWords.delete(key);
@@ -25,6 +44,11 @@ function wordsOf(documentId: string, contentHash: string): Promise<string> {
         return "";
       });
     firstWords.set(key, words);
+    while (firstWords.size > MAX_CACHED_WORDS) {
+      const oldest = firstWords.keys().next().value;
+      if (oldest === undefined) break;
+      firstWords.delete(oldest);
+    }
   }
   return words;
 }
@@ -32,53 +56,136 @@ function wordsOf(documentId: string, contentHash: string): Promise<string> {
 function useFirstWords(item: AllItem): string {
   const documentId = item.ref.kind === "document" ? item.ref.id : null;
   const contentHash = item.status === "ready" ? item.contentHash : null;
+  const sheet = item.kind === "xlsx" || item.kind === "csv";
   const [preview, setPreview] = useState<{ contentHash: string; words: string } | null>(null);
   useEffect(() => {
     if (!documentId || !contentHash) return;
     let current = true;
-    void wordsOf(documentId, contentHash).then((words) => {
+    void wordsOf(documentId, contentHash, sheet).then((words) => {
       if (current) setPreview({ contentHash, words });
     });
     return () => {
       current = false;
     };
-  }, [documentId, contentHash]);
+  }, [documentId, contentHash, sheet]);
   return preview?.contentHash === contentHash ? preview.words : "";
 }
 
-/** The words after a first line that only repeats the name the card already shows in bold. */
-const afterName = (words: string, name: string): string =>
-  words.toLowerCase().startsWith(`${name.toLowerCase()} `) ? words.slice(name.length + 1) : words;
+function useFirstPage(
+  item: AllItem,
+  boxRef: RefObject<HTMLDivElement | null>,
+  scroller: HTMLElement | null,
+): string | null {
+  const documentId = item.ref.kind === "document" && item.kind === "pdf" ? item.ref.id : null;
+  const contentHash = item.status === "ready" ? item.contentHash : null;
+  const [state, setState] = useState<{ key: string; url: string | null } | null>(() => {
+    if (!documentId || !contentHash) return null;
+    const hit = peekFirstPagePicture(documentId, contentHash);
+    return hit === undefined ? null : { key: `${documentId}:${contentHash}`, url: hit };
+  });
 
-const frameClass = "h-full overflow-hidden rounded-t-sm border border-b-0 border-rule bg-sheet";
+  useEffect(() => {
+    if (!documentId || !contentHash) return;
+    const key = `${documentId}:${contentHash}`;
+    const hit = peekFirstPagePicture(documentId, contentHash);
+    if (hit !== undefined) {
+      setState({ key, url: hit });
+      return;
+    }
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | null = null;
+
+    const cancel = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      controller?.abort();
+      controller = null;
+    };
+
+    const schedule = () => {
+      if (controller || timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!active) return;
+        const next = new AbortController();
+        controller = next;
+        void firstPagePicture(documentId, contentHash, 240, next.signal).then((url) => {
+          if (active && !next.signal.aborted) setState({ key, url });
+        });
+      }, PDF_SETTLE_MS);
+    };
+
+    const element = boxRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      schedule();
+      return () => {
+        active = false;
+        cancel();
+      };
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) schedule();
+        else cancel();
+      },
+      { root: scroller ?? null },
+    );
+    observer.observe(element);
+    return () => {
+      active = false;
+      observer.disconnect();
+      cancel();
+    };
+  }, [documentId, contentHash, boxRef, scroller]);
+
+  if (!documentId || !contentHash) return null;
+  const key = `${documentId}:${contentHash}`;
+  return state?.key === key ? state.url : (peekFirstPagePicture(documentId, contentHash) ?? null);
+}
 
 /**
- * A card's picture of the item: a page with its first lines for a Note, a meeting or a Document, a
- * slide for a deck, a sheet's grid for a workbook. Drawn from text, never from the file itself.
+ * A card's picture of the item: a drawn first page for a local PDF, a small page with first lines
+ * for a Note, Word file or text, a slide for a deck, or a 4-column grid for a workbook or CSV.
  */
-export function AllPreview({ item, snippet }: { item: AllItem; snippet: string | undefined }) {
+export function AllPreview({
+  item,
+  snippet,
+  scroller,
+}: {
+  item: AllItem;
+  snippet: string | undefined;
+  scroller: HTMLElement | null;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
   const words = useFirstWords(item);
+  const picture = useFirstPage(item, boxRef, scroller);
+  const text = item.ref.kind === "mind" ? (snippet ?? "") : words;
+  const previewKind = picture
+    ? "pdf-image"
+    : item.kind === "pptx"
+      ? "slide"
+      : item.kind === "xlsx" || item.kind === "csv"
+        ? "sheet"
+        : "page";
   return (
     <div
+      ref={boxRef}
       aria-hidden="true"
       data-testid="all-preview"
-      className="min-h-0 flex-1 overflow-hidden border-b border-rule bg-wash px-3.5 pt-2.5"
+      data-preview-kind={previewKind}
+      data-words={text.slice(0, 300)}
+      className="min-h-0 flex-1 overflow-hidden border-b border-rule bg-wash pt-4"
     >
-      {item.kind === "pptx" ? (
-        <div
-          className={`${frameClass} flex items-center justify-center px-3 text-center text-small text-ink`}
-        >
-          <span className="line-clamp-2">{item.name}</span>
-        </div>
+      {picture ? (
+        <PdfPagePicture src={picture} />
+      ) : item.kind === "pptx" ? (
+        <MiniSlide text={text} name={item.name} />
       ) : item.kind === "xlsx" || item.kind === "csv" ? (
-        <div className={`${frameClass} all-sheet-grid`} />
+        <MiniSheet text={text} />
       ) : (
-        <div className={`${frameClass} px-2.5 py-1.5 text-small leading-[16px] text-ink-secondary`}>
-          <b className="mb-0.5 block truncate font-semibold text-ink">{item.name}</b>
-          <span className="line-clamp-2">
-            {item.ref.kind === "mind" ? (snippet ?? "") : afterName(words, item.name)}
-          </span>
-        </div>
+        <MiniPage text={text} name={item.name} />
       )}
     </div>
   );

@@ -11,13 +11,16 @@ import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
 import { agentImageMarkdown } from "../exports/markdown";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { readImage } from "../mindText";
+import { alignRunBoundaries } from "../proposals/inlineFormula";
 import { diffWithHeldPairs, type HeldPair, resolveInlineMatches } from "./heldInlineDiff";
+import { clearEmphasisOnly, keptHunkSplitPoint } from "./keptFormattingBlocks";
 import { holdPictures } from "./pictures";
 
 export { diffWithHeldPairs, type HeldPair };
 
 export interface InlineOldToken {
   key: string;
+  text?: string;
   inlineShown?: string;
   keep?: true;
   anchor?: true;
@@ -241,10 +244,15 @@ export function prepareRewriteTokens<T extends InlineNewToken>(
   oldTokens: readonly InlineOldToken[],
   written: readonly T[],
   tokenize: (text: string) => string[],
+  allowEmphasisRemoval = true,
 ): { tokens: T[]; looked: boolean; heldPairs: HeldPair[] } {
-  const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, written, tokenize);
+  const reconciled = alignRunBoundaries(oldTokens, written, tokenize);
+  const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, reconciled, tokenize);
   const looked = aligned.some((token) => token.look);
-  if (!looked) return { tokens: aligned, looked: false, heldPairs };
+  if (!looked) {
+    const cleared = clearEmphasisOnly(oldTokens, aligned, allowEmphasisRemoval);
+    return { tokens: cleared ?? aligned, looked: cleared !== null, heldPairs };
+  }
   const steps = diffWithHeldPairs(
     oldTokens.map((token) => token.key),
     aligned.map((token) => token.key),
@@ -293,14 +301,12 @@ export function splitHunksAroundKept(
       }
     }
     for (let k = hunk.oldFrom; k < hunk.oldTo; k++) {
-      const token = oldTokens[k];
-      if (!token?.keep) continue;
-      if (k > hunk.oldFrom) {
-        split({ oldFrom: hunk.oldFrom, oldTo: k, newFrom: hunk.newFrom, newTo: hunk.newTo });
-        split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: hunk.newTo, newTo: hunk.newTo });
-      } else {
-        split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: hunk.newFrom, newTo: hunk.newTo });
-      }
+      if (!oldTokens[k]?.keep) continue;
+      const cut =
+        k > hunk.oldFrom ? keptHunkSplitPoint(oldTokens, newTokens, hunk, k) : hunk.newFrom;
+      if (k > hunk.oldFrom)
+        split({ oldFrom: hunk.oldFrom, oldTo: k, newFrom: hunk.newFrom, newTo: cut });
+      split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: cut, newTo: hunk.newTo });
       return;
     }
     if (hunk.oldFrom < hunk.oldTo || hunk.newFrom < hunk.newTo) out.push(hunk);
@@ -323,9 +329,7 @@ export function alignBlockInline<T extends InlineNewToken>(
   const available = oldTokens.filter((token) => !placed.has(token.key));
   const aligned = alignInlineNodes(available, tokens, tokenize);
   for (const token of aligned) {
-    if (token.node && oldTokens.some((each) => each.key === token.key)) {
-      placed.add(token.key);
-    }
+    if (token.node && oldTokens.some((each) => each.key === token.key)) placed.add(token.key);
   }
   return aligned;
 }

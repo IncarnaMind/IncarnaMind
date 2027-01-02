@@ -52,6 +52,44 @@ describe("Whether the window applies an asked-for change at once (#880)", () => 
     });
     expect(turnWaits(doc, new Set([REQUEST]), MIND)).toBe(false);
   });
+
+  test.each([
+    ["翻成英文", false],
+    ["把它翻成中文", false],
+    ["把这段翻为日文", false],
+    ["翻为英文", false],
+    ["译为英文", false],
+    ["全文翻译成英文", false],
+    ["translate this", false],
+    ["翻一下资料", true],
+    ["翻页", true],
+    ["翻番", true],
+    ["营收翻了一倍", true],
+    ["推翻成本过高的方案，重新写一版", true],
+    ["推翻为期三年的计划，重新写一版", true],
+  ])("whole-note rewrite for %s waits=%s", (instruction, expectedWaits) => {
+    const doc = new Y.Doc();
+    try {
+      recordProposalRequest(doc, REQUEST, {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-10-31T09:00:00.000Z",
+        requested: "edit",
+        instruction,
+      });
+      const block = new Y.XmlElement("paragraph");
+      const content = new Y.XmlText();
+      content.insert(0, "本季度营收达到四千八百万元，同比增长百分之十一点五。", {
+        [PROPOSAL_DELETE_MARK]: { id: "proposal-1", request: REQUEST },
+      });
+      block.insert(0, [content]);
+      doc.getXmlFragment(MIND_CONTENT_FIELD).insert(0, [block]);
+      expect(turnWaits(doc, new Set([REQUEST]), MIND)).toBe(expectedWaits);
+    } finally {
+      doc.destroy();
+    }
+  });
 });
 
 /** A paragraph of runs: the User's text, or a Proposal's struck (`out`) or new (`in`) text. */

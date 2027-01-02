@@ -82,6 +82,19 @@ const messagesOf = (request: string, reply: string, done: readonly string[]): st
     ...done,
   ].join("\n");
 
+/** Whether `conversationId` already has a finished turn (so the next message is a follow-up). */
+export function hasEarlierTurn(db: Database, conversationId: string): boolean {
+  const row = db.get<{ found: number }>(
+    `SELECT 1 AS found
+     FROM own_ai_turns
+     WHERE conversation_id = ? AND deleted_at IS NULL
+       AND outcome IN ('landed', 'stopped', 'failed')
+     LIMIT 1`,
+    [conversationId],
+  );
+  return row !== undefined;
+}
+
 /**
  * What was said in a conversation before `turnId`, from IncarnaMind's own record, for a program
  * that holds none of it (#5092): the newest whole, the oldest left out first, as data. A deleted

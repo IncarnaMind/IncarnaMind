@@ -24,8 +24,6 @@ afterPack: ./scripts/afterPack.mjs
 
 # Only the bundled app goes in. The production dependencies in node_modules are added
 # automatically; the rest of the repo (sources, tests, the sample PDFs in eval/data/) stays out.
-# electron-builder arranges them itself, and a direct dependency's version wins the top
-# level: so zod is one (4.6.5, as the AI SDK uses it), and sandbox-runtime's zod 3 nests.
 #
 # A platform's own `files` list REPLACES this one rather than adding to it: with only
 # exclusions there, electron-builder falls back to "**/*" and packs the whole checkout
@@ -91,9 +89,6 @@ asarUnpack:
   # ONNX Runtime it bundles, one prebuilt package per platform and architecture, loaded beside
   # each other (@loader_path, $ORIGIN).
   - "**/node_modules/sherpa-onnx-*/**"
-  # The OS sandbox's seccomp helper, which bubblewrap runs on Linux: it can't run one inside
-  # app.asar (src/main/platform.ts points sandbox-runtime at this copy).
-  - "**/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/**"
 
 # No spaces in file names, and the architecture in every name: on a signed build for an Intel
 # Mac the auto-updater never takes a file named arm64, so it isn't replaced by one that can't run

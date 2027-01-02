@@ -8,12 +8,12 @@ import {
   type EditorState,
   Plugin,
   PluginKey,
-  Selection,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import { domSelectionOf, syncDomSelection } from "./domObserver";
 import {
   applyVisibleDelete,
   enterAtHidden,
@@ -21,7 +21,12 @@ import {
   insertVisibleText,
   pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
-import { applyTargetRangeDelete, visibleDeleteKeyDir } from "./hiddenProposalBeforeInput";
+import {
+  applyTargetRangeDelete,
+  readTargetRange,
+  visibleDeleteKeyDir,
+} from "./hiddenProposalBeforeInput";
+import { clampHiddenSelection } from "./hiddenProposalClamp";
 import { moveVisibleSelection } from "./hiddenProposalDrag";
 import {
   type DeleteUnit,
@@ -47,18 +52,6 @@ const INPUT_DELETES: Readonly<Record<string, readonly [-1 | 1, DeleteUnit]>> = {
   deleteSoftLineForward: [1, "line"],
   deleteHardLineForward: [1, "line"],
 };
-
-function readTargetRange(view: EditorView, event: InputEvent): { from: number; to: number } | null {
-  const range = event.getTargetRanges?.()[0];
-  if (!range) return null;
-  try {
-    const a = view.posAtDOM(range.startContainer, range.startOffset);
-    const b = view.posAtDOM(range.endContainer, range.endOffset);
-    return { from: Math.min(a, b), to: Math.max(a, b) };
-  } catch {
-    return null;
-  }
-}
 
 function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange[]): boolean {
   let current: HiddenProposalRange[] = [...hidden];
@@ -101,49 +94,6 @@ function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange
       .filter((h) => h.to > h.from);
   }
   return false;
-}
-
-function clampHiddenSelection(
-  before: EditorState,
-  state: EditorState,
-  hidden: readonly HiddenProposalRange[],
-): Transaction | null {
-  const { selection, doc } = state;
-  if (!(selection instanceof TextSelection) || !selection.empty) return null;
-  const movingLeft = before.selection.empty && before.selection.from > selection.from;
-  const inlineHit = hidden.find((h) => {
-    if (h.kind !== "inline") return false;
-    if (selection.from > h.from && selection.from < h.to) return true;
-    if (selection.from !== h.from) return false;
-    const cur = textblockAt(doc, h.from);
-    return cur !== null && h.from === cur.start;
-  });
-  if (inlineHit) {
-    if (movingLeft) {
-      const cur = textblockAt(doc, inlineHit.from);
-      if (cur && inlineHit.from === cur.start) {
-        const prev = Selection.findFrom(doc.resolve(cur.pos), -1, true);
-        if (prev) return state.tr.setSelection(prev).setMeta("addToHistory", false);
-      } else {
-        return state.tr
-          .setSelection(TextSelection.create(doc, inlineHit.from))
-          .setMeta("addToHistory", false);
-      }
-    }
-    return state.tr
-      .setSelection(TextSelection.create(doc, inlineHit.to))
-      .setMeta("addToHistory", false);
-  }
-  const blockHit = hidden.find(
-    (h) => h.kind === "block" && selection.from >= h.from && selection.from <= h.to,
-  );
-  if (!blockHit) return null;
-  const next = movingLeft
-    ? (Selection.findFrom(doc.resolve(blockHit.from), -1, true) ??
-      Selection.findFrom(doc.resolve(blockHit.to), 1, true))
-    : (Selection.findFrom(doc.resolve(blockHit.to), 1, true) ??
-      Selection.findFrom(doc.resolve(blockHit.from), -1, true));
-  return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
 }
 
 /**
@@ -189,13 +139,58 @@ export function cutVisibleSelectionPlugin(
   });
 }
 
+function isHiddenDomNode(node: Node, root: HTMLElement): boolean {
+  let el = node instanceof HTMLElement ? node : node.parentElement;
+  while (el && el !== root) {
+    const style = el.ownerDocument.defaultView?.getComputedStyle(el);
+    if (el.hidden || style?.display === "none" || style?.visibility === "hidden") return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+/**
+ * ProseMirror's `domFromPos(pos, -1)` places a collapsed caret right after a hidden `<del>`
+ * inside that `display: none` element. Move the page caret to the visible right side of the same
+ * document position so the caret stays visible and typing does not target the hidden original.
+ */
+function revealCaretPastHidden(view: EditorView, hidden: readonly HiddenProposalRange[]): void {
+  if (view.isDestroyed || view.composing || hidden.length === 0) return;
+  const { selection } = view.state;
+  if (!(selection instanceof TextSelection) || !selection.empty) return;
+  if (!hidden.some((h) => h.kind === "inline" && h.to === selection.from)) return;
+  const domSel = domSelectionOf(view);
+  if (!domSel?.isCollapsed || !domSel.anchorNode || !view.dom.contains(domSel.anchorNode)) return;
+  if (!isHiddenDomNode(domSel.anchorNode, view.dom)) return;
+  const right = view.domAtPos(selection.from, 1);
+  if (isHiddenDomNode(right.node, view.dom)) return;
+  syncDomSelection(view, right.node, right.offset);
+}
+
 /** Plugin enforcing zero-width hidden Proposal editing across `beforeinput`, `keydown`, and IME. */
 export function hiddenProposalEditPlugin(
   getHidden: (state: EditorState) => readonly HiddenProposalRange[],
   isRendered: () => boolean,
 ): Plugin {
+  let focusTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearFocusTimer = () => {
+    if (focusTimer !== null) {
+      clearTimeout(focusTimer);
+      focusTimer = null;
+    }
+  };
   return new Plugin({
     key: KEY,
+    view() {
+      return {
+        update(view) {
+          revealCaretPastHidden(view, getHidden(view.state));
+        },
+        destroy() {
+          clearFocusTimer();
+        },
+      };
+    },
     filterTransaction(tr, state) {
       if (
         !isLocalEdit(tr) ||
@@ -207,9 +202,11 @@ export function hiddenProposalEditPlugin(
       const hidden = getHidden(state);
       return hidden.length === 0 || !touchesHiddenStep(tr, hidden);
     },
-    appendTransaction(_trs, before, state) {
+    appendTransaction(trs, before, state) {
       const hidden = getHidden(state);
-      return hidden.length > 0 ? clampHiddenSelection(before, state, hidden) : null;
+      if (hidden.length === 0) return null;
+      const isUndoRedo = trs.some((tr) => tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation === true);
+      return clampHiddenSelection(before, state, hidden, isUndoRedo);
     },
     props: {
       handleDrop(view, event, slice, moved) {
@@ -276,6 +273,16 @@ export function hiddenProposalEditPlugin(
         compositionstart(view) {
           const hidden = getHidden(view.state);
           if (hidden.length > 0) insertVisibleText(view, hidden, "");
+          return false;
+        },
+        focus(view) {
+          const reveal = () => revealCaretPastHidden(view, getHidden(view.state));
+          reveal();
+          clearFocusTimer();
+          focusTimer = setTimeout(() => {
+            focusTimer = null;
+            reveal();
+          }, 25);
           return false;
         },
       },

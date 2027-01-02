@@ -727,3 +727,119 @@ test("without GapCursor, document-edge keys fall back to the nearest text and ne
   ]);
   expect(editor.state.doc.firstChild?.textContent).toBe("beforex");
 });
+
+test("a key after clicking text while a picture holds NodeSelection moves the caret into the clicked text, while other clicks do not disturb selection", () => {
+  const element = document.body.appendChild(document.createElement("div"));
+  onTestFinished(() => element.remove());
+  const editor = new Editor({
+    element,
+    extensions: [...noteExtensions({ uniqueIds: false }), PageCaret],
+    content: {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Before picture." }] },
+        {
+          type: "picture",
+          attrs: { src: "data:image/png;base64,AA==", alt: "Diagram" },
+        },
+        { type: "paragraph", content: [{ type: "text", text: "After picture." }] },
+      ],
+    },
+  });
+  editors.push(editor);
+  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+
+  const paragraph = editor.view.dom.querySelector("p");
+  const textNode = paragraph?.firstChild ?? null;
+  expect(textNode).not.toBeNull();
+  let domAnchorNode: Node | null = editor.view.dom;
+  let domAnchorOffset = 1;
+  let domFocusNode: Node | null = editor.view.dom;
+  let domFocusOffset = 2;
+  Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
+    configurable: true,
+    value: () => ({
+      get isCollapsed() {
+        return domAnchorNode === domFocusNode && domAnchorOffset === domFocusOffset;
+      },
+      get anchorNode() {
+        return domAnchorNode;
+      },
+      get anchorOffset() {
+        return domAnchorOffset;
+      },
+      get focusNode() {
+        return domFocusNode;
+      },
+      get focusOffset() {
+        return domFocusOffset;
+      },
+      rangeCount: 1,
+      collapse() {},
+      extend() {},
+      addRange() {},
+      removeAllRanges() {},
+      setBaseAndExtent() {},
+    }),
+  });
+
+  const dispatchMouseUp = (target: Node | null) => {
+    const event = { target } as unknown as MouseEvent;
+    editor.view.someProp("handleDOMEvents", (handlers) => handlers.mouseup?.(editor.view, event));
+  };
+
+  let picPos = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === "picture") picPos = pos;
+  });
+  expect(picPos).toBeGreaterThan(0);
+
+  // 1. Negative case: plain TextSelection click followed by ArrowRight does not force-flush domObserver.
+  const observer = (editor.view as unknown as { domObserver: { forceFlush(): void } }).domObserver;
+  const forceFlush = vi.spyOn(observer, "forceFlush");
+  domAnchorNode = textNode;
+  domAnchorOffset = 0;
+  domFocusNode = textNode;
+  domFocusOffset = 0;
+  editor.commands.setTextSelection(1);
+  dispatchMouseUp(paragraph);
+  press(editor, "ArrowRight");
+  expect(forceFlush).not.toHaveBeenCalled();
+
+  // 2. Negative case: clicking on the selected picture itself keeps the picture's NodeSelection.
+  domAnchorNode = editor.view.dom;
+  domAnchorOffset = 1;
+  domFocusNode = editor.view.dom;
+  domFocusOffset = 2;
+  editor.view.dispatch(
+    editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, picPos)),
+  );
+  const picDom = editor.view.nodeDOM(picPos);
+  dispatchMouseUp(picDom);
+  press(editor, "ArrowRight");
+  expect(forceFlush).not.toHaveBeenCalled();
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  expect(editor.state.selection.from).toBe(picPos);
+
+  // 3. Positive case: picture holds NodeSelection, then user clicks into "Before picture." at offset 2
+  // so the DOM caret moves before selectionchange reaches ProseMirror; pressing a key reads that caret.
+  domAnchorNode = editor.view.dom;
+  domAnchorOffset = 1;
+  domFocusNode = editor.view.dom;
+  domFocusOffset = 2;
+  editor.view.dispatch(
+    editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, picPos)),
+  );
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  domAnchorNode = textNode;
+  domAnchorOffset = 2;
+  domFocusNode = textNode;
+  domFocusOffset = 2;
+  dispatchMouseUp(paragraph);
+  press(editor, "Home");
+  expect(editor.state.selection).toBeInstanceOf(TextSelection);
+  expect(editor.state.selection.from).toBe(1 + 2);
+  editor.view.dispatch(editor.state.tr.insertText("X"));
+  expect(editor.state.doc.firstChild?.textContent).toBe("BeXfore picture.");
+  expect(editor.state.doc.child(1).type.name).toBe("picture");
+});

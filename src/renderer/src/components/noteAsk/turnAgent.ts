@@ -28,3 +28,20 @@ export const madeNotesOf = (changes: readonly NoteTurnChange[] | undefined) =>
   (changes ?? []).flatMap((each) =>
     each.created ? [{ mindId: each.mindId, title: each.title }] : [],
   );
+
+/**
+ * Whether a question shows its Note's name above it: only when the conversation spans more than
+ * one Note or this question belongs to another Note than the one on screen, and only where the
+ * Note starts or changes.
+ */
+export const showTurnNoteLabel = (
+  turns: readonly Pick<NoteTurn, "mindId">[],
+  index: number,
+  frontMindId: string,
+): boolean => {
+  const turn = turns[index];
+  if (!turn) return false;
+  const multipleNotes = turns.some((each) => each.mindId !== turns[0]?.mindId);
+  if (!multipleNotes && turn.mindId === frontMindId) return false;
+  return index === 0 || turns[index - 1]?.mindId !== turn.mindId;
+};

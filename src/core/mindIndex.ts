@@ -14,17 +14,24 @@
 import { randomUUID } from "node:crypto";
 import { cutTitle } from "../shared/naming";
 import { isUserTypingNow } from "./agents/passagesWithPauses";
-import { type MindTextMatch, NOTE_TAB_NODE } from "./api";
+import type { MindTextMatch } from "./api";
 import { keywordText } from "./documents/keywords";
 import { InvalidInputError } from "./errors";
 import type { MindContent } from "./mindContent";
 import {
   type ClosestMindBlocksResult,
   headingAboveBlock,
+  leadingLinesFromBlocks,
   mindBlocksWith,
   searchScopedMindBlocks,
 } from "./mindIndexSearch";
-import { LEADING_LINES, type LeadingLine, leadingLinesOf, readTopLevel } from "./mindSearchText";
+import {
+  CARD_PREVIEW_LINES,
+  LEADING_LINES,
+  type LeadingLine,
+  leadingLinesOf,
+  readTopLevel,
+} from "./mindSearchText";
 import { createWriteRest, isRefusedWrite } from "./refusedWrites";
 import type { Database } from "./storage";
 import { excerptOf, searchTerms } from "./wordSearch";
@@ -53,11 +60,19 @@ interface StoredBlock {
  * The line Home's Recent shows under a Mind's name: its first line, or the next one when the
  * first is its title heading, or is the name or the line the name was cut from.
  */
-export function lineUnderName(lines: readonly LeadingLine[], name: string): string | undefined {
-  const [first, second] = lines;
-  if (!first) return undefined;
+/** Lines of a Mind after its title heading or the line its name came from. */
+export function linesUnderName(
+  lines: readonly LeadingLine[],
+  name: string,
+): readonly LeadingLine[] {
+  const [first] = lines;
+  if (!first) return [];
   const named = first.kind === "heading" || first.text === name || cutTitle(first.text) === name;
-  return named ? second?.text : first.text;
+  return named ? lines.slice(1) : lines;
+}
+
+export function lineUnderName(lines: readonly LeadingLine[], name: string): string | undefined {
+  return linesUnderName(lines, name)[0]?.text;
 }
 
 /** Drops the words of Minds deleted permanently. Run in the transaction that purges them. */
@@ -322,28 +337,18 @@ export function createMindIndex(options: {
      * then kept: only a Mind stored to since is read again.
      */
     leadingLines(): ReadonlyMap<string, readonly LeadingLine[]> {
-      if (!leading) {
-        const rows = db.all<{ mind_id: string; kind: string; text: string }>(
-          `SELECT mind_id, kind, text FROM (
-             SELECT b.mind_id, b.kind, b.text,
-               ROW_NUMBER() OVER (PARTITION BY b.mind_id ORDER BY b.position) AS n
-             FROM mind_blocks b JOIN minds m ON m.id = b.mind_id
-             WHERE b.deleted_at IS NULL AND m.deleted_at IS NULL
-               AND b.kind <> ? AND trim(b.text) <> '')
-           WHERE n <= ?
-           ORDER BY mind_id, n`,
-          [NOTE_TAB_NODE, BigInt(LEADING_LINES)],
-        );
-        const filled = new Map<string, LeadingLine[]>();
-        for (const row of rows) {
-          const lines = filled.get(row.mind_id) ?? [];
-          lines.push(...leadingLinesOf([row]));
-          filled.set(row.mind_id, lines);
-        }
-        leading = filled;
-      }
+      leading ??= leadingLinesFromBlocks(db, LEADING_LINES);
       readChanged();
       return leading;
+    },
+
+    /** First `limit` non-empty lines of just `mindIds`, read on demand for cards on screen. */
+    leadingLinesFor(
+      mindIds: readonly string[],
+      limit = CARD_PREVIEW_LINES,
+    ): Map<string, LeadingLine[]> {
+      readChanged();
+      return leadingLinesFromBlocks(db, limit, mindIds);
     },
 
     /** Reads the Minds just stored to, and stops. Run before the database closes. */

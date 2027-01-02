@@ -16,6 +16,7 @@ import {
 import { holdsAiWords, keepsTypedWords } from "../../shared/typedWords";
 import {
   GENERATED_MARK,
+  KEPT_USER_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -138,7 +139,8 @@ function collectXmlTexts(element: Y.XmlElement, out: Y.XmlText[]): void {
 function hasDeletedUserWords(texts: readonly Y.XmlText[], inside: ReadonlySet<string>): boolean {
   for (const text of texts) {
     for (const run of text.toDelta() as Run[]) {
-      if (run.attributes?.[GENERATED_MARK] != null) continue;
+      if (run.attributes?.[GENERATED_MARK] != null || run.attributes?.[KEPT_USER_MARK] != null)
+        continue;
       for (const [key, value] of Object.entries(run.attributes ?? {})) {
         if (keyedMarkOf(key) !== PROPOSAL_DELETE_MARK) continue;
         const ref = readProposalRef(value);
@@ -167,7 +169,7 @@ function preserveInlineInsert(
     let at = 0;
     for (const run of text.toDelta() as Run[]) {
       const length = typeof run.insert === "string" ? run.insert.length : 1;
-      if (run.attributes?.[GENERATED_MARK] != null) {
+      if (run.attributes?.[GENERATED_MARK] != null || run.attributes?.[KEPT_USER_MARK] != null) {
         let deleted = false;
         let inserted = false;
         for (const [key, value] of Object.entries(run.attributes)) {

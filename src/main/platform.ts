@@ -247,24 +247,6 @@ export function refreshLoginShellEnvironments(): Promise<Record<string, string>>
 }
 
 /**
- * In a packaged Linux app, sandbox-runtime's seccomp helper outside app.asar
- * (electron-builder.yml unpacks it), where bubblewrap can run it.
- */
-export function seccompHelper(): string | undefined {
-  if (process.platform !== "linux" || !app.isPackaged) return undefined;
-  const runtime = join("node_modules", "@anthropic-ai", "sandbox-runtime");
-  return join(
-    process.resourcesPath,
-    "app.asar.unpacked",
-    runtime,
-    "vendor",
-    "seccomp",
-    process.arch,
-    "apply-seccomp",
-  );
-}
-
-/**
  * Test-only launch flags, one for each engine: the smoke tests run a deterministic fake
  * embedding model (and reranking model) and a fake text recognition model in the utility
  * processes, so no model is downloaded. An engine whose flag is left out runs for real (#534).

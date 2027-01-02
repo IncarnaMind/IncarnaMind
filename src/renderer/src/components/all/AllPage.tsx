@@ -239,9 +239,20 @@ export function AllPage() {
       onPaste={(event) => pasteLinks(event, folder?.id ?? null)}
       className="@container/all flex min-h-0 min-w-0 flex-1 flex-col bg-sheet"
     >
-      <AllHeader folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
+      <AllHeader
+        folders={folders}
+        hasUnfiled={hasUnfiled}
+        kinds={kinds}
+        place={
+          folder ? (
+            <AllFolderLine folder={folder} />
+          ) : linkedShown ? (
+            <AllLinkedLine linked={linkedShown} />
+          ) : null
+        }
+      />
       {view.batchIds && (
-        <div className="flex items-center gap-2 px-8 pt-2 text-ui text-ink-secondary @max-[640px]/all:px-4">
+        <div className="mx-auto flex w-full max-w-[1184px] items-center gap-2 px-8 pt-2 text-ui text-ink-secondary @max-[640px]/all:px-4">
           {t("all.added")}
           <button
             type="button"
@@ -256,74 +267,74 @@ export function AllPage() {
       <div
         ref={setScroller}
         data-testid="all-scroller"
-        className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto px-8 pt-4 @max-[640px]/all:px-4"
+        className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto"
       >
-        {folder && <AllFolderLine folder={folder} />}
-        {linkedShown && <AllLinkedLine linked={linkedShown} />}
-        {noAccess && <LinkedFolderNoAccess linked={noAccess.linked} name={noAccess.name} />}
-        {shownLinked?.status === "unavailable" && shownLinked.emptied && (
-          <LinkedFolderEmptied
-            linked={shownLinked}
-            name={linkedShown?.name ?? folder?.name ?? folderName(shownLinked.path)}
+        <div className="mx-auto max-w-[1184px] px-8 pt-5 pb-8 @max-[640px]/all:px-4">
+          {noAccess && <LinkedFolderNoAccess linked={noAccess.linked} name={noAccess.name} />}
+          {shownLinked?.status === "unavailable" && shownLinked.emptied && (
+            <LinkedFolderEmptied
+              linked={shownLinked}
+              name={linkedShown?.name ?? folder?.name ?? folderName(shownLinked.path)}
+            />
+          )}
+          {shownLinked && <UnreadableFoldersLine linked={shownLinked} />}
+          <UnreadFilesLine
+            key={String(onlyUnread)}
+            files={unread}
+            testId="all-unread"
+            className="mb-3"
+            startsOpen={onlyUnread}
           />
-        )}
-        {shownLinked && <UnreadableFoldersLine linked={shownLinked} />}
-        <UnreadFilesLine
-          key={String(onlyUnread)}
-          files={unread}
-          testId="all-unread"
-          className="mb-3"
-          startsOpen={onlyUnread}
-        />
-        <ActionProblemLine place="library" className="mb-3" />
-        {findingSources && <FindSourcesPanel />}
-        <ReferenceImportPanel />
-        {noAccess &&
-        shown.length === 0 &&
-        !extraFilter &&
-        view.batchIds === null ? null : shown.length === 0 &&
+          <ActionProblemLine place="library" className="mb-3" />
+          {findingSources && <FindSourcesPanel />}
+          <ReferenceImportPanel />
+          {noAccess &&
+          shown.length === 0 &&
           !extraFilter &&
-          emptyLinked !== null ? (
-          <LinkedFolderEmptyNotice
-            state={emptyLinked}
-            name={linkedShown?.name ?? folder?.name ?? ""}
-          />
-        ) : items.length === 0 && !noAccess ? (
-          <AllEmpty />
-        ) : shown.length === 0 ? (
-          <div data-testid="all-no-matches" className="flex flex-col items-center gap-2 py-16">
-            {!folderIsEmpty && (
-              <SearchLineIcon aria-hidden="true" data-size="18" className="text-ink-meta" />
-            )}
-            <p className="text-ui text-ink">
-              {t(folderIsEmpty ? "all.folderEmpty" : "all.noMatches")}
-            </p>
-            {narrowed && (
-              <button
-                type="button"
-                data-testid="all-clear-all"
-                onClick={() => {
-                  view.clearFilters();
-                  useAllView.setState({ filter: "all", search: "" });
-                }}
-                className={buttonStyle("secondary", "sm")}
-              >
-                {t("all.filterSort.clear")}
-              </button>
-            )}
-          </div>
-        ) : (
-          <AllItems
-            shown={shown}
-            grid={view.shown === "grid"}
-            scroller={scroller}
-            opened={opened}
-            snippets={snippets}
-            now={now}
-          />
-        )}
-        <AllDeleted />
-        <AllSelectionBar />
+          view.batchIds === null ? null : shown.length === 0 &&
+            !extraFilter &&
+            emptyLinked !== null ? (
+            <LinkedFolderEmptyNotice
+              state={emptyLinked}
+              name={linkedShown?.name ?? folder?.name ?? ""}
+            />
+          ) : items.length === 0 && !noAccess ? (
+            <AllEmpty />
+          ) : shown.length === 0 ? (
+            <div data-testid="all-no-matches" className="flex flex-col items-center gap-2 py-16">
+              {!folderIsEmpty && (
+                <SearchLineIcon aria-hidden="true" data-size="18" className="text-ink-meta" />
+              )}
+              <p className="text-ui text-ink">
+                {t(folderIsEmpty ? "all.folderEmpty" : "all.noMatches")}
+              </p>
+              {narrowed && (
+                <button
+                  type="button"
+                  data-testid="all-clear-all"
+                  onClick={() => {
+                    view.clearFilters();
+                    useAllView.setState({ filter: "all", search: "" });
+                  }}
+                  className={buttonStyle("secondary", "sm")}
+                >
+                  {t("all.filterSort.clear")}
+                </button>
+              )}
+            </div>
+          ) : (
+            <AllItems
+              shown={shown}
+              grid={view.shown === "grid"}
+              scroller={scroller}
+              opened={opened}
+              snippets={snippets}
+              now={now}
+            />
+          )}
+          <AllDeleted />
+          <AllSelectionBar />
+        </div>
       </div>
     </main>
   );

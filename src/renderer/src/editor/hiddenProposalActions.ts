@@ -2,7 +2,7 @@
  * Editing commands that treat hidden Proposal stretches as zero-width: block joins, visible-only
  * deletions, Enter at a hidden boundary, and visible text insertion/replacement.
  */
-import type { Slice } from "@tiptap/pm/model";
+import { Fragment, type Node as ProseMirrorNode, type Slice } from "@tiptap/pm/model";
 import { type EditorState, TextSelection } from "@tiptap/pm/state";
 import { canJoin, liftTarget } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
@@ -18,6 +18,7 @@ import {
   textblockAt,
   visibleDeleteRange,
   visibleMap,
+  visibleMarksAcross,
 } from "./hiddenProposalRanges";
 import { PROPOSAL_CARRIED_META } from "./proposalTyping";
 import { selectBeside } from "./selectContentBlock";
@@ -40,6 +41,24 @@ function hiddenStartJump(
     if ((pos > h.from && pos < h.to) || (pos === h.from && h.from === cur.start)) return h.to;
   }
   return null;
+}
+
+function targetCanHold(target: ProseMirrorNode, source: ProseMirrorNode): boolean {
+  const stripped: ProseMirrorNode[] = [];
+  for (let i = 0; i < source.childCount; i++) {
+    const child = source.child(i);
+    if (
+      child.marks.some(
+        (m) =>
+          (m.type.name === PROPOSAL_DELETE_MARK || m.type.name === PROPOSAL_INSERT_MARK) &&
+          !target.type.allowsMarkType(m.type),
+      )
+    ) {
+      return false;
+    }
+    stripped.push(child.mark(target.type.allowedMarks(child.marks)));
+  }
+  return target.type.validContent(target.content.append(Fragment.from(stripped)));
 }
 
 function joinVisibleBlocks(
@@ -71,6 +90,7 @@ function joinVisibleBlocks(
   ) {
     return true;
   }
+  if (!targetCanHold(target.node, source.node)) return true;
   const leading = inlineIn(hidden, source.start, source.end).find((h) => h.from === source.start);
   const tr = state.tr;
   let at = target.end;
@@ -115,6 +135,8 @@ export function applyVisibleDelete(
     if (!inline.some((h) => h.from < selection.to && h.to > selection.from)) return false;
     const tr = state.tr;
     if (!deleteVisibleBetween(tr, selection.from, selection.to, inline)) return true;
+    const marks = visibleMarksAcross(doc, selection.from, selection.to, inline);
+    if (marks) tr.ensureMarks(marks);
     tr.setMeta(HIDDEN_EDIT_META, true);
     if (uiEvent) tr.setMeta("uiEvent", uiEvent);
     view.dispatch(tr.scrollIntoView());
@@ -142,6 +164,7 @@ export function applyVisibleDelete(
     atEdge &&
     unit !== "line" &&
     inline.length > 0 &&
+    !adj?.crossedHiddenBlock &&
     selectBeside(view, dir === -1 ? "before" : "after", rendered, true)
   )
     return true;
@@ -157,6 +180,8 @@ export function applyVisibleDelete(
     HIDDEN_EDIT_META,
     true,
   );
+  const marks = visibleMarksAcross(doc, docFrom, docTo, inline);
+  if (marks) tr.ensureMarks(marks);
   view.dispatch(tr.scrollIntoView());
   return true;
 }
@@ -247,7 +272,13 @@ export function insertVisibleText(
   const { state } = view;
   const { doc } = state;
   if (from === to) {
-    const jump = hiddenStartJump(state, from, hidden);
+    const jump =
+      hiddenStartJump(state, from, hidden) ??
+      (!view.composing &&
+      text.length > 0 &&
+      hidden.some((h) => h.kind === "inline" && h.to === from)
+        ? from
+        : null);
     if (jump === null) return false;
     const tr = state.tr;
     if (text.length > 0) {

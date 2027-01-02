@@ -6,13 +6,18 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  type BlockOrigin,
   CITATION_NODE,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
+  MIND_GIVEN_ORIGINS_FIELD,
+  MIND_ORIGINS_FIELD,
+  MIND_REPLACED_ORIGINS_FIELD,
   MIND_SETTINGS_FIELD,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
+import { isRecord } from "../../src/core/errors";
 import { messageReference } from "../../src/core/references";
 import {
   diffFragmentSnapshots,
@@ -23,9 +28,32 @@ import {
   appliedChangeRecordOf,
   writeAppliedChangeRecord,
 } from "../../src/shared/appliedChangeRecord";
-import { originOf, setOrigins, setOriginsOf } from "../../src/shared/blockOrigins";
+import { originOf, setOrigins } from "../../src/shared/blockOrigins";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { decideProposals, recordProposalRequest, targetHash } from "../../src/shared/proposals";
+
+function setOriginsOf(
+  doc: Y.Doc,
+  request: string,
+  blockIds: readonly string[],
+  origin: BlockOrigin,
+): void {
+  const origins = doc.getMap<unknown>(MIND_ORIGINS_FIELD);
+  const replaced = doc.getMap<unknown>(MIND_REPLACED_ORIGINS_FIELD);
+  const kept = replaced.get(request);
+  const before: Record<string, unknown> = isRecord(kept) ? { ...kept } : {};
+  for (const blockId of blockIds) {
+    if (origins.has(blockId) && !(blockId in before)) before[blockId] = origins.get(blockId);
+  }
+  doc.transact(() => {
+    if (Object.keys(before).length > 0) replaced.set(request, before);
+    doc.getMap<unknown>(MIND_GIVEN_ORIGINS_FIELD).set(request, {
+      from: origin.from,
+      question: origin.question,
+    });
+    setOrigins(doc, blockIds, origin);
+  });
+}
 
 function domDocument() {
   const page = new DOMParser().parseFromString(

@@ -31,7 +31,7 @@ import { isRecord } from "./record";
 export const MOST_OF_YOUR_TEXT = 0.5;
 
 const TRANSLATION =
-  /\btranslat|\bin(?:to)? (?:chinese|english)\b|翻译|译成|(?:改成|用)(?:中文|英文)/i;
+  /\btranslat|\bin(?:to)? (?:chinese|english)\b|翻译|(?<!推)翻成|(?<!推)翻为|译成|译为|(?:改成|用)(?:中文|英文)/i;
 
 interface Run {
   insert: string;

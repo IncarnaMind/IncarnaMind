@@ -12,12 +12,12 @@ import {
   restingOnMonths,
   type SentenceRun,
 } from "../../src/core/agents/runSource";
-import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime, type FakeAnswer } from "../helpers/fakeAnalysis";
 import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 

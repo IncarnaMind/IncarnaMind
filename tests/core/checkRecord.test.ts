@@ -36,7 +36,6 @@ import {
   assertToolDeclared,
   recordToolDisclosure,
 } from "../../src/core/agents/toolDisclosure";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   createFirstReading,
   type DecisionReader,
@@ -86,6 +85,7 @@ import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { parseCsv, recordRows } from "../helpers/csv";
 import { addAndProcess, linkAndProcess, writeSourceFile } from "../helpers/documents";
 import { agentAccessWith } from "../helpers/fakeAgentAccess";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";

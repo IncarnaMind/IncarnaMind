@@ -10,7 +10,6 @@ import type {
 } from "../../src/core";
 import { ChatNotReadyError } from "../../src/core";
 import { howToJudge } from "../../src/core/agents/ownCheck";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   checkInstructions,
   citeReply,
@@ -38,6 +37,7 @@ import {
 import { type SourceFile, setUpWithDocuments, shownPassages } from "../helpers/citations";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, sha256, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { checkClock } from "../helpers/heldClock";
 import { connectToMind, type MindClient, typeInto } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";

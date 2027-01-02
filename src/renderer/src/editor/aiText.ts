@@ -10,7 +10,7 @@ import {
 } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { ANSWER_BLOCK, GENERATED_MARK } from "../../../core/api";
+import { ANSWER_BLOCK, GENERATED_MARK, KEPT_USER_MARK } from "../../../core/api";
 
 /**
  * AI text (`GENERATED_MARK`), drawn in the Answer's ink, a step softer than
@@ -25,6 +25,23 @@ export const Generated = Mark.create({
   inclusive: false,
   parseHTML: () => [{ tag: "span[data-generated]" }],
   renderHTML: () => ["span", { "data-generated": "", class: "generated-text" }, 0],
+
+  addProseMirrorPlugins() {
+    return [ownTyping(this.type)];
+  },
+});
+
+/**
+ * Unchanged User words carried inside a waiting Proposal (`KEPT_USER_MARK`): no attributes and no
+ * visual look, never parsed from paste, and cleared on User typing just like `Generated` so typing
+ * beside or inside a waiting Proposal stays the User's own words.
+ */
+export const KeptUser = Mark.create({
+  name: KEPT_USER_MARK,
+  priority: 1001,
+  inclusive: false,
+  parseHTML: () => [],
+  renderHTML: () => ["span", {}, 0],
 
   addProseMirrorPlugins() {
     return [ownTyping(this.type)];

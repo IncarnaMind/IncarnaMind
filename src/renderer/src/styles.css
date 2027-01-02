@@ -4387,6 +4387,11 @@
   .note-column-sent:is(:hover, :focus-within) .note-column-sent-actions {
     opacity: 1;
   }
+  .note-column-sent:has(+ :is(.note-column-steps, .note-column-working)) .note-column-sent-actions {
+    margin-bottom: -24px;
+    position: relative;
+    z-index: 1;
+  }
   .note-column-sent-time {
     margin-right: 6px;
   }
@@ -4849,6 +4854,15 @@
     border-left: 1px solid var(--color-rule);
     font-size: var(--text-small);
     line-height: var(--text-small--line-height);
+  }
+  .note-column-reading-list--virtual {
+    max-height: 280px;
+    overflow-y: auto;
+    .note-column-reading-item,
+    .note-column-reading-group {
+      height: 20px;
+      align-items: center;
+    }
   }
   .note-column-reading-group {
     display: flex;
@@ -8991,7 +9005,7 @@
     align-items: center;
     gap: 2px;
     height: 18px;
-    padding: 0 5px 0 3px;
+    padding: 0 3px;
     border: 0;
     border-radius: 4px;
     font-family: var(--font-sans);
@@ -9004,15 +9018,14 @@
     &:hover {
       filter: brightness(0.97);
     }
-    &:focus-visible,
-    &[data-open] {
+    &:focus-visible {
       outline: 2px solid var(--color-accent);
       outline-offset: 1px;
     }
   }
   .margin-check-icon {
-    width: 11px;
-    height: 11px;
+    width: 13px;
+    height: 13px;
     flex-shrink: 0;
   }
   /* A mark that doesn't show (`markShown`, #3358): its button stays as its card's anchor, keeping
@@ -9074,15 +9087,19 @@
     &[data-check="supported"][data-own-note] {
       color: var(--color-ink-meta);
     }
-    /* Contradicted is outlined, so it reads without its colour. */
+    /* Quiet margin marks: only ≠ and ! in their colour, no box or outline. */
     &[data-check="contradicted"] {
-      background: var(--color-sheet);
-      box-shadow: inset 0 0 0 1.5px var(--color-danger);
+      background: none;
+    }
+    &[data-check="unsupported"] {
+      background: none;
+    }
+    &[data-open] {
+      background: var(--check-wash);
     }
     /* Step 1 of the first open: a still accent ring, as the focus ring sits, until it is opened. */
     &[data-check="contradicted"][data-guided] {
       box-shadow:
-        inset 0 0 0 1.5px var(--check-ink),
         0 0 0 1px var(--color-sheet),
         0 0 0 3px var(--color-accent);
     }
@@ -9550,15 +9567,24 @@
     text-decoration: underline dotted var(--color-success);
     text-underline-offset: 5px;
   }
-  /* A line of the sentence whose check card is open, outlined as a selected Citation marker is. */
+  /* The sentence whose check card is open gets a deeper wash in its own result colour. */
   .claim-outline {
     position: absolute;
     top: 0;
     left: 0;
     box-sizing: border-box;
-    border: 2px solid var(--color-accent);
-    border-radius: 4px;
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--color-ink) 7%, transparent);
     pointer-events: none;
+    &[data-check="contradicted"] {
+      background: color-mix(in oklab, var(--color-danger) 15%, transparent);
+    }
+    &[data-check="unsupported"] {
+      background: color-mix(in oklab, var(--color-warning) 17%, transparent);
+    }
+    &[data-check="supported"] {
+      background: color-mix(in oklab, var(--color-success) 15%, transparent);
+    }
   }
   /*
    * A claim card fits the room its place measured: past it, its quotes scroll (#3715), and the card

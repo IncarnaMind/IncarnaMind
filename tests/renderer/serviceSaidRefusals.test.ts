@@ -40,10 +40,11 @@ vi.mock("../../src/renderer/src/core", () => ({
 import { DocumentSearchDetail } from "../../src/renderer/src/components/ai/DocumentSearchDetail";
 import { FindSourcesPanel } from "../../src/renderer/src/components/FindSourcesPanel";
 import { MeetingFillLine } from "../../src/renderer/src/components/MeetingFillLine";
+import { ProblemLine } from "../../src/renderer/src/components/ProblemLine";
 import { TestResult } from "../../src/renderer/src/components/providers/ProviderForm";
 import { RouteProblemLine } from "../../src/renderer/src/components/providers/RouteProblemLine";
 import { AnswerError } from "../../src/renderer/src/editor/AnswerView";
-import { EditProblemLine } from "../../src/renderer/src/editor/EditStatus";
+import { editProblemParts } from "../../src/renderer/src/editor/EditStatus";
 import { serviceSaidText } from "../../src/renderer/src/errors";
 import { useFindSources } from "../../src/renderer/src/findSources";
 
@@ -189,13 +190,31 @@ describe.each(["en", "zh-CN"] as const)("unknown vs known service refusals (%s)"
     expect(routeKnown?.getAttribute("data-service-said")).toBeNull();
   });
 
-  test("2. Edits (EditProblemLine)", async () => {
+  test("2. Edits (editProblemParts)", async () => {
+    const t = ((key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params)) as Parameters<typeof editProblemParts>[1];
+    const openSettings = () => undefined;
+    const Line = ProblemLine as (
+      props: Omit<Parameters<typeof ProblemLine>[0], "children">,
+    ) => ReturnType<typeof ProblemLine>;
     const unknownErr: ProviderError = { kind: "unknown", message: RAW_UNKNOWN };
+    const unknownParts = editProblemParts(
+      { kind: "failed", error: unknownErr, retry: () => {} },
+      t,
+      language,
+      openSettings,
+      "mind-1",
+    );
     await render(
-      createElement(EditProblemLine, {
-        mindId: "mind-1",
-        problem: { kind: "failed", error: unknownErr, retry: () => {} },
-      }),
+      createElement(
+        Line,
+        {
+          role: unknownParts.role,
+          testId: "edit-problem",
+          serviceSaid: unknownParts.serviceSaid,
+        },
+        unknownParts.text,
+      ),
     );
     const unknownLine = container.querySelector('[data-testid="edit-problem"]');
     expect(unknownLine?.textContent).toContain(translate(language, "error.action.plain"));
@@ -203,11 +222,23 @@ describe.each(["en", "zh-CN"] as const)("unknown vs known service refusals (%s)"
     expect(unknownLine?.getAttribute("data-service-said")).toBe("true");
 
     const knownErr: ProviderError = { kind: "rate-limit", message: RAW_KNOWN };
+    const knownParts = editProblemParts(
+      { kind: "failed", error: knownErr, retry: () => {} },
+      t,
+      language,
+      openSettings,
+      "mind-1",
+    );
     await render(
-      createElement(EditProblemLine, {
-        mindId: "mind-1",
-        problem: { kind: "failed", error: knownErr, retry: () => {} },
-      }),
+      createElement(
+        Line,
+        {
+          role: knownParts.role,
+          testId: "edit-problem",
+          serviceSaid: knownParts.serviceSaid,
+        },
+        knownParts.text,
+      ),
     );
     const knownLine = container.querySelector('[data-testid="edit-problem"]');
     expect(knownLine?.textContent).toContain(translate(language, "providers.test.rate-limit"));

@@ -93,6 +93,7 @@ function applyNoteOutcome(
       setCheckProblem(mindId, {
         kind: "find-failed",
         error: result.error,
+        failedAt: new Date().toISOString(),
         retry: () => {
           dismissCheckProblem(mindId);
           retry();

@@ -597,10 +597,11 @@ function BadgeFrame({
       card?.removeEventListener("focusin", touched);
     };
   }, [open, heldHeight, anchor, fromTop, counted]);
-  useScrollFade(body, open && anchor !== null);
+  const settingsOpen = useAppStore((state) => state.settingsOpen);
+  useScrollFade(body, open && !settingsOpen && anchor !== null);
   useEffect(() => {
-    if (ask && front) setCheckCardOpen(place, true);
-  }, [ask, front, place]);
+    if (ask && front && !settingsOpen) setCheckCardOpen(place, true);
+  }, [ask, front, place, settingsOpen]);
   useEffect(
     () => () => {
       setCheckCardOpen(place, false);
@@ -640,7 +641,7 @@ function BadgeFrame({
       ) : (
         <span className="note-check-anchor" />
       )}
-      {open && anchor && (
+      {open && !settingsOpen && anchor && (
         <Popover
           anchor={anchor}
           placement={fromTop ? "bottom-end" : "top-end"}

@@ -11,12 +11,13 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { readDeckStructure } from "../../src/core/decks/readDeck";
 import { openPackage } from "../../src/core/documents/formats/zip";
-import { chartAgreement, chartSeries } from "../../src/core/exports/pptxPatch/charts";
+import { chartSeries } from "../../src/core/exports/pptxPatch/charts";
 import { Deck } from "../../src/core/exports/pptxPatch/deck";
 import { agentsAdapter } from "../../tests/helpers/agents";
 import { createTempDataFolder, startCore } from "../../tests/helpers/core";
 import { addAndProcess, createSourceFolder } from "../../tests/helpers/documents";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../../tests/helpers/pptx";
+import { chartAgreement } from "../../tests/helpers/pptxChartAgreement";
 import { buildZip } from "../../tests/helpers/zip";
 import { agentSession, agentUsd } from "../lib/agentSession";
 

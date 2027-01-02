@@ -42,7 +42,6 @@ import type {
   NoteAskOption,
   NoteSuggested,
   OpenAtLogin,
-  SandboxLevel,
   SavedFile,
   SecretProtection,
   ShareableWindow,
@@ -381,15 +380,14 @@ export interface SpawnOptions {
   replaceEnv?: boolean;
   /**
    * Leaves out the login-shell environment's variables whose names this
-   * matches: the Executor's, those that look like secrets. `env` is added
+   * matches (for example, those that look like secrets). `env` is added
    * afterwards, whatever its names.
    */
   omitEnv?: (name: string) => boolean;
   /**
    * On macOS and Linux, starts the process as the leader of a new process
-   * group, so it can be stopped together with every process it starts (see
-   * `stopProcessTree` in ./execution). Windows has no process groups; there the tree is
-   * found by parent process instead.
+   * group, so it can be stopped together with every process it starts. Windows
+   * has no process groups; there the tree is found by parent process instead.
    */
   processGroup?: boolean;
 }
@@ -397,8 +395,7 @@ export interface SpawnOptions {
 /**
  * Starts child processes with the User's login-shell environment, so `npx` and
  * `uvx` resolve even when the app was opened from the Dock or Start menu. The
- * command is looked up on that environment's PATH. Used by local Connectors,
- * and by the local `Executor` for the programs Tools run (Skill scripts).
+ * command is looked up on that environment's PATH.
  */
 export interface ProcessLauncher {
   /**
@@ -407,121 +404,6 @@ export interface ProcessLauncher {
    * with an error whose `code` is "ENOENT".
    */
   spawn(command: string, args: readonly string[], options?: SpawnOptions): Promise<ChildProcess>;
-}
-
-/** How the programs an `Executor` runs are confined (see `SandboxLevel` in ./api, where the UI reads it). */
-export type { SandboxLevel } from "./api";
-
-/**
- * A folder an `ExecRequest` allows: an absolute path, or the run's own
- * working folder (its `cwd`, or the new one the Executor makes), whose path
- * the caller can't know beforehand. `WORKING_FOLDER` in ./execution.
- */
-export type ExecFolder = string | { readonly kind: "working-folder" };
-
-/** What a program may touch. A folder allowed covers everything inside it. */
-export interface ExecAllow {
-  read: readonly ExecFolder[];
-  write: readonly ExecFolder[];
-  /** Any host, none, or only these hosts. */
-  network: "none" | "any" | readonly string[];
-}
-
-/** A program for an `Executor` to run, and what it may touch. */
-export interface ExecRequest {
-  /** The program: looked up on the PATH of the environment it runs with, unless a path. */
-  command: string;
-  /** Its arguments, as they are: no shell comes in between. */
-  args: readonly string[];
-  /** Its working folder. Not given: a new, empty temporary folder, removed when the run ends. */
-  cwd?: string;
-  /**
-   * Added to (and overriding) the environment programs get here: the login
-   * shell's, on the desktop, without the variables whose names look like
-   * secrets (see `looksLikeSecret` in ./execution).
-   */
-  env: Readonly<Record<string, string>>;
-  /**
-   * "minimal": of the login environment, only `MINIMAL_ENVIRONMENT` is passed on, then `env`: for
-   * code a model wrote, which could print any variable to it (`DATABASE_URL`, `SSH_AUTH_SOCK`)
-   * or be steered by one (`BASH_ENV`, `DYLD_*`, `LD_PRELOAD`). "own-python": all of it less names
-   * that look like secrets and the User's own Python's settings (`USERS_PYTHON`), for IncarnaMind's
-   * own Python. Not given: all of it, less names that look like secrets.
-   */
-  environment?: "minimal" | "own-python";
-  /**
-   * What it may read, write and reach. Enforced from "os" up; at "none" it is
-   * only declared.
-   */
-  allow: ExecAllow;
-  /** How long it may run before it is stopped, with every process it started. */
-  timeoutMs: number;
-  /** How much of each output is kept: the start of its standard output, the end of its error output. */
-  maxOutputBytes: number;
-  /** Bounds beyond its time and output, for code a model wrote (`ExecLimits`). */
-  limits?: ExecLimits;
-  /** Stops it at once, with every process it started (e.g. the User stops the Answer). */
-  signal: AbortSignal;
-}
-
-/**
- * What a program may use besides time and output. Files and processes are
- * the kernel's limits, set where the program starts (`ulimit`, macOS and
- * Linux); memory and the working folder are watched while it runs, since
- * macOS refuses a memory limit, and it is stopped with every process it
- * started when it goes over (`ExecResult.limit`).
- */
-export interface ExecLimits {
-  /** The largest file it may write, in bytes. */
-  fileBytes?: number;
-  /** How many more processes it may run at once than the User's account already runs. */
-  processes?: number;
-  /** Its processes' resident memory together, in bytes. */
-  memoryBytes?: number;
-  /** What its working folder may hold, in bytes. */
-  folderBytes?: number;
-}
-
-/** How a program an `Executor` ran ended, and what it wrote (see `SkillScriptRun`, which adds `error`). */
-export interface ExecResult {
-  /** Its exit code; null when it was stopped (its timeout, or its signal). */
-  exitCode: number | null;
-  /** It ran longer than its timeout, so it was stopped with every process it started. */
-  timedOut: boolean;
-  /** The start of its standard output, up to `maxOutputBytes`; a character cut in half is left out. */
-  stdout: string;
-  /** The end of its error output, up to `maxOutputBytes`; a character cut in half is left out. */
-  stderr: string;
-  /** It wrote more to its standard output than is kept. */
-  stdoutTruncated: boolean;
-  /** It wrote more to its error output than is kept. */
-  stderrTruncated: boolean;
-  /**
-   * It was stopped with every process it started: because it went over this limit of its
-   * `ExecLimits` ("memory", "folder"), or because its disk use stayed unmeasurable
-   * ("folder-unknown"), which fails closed since unmeasured files aren't bounded.
-   */
-  limit?: "memory" | "folder" | "folder-unknown";
-}
-
-/**
- * Runs the programs Tools start (Skill scripts now; later a shell or a
- * converter), as confined as this host can. The core never starts a Tool's
- * process itself, so a sandbox can come later without changing the Tools.
- * The core defaults to the local one at level "none" (./execution); the
- * desktop app gives it the OS sandbox's, at "os", where that can start
- * (src/main/sandbox.ts). Connectors' own server processes don't come here:
- * they use `ProcessLauncher`.
- */
-export interface Executor {
-  readonly level: SandboxLevel;
-  /**
-   * Runs a program to its end, with no input, and resolves with how it ended
-   * and what it wrote. Rejects if it can't start: a command that isn't found
-   * rejects with an error whose `code` is "ENOENT", and a signal stopped
-   * already with its reason, before anything runs.
-   */
-  run(request: ExecRequest): Promise<ExecResult>;
 }
 
 /** The built-in embedding model's downloaded files, as the core hands them to an `Embedder`. */

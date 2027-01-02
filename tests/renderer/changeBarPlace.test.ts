@@ -85,6 +85,24 @@ describe("The foot bar on the foot's text column (#4200)", () => {
     expect(place.x).toBe(Math.round((column.left + column.right - bar.width) / 2));
     expect(place.y).toBe(input.top - FOOT_ABOVE_INPUT_PX - bar.height);
   });
+
+  test("stands above a meeting bar or resume card higher than the Ask box", () => {
+    const input: ChangeBarBox = { left: 260, top: 680, right: 800, bottom: 760 };
+    const meetingOverTop = 628;
+    const bar = { width: 420, height: 32 };
+    const place = footBarPlace(page, column, input, bar, meetingOverTop);
+    expect(place.y + bar.height).toBe(meetingOverTop - FOOT_ABOVE_INPUT_PX);
+    expect(place.fits).toBe(true);
+  });
+
+  test("reports fits=false when a tall meeting overlay leaves no room above it", () => {
+    const shortPage: ChangeBarBox = { left: 0, top: 44, right: 420, bottom: 320 };
+    const input: ChangeBarBox = { left: 16, top: 210, right: 404, bottom: 300 };
+    const meetingOverTop = 90;
+    const twoRowBar = { width: 360, height: 64 };
+    const place = footBarPlace(shortPage, input, input, twoRowBar, meetingOverTop);
+    expect(place.fits).toBe(false);
+  });
 });
 
 describe("Where a narrow-window floating Change Card goes (#3655)", () => {

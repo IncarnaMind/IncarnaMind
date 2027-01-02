@@ -44,7 +44,17 @@ async function select(window: Page, place: KeyPlace): Promise<void> {
       | undefined;
     manager?.undoManager?.clear();
     manager?.undoManager?.stopCapturing();
-    if (["object", "before-object", "after-object"].includes(target.mode))
+    if (target.mode === "cell" && target.cellRange) {
+      const SelectionCtor = Object.getPrototypeOf(note.state.selection.constructor) as {
+        fromJSON(doc: unknown, json: { type: "cell"; anchor: number; head: number }): unknown;
+      };
+      const cellSel = SelectionCtor.fromJSON(note.state.doc, {
+        type: "cell",
+        anchor: target.cellRange.anchor,
+        head: target.cellRange.head,
+      });
+      note.view.dispatch(note.state.tr.setSelection(cellSel as typeof note.state.selection));
+    } else if (["object", "before-object", "after-object"].includes(target.mode))
       note.commands.setNodeSelection(target.at);
     else if (target.mode === "text") note.commands.setTextSelection(target.at);
     note.commands.focus();
@@ -257,8 +267,9 @@ async function runKeyTable(part: number): Promise<void> {
             const before = await readingOf(window);
             record.before = before;
             if (
-              (place.mode === "text" || place.mode === "object") &&
-              before.selection.from !== place.at
+              (place.mode === "cell" && before.selection.kind !== "cell") ||
+              ((place.mode === "text" || place.mode === "object") &&
+                before.selection.from !== place.at)
             )
               throw new Error("The caret or selected object did not reach the requested place.");
             await press(window, cdp, key);

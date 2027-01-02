@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "vitest";
 import { howToJudge } from "../../src/core/agents/ownCheck";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { readRange, WHOLE } from "../../src/core/analysis/ranges";
 import {
   WHOLE_TABLE_LIMITS,
@@ -21,6 +20,7 @@ import { checkingModel } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";

@@ -138,6 +138,7 @@ export interface LeadingLine {
 }
 
 export const LEADING_LINES = 2;
+export const CARD_PREVIEW_LINES = 8;
 const LINE_LENGTH = 300;
 
 const firstLine = (text: string) => {
@@ -148,13 +149,16 @@ const firstLine = (text: string) => {
   return line && cutAtWord(line, LINE_LENGTH);
 };
 
-export function leadingLinesOf(blocks: readonly Pick<ReadBlock, "kind" | "text">[]): LeadingLine[] {
+export function leadingLinesOf(
+  blocks: readonly Pick<ReadBlock, "kind" | "text">[],
+  limit = LEADING_LINES,
+): LeadingLine[] {
   const lines: LeadingLine[] = [];
   for (const block of blocks) {
     if (block.kind === NOTE_TAB_NODE) continue;
     const text = firstLine(block.text);
     if (text) lines.push({ kind: block.kind, text });
-    if (lines.length === LEADING_LINES) break;
+    if (lines.length === limit) break;
   }
   return lines;
 }
