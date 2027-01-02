@@ -47,7 +47,7 @@ const checked = new Set(
 // also be in its process's list, and in the packaged spec's expected modules.
 test("the engine check loads every engine module's loader", () => {
   expect(loaders.map(({ name }) => name).sort()).toEqual(
-    ["CANVAS", "ONNX_RUNTIME", "SANDBOX_RUNTIME", "SHERPA", "SHERPA_ADDON", "TOKENIZERS"].sort(),
+    ["CANVAS", "ONNX_RUNTIME", "SHERPA", "SHERPA_ADDON", "TOKENIZERS"].sort(),
   );
   expect(loaders.filter(({ name }) => !checked.has(name)).map(({ name }) => name)).toEqual([]);
   const spec = readFileSync(join(root, "e2e", "packaged", "engines.packaged.ts"), "utf8");
