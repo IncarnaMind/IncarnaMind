@@ -140,8 +140,9 @@ export function buildSeedNote(seed: number): GeneratedNote {
         out.push(makeText(".", baseMarks));
       } else if (variant === 4) {
         out.push(makeText("Keep ", baseMarks));
-        out.push(makeText("vendor", [...baseMarks, ...styleA]));
-        out.push(makeText(` notes with ${name} for `, baseMarks));
+        // Mid-word non-bold formatting run boundary (e.g. underlined "ven" + plain "dor")
+        out.push(makeText("ven", [...baseMarks, ...styleA]));
+        out.push(makeText(`dor notes with ${name} for `, baseMarks));
         out.push(makeText("audit", [...baseMarks, { type: "bold" }]));
         out.push(makeText(` check on ${date}.`, baseMarks));
       } else {
@@ -175,8 +176,9 @@ export function buildSeedNote(seed: number): GeneratedNote {
         out.push(makeText(`在${amount}以内。`, baseMarks));
       } else if (variant === 4) {
         out.push(makeText("保留", baseMarks));
-        out.push(makeText("采购", [...baseMarks, ...styleA]));
-        out.push(makeText(`记录供${name}在`, baseMarks));
+        // Mid-word non-bold formatting run boundary in Chinese
+        out.push(makeText("采", [...baseMarks, ...styleA]));
+        out.push(makeText(`购记录供${name}在`, baseMarks));
         out.push(makeText("复核", [...baseMarks, { type: "bold" }]));
         out.push(makeText(`时核对${date}数据。`, baseMarks));
       } else {

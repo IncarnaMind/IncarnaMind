@@ -13,6 +13,9 @@
  */
 import type { Editor, JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import { createElement } from "../../src/core/answers/blocks";
 import {
   CITATION_NODE,
   COMMENT_MARK,
@@ -20,10 +23,13 @@ import {
   GENERATED_MARK,
   IMAGE_NODE,
   MIND_COMMENTS_FIELD,
+  MIND_CONTENT_FIELD,
   PAGE_BREAK_NODE,
   TEXT_COLOR_MARK,
 } from "../../src/core/api";
 import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
+import { decideProposals } from "../../src/shared/proposals";
+import { optionsWith, tides } from "../helpers/agentChanges";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { TINY_PNG } from "../helpers/aiEditWalkNote";
 import { boundEditor } from "../helpers/editor";
@@ -297,15 +303,199 @@ describe("Point 2 (Faults 6 & 14): section move, paragraph merge, and handle saf
     ]);
     try {
       const r = await env.read();
+      const beforeText = env.editor.state.doc.textContent;
       const res = await env.propose(String(r.structuredContent?.version ?? ""), [
         { paragraph: "¶0+", text: "Added line with stray [kept:1] and [note:1]." },
       ]);
-      const visible = env.editor.state.doc.textContent.replaceAll("\u2060", "");
-      if (!res.isError) {
-        expect(visible).not.toMatch(/\[(?:kept|note):1\]/);
-      } else {
-        expect(visible).not.toContain("Added line");
+      expect(res.isError).toBe(true);
+      expect(env.editor.state.doc.textContent).toBe(beforeText);
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("moved word split across formatting runs is never truncated in carryHunkFormatting", async () => {
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-split-src" },
+        content: [
+          { type: "text", text: "foo", marks: [{ type: "underline" }] },
+          { type: "text", text: "bar" },
+        ],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "p-split-dst" },
+        content: [{ type: "text", text: "Keep original." }],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        { paragraph: "¶1", remove: true },
+        { paragraph: "¶2", text: "Keep original foobar." },
+      ]);
+      expect(res.isError).not.toBe(true);
+      env.client.doc.transact(() => decideProposals(env.client.blocks, () => true, "accept"));
+      await env.client.settled();
+      expect(env.editor.state.doc.textContent).toContain("Keep original foobar.");
+      expect(marksOn(env.editor, "foo")).toContain("underline");
+      expect(marksOn(env.editor, "bar")).not.toContain("underline");
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("fresh Citation before or after a moved [kept:1] keeps both Citations and preserves the moved ID", async () => {
+    for (const order of ["fresh-first", "kept-first"] as const) {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      let id = 0;
+      const nextId = () => `mc-${++id}`;
+      blocks.insert(0, [
+        createElement({
+          type: "paragraph",
+          attrs: { id: nextId() },
+          content: [
+            { type: "text", text: "Tides rule the ferry " },
+            { type: CITATION_NODE, attrs: { ...tides, id: "cit-tides-keep" } },
+          ],
+        }),
+        createElement({
+          type: "paragraph",
+          attrs: { id: nextId() },
+          content: [{ type: "text", text: "The moon pulls." }],
+        }),
+      ]);
+      const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+      const text =
+        order === "fresh-first"
+          ? "The moon is grey [cite:moona001] and tides rule [kept:1]."
+          : "The tides rule [kept:1] and the moon is grey [cite:moona001].";
+      doc.transact(() =>
+        proposeNamed(
+          blocks,
+          note,
+          [
+            { kind: "remove", at: 0 },
+            { kind: "rewrite", at: 1, text },
+          ],
+          optionsWith(nextId),
+        ),
+      );
+      doc.transact(() => decideProposals(blocks, () => true, "accept"));
+      const cites: { id: unknown; docId: unknown }[] = [];
+      for (const block of blocks.toArray()) {
+        if (!(block instanceof Y.XmlElement)) continue;
+        for (const child of block.toArray()) {
+          if (child instanceof Y.XmlElement && child.nodeName === CITATION_NODE) {
+            cites.push({
+              id: child.getAttribute("id"),
+              docId: child.getAttribute("documentId"),
+            });
+          }
+        }
       }
+      expect(cites, order).toHaveLength(2);
+      const tidesCite = cites.find((c) => c.docId === tides.documentId);
+      const moonCite = cites.find((c) => c.docId !== tides.documentId);
+      expect(tidesCite?.id, order).toBe("cit-tides-keep");
+      expect(moonCite, order).toBeDefined();
+      expect(moonCite?.id, order).not.toBe("cit-tides-keep");
+    }
+  });
+
+  test("splitting a paragraph with two different links on the same word keeps both links", async () => {
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-two-links" },
+        content: [
+          {
+            type: "text",
+            text: "Alex",
+            marks: [{ type: "link", attrs: { href: "https://example.com/a" } }],
+          },
+          { type: "text", text: ", " },
+          {
+            type: "text",
+            text: "Alex",
+            marks: [{ type: "link", attrs: { href: "https://example.com/b" } }],
+          },
+          { type: "text", text: " Chen approved the plan this morning." },
+        ],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        { paragraph: "¶1", text: "Alex,\n\nAlex Chen approved the plan this afternoon." },
+      ]);
+      expect(res.isError).not.toBe(true);
+      env.client.doc.transact(() => decideProposals(env.client.blocks, () => true, "accept"));
+      await env.client.settled();
+      const hrefs: string[] = [];
+      env.editor.state.doc.descendants((node) => {
+        if (!node.isText) return;
+        for (const m of node.marks) {
+          if (m.type.name === "link" && typeof m.attrs.href === "string") {
+            hrefs.push(m.attrs.href);
+          }
+        }
+      });
+      expect(hrefs.sort()).toEqual(["https://example.com/a", "https://example.com/b"]);
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("masking token characters already present in source text stay intact beside inline pictures", async () => {
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-mask-collide" },
+        content: [
+          { type: "text", text: "\uE010999\uE011 " },
+          { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          { type: "text", text: " " },
+          { type: IMAGE_NODE, attrs: { src: "data:image/png;base64,AA==", alt: "FigureZ" } },
+        ],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        { paragraph: "¶1", text: "\uE010999\uE011 **bold** updated ![FigureZ](picture-in-note)" },
+      ]);
+      expect(res.isError).not.toBe(true);
+      expect(env.editor.state.doc.textContent).toContain("\uE010999\uE011");
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("1,200 repeated identical sentences drop detection stays fast and reports the dropped sentence", async () => {
+    const sentence = "The blue sky.";
+    const before = `${`${sentence} `.repeat(1200).trim()}`;
+    const after = `${`${sentence} `.repeat(1199).trim()}`;
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-many-sents" },
+        content: [{ type: "text", text: before }],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const t0 = performance.now();
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        { paragraph: "¶1", text: after },
+      ]);
+      const elapsedMs = performance.now() - t0;
+      expect(res.isError).not.toBe(true);
+      expect(elapsedMs).toBeLessThan(2000);
+      expect(String(res.structuredContent?.removed ?? "")).toContain("The blue sky.");
     } finally {
       await env.close();
     }
@@ -674,6 +864,84 @@ describe("formattingStayed notice fires only when emphasized words actually rema
       expect(res.structuredContent?.status).toBe("applied");
       expect(marksOn(env.editor, "clause")).not.toContain("bold");
       expect(env.editor.state.doc.textContent).toContain("[1]");
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("bold digit inside literal [1] does not hide a real Citation in the same paragraph", async () => {
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-bold-lit-cit" },
+        content: [
+          { type: "text", text: "See [" },
+          { type: "text", text: "1", marks: [{ type: "bold" }] },
+          { type: "text", text: "] and verified " },
+          {
+            type: "citation",
+            attrs: { id: "cit-bold-lit-1", documentId: "doc-1", passageId: "pas-1" },
+          },
+          { type: "text", text: " notes." },
+        ],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const readText = String(r.content?.[0]?.text ?? "");
+      expect(readText).toContain("[**1**]");
+      expect(readText).toContain("[kept:1]");
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        { paragraph: "¶1", text: "See [**1**] and verified [kept:1] notes." },
+      ]);
+      expect(res.isError).not.toBe(true);
+      expect(collectNodeIds(env.editor, CITATION_NODE)).toEqual(["cit-bold-lit-1"]);
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("colliding [note:1] in merged paragraphs attaches each footnote to its matching words", async () => {
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-dest-fn" },
+        content: [
+          { type: "text", text: "Destination clause." },
+          {
+            type: FOOTNOTE_NODE,
+            attrs: { id: "fn-dest-1" },
+            content: [{ type: "text", text: "Destination note" }],
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "p-rem-fn" },
+        content: [
+          { type: "text", text: "Removed clause." },
+          {
+            type: FOOTNOTE_NODE,
+            attrs: { id: "fn-rem-1" },
+            content: [{ type: "text", text: "Removed note" }],
+          },
+        ],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        { paragraph: "¶1", text: "Removed clause.[note:1] Destination clause.[note:1]" },
+        { paragraph: "¶2", remove: true },
+      ]);
+      expect(res.isError).not.toBe(true);
+      env.client.doc.transact(() => decideProposals(env.client.blocks, () => true, "accept"));
+      await env.client.settled();
+      const fnOrder: string[] = [];
+      env.editor.state.doc.descendants((node) => {
+        if (node.type.name === FOOTNOTE_NODE) fnOrder.push(String(node.attrs.id ?? ""));
+      });
+      expect(fnOrder).toEqual(["fn-rem-1", "fn-dest-1"]);
     } finally {
       await env.close();
     }

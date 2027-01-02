@@ -253,7 +253,7 @@ export interface Selection {
    */
   figures: Y.XmlElement[];
   /** 1-based marker indices moved from paragraphs removed in the same call (keep original ids). */
-  movedCitations?: ReadonlySet<number>;
+  movedCitations?: ReadonlyMap<number, Attributes>;
   movedFootnotes?: ReadonlySet<number>;
   /** Markers for material withheld from a model and the labels shown for it. */
   withheld?: { marker: string; label: string }[];
@@ -1330,12 +1330,12 @@ function newParagraphs(
   // Written with an id of its own; which one is the selection's Citation is settled once the
   // changes are written (`settleCitedIds`).
   const citationNode = (n: number): NewToken | null => {
-    const was = selection.citations[n - 1];
+    const moved = selection.movedCitations?.get(n);
+    const was = moved ?? selection.citations[n - 1];
     const now = fresh.get(n) ?? was;
     if (!now) return null;
     const key = `${keyOf.citation(n)}${fresh.has(n) ? "*" : ""}`;
-    if (selection.movedCitations?.has(n))
-      return { key, node: { name: CITATION_NODE, attributes: now, preserveId: true } };
+    if (moved) return { key, node: { name: CITATION_NODE, attributes: now, preserveId: true } };
     const { [BLOCK_ID_ATTRIBUTE]: _, ...attributes } = now;
     const cites = was?.[BLOCK_ID_ATTRIBUTE];
     return {

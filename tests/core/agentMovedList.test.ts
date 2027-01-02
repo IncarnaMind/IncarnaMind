@@ -383,4 +383,119 @@ describe("moving a nested list keeps nesting and checklist ticks", () => {
       "Outro",
     ]);
   });
+
+  it("ignores fenced code blocks and prior lists when reading written kinds for a moved nested list", () => {
+    const mk = () =>
+      noteOf(
+        words("Plan"),
+        ordered(
+          {
+            type: "listItem",
+            content: [words("Parent A"), ordered(bulletItem("Child A1"), bulletItem("Child A2"))],
+          },
+          bulletItem("Parent B"),
+        ),
+        words("Outro"),
+      );
+    const rm = [1, 2, 3, 4].map((at) => ({ kind: "remove", at }) as NamedChange);
+    const add = (text: string) => [...rm, { kind: "add", after: 5, text } as NamedChange];
+
+    // After a fenced code block containing `- x` lines, the moved numbered list stays numbered
+    expect(
+      apply(mk(), add("```\n- x\n- y\n```\n\n1. Parent A\n1. Child A1\n2. Child A2\n2. Parent B")),
+    ).toEqual([
+      "Plan",
+      "Outro",
+      "- x\n- y",
+      "1. Parent A",
+      "  1. Child A1",
+      "  1. Child A2",
+      "1. Parent B",
+    ]);
+
+    // After a nested bullet list, the moved numbered list stays numbered and nested
+    expect(
+      apply(
+        mk(),
+        add(
+          "- New bullet\n  1. in it\n\nThen\n\n1. Parent A\n1. Child A1\n2. Child A2\n2. Parent B",
+        ),
+      ),
+    ).toEqual([
+      "Plan",
+      "Outro",
+      "- New bullet",
+      "  1. in it",
+      "Then",
+      "1. Parent A",
+      "  1. Child A1",
+      "  1. Child A2",
+      "1. Parent B",
+    ]);
+
+    // After a paragraph with a marker-like second line, the moved numbered list stays numbered
+    expect(
+      apply(
+        mk(),
+        add(
+          "Price 2027\n- 5 is a loss\n\nThen\n\n1. Parent A\n1. Child A1\n2. Child A2\n2. Parent B",
+        ),
+      ),
+    ).toEqual([
+      "Plan",
+      "Outro",
+      "Price 2027",
+      "- 5 is a loss",
+      "Then",
+      "1. Parent A",
+      "  1. Child A1",
+      "  1. Child A2",
+      "1. Parent B",
+    ]);
+
+    // Nested numbered list converted to bullets keeps nesting and becomes bullets
+    expect(apply(mk(), add("- Parent A\n- Child A1\n- Child A2\n- Parent B"))).toEqual([
+      "Plan",
+      "Outro",
+      "- Parent A",
+      "  - Child A1",
+      "  - Child A2",
+      "- Parent B",
+    ]);
+  });
+
+  it("keeps nested mixed-kind siblings under their parent when moved as read", () => {
+    const mixed = noteOf(
+      bullets(
+        bulletItem("Parent", bullets(bulletItem("Child one")), tasks(task("Book venue", true))),
+      ),
+      words("Outro"),
+    );
+    expect(
+      apply(mixed, [
+        { kind: "remove", at: 0 },
+        { kind: "remove", at: 1 },
+        { kind: "remove", at: 2 },
+        { kind: "add", after: 3, text: "- Parent\n- Child one\n- [x] Book venue" },
+      ]),
+    ).toEqual(["Outro", "- Parent", "  - Child one", "  [x] Book venue"]);
+
+    // Adding an unmatched bullet between two nested tasks produces schema-valid nested lists
+    const tasksWithNew = noteOf(
+      bullets(bulletItem("Parent", tasks(task("Book venue", true), task("Send invites", true)))),
+      words("Outro"),
+    );
+    expect(
+      apply(tasksWithNew, [
+        { kind: "remove", at: 0 },
+        { kind: "remove", at: 1 },
+        { kind: "remove", at: 2 },
+        {
+          kind: "add",
+          after: 3,
+          text: "- Parent\n- [x] Book venue\n- New item\n- [x] Send invites",
+        },
+      ]),
+    ).toEqual(["Outro", "- Parent", "  [x] Book venue", "  - New item", "  [x] Send invites"]);
+  });
 });

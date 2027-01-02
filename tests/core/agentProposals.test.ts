@@ -1171,8 +1171,23 @@ describe("an outside agent's proposed changes (#352)", () => {
           },
         ],
       },
-    })) as { isError?: boolean };
+    })) as { isError?: boolean; content?: { text?: string }[] };
     expect(unknown.isError).toBe(true);
+    const repeated = (await codex.callTool({
+      name: "propose_changes",
+      arguments: {
+        mindId: mind.id,
+        version: named.version,
+        changes: [
+          {
+            paragraph: "¶1",
+            text: "Spring tides come twice a month [kept:1] as \\[note:1] says [note:1]. Twice [kept:1] [note:1].",
+          },
+        ],
+      },
+    })) as { isError?: boolean; content?: { text?: string }[] };
+    expect(repeated.isError).toBe(true);
+    expect(repeated.content?.[0]?.text).toMatch(/named twice/);
     structured<Proposed>(
       await codex.callTool({
         name: "propose_changes",
@@ -1182,7 +1197,7 @@ describe("an outside agent's proposed changes (#352)", () => {
           changes: [
             {
               paragraph: "¶1",
-              text: "Spring tides come twice a month [kept:1] as \\[note:1] says [note:1]. Twice [kept:1] [note:1].",
+              text: "Spring tides come twice a month [kept:1] as \\[note:1] says [note:1].",
             },
           ],
         },
@@ -1193,9 +1208,7 @@ describe("an outside agent's proposed changes (#352)", () => {
     expect(citationsIn(client)).toHaveLength(1);
     expect(nodesNamed(client, "footnote")).toBe(1);
     const line = shown(readMind(client).child(0)).replaceAll("\u2060", "");
-    expect(line).toBe(
-      `Spring tides come twice a month ${CITED} as [note:1] says ‹F›. Twice [kept:1] [note:1].`,
-    );
+    expect(line).toBe(`Spring tides come twice a month ${CITED} as [note:1] says ‹F›.`);
   });
 
   it("change no word they echo as it was, a bracket or a typed <removed> among them", async () => {

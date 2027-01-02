@@ -18,39 +18,41 @@ export function emphasisOfWithInline(
   source: string,
   inlineShowns?: readonly string[],
 ): { plain: string; looks: Look[] } | null {
-  const masked: string[] = [];
-  let text = source.replace(INLINE_PICTURE_RE, (whole) => {
+  let open = "\uE010";
+  while (source.includes(open)) open += "\uE010";
+  let close = "\uE011";
+  while (source.includes(close)) close += "\uE011";
+  const masked: { text: string; isLabel: boolean }[] = [];
+  const extras = inlineShowns?.length
+    ? [...new Set(inlineShowns)].filter((s) => s !== "").sort((a, b) => b.length - a.length)
+    : [];
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const combinedRe =
+    extras.length > 0
+      ? new RegExp(`${INLINE_PICTURE_RE.source}|${extras.map(escapeRe).join("|")}`, "g")
+      : new RegExp(INLINE_PICTURE_RE.source, "g");
+  const text = source.replace(combinedRe, (whole) => {
     const id = masked.length;
-    masked.push(whole);
-    return `\uE010${id}\uE011`;
+    INLINE_PICTURE_RE.lastIndex = 0;
+    const isPic = INLINE_PICTURE_RE.test(whole);
+    masked.push({ text: isPic ? whole : withoutEmphasisEscapes(whole), isLabel: !isPic });
+    return `${open}${id}${close}`;
   });
-  if (inlineShowns?.length) {
-    const extras = [...new Set(inlineShowns)].sort((a, b) => b.length - a.length);
-    for (const needle of extras) {
-      if (needle === "" || !text.includes(needle)) continue;
-      let at = text.indexOf(needle);
-      while (at >= 0) {
-        const id = masked.length;
-        masked.push(needle);
-        const token = `\uE010${id}\uE011`;
-        text = `${text.slice(0, at)}${token}${text.slice(at + needle.length)}`;
-        at = text.indexOf(needle, at + token.length);
-      }
-    }
-  }
   if (masked.length === 0) return emphasisOf(source);
   const parsed = emphasisOf(text);
   if (!parsed) return null;
   let plain = "";
   const looks: Look[] = [];
-  const tokenRe = /\uE010(\d+)\uE011/g;
+  const tokenRe = new RegExp(`${open}(\\d+)${close}`, "g");
   let cursor = 0;
   for (let m = tokenRe.exec(parsed.plain); m !== null; m = tokenRe.exec(parsed.plain)) {
     plain += parsed.plain.slice(cursor, m.index);
     for (let i = cursor; i < m.index; i++) looks.push(parsed.looks[i] ?? {});
-    const orig = masked[Number(m[1])] ?? "";
+    const slot = masked[Number(m[1])];
+    const orig = slot?.text ?? "";
+    const slotLook = slot?.isLabel ? (parsed.looks[m.index] ?? {}) : {};
     plain += orig;
-    for (let i = 0; i < orig.length; i++) looks.push({});
+    for (let i = 0; i < orig.length; i++) looks.push(slotLook);
     cursor = m.index + m[0].length;
   }
   plain += parsed.plain.slice(cursor);
@@ -140,14 +142,23 @@ const LITERAL_MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]/g;
  * footnote, or figure marker in `segments`, so `shownText` turns only the real node into a handle
  * and leaves a User's literal `[1]` untouched.
  */
+const emphasisSig = (attrs: Record<string, unknown> | undefined): string =>
+  `${attrs?.bold ? "b" : ""}${attrs?.italic ? "i" : ""}${attrs?.strike ? "s" : ""}${attrs?.code ? "c" : ""}`;
+
 export function literalMarkerCountsBefore(
   segments: readonly {
-    tokens: readonly { key: string; text?: string; node?: { name: string } }[];
+    tokens: readonly {
+      key: string;
+      text?: string;
+      attributes?: Record<string, unknown>;
+      node?: { name: string };
+    }[];
   }[],
 ): Map<string, number> {
   const seen = new Map<string, number>();
   const before = new Map<string, number>();
   let buf = "";
+  let prevSig = "";
   const flush = () => {
     if (buf === "") return;
     LITERAL_MARKER.lastIndex = 0;
@@ -160,6 +171,9 @@ export function literalMarkerCountsBefore(
   for (const seg of segments) {
     for (const tok of seg.tokens) {
       if (tok.text !== undefined) {
+        const sig = emphasisSig(tok.attributes);
+        if (buf !== "" && sig !== prevSig) flush();
+        prevSig = sig;
         buf += tok.text;
         continue;
       }
@@ -187,7 +201,12 @@ export function literalMarkerCountsBefore(
 export function replaceNodeMarkers(
   text: string,
   segments: readonly {
-    tokens: readonly { key: string; text?: string; node?: { name: string } }[];
+    tokens: readonly {
+      key: string;
+      text?: string;
+      attributes?: Record<string, unknown>;
+      node?: { name: string };
+    }[];
   }[],
   replace: (
     whole: string,

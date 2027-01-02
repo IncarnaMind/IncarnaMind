@@ -54,7 +54,16 @@ export function formulaSpanClose(
   if (ownDollars && /[\p{L}\p{N}]/u.test(text[at - 2] ?? "")) return -1;
   const found = closingDollar(text, at);
   if (found <= at || (nl !== -1 && found >= nl)) return -1;
-  if (ownDollars && !MATH_OPERATOR.test(text.slice(at, found))) return -1;
+  const body = text.slice(at, found);
+  if (
+    ownDollars &&
+    (!MATH_OPERATOR.test(body) ||
+      /[A-Za-z0-9_{]/.test(text[found + 1] ?? "") ||
+      /^\{[A-Za-z_]\w*\}/.test(body) ||
+      body.endsWith("/"))
+  ) {
+    return -1;
+  }
   return found;
 }
 

@@ -31,6 +31,7 @@ import {
 } from "../helpers/aiEditWalkChecks";
 import { parseNamedRead, planModelEdit } from "../helpers/aiEditWalkEdits";
 import { buildSeedNote } from "../helpers/aiEditWalkNote";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { boundEditor, typeText } from "../helpers/editor";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
@@ -216,6 +217,15 @@ describe("AI edit random walk", () => {
     const core = started.core;
     const folder = await core.createLibraryGroup({ name: "Walk", description: "AI edit walk" });
     const folderId = folder.id;
+    const sourceDir = await createSourceFolder();
+    const sourcePath = await writeSourceFile(
+      sourceDir,
+      "Baseline.md",
+      "Quarterly baseline targets remain steady across regional operations.",
+    );
+    const [addedDoc] = await addAndProcess(core, [sourcePath]);
+    if (!addedDoc) throw new Error("Walk source document was not added.");
+    await core.assignDocumentGroup(addedDoc.id, folderId);
     await core.setAgentsEnabled(true);
     const { launch } = await core.connectAgent({
       name: "WalkAgent",
@@ -223,6 +233,32 @@ describe("AI edit random walk", () => {
       propose: true,
     });
     const agent = await connectLegacyAgent(launch);
+    let freshCiteToken: string | undefined;
+    const searchRes = (await agent.callTool({
+      name: "search",
+      arguments: { query: "Quarterly baseline targets" },
+    })) as unknown as ToolAnswer;
+    const firstPassageId = (
+      searchRes.structuredContent?.passages as { passageId?: string }[] | undefined
+    )?.[0]?.passageId;
+    if (firstPassageId) {
+      const citeRes = (await agent.callTool({
+        name: "cite",
+        arguments: {
+          citations: [
+            {
+              passageId: firstPassageId,
+              quote: "Quarterly baseline targets remain steady",
+            },
+          ],
+        },
+      })) as unknown as ToolAnswer;
+      const token = (
+        citeRes.structuredContent?.citations as { cite?: string | null }[] | undefined
+      )?.[0]?.cite;
+      if (typeof token === "string" && token.startsWith("[cite:")) freshCiteToken = token;
+    }
+    expect(freshCiteToken).toMatch(/^\[cite:/);
     const stepByMind = new Map<string, string[]>();
     const collectedFaults: WalkFault[] = [];
     const editKindCounts: Record<string, number> = {};
@@ -283,7 +319,7 @@ describe("AI edit random walk", () => {
 
         for (let step = 1; step <= editCount; step++) {
           const read = await readNamed();
-          const edit = planModelEdit(read.parsed, rng, generated.lang);
+          const edit = planModelEdit(read.parsed, rng, generated.lang, undefined, freshCiteToken);
           if (!edit) break;
           editKindCounts[edit.kind] = (editKindCounts[edit.kind] ?? 0) + 1;
 
@@ -619,6 +655,15 @@ describe("AI edit random walk", () => {
         }
       }
       if (!COLLECT_PATH && !EXPLICIT_SEEDS) {
+        const succeededEdits = (statusCounts.applied ?? 0) + (statusCounts.waiting ?? 0);
+        expect(
+          succeededEdits,
+          `Too few edits succeeded across ${COUNT} seeds (${JSON.stringify(statusCounts)})`,
+        ).toBeGreaterThanOrEqual(Math.max(1, Math.floor(COUNT * 0.5)));
+        expect(
+          statusCounts.error ?? 0,
+          `Too many refused propose_changes calls across ${COUNT} seeds (${JSON.stringify(statusCounts)})`,
+        ).toBeLessThanOrEqual(Math.max(2, Math.ceil(COUNT * 0.02)));
         for (const [key, spec] of Object.entries(KNOWN_ISSUES) as [
           KnownIssueKey,
           KnownIssueSpec,

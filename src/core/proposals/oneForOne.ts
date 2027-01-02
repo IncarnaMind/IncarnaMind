@@ -15,6 +15,7 @@ import {
 } from "../agents/keptFormatting";
 import type { BlockKind } from "../api";
 import { kindBeside } from "./blockKinds";
+import { diffSteps } from "./diff";
 
 export interface OneForOneParagraph<T extends FormattingNewToken> {
   kind: BlockKind | "table" | null;
@@ -153,14 +154,41 @@ export function runOneForOne<
   const sharedUsed = used ?? new Set<FormattingOldToken>();
   if (match) {
     const matched = paragraphs[match.index];
-    // Reserve only the tokens matched to `matched` in the joint in-order pass so sibling halves
-    // keep their own occurrences instead of losing repeated words to `matched`.
+    // Reserve `jointSlots[match.index]` to preserve Note order across sibling paragraphs, swapping
+    // to the exact token `diffSteps` retains in place whenever `pairWith` keeps a differently
+    // formatted occurrence (e.g. a distinct link on a repeated word).
     const reserved = new Set<FormattingOldToken>();
     if (match.exact) {
       for (const token of segment.tokens) reserved.add(token);
-    } else {
-      for (const slot of jointSlots[match.index] ?? []) {
-        if (slot.matched) reserved.add(slot.matched);
+    } else if (matched) {
+      const jointMatched = (jointSlots[match.index] ?? []).map((slot) => slot.matched);
+      for (const tok of jointMatched) if (tok) reserved.add(tok);
+      const steps = diffSteps(
+        segment.tokens.map((t) => t.key),
+        matched.tokens.map((t) => t.key),
+      );
+      let oldAt = 0;
+      let newAt = 0;
+      for (const step of steps) {
+        if (step === "insert") {
+          newAt += 1;
+          continue;
+        }
+        if (step === "equal") {
+          const keptTok = segment.tokens[oldAt];
+          const jointTok = jointMatched[newAt];
+          if (
+            keptTok &&
+            jointTok &&
+            keptTok !== jointTok &&
+            JSON.stringify(keptTok.attributes ?? {}) !== JSON.stringify(jointTok.attributes ?? {})
+          ) {
+            reserved.delete(jointTok);
+            reserved.add(keptTok);
+          }
+          newAt += 1;
+        }
+        oldAt += 1;
       }
     }
     const sideUsed = new Set<FormattingOldToken>([...sharedUsed, ...reserved]);

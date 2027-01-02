@@ -91,6 +91,8 @@ export const messages = {
     "In {name}, a Citation sits between two dollar signs, which read as a formula: write it outside them.",
   "agents.propose.handle":
     "In {name}, {handle} isn’t a Citation or footnote kept from this call: keep each Citation’s and footnote’s handle once where it belongs, or leave it out.",
+  "agents.propose.handleDuplicate":
+    "In {name}, {handle} is named twice: keep each Citation’s and footnote’s handle once where it belongs, or leave it out.",
   "agents.propose.heldMostText":
     "It waits for the User in the note: it rewrites most of their own text, so they can choose Apply or Discard.",
   "agents.propose.heldMostTextWithEarlier":

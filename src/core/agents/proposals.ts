@@ -152,7 +152,9 @@ import {
   claimCitedFromRemovedPool,
   claimNewBlockHandle,
   createRewritePoolTracker,
+  handleContext,
   type KeptHandleKind,
+  keptCitationAt,
   markOwnRewriteHandles,
   noteRemovedKeeps,
   type PendingRewrite,
@@ -1415,6 +1417,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableGone"
       | "agents.propose.figureHandle"
       | "agents.propose.handle"
+      | "agents.propose.handleDuplicate"
       | "agents.propose.figureWords"
       | "agents.propose.figureShown"
       | "agents.propose.keptMoved"
@@ -1509,17 +1512,16 @@ function rewriteText(
         const kind = (match[1] ?? "kept") as KeptHandleKind;
         const resolved = resolveRewriteHandle({
           kind,
-          n: Number(match[2]),
-          context: part.slice(Math.max(0, match.index - 80), match.index + 80),
+          rawNumber: match[2] ?? "",
+          context: handleContext(part, match.index),
           selection,
           removedPool,
           once,
           claimPool: (k, num, ctx) => pool.claimHandle(k, num, ctx),
         });
         if (resolved.status === "resolved") out += resolved.marker;
-        else if (kind === "figure") refuseFigure(name, match[0]);
-        else if (resolved.status === "duplicate") out += inertBrackets(match[0]);
-        else refuseKeptHandle(name, match[0], false);
+        else if (resolved.status === "inert") out += inertBrackets(match[0]);
+        else refuseKeptHandle(name, match[0], false, resolved.duplicate);
         at = match.index + match[0].length;
       }
       return out + guardWords(plain(part.slice(at)));
@@ -1592,6 +1594,7 @@ export function newBlocks(
   keeps?: Keeps,
 ): {
   nodes: NodeJSON[];
+  markdown: string;
   cited: Attributes[];
   refused: VisualRefused[];
   kept: Kept;
@@ -1613,19 +1616,14 @@ export function newBlocks(
   };
   const holdHandles = (part: string): string =>
     part.replace(HANDLE, (handle, _kind, _num, offset: number) => {
-      const ctx = part.slice(Math.max(0, offset - 80), offset + 80);
+      const ctx = handleContext(part, offset);
       const res = claimNewBlockHandle(keeps, handle, ctx);
       if (res.status === "claimed") {
         handles.push({ ...res.keep, back: false });
         return heldKept(handles.length - 1);
       }
-      if (res.status === "duplicate")
-        return keeps?.strict
-          ? refuseHandle(name, handle)
-          : handle.startsWith("[figure:")
-            ? refuseFigure(name, handle)
-            : handle;
-      return refuseKeptHandle(name, handle, keeps?.strict === true);
+      if (res.status === "inert") return handle;
+      return refuseKeptHandle(name, handle, keeps?.strict === true, res.duplicate);
     });
   const tokens: { token: string; attributes: Attributes | null; held: number; back: number }[] = [];
   const held = new Map<string, number>();
@@ -1786,6 +1784,7 @@ export function newBlocks(
       : { nodes: placedTabs, stayed: [] };
   return {
     nodes: restored.nodes,
+    markdown: withPictures.text,
     cited,
     refused,
     stayed: restored.stayed,
@@ -2518,7 +2517,7 @@ function writeChanges(
         .filter((marker) => (/^\[[\^=]?/.exec(marker)?.[0] ?? "") === prefix)
         .map((marker) => Number(/\d+/.exec(marker)?.[0]) - 1);
     tallyKept(placed, part === "whole" ? element : selection, options.request, {
-      citations: numbers("[").flatMap((n) => selection.citations.slice(n, n + 1)),
+      citations: numbers("[").flatMap((n) => keptCitationAt(selection, n)),
       footnotes: numbers("[^").flatMap((n) => selection.footnotes.slice(n, n + 1)),
       figures: numbers("[=").flatMap((n) => selection.figures.slice(n, n + 1)),
     });
@@ -2594,7 +2593,7 @@ function writeChanges(
     );
     const [left] = made.refused;
     if (left) throw new ChangeRefused("agents.propose.visualKept", name, left);
-    const builtNodes = restoreMovedLists(made.nodes, [text], removedLists, usedMovedLists);
+    const builtNodes = restoreMovedLists(made.nodes, [made.markdown], removedLists, usedMovedLists);
     citedAnew.push(...made.cited);
     if (keeps && insertAroundKept(blocks, element, builtNodes, (s) => proposedBlocks(s, options)))
       continue;
@@ -2712,6 +2711,7 @@ function writeChanges(
       selection: { citations: [], footnotes: [], figures: [] },
       named: new Set<string>(),
     });
+    const markdowns: string[] = [];
     const rawNodes = texts.flatMap((text, index) => {
       const made = newBlocks(
         text,
@@ -2727,9 +2727,10 @@ function writeChanges(
       citedAnew.push(...made.cited);
       tallyBack(placed, made.kept, options.request);
       leftOut.push(...made.refused);
+      markdowns.push(made.markdown);
       return made.nodes;
     });
-    const nodes = restoreMovedLists(rawNodes, texts, removedLists, usedMovedLists);
+    const nodes = restoreMovedLists(rawNodes, markdowns, removedLists, usedMovedLists);
     // A tab is decided with the first Block it holds: an empty one would wait unseen.
     if (!options.checkpoint && !options.allowEmptyTab && emptyTab(nodes)) {
       throw new ChangeRefused("agents.propose.emptyTab", name);
@@ -2827,10 +2828,11 @@ function refuseFigure(name: string, handle: string): never {
   throw new ChangeRefused("agents.propose.figureHandle", name, null, { handle });
 }
 
-function refuseKeptHandle(name: string, handle: string, table: boolean): never {
+function refuseKeptHandle(name: string, handle: string, table: boolean, dup = false): never {
   if (handle.startsWith("[figure:")) refuseFigure(name, handle);
   if (table) refuseHandle(name, handle);
-  throw new ChangeRefused("agents.propose.handle", name, null, { handle });
+  const key = dup ? "agents.propose.handleDuplicate" : "agents.propose.handle";
+  throw new ChangeRefused(key, name, null, { handle });
 }
 
 function refuseFigureAsWords(

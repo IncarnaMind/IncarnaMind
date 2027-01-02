@@ -304,6 +304,7 @@ interface SpecialCounts {
   readonly image: number;
   readonly pageBreak: number;
   readonly duplicateIds: readonly string[];
+  readonly citationIds: ReadonlySet<string>;
 }
 
 function countSpecialNodes(doc: JSONContent): SpecialCounts {
@@ -358,7 +359,17 @@ function countSpecialNodes(doc: JSONContent): SpecialCounts {
     for (const child of node.content ?? []) walk(child);
   };
   walk(doc);
-  return { citation, footnote, inlineMath, blockMath, picture, image, pageBreak, duplicateIds };
+  return {
+    citation,
+    footnote,
+    inlineMath,
+    blockMath,
+    picture,
+    image,
+    pageBreak,
+    duplicateIds,
+    citationIds: seenCitIds,
+  };
 }
 
 function findUnevenTables(doc: JSONContent): string[] {
@@ -837,22 +848,42 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
     "image",
     "pageBreak",
   ] as const;
+  const droppedJoined = edit.droppedSentences.join("\n");
+  const droppedAllows = (key: (typeof specialKeys)[number]): boolean => {
+    if (edit.kind !== "shorten") return false;
+    const reported =
+      status === "waiting" ||
+      (typeof response.removed === "string" && response.removed.trim() !== "");
+    if (!reported) return false;
+    if (key === "citation") return /\[kept:\d+\]/.test(droppedJoined);
+    if (key === "footnote") return /\[note:\d+\]/.test(droppedJoined);
+    if (key === "inlineMath") return /\$[^$\n]+\$/.test(droppedJoined);
+    if (key === "image" || key === "picture") return /!\[[^\]]*\]\(/.test(droppedJoined);
+    return false;
+  };
   for (const key of specialKeys) {
-    if (afterSp[key] > beforeSp[key]) {
+    const added = key === "citation" ? (edit.expectedAddedCitations ?? 0) : 0;
+    const expected = beforeSp[key] + added;
+    if (afterSp[key] > expected) {
       push(
         "C5_special_duplicated",
-        `${key} count increased unexpectedly: before=${beforeSp[key]} after=${afterSp[key]}`,
+        `${key} count increased unexpectedly: before=${beforeSp[key]} expected=${expected} after=${afterSp[key]}`,
       );
-    } else if (afterSp[key] < beforeSp[key]) {
-      // Only acceptable if explicitly removed AND reported (or waiting)
-      const mentionedRemoved =
-        status === "waiting" ||
-        (typeof response.removed === "string" && response.removed.trim() !== "") ||
-        (Array.isArray(response.refused) && response.refused.length > 0);
-      if (!mentionedRemoved || edit.kind === "merge_two" || edit.kind === "move_section") {
+    } else if (afterSp[key] < expected) {
+      if (!droppedAllows(key)) {
         push(
           "C5_special_lost",
-          `${key} lost (${beforeSp[key]} -> ${afterSp[key]}) on ${edit.kind} (status=${status}, removed=${JSON.stringify(response.removed)})`,
+          `${key} lost (${beforeSp[key]} -> ${afterSp[key]}, expected=${expected}) on ${edit.kind} (status=${status}, removed=${JSON.stringify(response.removed)})`,
+        );
+      }
+    }
+  }
+  if ((edit.expectedAddedCitations ?? 0) > 0) {
+    for (const id of beforeSp.citationIds) {
+      if (!afterSp.citationIds.has(id)) {
+        push(
+          "C5_special_lost",
+          `Existing Citation id ${id} lost when adding fresh Citation on ${edit.kind}`,
         );
       }
     }

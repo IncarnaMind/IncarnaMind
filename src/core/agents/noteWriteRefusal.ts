@@ -24,6 +24,7 @@ const changeProblemOf: Partial<Record<ChangeRefused["key"], NoteWriteProblem>> =
   "agents.propose.unplaced": "citation",
   "agents.propose.tableHandle": "citation",
   "agents.propose.handle": "citation",
+  "agents.propose.handleDuplicate": "citation",
   "agents.propose.leftOut": "left-out",
   "agents.propose.misnamed": "paragraph",
   "agents.propose.typedTag": "preserve-text",

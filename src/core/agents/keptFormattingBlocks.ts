@@ -216,7 +216,7 @@ export function carryHunkFormatting<T extends FormattingNewToken>(
   used?: Set<FormattingOldToken>,
 ): T[] {
   if (added.length === 0) return [...added];
-  let out =
+  const out =
     removed.length > 0
       ? (carryKeptFormattingInTokens(removed, [added], keepEmphasis, {
           keepChecks: true,
@@ -224,25 +224,30 @@ export function carryHunkFormatting<T extends FormattingNewToken>(
         })[0] ?? [...added])
       : [...added];
   if (!extraOldTokens?.length) return out;
-  const idx: number[] = [];
-  const unmatched: T[] = [];
-  for (let i = 0; i < out.length; i++) {
-    const tok = out[i];
-    if (tok && !tok.kept && !tok.node) {
-      idx.push(i);
-      unmatched.push(tok);
+  const runs: T[][] = [];
+  const pieces: ({ kept: T } | { runIndex: number })[] = [];
+  let currentRun: T[] | null = null;
+  for (const tok of out) {
+    if (!tok.kept && !tok.node) {
+      if (!currentRun) {
+        currentRun = [];
+        pieces.push({ runIndex: runs.length });
+        runs.push(currentRun);
+      }
+      currentRun.push(tok);
+    } else {
+      currentRun = null;
+      pieces.push({ kept: tok });
     }
   }
-  if (unmatched.length === 0) return out;
-  const carried =
-    carryKeptFormattingInTokens(extraOldTokens, [unmatched], false, { used })[0] ?? unmatched;
-  out = [...out];
-  for (let i = 0; i < idx.length; i++) {
-    const at = idx[i];
-    const tok = carried[i];
-    if (at !== undefined && tok) out[at] = tok;
+  if (runs.length === 0) return out;
+  const carried = carryKeptFormattingInTokens(extraOldTokens, runs, false, { used });
+  const rebuilt: T[] = [];
+  for (const piece of pieces) {
+    if ("kept" in piece) rebuilt.push(piece.kept);
+    else rebuilt.push(...(carried[piece.runIndex] ?? runs[piece.runIndex] ?? []));
   }
-  return out;
+  return rebuilt;
 }
 
 export const withoutProposal = (node: NodeJSON): NodeJSON => ({

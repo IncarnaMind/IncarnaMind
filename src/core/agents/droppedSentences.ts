@@ -2,7 +2,9 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { unescapeTableCell } from "../../shared/markdownTables";
 import { comparableSentence, hasWords, sentenceSpans, wordsAt } from "../../shared/sentences";
 import { inDifferentLanguages } from "../documents/textLanguage";
+import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { plainWordsOf } from "../proposals/diff";
+import { inlineFormulaClose } from "../proposals/inlineFormula";
 import { paragraphStretches, plainWords } from "./access/changeParse";
 import { clip } from "./access/text";
 import type { SelectedInBlock } from "./askedChecks";
@@ -42,6 +44,33 @@ function sentencePieces(part: string): { raw: string; display: string }[] {
   return pieces;
 }
 
+const INLINE_PIC_RE = new RegExp(
+  String.raw`!\[[^\]\n]*\]\((?:${PICTURE_IN_NOTE}|${LEGACY_PICTURE_IN_NOTE})\)`,
+  "g",
+);
+
+function stripInlineFormulas(text: string): string {
+  if (!text.includes("$")) return text;
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "$" && text[i - 1] !== "\\") {
+      const close = inlineFormulaClose(text, i + 1, new Set(), true);
+      if (close > i + 1) {
+        out += " ";
+        i = close + 1;
+        continue;
+      }
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+const stripInlineArtifacts = (text: string) =>
+  stripInlineFormulas(text.replace(INLINE_PIC_RE, " "));
+
 function plainChangeText(
   change: Exclude<NamedChange, { kind: "remove" }>,
   inTable: ReadonlySet<number>,
@@ -50,7 +79,7 @@ function plainChangeText(
     change.kind === "rewrite" && inTable.has(change.at)
       ? unescapeTableCell(change.text)
       : change.text;
-  return plainWords(raw);
+  return plainWords(stripInlineArtifacts(raw));
 }
 
 function resultOf(
@@ -157,7 +186,7 @@ export function droppedSentences(
     ) {
       continue;
     }
-    const was = comparableSentence(plainWords(paragraph.text));
+    const was = comparableSentence(plainWords(stripInlineArtifacts(paragraph.text)));
     const now = comparableSentence(plainChangeText(change, inTable));
     if (was === "") continue;
     const pieces = sentencePieces(was);

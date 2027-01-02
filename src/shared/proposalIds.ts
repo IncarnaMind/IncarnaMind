@@ -22,13 +22,14 @@ const OWNED_NODES: ReadonlySet<string> = new Set([
 ]);
 
 export interface PendingIdSnapshot {
-  readonly accepted: ReadonlySet<Y.XmlElement>;
+  readonly standingBefore: ReadonlySet<Y.XmlElement>;
   readonly restored: ReadonlySet<Y.XmlElement>;
 }
 
 /**
- * Captures the live `Y.XmlElement` Citations, footnotes, and calculated figures currently inside
- * Proposals that `wanted` will accept (`proposalInsert`) or restore (`proposalDelete`).
+ * Captures standing Citations, footnotes, and calculated figures plus those inside Proposals that
+ * `wanted` will restore (`proposalDelete`). Tracking `standingBefore` ensures cloned accepted
+ * nodes (e.g. from `liftNested`) never steal the original ID from an unchanged standing node.
  */
 export function captureDecisionOwnedNodes(
   blocks: Y.XmlFragment,
@@ -36,29 +37,28 @@ export function captureDecisionOwnedNodes(
   outcome: "accept" | "reject",
   readAttr: (value: unknown) => ProposalAttribute | null,
 ): PendingIdSnapshot {
-  const accepted = new Set<Y.XmlElement>();
+  const standingBefore = new Set<Y.XmlElement>();
   const restored = new Set<Y.XmlElement>();
   const visit = (
     parent: Y.XmlFragment | Y.XmlElement,
-    inAccepted: boolean,
+    inProposal: boolean,
     inRestored: boolean,
   ) => {
     for (const child of parent.toArray()) {
       if (!(child instanceof Y.XmlElement)) continue;
       const attr = readAttr(child.getAttribute(PROPOSAL_ATTRIBUTE));
-      const nextAccepted =
-        inAccepted || (outcome === "accept" && attr?.kind === "insert" && wanted(attr));
+      const nextInProposal = inProposal || attr !== null;
       const nextRestored =
         inRestored || (outcome === "reject" && attr?.kind === "delete" && wanted(attr));
       if (OWNED_NODES.has(child.nodeName)) {
-        if (nextAccepted) accepted.add(child);
+        if (!nextInProposal) standingBefore.add(child);
         if (nextRestored) restored.add(child);
       }
-      visit(child, nextAccepted, nextRestored);
+      visit(child, nextInProposal, nextRestored);
     }
   };
   visit(blocks, false, false);
-  return { accepted, restored };
+  return { standingBefore, restored };
 }
 
 /**
@@ -94,9 +94,11 @@ export function deduplicateStandingIds(
     if (elements.length < 2) continue;
     let keeper = elements[0] as Y.XmlElement;
     if (outcome === "reject") {
-      keeper = elements.find((el) => snapshot.restored.has(el)) ?? keeper;
+      keeper =
+        elements.find((el) => snapshot.restored.has(el) || !snapshot.standingBefore.has(el)) ??
+        keeper;
     } else {
-      keeper = elements.find((el) => !snapshot.accepted.has(el)) ?? keeper;
+      keeper = elements.find((el) => snapshot.standingBefore.has(el)) ?? keeper;
     }
     for (const el of elements) {
       if (el !== keeper) el.setAttribute(BLOCK_ID_ATTRIBUTE, crypto.randomUUID());

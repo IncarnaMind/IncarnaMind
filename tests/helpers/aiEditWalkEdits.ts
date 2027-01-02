@@ -1,3 +1,4 @@
+import { detectOwnLanguage } from "../../src/core/documents/textLanguage";
 import { hasWords, sentenceSpans, wordsAt } from "../../src/shared/sentences";
 import { EN_NAMES, type WalkLang, ZH_NAMES } from "./aiEditWalkNote";
 
@@ -64,6 +65,7 @@ export interface PlannedEdit {
   readonly boldRemoved: boolean;
   readonly heavyRewrite: boolean;
   readonly expectedNoOp: boolean;
+  readonly expectedAddedCitations?: number;
 }
 
 const HELD_PREFIX = /^\((?:changes waiting|waiting|being written|等待确认|正在写入)[^)]*\)\s*/i;
@@ -368,6 +370,7 @@ export function planModelEdit(
   rng: Rng,
   lang: WalkLang,
   preferredKind?: EditKind,
+  freshCiteToken?: string,
 ): PlannedEdit | null {
   const editable = parsed.filter((b) => !b.held && b.kind !== "tableCell");
   const plainParas = editable.filter((b) => b.kind === "paragraph" && b.raw.trim() !== "");
@@ -451,10 +454,10 @@ export function planModelEdit(
             ) ?? []),
             ...(target.raw.match(/!\[[^\]]*\]\([^)]+\)/g) ?? []),
           ];
-          const base =
-            lang === "zh"
-              ? "本次调整重新梳理了执行节奏与预算边界，并将重点事项汇总供团队审核。"
-              : "This revision reframes the operating schedule and summarizes key items for review.";
+          const useZh = detectOwnLanguage(target.raw) === "Chinese";
+          const base = useZh
+            ? "本次调整重新梳理了执行节奏与预算边界，并将重点事项汇总供团队审核。"
+            : "This revision reframes the operating schedule and summarizes key items for review.";
           nextText = handles.length > 0 ? `${base} ${handles.join(" ")}` : base;
         }
         const styled = applyModelHabits(nextText, rng, {
@@ -462,11 +465,20 @@ export function planModelEdit(
           allowWhitespace: true,
           allowBulletStar: false,
         });
+        const origSents = splitSentences(
+          target.raw
+            .replace(/\[(?:kept|note):\d+\]/g, " ")
+            .replace(/!\[[^\]\n]*\]\([^)\n]+\)/g, " ")
+            .replace(
+              /\$(?:E = mc\^2|\\frac\{a\}\{b\}|r = 0\.115|\\sum_\{i=1\}\^\{n\} x_i)\$/g,
+              " ",
+            ),
+        );
         return {
           kind,
           habits: styled.habits,
           changes: [{ paragraph: target.name, text: styled.text }],
-          droppedSentences: [],
+          droppedSentences: heavy && origSents.length > 1 ? origSents : [],
           intentionalRemovals: [],
           boldRemoved: false,
           heavyRewrite: heavy,
@@ -540,7 +552,17 @@ export function planModelEdit(
         }
         if (pairs.length === 0) return null;
         const [a, b] = rng.pick(pairs);
-        const merged = `${a.raw.trimEnd()} ${b.raw.trimStart()}`;
+        let merged = `${a.raw.trimEnd()} ${b.raw.trimStart()}`;
+        let expectedAddedCitations: number | undefined;
+        if (freshCiteToken && /\[kept:\d+\]/.test(b.raw) && rng.next() < 0.7) {
+          const freshBit =
+            lang === "zh" ? `补充核对见${freshCiteToken}。` : `Cross-check ${freshCiteToken}.`;
+          merged =
+            rng.next() < 0.5
+              ? `${a.raw.trimEnd()} ${freshBit} ${b.raw.trimStart()}`
+              : `${a.raw.trimEnd()} ${b.raw.trimStart()} ${freshBit}`;
+          expectedAddedCitations = 1;
+        }
         return {
           kind,
           habits: [],
@@ -553,6 +575,7 @@ export function planModelEdit(
           boldRemoved: false,
           heavyRewrite: false,
           expectedNoOp: false,
+          ...(expectedAddedCitations ? { expectedAddedCitations } : {}),
         };
       }
 
@@ -689,19 +712,31 @@ export function planModelEdit(
         );
         if (anchorCandidates.length === 0) return null;
         const anchor = rng.pick(anchorCandidates);
+        let movedPara = p.raw;
+        let expectedAddedCitations: number | undefined;
+        if (freshCiteToken && /\[kept:\d+\]/.test(p.raw) && rng.next() < 0.7) {
+          const freshBit =
+            lang === "zh" ? `补充核对见${freshCiteToken}。` : `Cross-check ${freshCiteToken}.`;
+          movedPara =
+            rng.next() < 0.5
+              ? `${freshBit} ${p.raw.trimStart()}`
+              : `${p.raw.trimEnd()} ${freshBit}`;
+          expectedAddedCitations = 1;
+        }
         return {
           kind,
           habits: [],
           changes: [
             { paragraph: h.name, remove: true },
             { paragraph: p.name, remove: true },
-            { paragraph: `${anchor.name}+`, text: `${h.raw}\n\n${p.raw}` },
+            { paragraph: `${anchor.name}+`, text: `${h.raw}\n\n${movedPara}` },
           ],
           droppedSentences: [],
           intentionalRemovals: [h.name, p.name],
           boldRemoved: false,
           heavyRewrite: false,
           expectedNoOp: false,
+          ...(expectedAddedCitations ? { expectedAddedCitations } : {}),
         };
       }
 

@@ -8,7 +8,8 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { LIST_ITEMS, LISTS } from "../../shared/emptiedLists";
 import { plainSpaces } from "../../shared/plainSpaces";
-import { listMarker } from "../answers/markdownLines";
+import { markdownListItemKinds } from "../answers/markdown";
+import type { WrittenListItemKind } from "../answers/markdownLines";
 import { diffSteps, splitWords } from "../proposals/diff";
 
 export type ListType = "bulletList" | "orderedList" | "taskList";
@@ -104,23 +105,8 @@ function matchRemovedItem(
   return best;
 }
 
-interface WrittenLineKind {
-  readonly listType: ListType;
-  readonly checked?: boolean;
-}
-
-function writtenListKinds(texts: readonly string[]): WrittenLineKind[] {
-  const out: WrittenLineKind[] = [];
-  for (const text of texts) {
-    for (const line of text.split(/\r?\n/)) {
-      const marker = listMarker(line);
-      if (!marker) continue;
-      if (marker.ticked !== undefined) out.push({ listType: "taskList", checked: marker.ticked });
-      else if (/\d/.test(marker.marker)) out.push({ listType: "orderedList" });
-      else out.push({ listType: "bulletList" });
-    }
-  }
-  return out;
+function writtenListKinds(texts: readonly string[]): WrittenListItemKind[] {
+  return texts.flatMap((text) => markdownListItemKinds(text));
 }
 
 function countListItems(node: NodeJSON): number {
@@ -143,7 +129,7 @@ function rebuildFlatRun(
   run: readonly NodeJSON[],
   removed: readonly RemovedListItem[],
   used: Set<RemovedListItem>,
-  writtenKinds: readonly WrittenLineKind[],
+  writtenKinds: readonly WrittenListItemKind[],
   cursor: { i: number },
 ): NodeJSON[] {
   const entries: FlatEntry[] = [];
@@ -223,8 +209,10 @@ function rebuildFlatRun(
       content: [itemNode],
     };
 
-    if (top && top.depth < depth) {
-      top.lastItem.content = [...(top.lastItem.content ?? []), newList];
+    if (top && top.depth === depth) stack.pop();
+    const parent = stack.at(-1);
+    if (parent && parent.depth < depth) {
+      parent.lastItem.content = [...(parent.lastItem.content ?? []), newList];
       stack.push({ rootList, depth, listType, listNode: newList, lastItem: itemNode });
     } else {
       stack.length = 0;
@@ -255,12 +243,7 @@ export function restoreMovedLists(
   let i = 0;
   while (i < nodes.length) {
     const node = nodes[i] as NodeJSON;
-    if (!isListType(node.type)) {
-      out.push(node);
-      i += 1;
-      continue;
-    }
-    if (hasNestedList(node)) {
+    if (!isListType(node.type) || hasNestedList(node)) {
       cursor.i += countListItems(node);
       out.push(node);
       i += 1;

@@ -17,9 +17,15 @@ export interface TextRange {
   readonly end: number;
 }
 
+export interface WrittenListItemKind {
+  readonly listType: "bulletList" | "orderedList" | "taskList";
+  readonly checked?: boolean;
+}
+
 export interface MarkdownBlockRanges {
   readonly fenced: TextRange[];
   readonly inline: TextRange[];
+  readonly listItems?: WrittenListItemKind[];
 }
 
 /** The level the export writes above a list that starts a level deeper, which its indent alone can't say. */

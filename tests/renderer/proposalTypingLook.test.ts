@@ -316,17 +316,19 @@ test("commands keep real underline, strike, and colour elsewhere while caret sit
   expect(marksOnText(eReplace, "old renter terms")).toEqual(["strike"]);
   expect(marksOnText(eReplace, "must pay")).toEqual([TEXT_COLOR_MARK]);
 
-  // 2. Tidy
+  // 2. Tidy (Chinese typography rewrite so tidyNote actually modifies the Note)
   const eTidy = mountEditor([
     ...styledNoteWithProposal(),
     {
       type: "paragraph",
       attrs: { id: "p-messy" },
-      content: [{ type: "text", text: "Extra   spaces   here." }],
+      content: [{ type: "text", text: "中文English,测试", marks: [{ type: "underline" }] }],
     },
   ]);
   placeCaretInProposal(eTidy);
   tidyNote(eTidy);
+  expect(eTidy.state.doc.textContent).toContain("中文 English，测试");
+  expect(marksOnText(eTidy, "中文 English，测试")).toEqual(["underline"]);
   expect(marksOnText(eTidy, "the lease agreement")).toEqual(["underline"]);
   expect(marksOnText(eTidy, "old tenant terms")).toEqual(["strike"]);
   expect(marksOnText(eTidy, "must pay")).toEqual([TEXT_COLOR_MARK]);
@@ -357,12 +359,18 @@ test("commands keep real underline, strike, and colour elsewhere while caret sit
   expect(marksOnText(eList, "must pay")).toEqual([TEXT_COLOR_MARK]);
 
   const eTable = mountEditor(styledNoteWithProposal());
+  const firstEnd = eTable.state.doc.child(0).nodeSize;
   eTable.view.dispatch(
     eTable.state.tr.setSelection(
-      TextSelection.create(eTable.state.doc, 1, eTable.state.doc.content.size - 1),
+      TextSelection.create(eTable.state.doc, firstEnd + 1, eTable.state.doc.content.size - 1),
     ),
   );
   TURN_INTO.find((item) => item.id === "table")?.run(eTable);
+  let hasTable = false;
+  eTable.state.doc.descendants((node) => {
+    if (node.type.name === "table") hasTable = true;
+  });
+  expect(hasTable).toBe(true);
   expect(marksOnText(eTable, "the lease agreement")).toEqual(["underline"]);
   expect(marksOnText(eTable, "old tenant terms")).toEqual(["strike"]);
   expect(marksOnText(eTable, "must pay")).toEqual([TEXT_COLOR_MARK]);
@@ -394,4 +402,25 @@ test("commands keep real underline, strike, and colour elsewhere while caret sit
   expect(marksOnText(eReplace, "the lease agreement")).toEqual(["underline"]);
   expect(marksOnText(eReplace, "old renter terms")).toEqual(["strike"]);
   expect(marksOnText(eReplace, "must pay")).toEqual([TEXT_COLOR_MARK]);
+});
+
+test("typing that carries both spurious underline and proposalInsert strips underline after RemoveMarkStep cleanup", () => {
+  const editor = mountEditor(styledNoteWithProposal());
+  placeCaretInProposal(editor);
+  const pos = editor.state.selection.from;
+  const underlineMark = editor.state.schema.marks.underline?.create();
+  const insMark = editor.state.schema.marks[PROPOSAL_INSERT_MARK]?.create({
+    id: "p1",
+    request: "r1",
+    target: "t1",
+  });
+  if (!underlineMark || !insMark) throw new Error("Missing marks");
+  const tr = editor.state.tr.replaceWith(
+    pos,
+    pos,
+    editor.state.schema.text("typed", [underlineMark, insMark]),
+  );
+  tr.removeMark(pos, pos + 5, insMark.type);
+  editor.view.dispatch(tr);
+  expect(marksOnText(editor, "typed")).toEqual([]);
 });

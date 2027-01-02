@@ -3,9 +3,17 @@
  * call so a move (`remove` + `add`) or merge (`rewrite` + `remove`) carries each kept node once
  * with its original id intact.
  */
-import * as Y from "yjs";
-import { type CitingNodes, citationKey, citingKey, tally, tallyCiting } from "../proposals/placed";
+import type * as Y from "yjs";
 import type { Selection } from "../proposals/write";
+import type { KeptSelection } from "./movedKeepsTally";
+
+export {
+  type KeptSelection,
+  keptCitationAt,
+  type PendingRewrite,
+  tallyBack,
+  tallyKept,
+} from "./movedKeepsTally";
 
 export type KeptHandleKind = "note" | "kept" | "figure";
 
@@ -39,38 +47,66 @@ function overlapScore(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   return score;
 }
 
-export function hasHandleInPool(
+const hasInSelection = (sel: KeptSelection, kind: KeptHandleKind, n: number): boolean =>
+  (kind === "note"
+    ? sel.footnotes[n - 1]
+    : kind === "figure"
+      ? sel.figures[n - 1]
+      : sel.citations[n - 1]) !== undefined;
+
+export const handleContext = (part: string, at: number): string =>
+  part.slice(Math.max(0, at - 80), at).trim() || part.slice(at, at + 80);
+
+export const isLeadingZeroHandle = (rawNumber: string | undefined): boolean =>
+  rawNumber !== undefined && rawNumber.length > 1 && rawNumber.startsWith("0");
+
+const hasHandleInPool = (
   pool: readonly RemovedKeepsEntry[] | undefined,
   kind: KeptHandleKind,
   n: number,
+): boolean => Boolean(pool && n >= 1 && pool.some((e) => hasInSelection(e.selection, kind, n)));
+
+function poolBeatsOwn(
+  pool: readonly RemovedKeepsEntry[] | undefined,
+  ownPlain: string | undefined,
+  kind: KeptHandleKind,
+  n: number,
+  context: string,
 ): boolean {
-  if (!pool || n < 1) return false;
-  return pool.some((entry) =>
-    kind === "note"
-      ? entry.selection.footnotes[n - 1] !== undefined
-      : kind === "figure"
-        ? entry.selection.figures[n - 1] !== undefined
-        : entry.selection.citations[n - 1] !== undefined,
-  );
+  if (!pool?.length || !ownPlain || context === "") return false;
+  const key = handleKey(kind, n);
+  const ctxWords = wordSetOf(context);
+  if (ctxWords.size === 0) return false;
+  let bestPool = 0;
+  for (const e of pool) {
+    if (!e.named.has(key) && hasInSelection(e.selection, kind, n)) {
+      bestPool = Math.max(bestPool, overlapScore(e.words, ctxWords));
+    }
+  }
+  return bestPool > overlapScore(wordSetOf(ownPlain), ctxWords);
 }
 
 /** Resolves a `[kept:n]`, `[note:n]`, or `[figure:n]` handle in a paragraph rewrite. */
 export function resolveRewriteHandle(params: {
   kind: KeptHandleKind;
-  n: number;
+  rawNumber: string;
   context: string;
   selection: Selection;
   removedPool: readonly RemovedKeepsEntry[] | undefined;
   once: (marker: string) => string | null;
   claimPool: (kind: KeptHandleKind, n: number, context: string) => string | null;
-}): { status: "resolved"; marker: string } | { status: "duplicate" } | { status: "missing" } {
-  const { kind, n, context, selection, removedPool, once, claimPool } = params;
-  const existsOwn =
-    kind === "note"
-      ? selection.footnotes[n - 1] !== undefined
-      : kind === "figure"
-        ? selection.figures[n - 1] !== undefined
-        : selection.citations[n - 1] !== undefined;
+}):
+  | { status: "resolved"; marker: string }
+  | { status: "inert" }
+  | { status: "refuse"; duplicate: boolean } {
+  const { kind, rawNumber, context, selection, removedPool, once, claimPool } = params;
+  const n = Number(rawNumber);
+  const existsOwn = hasInSelection(selection, kind, n);
+  if (existsOwn && poolBeatsOwn(removedPool, selection.plain, kind, n, context)) {
+    const claimed = claimPool(kind, n, context);
+    const moved = claimed ? once(claimed) : null;
+    if (moved) return { status: "resolved", marker: moved };
+  }
   const own = existsOwn
     ? once(kind === "note" ? `[^${n}]` : kind === "figure" ? `[=${n}]` : `[${n}]`)
     : null;
@@ -78,8 +114,9 @@ export function resolveRewriteHandle(params: {
   const claimed = claimPool(kind, n, context);
   const moved = claimed ? once(claimed) : null;
   if (moved) return { status: "resolved", marker: moved };
-  if (existsOwn || hasHandleInPool(removedPool, kind, n)) return { status: "duplicate" };
-  return { status: "missing" };
+  const duplicate = existsOwn || hasHandleInPool(removedPool, kind, n);
+  if (duplicate && kind !== "figure" && isLeadingZeroHandle(rawNumber)) return { status: "inert" };
+  return { status: "refuse", duplicate };
 }
 
 /**
@@ -150,10 +187,9 @@ export function createRewritePoolTracker(
   removedPool: readonly RemovedKeepsEntry[] | undefined,
 ) {
   const snapshots = removedPool?.map((entry) => ({ ...entry, named: new Set(entry.named) }));
-  const addedCitations: Record<string, unknown>[] = [];
   const addedFootnotes: Y.XmlElement[] = [];
   const addedFigures: Y.XmlElement[] = [];
-  const movedCitations = new Set<number>();
+  const movedCitations = new Map<number, Record<string, unknown>>();
   const movedFootnotes = new Set<number>();
   let nextCitation = selection.citations.length;
   let nextFootnote = selection.footnotes.length;
@@ -165,8 +201,7 @@ export function createRewritePoolTracker(
       if (!claimed) return null;
       if (claimed.citation) {
         nextCitation += 1;
-        addedCitations.push(claimed.citation);
-        movedCitations.add(nextCitation);
+        movedCitations.set(nextCitation, claimed.citation);
         return `[${nextCitation}]`;
       }
       if (claimed.footnote) {
@@ -186,8 +221,7 @@ export function createRewritePoolTracker(
       const movedCited = claimCitedFromRemovedPool(snapshots, matches);
       if (!movedCited) return null;
       nextCitation += 1;
-      addedCitations.push(movedCited);
-      movedCitations.add(nextCitation);
+      movedCitations.set(nextCitation, movedCited);
       return `[${nextCitation}]`;
     },
     commit(): Selection {
@@ -198,12 +232,11 @@ export function createRewritePoolTracker(
           if (target && snap) for (const key of snap.named) target.named.add(key);
         }
       }
-      if (addedCitations.length === 0 && addedFootnotes.length === 0 && addedFigures.length === 0) {
+      if (movedCitations.size === 0 && addedFootnotes.length === 0 && addedFigures.length === 0) {
         return selection;
       }
       return {
         ...selection,
-        citations: [...selection.citations, ...addedCitations],
         footnotes: [...selection.footnotes, ...addedFootnotes],
         figures: [...selection.figures, ...addedFigures],
         ...(movedCitations.size > 0 && { movedCitations }),
@@ -232,22 +265,17 @@ export function markOwnRewriteHandles(
   }
 }
 
-export interface KeptSelection {
-  citations: Record<string, unknown>[];
-  footnotes: Y.XmlElement[];
-  figures: Y.XmlElement[];
-}
-
 export interface HandleKeeps {
   selection: KeptSelection;
   named: Set<string>;
   removedPool?: readonly RemovedKeepsEntry[];
+  strict?: boolean;
 }
 
 export type NewBlockHandleResult =
   | { readonly status: "claimed"; readonly keep: ClaimedKeep & { moved?: boolean } }
-  | { readonly status: "duplicate" }
-  | { readonly status: "missing" };
+  | { readonly status: "inert" }
+  | { readonly status: "refuse"; readonly duplicate: boolean };
 
 /** Resolves a `[kept:n]`, `[note:n]`, or `[figure:n]` handle from `keeps` or its `removedPool`. */
 export function claimNewBlockHandle(
@@ -256,9 +284,10 @@ export function claimNewBlockHandle(
   context = "",
 ): NewBlockHandleResult {
   const read = /^\[(note|kept|figure):(\d+)(?: [^\]\n]*)?\]$/.exec(handle);
-  if (!keeps || !read) return { status: "missing" };
+  if (!keeps || !read) return { status: "refuse", duplicate: false };
   const kind = (read[1] ?? "kept") as KeptHandleKind;
-  const n = Number(read[2]);
+  const rawNumber = read[2] ?? "";
+  const n = Number(rawNumber);
   const key = handleKey(kind, n);
   const own: ClaimedKeep =
     kind === "note"
@@ -267,14 +296,24 @@ export function claimNewBlockHandle(
         ? { figure: keeps.selection.figures[n - 1] }
         : { citation: keeps.selection.citations[n - 1] };
   const hasOwn = Boolean(own.footnote ?? own.citation ?? own.figure);
+  if (
+    hasOwn &&
+    !keeps.named.has(key) &&
+    poolBeatsOwn(keeps.removedPool, keeps.selection.plain, kind, n, context)
+  ) {
+    const moved = claimFromRemovedPool(keeps.removedPool, kind, n, context);
+    if (moved) return { status: "claimed", keep: { ...moved, moved: true } };
+  }
   if (hasOwn && !keeps.named.has(key)) {
     keeps.named.add(key);
     return { status: "claimed", keep: own };
   }
   const moved = claimFromRemovedPool(keeps.removedPool, kind, n, context);
   if (moved) return { status: "claimed", keep: { ...moved, moved: true } };
-  if (hasOwn || hasHandleInPool(keeps.removedPool, kind, n)) return { status: "duplicate" };
-  return { status: "missing" };
+  const duplicate = hasOwn || hasHandleInPool(keeps.removedPool, kind, n);
+  if (duplicate && !keeps.strict && kind !== "figure" && isLeadingZeroHandle(rawNumber))
+    return { status: "inert" };
+  return { status: "refuse", duplicate };
 }
 
 /** Records a removed paragraph's kept nodes into `pool` for section moves and merges. */
@@ -297,39 +336,4 @@ export function attachRemovedPool<K extends { removedPool?: readonly RemovedKeep
   if (removedPool.length === 0) return keeps;
   const base = keeps ?? empty?.();
   return base ? { ...base, removedPool } : undefined;
-}
-
-/** Puts what a change keeps by handle into `placed`. */
-export function tallyBack(placed: CitingNodes, kept: KeptSelection, request: string, by = 1): void {
-  for (const footnote of kept.footnotes) {
-    tally(placed, citingKey(footnote), by);
-    tallyCiting(placed, footnote, request, by);
-  }
-  for (const citation of kept.citations) tally(placed, citationKey(citation), by);
-  for (const figure of kept.figures) tally(placed, citingKey(figure), by);
-}
-
-/** Takes the citing nodes of what a change rewrites out of `placed`, and puts what it keeps back in. */
-export function tallyKept(
-  placed: CitingNodes,
-  rewritten: Y.XmlElement | KeptSelection,
-  request: string,
-  kept: KeptSelection,
-): void {
-  if (rewritten instanceof Y.XmlElement) tallyCiting(placed, rewritten, request, -1);
-  else tallyBack(placed, rewritten, request, -1);
-  tallyBack(placed, kept, request);
-}
-
-/** Queued single-paragraph rewrite resolved once every removal in the call has populated `removedPool`. */
-export interface PendingRewrite<P, K> {
-  at: number;
-  element: Y.XmlElement;
-  part: P;
-  selection: Selection;
-  keeps: K;
-  name: string;
-  text: string;
-  inAnyTable: boolean;
-  remove: boolean;
 }

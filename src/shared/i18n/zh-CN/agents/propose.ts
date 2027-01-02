@@ -86,6 +86,8 @@ export const messages = {
     "{name} 中有引用位于两个美元符号之间，会被当作公式：把它写在美元符号之外。",
   "agents.propose.handle":
     "{name} 中的 {handle} 不是本次调用保留的引用或脚注：每个引用和脚注的标记只保留一次，不需要时直接省去即可。",
+  "agents.propose.handleDuplicate":
+    "{name} 中的 {handle} 出现了两次：每个引用和脚注的标记只保留一次，不需要时直接省去即可。",
   "agents.propose.heldMostText":
     "它在笔记里等用户确认：这会改写用户自己写的大部分内容，由用户选择应用或放弃。",
   "agents.propose.heldMostTextWithEarlier":

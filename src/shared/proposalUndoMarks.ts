@@ -78,6 +78,49 @@ function subtractSpans(
   return rest;
 }
 
+function resolveRedoneSpans(
+  doc: Y.Doc,
+  spans: readonly ClockSpan[] | undefined,
+): ClockSpan[] | undefined {
+  if (!spans?.length) return undefined;
+  const out: ClockSpan[] = [];
+  const queue: ClockSpan[] = [...spans];
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const span = queue.pop();
+    if (!span || span.from >= span.to) continue;
+    const key = `${span.client}:${span.from}:${span.to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(span);
+    const structs = doc.store.clients.get(span.client);
+    if (!structs?.length) continue;
+    let lo = 0;
+    let hi = structs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const s = structs[mid];
+      if (s && s.id.clock + s.length <= span.from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < structs.length; i++) {
+      const struct = structs[i];
+      if (!struct || struct.id.clock >= span.to) break;
+      if (!(struct instanceof Y.Item) || !struct.redone) continue;
+      const overlapFrom = Math.max(span.from, struct.id.clock);
+      const overlapTo = Math.min(span.to, struct.id.clock + struct.length);
+      if (overlapFrom >= overlapTo) continue;
+      const offset = overlapFrom - struct.id.clock;
+      queue.push({
+        client: struct.redone.client,
+        from: struct.redone.clock + offset,
+        to: struct.redone.clock + offset + (overlapTo - overlapFrom),
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * Keeps `GENERATED_MARK` on surviving waiting insertions (`PROPOSAL_INSERT_MARK`) across Undo and
  * Redo, while honouring an explicit User "Mark as mine" on that waiting insertion when redone.
@@ -131,7 +174,8 @@ export function createPendingGeneratedGuard(manager: Y.UndoManager) {
         if (carried) explicitlyCleared.set(nextOppositeTop, carried);
       }
       if (lost.size === 0) return;
-      const skip = !isUndo && applied ? explicitlyCleared.get(applied) : undefined;
+      const skip =
+        !isUndo && applied ? resolveRedoneSpans(doc, explicitlyCleared.get(applied)) : undefined;
       const pending: { text: Y.XmlText; at: number; length: number }[] = [];
       for (const [text, spans] of lost) {
         if (text.doc !== doc || text._item?.deleted) continue;

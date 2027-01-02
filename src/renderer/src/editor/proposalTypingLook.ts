@@ -13,7 +13,7 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { ReplaceStep } from "@tiptap/pm/transform";
+import { RemoveMarkStep, ReplaceStep } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 import {
@@ -160,7 +160,7 @@ function insertedSpans(
       const step = tr.steps[stepIndex];
       const map = tr.mapping.maps[stepIndex];
       if (!step || !map) continue;
-      if (isMarkupOnlyStep(step)) {
+      if (isMarkupOnlyStep(step) || step instanceof RemoveMarkStep) {
         if (typedSelection) {
           selFrom = map.map(selFrom, -1);
           selTo = map.map(selTo, 1);

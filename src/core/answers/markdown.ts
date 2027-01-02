@@ -29,6 +29,7 @@ import {
   headingOf,
   indentOf,
   isBlank,
+  isOrdered,
   LIST_ITEM,
   type ListMarker,
   listMarker,
@@ -47,6 +48,7 @@ import {
   startsBlock,
   type TextRange,
   tablePending,
+  type WrittenListItemKind,
   withoutTrailingSpace,
 } from "./markdownLines";
 
@@ -92,6 +94,12 @@ export function markdownBlockRanges(source: string): MarkdownBlockRanges {
   if (!source.includes("`") && !source.includes("~~~")) return ranges;
   parseBlocks(splitSourceLines(source), false, false, ranges);
   return ranges;
+}
+
+export function markdownListItemKinds(source: string): WrittenListItemKind[] {
+  const ranges: MarkdownBlockRanges = { fenced: [], inline: [], listItems: [] };
+  parseBlocks(splitSourceLines(source.replace(/\r\n?/g, "\n")), false, false, ranges);
+  return ranges.listItems ?? [];
 }
 
 /** A line break written into a table cell, where a row can't break. */
@@ -472,6 +480,15 @@ function parseList(
         break;
       }
       i++;
+    }
+    if (ranges?.listItems) {
+      ranges.listItems.push(
+        item.ticked !== undefined
+          ? { listType: "taskList", checked: item.ticked }
+          : isOrdered(item.marker)
+            ? { listType: "orderedList" }
+            : { listType: "bulletList" },
+      );
     }
     const content = parseBlocks(
       itemLines,
