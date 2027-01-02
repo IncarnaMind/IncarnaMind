@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -212,6 +212,8 @@ for (const language of LANGUAGES) {
 
     const installed = await readFile(join(dataDir, "update-installed"), "utf8");
     expect(installed).toBe("9.9.0");
+    // testUpdater leaves the same binary version; retire the handoff as the updated binary would.
+    await rm(join(dataDir, "instance-update.json"), { force: true });
 
     // Relaunch app on same dataDir (simulating updated app starting)
     const after = await launchApp(dataDir);
@@ -437,6 +439,7 @@ for (const language of LANGUAGES) {
         await pointAndClick(run1.window, card1.getByTestId("update-action"));
         await waitForAppExit(run1.app);
         observations.restartedDuringFillAndCheck = existsSync(join(dataDir, "update-installed"));
+        await rm(join(dataDir, "instance-update.json"), { force: true });
       } else {
         await run1.app.close();
         observations.restartedDuringFillAndCheck = false;
