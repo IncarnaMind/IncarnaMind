@@ -7,94 +7,47 @@
  * one, so none is lost; a deleted Canvas waits in Recently deleted, and once it is deleted for good
  * the files no other version uses go too.
  */
-import { CANVAS_LIMITS, canvasFrameUrl } from "../../shared/canvases";
+import {
+  CANVAS_LIMITS,
+  type CanvasStorageDelta,
+  type CanvasStorageOutcome,
+  canvasFrameUrl,
+} from "../../shared/canvases";
 import type { CanvasFiles } from "../adapters";
-import type { AgentCitation } from "../agents/citations";
 import type { Canvas, CanvasFrame, CanvasVersionInfo } from "../api";
 import { hashBytes } from "../documents/files";
-import { isRecord, NotFoundError } from "../errors";
-import type { Database } from "../storage";
+import { NotFoundError } from "../errors";
 import { canvasFileType, fileNameOf } from "./fileTypes";
-import type { MarkerWords } from "./markers";
+import { createCanvasStorage } from "./storage";
+import { withCanvasStorage } from "./storageShim";
+import {
+  type CanvasCitation,
+  type CanvasesOptions,
+  type CanvasFileRecord,
+  type CanvasRow,
+  type CanvasVersion,
+  frameHost,
+  hashesOf,
+  isCitation,
+  isFile,
+  listOf,
+  type RefusedFile,
+  type StoredCanvas,
+  toCanvas,
+  type VersionInfoRow,
+  type VersionRow,
+} from "./types";
 
 export { canvasFileType, fileNameOf } from "./fileTypes";
-
-/** A file of a version, as the HTML refers to it by `name`. */
-export interface CanvasFileRecord {
-  name: string;
-  hash: string;
-  type: string;
-  size: number;
-}
-
-/** A Citation a version's text cites, as IncarnaMind minted it for the agent. */
-export type CanvasCitation = Omit<AgentCitation, "pairingId">;
-
-/** A Canvas with the pairing that published it, by which a Canvas in no Folder is reached. */
-export interface StoredCanvas extends Canvas {
-  pairingId: string;
-}
-
-export interface CanvasVersion {
-  number: number;
-  title: string;
-  html: string;
-  files: CanvasFileRecord[];
-  citations: CanvasCitation[];
-}
-
-/** Why a file an agent named was left out of a version. */
-export type FileRefusal =
-  | "unreadable"
-  | "too-large"
-  | "type"
-  | "name"
-  | "same-name"
-  | "too-many"
-  | "total";
-
-export interface RefusedFile {
-  path: string;
-  why: FileRefusal;
-}
-
-export interface CanvasesOptions {
-  db: Database;
-  /** Absent: this host keeps no Canvases, and publishing one is refused. */
-  files?: CanvasFiles;
-  now(): string;
-  newId(): string;
-  changed(canvases: Canvas[]): void;
-  /** How a version's markers read, from its Citations as they are now. */
-  markerWords(citations: readonly CanvasCitation[]): MarkerWords;
-}
-
-interface CanvasRow {
-  id: string;
-  title: string;
-  folder_id: string | null;
-  pairing_id: string;
-  agent: string;
-  version: number | bigint;
-  created_at: string;
-  published_at: string;
-}
-
-interface VersionRow {
-  number: number | bigint;
-  title: string;
-  html_hash: string;
-  files: string;
-  citations: string;
-}
-
-interface VersionInfoRow {
-  number: number | bigint;
-  title: string;
-  agent: string | null;
-  restored_from: number | bigint | null;
-  created_at: string;
-}
+export type {
+  CanvasCitation,
+  CanvasesOptions,
+  CanvasFileRecord,
+  CanvasVersion,
+  FileRefusal,
+  RefusedFile,
+  StoredCanvas,
+} from "./types";
 
 /** The showings kept at once; the oldest goes past it, and its window asks again. */
 const FRAMES_KEPT = 500;
@@ -106,50 +59,16 @@ const LIVE = `c.id, c.title, c.folder_id, c.pairing_id, c.agent, c.created_at,
     AS version
   FROM canvases c WHERE c.deleted_at IS NULL`;
 
-const toCanvas = (row: CanvasRow): StoredCanvas => ({
-  id: row.id,
-  title: row.title,
-  folderId: row.folder_id,
-  agent: row.agent,
-  version: Number(row.version),
-  createdAt: row.created_at,
-  updatedAt: row.published_at,
-  pairingId: row.pairing_id,
-});
-
-const listOf = <T>(json: string, keep: (value: unknown) => value is T): T[] => {
-  try {
-    const value: unknown = JSON.parse(json);
-    return Array.isArray(value) ? value.filter(keep) : [];
-  } catch {
-    return [];
-  }
-};
-
-const isFile = (each: unknown): each is CanvasFileRecord =>
-  isRecord(each) &&
-  typeof each.name === "string" &&
-  typeof each.hash === "string" &&
-  typeof each.type === "string" &&
-  typeof each.size === "number";
-
-const isCitation = (each: unknown): each is CanvasCitation =>
-  isRecord(each) &&
-  typeof each.token === "string" &&
-  typeof each.documentId === "string" &&
-  typeof each.quote === "string";
-
 const utf8 = new TextEncoder();
 const utf8Text = new TextDecoder();
 
-const frameHost = () =>
-  [...crypto.getRandomValues(new Uint8Array(16))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-
 export function createCanvases(options: CanvasesOptions) {
   const { db } = options;
-  const frames = new Map<string, { canvasId: string; number: number }>();
+  const storage = createCanvasStorage({ db, now: options.now, newId: options.newId });
+  const frames = new Map<
+    string,
+    { canvasId: string; number: number; readOnly: boolean; emptyStorage: boolean }
+  >();
 
   const list = (): StoredCanvas[] =>
     db.all<CanvasRow>(`SELECT ${LIVE} ORDER BY published_at DESC, c.rowid DESC`).map(toCanvas);
@@ -327,12 +246,6 @@ export function createCanvases(options: CanvasesOptions) {
     };
   };
 
-  /** The hashes of what versions keep: their HTML and files. */
-  const hashesOf = (rows: readonly { html_hash: string; files: string }[]) =>
-    new Set(
-      rows.flatMap((row) => [row.html_hash, ...listOf(row.files, isFile).map((f) => f.hash)]),
-    );
-
   /** Whether a version of a Canvas not deleted permanently keeps `hash`, as its HTML or a file. */
   const stillKept = (hash: string) =>
     db.get(
@@ -496,18 +409,29 @@ export function createCanvases(options: CanvasesOptions) {
     },
 
     /** Mints the address a window draws a live Canvas's version at: its newest without `number`. */
-    show(canvasId: string, number?: number): CanvasFrame {
+    show(
+      canvasId: string,
+      number?: number,
+      showOptions?: { readOnly?: boolean; emptyStorage?: boolean },
+    ): CanvasFrame {
       const canvas = requireCanvas(canvasId);
       const shown = number ?? canvas.version;
       if (!versionRow(canvasId, shown))
         throw new NotFoundError({ key: "error.canvas.versionNotFound" });
       const host = frameHost();
-      frames.set(host, { canvasId, number: shown });
+      const readOnly = showOptions?.readOnly ?? number !== undefined;
+      const emptyStorage = showOptions?.emptyStorage ?? false;
+      frames.set(host, { canvasId, number: shown, readOnly, emptyStorage });
       for (const old of frames.keys()) {
         if (frames.size <= FRAMES_KEPT) break;
         frames.delete(old);
       }
       return { url: canvasFrameUrl(host), version: shown };
+    },
+
+    /** Ends a single showing once it is no longer needed (for example after an unseen load probe). */
+    forget(host: string): void {
+      frames.delete(host);
     },
 
     /** Ends every showing as the core closes: a page still asking is answered nothing (#1741). */
@@ -542,7 +466,9 @@ export function createCanvases(options: CanvasesOptions) {
           new Set(citations.map((citation) => citation.token)),
           options.markerWords(citations),
         );
-        return { bytes: utf8.encode(marked), type: "text/html; charset=utf-8" };
+        const initial = frame.emptyStorage ? [] : storage.read(frame.canvasId);
+        const html = withCanvasStorage(marked, initial, !frame.readOnly);
+        return { bytes: utf8.encode(html), type: "text/html; charset=utf-8" };
       }
       let name: string;
       try {
@@ -570,6 +496,13 @@ export function createCanvases(options: CanvasesOptions) {
       const at = citations.findIndex((each) => each.token === token);
       const citation = citations[at];
       return citation ? { canvasId: frame.canvasId, citation, number: at + 1 } : null;
+    },
+
+    /** Applies a `localStorage` delta from a live writable showing; null for read-only or gone. */
+    writeStorage(host: string, delta: CanvasStorageDelta): CanvasStorageOutcome | null {
+      const frame = frames.get(host);
+      if (!frame || frame.readOnly || !get(frame.canvasId)) return null;
+      return storage.apply(frame.canvasId, delta);
     },
 
     /** Moves a live Canvas to Recently deleted at `at`, or NotFoundError. */

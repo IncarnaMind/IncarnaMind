@@ -17,7 +17,8 @@
       "!tests/fixtures/web",
       "!tests/fixtures/formats/*.html",
       "!tests/fixtures/pasted",
-      "!tests/fixtures/organize-fresh"
+      "!tests/fixtures/organize-fresh",
+      "!e2e/fixtures/canvases"
     ]
   },
   "formatter": {

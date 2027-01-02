@@ -28,6 +28,7 @@ export function apiDecksCanvases(
   | "deleteCanvas"
   | "canvasShowing"
   | "serveCanvas"
+  | "writeCanvasStorage"
   | "listAgentRequests"
   | "listAiOutputs"
   | "readAiOutputNoteSnapshot"
@@ -139,6 +140,7 @@ export function apiDecksCanvases(
     deleteCanvas: async (canvasId) => removeCanvas(canvasId),
     canvasShowing: (host) => canvases.showing(host),
     serveCanvas: (host, path) => canvases.served(host, path),
+    writeCanvasStorage: (host, delta) => canvases.writeStorage(host, delta),
     listAgentRequests: async (mindId) =>
       typeof mindId === "string" ? agents.requestsFor(mindId) : [],
     listAiOutputs: async () => aiOutputs.list(),

@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄钟</title>
+<style>
+  :root {
+    --focus: #e74c3c;
+    --short: #2ecc71;
+    --long: #3498db;
+    --bg: #fdf6f0;
+    --text: #333;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--text);
+    transition: background 0.4s;
+  }
+  .card {
+    width: min(420px, 92vw);
+    background: #fff;
+    border-radius: 20px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+    padding: 28px 24px 24px;
+    text-align: center;
+  }
+  .modes {
+    display: flex;
+    gap: 8px;
+    background: #f3f3f3;
+    border-radius: 12px;
+    padding: 4px;
+    margin-bottom: 24px;
+  }
+  .modes button {
+    flex: 1;
+    border: none;
+    background: transparent;
+    padding: 8px 4px;
+    border-radius: 9px;
+    font-size: 14px;
+    cursor: pointer;
+    color: #666;
+  }
+  .modes button.active {
+    background: #fff;
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+  }
+  .timer {
+    font-size: 88px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 2px;
+    margin: 8px 0 4px;
+  }
+  .label {
+    font-size: 16px;
+    color: #888;
+    margin-bottom: 24px;
+    min-height: 22px;
+  }
+  .controls {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+  }
+  .btn {
+    border: none;
+    border-radius: 999px;
+    padding: 12px 28px;
+    font-size: 17px;
+    font-weight: 600;
+    cursor: pointer;
+    color: #fff;
+    min-width: 120px;
+    transition: transform 0.1s, opacity 0.2s;
+  }
+  .btn:active { transform: scale(0.96); }
+  .btn.primary { background: var(--focus); }
+  .btn.secondary { background: #999; min-width: 90px; }
+  .btn:hover { opacity: 0.9; }
+  .stats {
+    margin-top: 26px;
+    font-size: 14px;
+    color: #666;
+    display: flex;
+    justify-content: space-between;
+    border-top: 1px solid #eee;
+    padding-top: 16px;
+  }
+  .stats b { color: var(--text); }
+  .dots { margin-top: 10px; min-height: 14px; font-size: 16px; letter-spacing: 4px; }
+  .settings {
+    margin-top: 16px;
+    font-size: 13px;
+    color: #888;
+  }
+  .settings input {
+    width: 52px;
+    padding: 4px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .flash { animation: flash 0.6s 3; }
+  @keyframes flash {
+    0%, 100% { background: #fff; }
+    50% { background: #ffe9c7; }
+  }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="modes">
+    <button data-mode="focus" class="active">专注</button>
+    <button data-mode="short">短休息</button>
+    <button data-mode="long">长休息</button>
+  </div>
+
+  <div class="timer" id="timer">25:00</div>
+  <div class="label" id="label">准备开始专注</div>
+
+  <div class="controls">
+    <button class="btn primary" id="startBtn">开始</button>
+    <button class="btn secondary" id="resetBtn">重置</button>
+  </div>
+
+  <div class="dots" id="dots"></div>
+
+  <div class="stats">
+    <span>今日完成：<b id="count">0</b> 个番茄</span>
+    <span>下一次长休息：<b id="untilLong">4</b> 个后</span>
+  </div>
+
+  <div class="settings">
+    专注 <input type="number" id="focusMin" min="1" max="120" value="25"> 分钟 ·
+    短休息 <input type="number" id="shortMin" min="1" max="60" value="5"> 分钟 ·
+    长休息 <input type="number" id="longMin" min="1" max="60" value="15"> 分钟
+  </div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const timerEl = $('timer');
+  const labelEl = $('label');
+  const startBtn = $('startBtn');
+  const resetBtn = $('resetBtn');
+  const countEl = $('count');
+  const untilLongEl = $('untilLong');
+  const dotsEl = $('dots');
+  const card = $('card');
+  const modeBtns = document.querySelectorAll('.modes button');
+
+  const COLORS = { focus: 'var(--focus)', short: 'var(--short)', long: 'var(--long)' };
+  const LABELS = { focus: '专注中，保持节奏', short: '短休息，放松一下', long: '长休息，好好歇歇' };
+  const LONG_EVERY = 4;
+
+  let mode = 'focus';
+  let remaining = 0;      // seconds
+  let endTime = 0;        // timestamp when current run ends
+  let running = false;
+  let tickId = null;
+  let doneInCycle = 0;    // focus sessions completed in current 4-cycle
+
+  const today = new Date().toDateString();
+  let stats = JSON.parse(localStorage.getItem('pomodoro-stats') || '{}');
+  if (stats.date !== today) stats = { date: today, count: 0 };
+
+  function minutesFor(m) {
+    const v = parseInt($(m === 'focus' ? 'focusMin' : m === 'short' ? 'shortMin' : 'longMin').value, 10);
+    return (isNaN(v) || v < 1) ? 1 : v;
+  }
+
+  function fmt(sec) {
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = (sec % 60).toString().padStart(2, '0');
+    return m + ':' + s;
+  }
+
+  function render() {
+    timerEl.textContent = fmt(remaining);
+    document.title = (running ? fmt(remaining) + ' · ' : '') + '番茄钟';
+    startBtn.textContent = running ? '暂停' : (remaining < minutesFor(mode) * 60 && remaining > 0 ? '继续' : '开始');
+    startBtn.style.background = getComputedStyle(document.documentElement).getPropertyValue('--focus');
+    startBtn.style.background = COLORS[mode] === 'var(--focus)' ? '#e74c3c' : COLORS[mode] === 'var(--short)' ? '#2ecc71' : '#3498db';
+    labelEl.textContent = LABELS[mode];
+    countEl.textContent = stats.count;
+    untilLongEl.textContent = LONG_EVERY - doneInCycle;
+    dotsEl.textContent = '🍅'.repeat(doneInCycle) + '⚪'.repeat(LONG_EVERY - doneInCycle);
+    modeBtns.forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  }
+
+  function setMode(m, autoStart = false) {
+    stop();
+    mode = m;
+    remaining = minutesFor(m) * 60;
+    render();
+    if (autoStart) start();
+  }
+
+  function tick() {
+    const left = Math.max(0, Math.round((endTime - Date.now()) / 1000));
+    remaining = left;
+    if (left <= 0) {
+      finish();
+      return;
+    }
+    render();
+  }
+
+  function start() {
+    if (running) return;
+    if (remaining <= 0) remaining = minutesFor(mode) * 60;
+    running = true;
+    endTime = Date.now() + remaining * 1000;
+    tickId = setInterval(tick, 250);
+    render();
+  }
+
+  function stop() {
+    running = false;
+    clearInterval(tickId);
+    tickId = null;
+  }
+
+  function beep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.3, 0.6].forEach(t => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.frequency.value = 880;
+        o.connect(g); g.connect(ctx.destination);
+        g.gain.setValueAtTime(0.2, ctx.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.25);
+        o.start(ctx.currentTime + t);
+        o.stop(ctx.currentTime + t + 0.25);
+      });
+    } catch (e) { /* 音频不可用时静默 */ }
+  }
+
+  function notify(text) {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification('番茄钟', { body: text });
+    }
+  }
+
+  function finish() {
+    stop();
+    beep();
+    card.classList.add('flash');
+    setTimeout(() => card.classList.remove('flash'), 2000);
+
+    if (mode === 'focus') {
+      stats.count += 1;
+      localStorage.setItem('pomodoro-stats', JSON.stringify(stats));
+      doneInCycle = (doneInCycle + 1) % LONG_EVERY;
+      const isLong = doneInCycle === 0;
+      notify(isLong ? '专注完成，去长休息吧！' : '专注完成，去短休息吧！');
+      setMode(isLong ? 'long' : 'short');
+    } else {
+      notify('休息结束，开始下一个番茄吧！');
+      setMode('focus');
+    }
+  }
+
+  startBtn.addEventListener('click', () => {
+    if (running) { stop(); render(); }
+    else {
+      if (Notification && Notification.permission === 'default') Notification.requestPermission();
+      start();
+    }
+  });
+
+  resetBtn.addEventListener('click', () => {
+    stop();
+    remaining = minutesFor(mode) * 60;
+    render();
+  });
+
+  modeBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
+  ['focusMin', 'shortMin', 'longMin'].forEach(id => {
+    $(id).addEventListener('change', () => {
+      if (!running) { remaining = minutesFor(mode) * 60; render(); }
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && e.target.tagName !== 'INPUT') {
+      e.preventDefault();
+      startBtn.click();
+    }
+  });
+
+  remaining = minutesFor('focus') * 60;
+  render();
+</script>
+</body>
+</html>

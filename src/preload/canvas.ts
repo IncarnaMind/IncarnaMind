@@ -13,14 +13,33 @@ import { ipcRenderer } from "electron";
 import {
   CANVAS_CHANNEL,
   CANVAS_IN_CHANNEL,
+  CANVAS_STORAGE_EVENT,
+  CANVAS_STORAGE_FLUSH_EVENT,
+  CANVAS_STORAGE_TAG,
   CANVAS_TEXT_LIMITS,
   type CanvasLine,
+  type CanvasStorageDelta,
+  mergeCanvasStorageDelta,
   readCanvasAsk,
+  readCanvasMessage,
 } from "../shared/canvases";
 
 const MARKER = "incarnamind-cite[data-token]";
 /** A chart: drawn on a canvas, or a picture drawn in SVG at least this big. */
 const CHART_SIZE = { width: 120, height: 80 };
+/** Changes to a Canvas's `localStorage` gather over this window so rapid writes stay well below the channel limit. */
+const STORAGE_GATHER_MS = 300;
+/** Keep headroom under main's 30/s limit so gathered storage updates never get dropped. */
+const PRELOAD_MESSAGES_A_SECOND = 25;
+
+let sentAt: number[] = [];
+
+function sendOut(message: unknown): void {
+  const now = Date.now();
+  sentAt = sentAt.filter((at) => now - at < 1000);
+  sentAt.push(now);
+  ipcRenderer.send(CANVAS_CHANNEL, message);
+}
 
 function pressed(event: Event): void {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
@@ -28,7 +47,7 @@ function pressed(event: Event): void {
   if (!marker) return;
   event.preventDefault();
   event.stopPropagation();
-  ipcRenderer.send(CANVAS_CHANNEL, { kind: "cite", token: marker.getAttribute("data-token") });
+  sendOut({ kind: "cite", token: marker.getAttribute("data-token") });
 }
 
 const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -99,8 +118,107 @@ window.addEventListener(
   true,
 );
 
+let pendingStorage: CanvasStorageDelta | null = null;
+let storageTimer: ReturnType<typeof setTimeout> | null = null;
+let lastStorageSentAt = 0;
+let pageHiding = false;
+
+function flushStorage(force = false): void {
+  if (storageTimer !== null) {
+    clearTimeout(storageTimer);
+    storageTimer = null;
+  }
+  const delta = pendingStorage;
+  if (!delta) return;
+  const now = Date.now();
+  sentAt = sentAt.filter((at) => now - at < 1000);
+  if (!force && sentAt.length >= PRELOAD_MESSAGES_A_SECOND) {
+    // Keep gathering until the 1-second window has room so no storage value is ever dropped.
+    const waitMs = Math.max(20, 1000 - (now - (sentAt[0] ?? now)) + 10);
+    storageTimer = setTimeout(() => flushStorage(false), waitMs);
+    return;
+  }
+  pendingStorage = null;
+  lastStorageSentAt = now;
+  sendOut({
+    kind: "storage",
+    clear: delta.clear,
+    changes: delta.changes,
+  });
+}
+
+function scheduleStorageFlush(): void {
+  if (!pendingStorage) return;
+  const elapsed = Date.now() - lastStorageSentAt;
+  if (elapsed >= STORAGE_GATHER_MS) {
+    flushStorage(false);
+    return;
+  }
+  if (storageTimer === null) {
+    storageTimer = setTimeout(() => flushStorage(false), STORAGE_GATHER_MS - elapsed);
+  }
+}
+
+window.addEventListener(
+  CANVAS_STORAGE_EVENT,
+  (event) => {
+    const target = event.target;
+    if (!(target instanceof Element) || target.tagName.toLowerCase() !== CANVAS_STORAGE_TAG) return;
+    const raw = target.textContent;
+    if (!raw) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const read = readCanvasMessage(parsed);
+    if ("dropped" in read || read.message.kind !== "storage") return;
+    pendingStorage = mergeCanvasStorageDelta(pendingStorage, {
+      clear: read.message.clear,
+      changes: read.message.changes,
+    });
+    if (pageHiding) flushStorage(true);
+    else scheduleStorageFlush();
+  },
+  true,
+);
+
+const flushTrusted = (event: Event) => {
+  if (event.isTrusted) flushStorage(true);
+};
+window.addEventListener(
+  "pagehide",
+  (event) => {
+    if (!event.isTrusted) return;
+    pageHiding = true;
+    flushStorage(true);
+  },
+  true,
+);
+window.addEventListener(
+  "pageshow",
+  (event) => {
+    if (event.isTrusted) pageHiding = false;
+  },
+  true,
+);
+window.addEventListener("beforeunload", flushTrusted, true);
+window.addEventListener("blur", flushTrusted, true);
+document.addEventListener(
+  "visibilitychange",
+  (event) => {
+    if (event.isTrusted && document.visibilityState === "hidden") flushStorage(true);
+  },
+  true,
+);
+
 ipcRenderer.on(CANVAS_IN_CHANNEL, (_event, value: unknown) => {
   const ask = readCanvasAsk(value);
-  if (ask?.kind === "read") ipcRenderer.send(CANVAS_CHANNEL, { kind: "text", ...pageText() });
+  if (ask?.kind === "read") sendOut({ kind: "text", ...pageText() });
   else if (ask?.kind === "show") show(ask.text);
+  else if (ask?.kind === "flush") {
+    window.dispatchEvent(new Event(CANVAS_STORAGE_FLUSH_EVENT));
+    flushStorage(true);
+  }
 });

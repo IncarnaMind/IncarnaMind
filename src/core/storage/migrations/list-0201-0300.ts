@@ -16,6 +16,7 @@ import { migration as m0215 } from "./0215-a-folder-half-linked-gets-its-folder"
 import { migration as m0216 } from "./0216-quotes-of-a-file-read-again";
 import { migration as m0217 } from "./0217-search-index-version";
 import { migration as m0218 } from "./0218-waiting-deck-suggestions";
+import { migration as m0219 } from "./0219-canvas-storage";
 import type { Migration } from "./types";
 
 export const migrations0201To0300: readonly Migration[] = [
@@ -37,4 +38,5 @@ export const migrations0201To0300: readonly Migration[] = [
   m0216,
   m0217,
   m0218,
+  m0219,
 ];

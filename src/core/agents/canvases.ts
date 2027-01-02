@@ -18,6 +18,7 @@ import {
 } from "../canvases";
 import { shownWithUserName, type UserNameOptions } from "../meetings/userName";
 import type { AdmittedPairing } from "./access";
+import { probeCanvasVersion } from "./canvasProbeResult";
 import { type CanvasRefusal, canvasRefusals } from "./canvasRefusals";
 import { AgentRefusedError, MAX_PATH_CHARS, NotReachedError, text, whole } from "./refusals";
 import { DEFAULT_RESULT_BOUND, fitWhile, type ResultBound } from "./resultBound";
@@ -53,6 +54,10 @@ export interface AgentCanvasPublished {
   /** Each `[cite:…]` its text cites, and whether it is one IncarnaMind gave this agent. */
   citations: { cite: string; found: boolean }[];
   refused: CanvasRefusal[];
+  /** Uncaught script errors met when opening the new version unseen; absent when clean. */
+  errors?: string[];
+  /** One plain line explaining the quoted `errors` above; absent when clean. */
+  errorNote?: string;
 }
 
 export interface AgentCanvasText {
@@ -77,7 +82,9 @@ export interface AgentCanvasListed {
 }
 
 export interface CanvasToolDeps {
-  canvases: Pick<Canvases, "list" | "get" | "version" | "publish" | "update">;
+  canvases: Pick<Canvases, "list" | "get" | "version" | "publish" | "update"> &
+    Partial<Pick<Canvases, "show" | "forget">>;
+  canvasProbe?: import("../adapters").CanvasLoadProbe;
   canvasChanged(change: AgentCanvasChange): void;
   /** How many calls of these Tools the pairing made that were done since `since` (ISO 8601, UTC). */
   doneSince(pairingId: string, tools: readonly AgentToolName[], since: string): number;
@@ -230,6 +237,9 @@ export function createCanvasTools(context: CanvasToolContext) {
       ? (await import("../canvases/markers")).withCanvasUserName(raw, who.name, who.options)
       : raw;
 
+  const probe = (canvasId: string, version: number) =>
+    probeCanvasVersion(deps.canvases, deps.canvasProbe, canvasId, version, t);
+
   return {
     publishCanvas(input: CanvasesInput): Promise<AgentCanvasPublished> {
       const named = nameTitle(typeof input?.title === "string" ? input.title.trim() : "");
@@ -278,6 +288,7 @@ export function createCanvasTools(context: CanvasToolContext) {
             files: names(files),
             citations: citations.told,
             refused: await canvasRefusals(t, refused, html),
+            ...(await probe(canvas.id, canvas.version)),
           },
           count: 1,
           documentIds: [],
@@ -393,6 +404,7 @@ export function createCanvasTools(context: CanvasToolContext) {
             files: names(updated.files),
             citations: citations?.told ?? [],
             refused: await canvasRefusals(t, updated.refused, html ?? null),
+            ...(await probe(canvas.id, updated.canvas.version)),
           },
           count: 1,
           documentIds: [],

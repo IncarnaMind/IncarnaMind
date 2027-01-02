@@ -21,6 +21,9 @@ export function forgetPurged(db: Database, at: string): void {
     `UPDATE canvases SET title = '', updated_at = ? WHERE purged_at IS NOT NULL AND title <> ''`,
     [at],
   );
+  db.run(
+    `DELETE FROM canvas_storage WHERE canvas_id IN (SELECT id FROM canvases WHERE purged_at IS NOT NULL)`,
+  );
   for (const table of ["library_groups", "tags"]) {
     db.run(
       `UPDATE ${table} SET name = '', description = '', updated_at = ?

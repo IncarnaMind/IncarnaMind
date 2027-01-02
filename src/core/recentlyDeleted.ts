@@ -191,6 +191,12 @@ function purge(
          WHERE id ${IN} AND deleted_at IS NOT NULL AND purged_at IS NULL)`,
       [at, list],
     );
+    db.run(
+      `DELETE FROM canvas_storage
+       WHERE canvas_id IN (SELECT id FROM canvases
+         WHERE id ${IN} AND deleted_at IS NOT NULL AND purged_at IS NULL)`,
+      [list],
+    );
   }
   db.run(
     `UPDATE ${TABLES[kind]} SET purged_at = ?, updated_at = ?

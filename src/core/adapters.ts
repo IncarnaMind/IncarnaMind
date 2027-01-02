@@ -222,6 +222,15 @@ export interface CanvasFiles {
 }
 
 /**
+ * Opens a newly published Canvas version once, unseen, under the same guards a shown Canvas has,
+ * returning up to three uncaught script errors met while opening (cut to 200 characters each).
+ * Absent on hosts without a renderer: `publish_canvas` and `update_canvas` then answer as now.
+ */
+export interface CanvasLoadProbe {
+  probe(url: string): Promise<string[]>;
+}
+
+/**
  * The Agent Skill's file in the folders agents read Skills from (#378, #3430): the one file at the
  * absolute path IncarnaMind names, never anything else of the User's home. The desktop app reads
  * and writes with Node (src/main/agentSkillFiles.ts).
@@ -1186,6 +1195,8 @@ export interface CoreAdapters {
   shell?: FileShell;
   /** Absent (tests that aren't about Canvases): an agent can't publish one (#3406). */
   canvasFiles?: CanvasFiles;
+  /** Absent on hosts without a renderer: newly published Canvases aren't opened to check for script errors. */
+  canvasProbe?: CanvasLoadProbe;
   /** Absent: no agent's Skill is written, brought up to date or removed (#3430). */
   agentSkillFiles?: AgentSkillFiles;
   /** Absent (tests that aren't about it): there is none to show. */
