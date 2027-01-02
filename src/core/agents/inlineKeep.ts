@@ -74,7 +74,7 @@ export function inlineNodeKey(
 
 /**
  * True when `text` contains a chart fence or any Markdown picture that does not match the
- * paragraph's own existing inline `"image"` nodes in order (by exact alt and source).
+ * paragraph's own existing inline `"image"` nodes (each matched at most once by exact alt and src).
  */
 export function hasExtraInlineVisual(
   element: Y.XmlElement,
@@ -91,21 +91,13 @@ export function hasExtraInlineVisual(
     }
   }
   if (sent.length > existing.length) return true;
-  let cursor = 0;
+  const remaining = [...existing];
   for (const picture of sent) {
-    let matched = false;
-    while (cursor < existing.length) {
-      const candidate = existing[cursor];
-      cursor += 1;
-      if (
-        candidate !== undefined &&
-        (candidate === picture.raw || legacyPictureOf(candidate) === picture.raw)
-      ) {
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) return true;
+    const at = remaining.findIndex(
+      (candidate) => candidate === picture.raw || legacyPictureOf(candidate) === picture.raw,
+    );
+    if (at < 0) return true;
+    remaining.splice(at, 1);
   }
   return false;
 }
