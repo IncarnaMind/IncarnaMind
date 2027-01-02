@@ -1373,7 +1373,7 @@ export async function showSettingsPage(window: Page, page: SettingsPage): Promis
 }
 
 /**
- * In Settings › AI, the agents to connect: unfolded with "Connect an agent…" or "Connect another
+ * In Settings › AI, the agents to connect: unfolded with "Connect an AI…" or "Connect another
  * agent…" when anything is set up already, open as it is when nothing is.
  */
 /**

@@ -234,6 +234,22 @@ test("finds Claude Code before it is installed and names each app to connect", a
     const list = settings.getByTestId("agents-list");
     await expect(list.locator("> *").last()).toHaveAttribute("data-testid", "custom-acp-row");
     await expect(settings.getByTestId("custom-acp-row")).not.toContainText("ACP");
+    // "Another program…" centers its + icon and Add… button vertically like the rows above it.
+    const customRow = settings.getByTestId("custom-acp-row");
+    await customRow.scrollIntoViewIfNeeded();
+    const customRowBox = await customRow.boundingBox();
+    const addBtnBox = await customRow.getByTestId("custom-acp-open").boundingBox();
+    const otherRow = list.locator('[data-client="other"]');
+    const otherRowBox = await otherRow.boundingBox();
+    const otherBtnBox = await otherRow.getByTestId("agent-connect").boundingBox();
+    expect(customRowBox && addBtnBox && otherRowBox && otherBtnBox).toBeTruthy();
+    if (customRowBox && addBtnBox && otherRowBox && otherBtnBox) {
+      const customBtnCenterOffset =
+        addBtnBox.y + addBtnBox.height / 2 - (customRowBox.y + customRowBox.height / 2);
+      const otherBtnCenterOffset =
+        otherBtnBox.y + otherBtnBox.height / 2 - (otherRowBox.y + otherRowBox.height / 2);
+      expect(Math.abs(customBtnCenterOffset - otherBtnCenterOffset)).toBeLessThanOrEqual(2);
+    }
     const names = await settings
       .getByTestId("agent-connect")
       .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
@@ -257,6 +273,19 @@ test("finds Claude Code before it is installed and names each app to connect", a
     await search.fill(language === "en" ? "Another program" : "其他程序");
     await expect(settings.getByTestId("custom-acp-open")).toBeVisible();
     await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+    for (const query of language === "en"
+      ? ["other", "command"]
+      : ["other", "command", "其他", "命令"]) {
+      await search.fill(query);
+      await expect(
+        settings.locator('[data-client="other"]'),
+        `${language}: ${query}`,
+      ).toBeVisible();
+      await expect(settings.getByTestId("custom-acp-open"), `${language}: ${query}`).toBeVisible();
+      await expect(settings.getByTestId("agents-list-none"), `${language}: ${query}`).toHaveCount(
+        0,
+      );
+    }
     await search.fill(language === "en" ? "Other agent" : "其他智能体");
     await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
     await search.fill("unknown app");
@@ -578,8 +607,8 @@ test("Claude Code connected and a model: Your AI first, then every job, Accounts
   await expect(settings.getByTestId("spending-cap-moved")).toBeVisible();
 });
 
-// protects=with a model and nothing connected, Your AI is its line and Connect an agent…, folded, which unfolds the list; fails_when=the list of agents is open above the model's sections or the line is missing
-test("a model only: Your AI is one line and Connect an agent…", async () => {
+// protects=with a model and nothing connected, Your AI is its line and Connect an AI…, folded, which unfolds the list; fails_when=the list of agents is open above the model's sections or the line is missing
+test("a model only: Your AI is one line and Connect an AI…", async () => {
   const window = await launch();
   await setUpModel(window);
   const settings = await openSettings(window, "ai");
@@ -593,7 +622,7 @@ test("a model only: Your AI is one line and Connect an agent…", async () => {
   await expect(settings.getByTestId("agents-list")).toHaveCount(0);
   await expect(settings.getByTestId("agents-programs")).toHaveCount(0);
   const connect = settings.getByTestId("agents-connect-another");
-  await expect(connect).toHaveText("Connect an agent…");
+  await expect(connect).toHaveText("Connect an AI…");
   await connect.click();
   await expect(
     settings.getByTestId("agents-programs-found").locator('[data-client="claude-code"]'),

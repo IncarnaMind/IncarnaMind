@@ -180,7 +180,7 @@ export function CustomAcpProgramRow({
       data-testid="custom-acp-row"
       data-configured={configured ? "true" : "false"}
       data-ticked={ticked ? "true" : "false"}
-      align="start"
+      align={configured ? "start" : "center"}
       leading={<AgentMark id={configured ? "custom-acp" : "other"} name={label} />}
       label={label}
       detail={

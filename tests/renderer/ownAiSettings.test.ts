@@ -274,11 +274,15 @@ describe("Settings › AI leads with Your AI (#3645)", () => {
     expect(outside.part("agent-pairing-missing")).toBeNull();
   });
 
-  test("a model only: its line and Connect an agent…, folded", async () => {
+  test("a model only: its line and Connect an AI…, folded", async () => {
     const { part, listed } = await yourAi(agents([]), MODEL);
     expect(part("ai-lede")).not.toBeNull();
     expect(listed()).toEqual([]);
-    expect(part("agents-connect-another")?.textContent).toBe("Connect an agent…");
+    expect(part("agents-connect-another")?.textContent).toBe("Connect an AI…");
+    await unmount?.();
+    unmount = null;
+    const zh = await yourAi(agents([]), MODEL, "zh-CN");
+    expect(zh.part("agents-connect-another")?.textContent).toBe("连接 AI…");
   });
 
   test("connecting turned off: the switch shows, off, beside the agent it holds back", async () => {
