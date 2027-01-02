@@ -92,16 +92,6 @@ export function withheldFigureOf(
     : undefined;
 }
 
-/** Withheld-figure and Analysis-table callback for named Note reads/writes behind a wall; undefined when open. */
-export function agentWithheldFigureFor(
-  mindId: string,
-  wall: AgentWallDeps,
-  documents: readonly { id: string; contentHash: string }[],
-  t: Translate,
-): ((element: Y.XmlElement) => string | null) | undefined {
-  return withheldFigureOf(agentWallWritingFor(mindId, wall, documents, t));
-}
-
 /** What stands in for a comparison table row's Document name behind a wall; undefined when visible. */
 export function withheldComparisonRowName(
   documentId: string,

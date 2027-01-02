@@ -68,34 +68,10 @@ export function setOrigins(doc: Y.Doc, blockIds: readonly string[], origin: Bloc
 }
 
 /**
- * Gives Blocks the origin of `request`'s change, keeping the origin each had before, which
- * rejecting that change in the Block puts back (`restoreOrigins`).
- */
-export function setOriginsOf(
-  doc: Y.Doc,
-  request: string,
-  blockIds: readonly string[],
-  origin: BlockOrigin,
-): void {
-  const origins = originsOf(doc);
-  const replaced = replacedOf(doc);
-  const kept = replaced.get(request);
-  const before: Record<string, unknown> = isRecord(kept) ? { ...kept } : {};
-  for (const blockId of blockIds) {
-    if (origins.has(blockId) && !(blockId in before)) before[blockId] = origins.get(blockId);
-  }
-  doc.transact(() => {
-    if (Object.keys(before).length > 0) replaced.set(request, before);
-    givenOf(doc).set(request, { from: origin.from, question: origin.question });
-    setOrigins(doc, blockIds, origin);
-  });
-}
-
-/**
- * Puts back in each of these Blocks the origin it had before all of `requests` changed it
- * (`setOriginsOf`), in the caller's transaction. It walks back from the Block's origin through the
- * request that gave it, so the order the requests stand in doesn't matter (#4612). A request from
- * an older version, which kept no record of what it gave, is followed when no other one matches.
+ * Puts back in each of these Blocks the origin it had before all of `requests` changed it, in the
+ * caller's transaction. It walks back from the Block's origin through the request that gave it, so
+ * the order the requests stand in doesn't matter (#4612). A request from an older version, which
+ * kept no record of what it gave, is followed when no other one matches.
  */
 export function restoreOrigins(
   doc: Y.Doc,

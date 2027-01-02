@@ -34,7 +34,6 @@ import {
   safeSlice,
 } from "../../src/core/agents/resultBound";
 import { createAgentWorkings, keepStoredReport } from "../../src/core/agents/workings";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   AGENT_TOOLS,
   ALL_SHARED_ID,
@@ -64,6 +63,7 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { agentAccessWith } from "../helpers/fakeAgentAccess";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";

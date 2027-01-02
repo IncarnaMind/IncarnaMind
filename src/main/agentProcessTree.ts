@@ -7,7 +7,6 @@
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { stopProcessTree } from "./processControl";
 import {
   createProcessRecordWriter,
   isOwnRecord,
@@ -15,6 +14,7 @@ import {
   readProcessRecord,
 } from "./agentProcessRecords";
 import { endOnWindows, leftOnWindows, listOnWindows } from "./leftRunsWindows";
+import { stopProcessTree } from "./processControl";
 import { createPausedCadence, TREE_EVERY_MS } from "./processTreeCadence";
 
 /** How long a run asked to end may take to end what it started, before all of it is killed. */

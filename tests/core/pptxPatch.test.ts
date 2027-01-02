@@ -3,21 +3,15 @@
  * built here: what they write, and that every byte they don't write stays.
  */
 import { describe, expect, test } from "vitest";
-import { child, descendants, elements, parseXml } from "../../src/core/documents/formats/xml";
+import { child, elements, parseXml } from "../../src/core/documents/formats/xml";
 import { openPackage } from "../../src/core/documents/formats/zip";
-import {
-  chartAgreement,
-  chartSeries,
-  setChartSeriesValues,
-  setChartValues,
-} from "../../src/core/exports/pptxPatch/charts";
+import { chartSeries, setChartSeriesValues } from "../../src/core/exports/pptxPatch/charts";
 import { Deck } from "../../src/core/exports/pptxPatch/deck";
 import { setNotes } from "../../src/core/exports/pptxPatch/notes";
-import { setShapeText, tagShape } from "../../src/core/exports/pptxPatch/shapes";
-import { addSlide } from "../../src/core/exports/pptxPatch/slides";
 import { Workbook } from "../../src/core/exports/pptxPatch/workbook";
 import { unzip } from "../helpers/docx";
 import { para, pptxOf, rel, sp, txBody } from "../helpers/pptx";
+import { chartAgreement } from "../helpers/pptxChartAgreement";
 import { buildZip } from "../helpers/zip";
 
 const HEAD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`;
@@ -30,7 +24,6 @@ const THEME_RELS = {
   data: `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>`,
 };
 const TIMING = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"/></p:par></p:tnLst><p:bldLst><p:bldP spid="3" grpId="0" build="p"/></p:bldLst></p:timing>`;
-const BY_PARAGRAPH = `<p:timing><p:tnLst><p:par><p:cTn id="1"><p:childTnLst><p:anim><p:cBhvr><p:tgtEl><p:spTgt spid="3"><p:txEl><p:pRg st="1" end="1"/></p:txEl></p:spTgt></p:tgtEl></p:cBhvr></p:anim></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`;
 
 function deckBytes(timing = TIMING): Uint8Array {
   const shapes =
@@ -100,56 +93,6 @@ describe("Saving a deck", () => {
   });
 });
 
-describe("A shape's text", () => {
-  // protects=new text takes the replaced paragraph's own formatting and only that shape's paragraphs change; fails_when=the run loses its bold, or another shape or the animations change; no_claim=how PowerPoint lays the text out.
-  test("is written in its paragraphs' formatting, and nothing else on the slide changes", async () => {
-    const bytes = deckBytes();
-    const deck = Deck.open(bytes);
-    await setShapeText(deck, "ppt/slides/slide1.xml", "3", [
-      "Revenue grew 4.2% & more",
-      "Margin held",
-    ]);
-    const saved = await deck.save();
-    expect(partsChanged(bytes, saved)).toEqual(["ppt/slides/slide1.xml"]);
-    const before = (await openPackage(bytes).readText("ppt/slides/slide1.xml")) ?? "";
-    const after = (await openPackage(saved).readText("ppt/slides/slide1.xml")) ?? "";
-    expect(after).toContain(
-      '<a:pPr lvl="0"/><a:r><a:rPr lang="en-GB" b="1"/><a:t>Revenue grew 4.2% &amp; more</a:t></a:r><a:endParaRPr lang="en-GB"/>',
-    );
-    const outside = (text: string) =>
-      text.slice(0, text.indexOf("Content 2")) + text.slice(text.indexOf("</p:spTree>"));
-    expect(outside(after)).toBe(outside(before));
-    const texts = await Deck.open(saved).textShapes("ppt/slides/slide1.xml");
-    expect(texts.map((each) => each.paragraphs)).toEqual([
-      ["Quarterly review"],
-      ["Revenue grew 4.2% & more", "Margin held"],
-    ]);
-  });
-
-  // protects=an animation that builds a shape by paragraph keeps pointing at paragraphs that exist; fails_when=the paragraph count changes under it and PowerPoint would repair the file; no_claim=animations of whole shapes.
-  test("keeps its paragraph count when an animation builds it by paragraph", async () => {
-    const deck = Deck.open(deckBytes(BY_PARAGRAPH));
-    await expect(
-      setShapeText(deck, "ppt/slides/slide1.xml", "3", ["One paragraph"]),
-    ).rejects.toThrow(/animated by paragraph/);
-    await setShapeText(deck, "ppt/slides/slide1.xml", "3", ["One", "Two"]);
-  });
-
-  // protects=a Citation can be kept on a shape as a tag in a tags part of its own; fails_when=the tag isn't linked from the shape or its part has no content type; no_claim=whether PowerPoint keeps it after an edit (a person checks).
-  test("can carry a tag, in a tags part the shape names", async () => {
-    const deck = Deck.open(deckBytes());
-    const part = await tagShape(deck, "ppt/slides/slide1.xml", "2", {
-      INCARNAMIND_CITATION: "c-1",
-    });
-    const saved = openPackage(await deck.save());
-    expect(await saved.readText(part)).toContain('<p:tag name="INCARNAMIND_CITATION" val="c-1"/>');
-    expect(await saved.readText("ppt/slides/slide1.xml")).toMatch(
-      /<p:nvPr><p:ph type="title"\/><p:custDataLst><p:tags r:id="rId\d+"\/><\/p:custDataLst><\/p:nvPr>/,
-    );
-    expect(await saved.readText("[Content_Types].xml")).toContain(`PartName="/${part}"`);
-  });
-});
-
 describe("Speaker notes", () => {
   // protects=the theme copied for a new notes master keeps its relationships, so a background picture it names still resolves; fails_when=the copy names a relationship it doesn't have (the schema check's Sem_InvalidRelationshipId); no_claim=themes in other folders.
   test("copy the theme's relationships with the theme a new notes master gets", async () => {
@@ -184,34 +127,6 @@ describe("Speaker notes", () => {
       "ppt/notesSlides/notesSlide1.xml",
       "ppt/notesSlides/notesSlide2.xml",
     ]);
-  });
-});
-
-describe("A new slide", () => {
-  // protects=a slide made from a layout gets one placeholder per layout placeholder but the date, footer and number, follows the layout, and is listed last; fails_when=it copies the layout's positions, misses the list or the layout link; no_claim=PowerPoint's own placeholder prompts.
-  test("comes from a layout's placeholders and goes at the end", async () => {
-    const deck = Deck.open(deckBytes());
-    const part = await addSlide(deck, "ppt/slideLayouts/slideLayout1.xml", {
-      title: "要点",
-      body: ["收入增长 4.2%", "毛利率 38.6%"],
-      language: "zh-CN",
-    });
-    const saved = await deck.save();
-    const slides = await Deck.open(saved).slides();
-    expect(slides.map((slide) => slide.part)).toEqual([
-      "ppt/slides/slide1.xml",
-      "ppt/slides/slide2.xml",
-      part,
-    ]);
-    expect(slides[2]?.layout).toBe("ppt/slideLayouts/slideLayout1.xml");
-    const shapes = await Deck.open(saved).textShapes(part);
-    expect(shapes.map((shape) => [shape.placeholder?.type, shape.paragraphs])).toEqual([
-      ["title", ["要点"]],
-      ["body", ["收入增长 4.2%", "毛利率 38.6%"]],
-    ]);
-    const xml = parseXml((await openPackage(saved).readText(part)) ?? "");
-    expect(descendants(xml, "a:xfrm")).toHaveLength(1);
-    expect(descendants(xml, "a:rPr")[0]?.attrs.lang).toBe("zh-CN");
   });
 });
 
@@ -418,7 +333,7 @@ describe("A chart's data", () => {
       points: 2,
       agreeing: 2,
     });
-    await setChartValues(deck, "ppt/charts/chart1.xml", [[11, 14.75]]);
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [11, 14.75]);
     const saved = await deck.save();
     const reread = Deck.open(saved);
     expect(

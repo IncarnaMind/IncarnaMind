@@ -7,9 +7,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText } from "../helpers/agents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type Handed, handOver, NORTH, refusal, started, structured } from "../helpers/handedFiles";
 import { plainDeck } from "../helpers/pptx";

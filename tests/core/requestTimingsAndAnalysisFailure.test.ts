@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { AnalysisRuntime, CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import { parseTurnSteps, persistedStepsOf } from "../../src/core/agents/persistedSteps";
-import { createFakeAnalysisRuntime, FAKE_PYTHON } from "../../src/core/analysis/fake";
 import type { NoteDoing, NoteStep, NoteTurnEvent } from "../../src/core/api";
 import { createScrubber } from "../../src/main/crashScrubber";
 import { createFileLogger, createLogFile, LOG_FILE, logsFolder } from "../../src/main/log";
@@ -18,6 +17,7 @@ import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/ag
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime, FAKE_PYTHON } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";

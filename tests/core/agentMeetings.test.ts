@@ -8,7 +8,6 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { formatFullDateTime } from "../../src/shared/dates";
@@ -27,6 +26,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { until } from "../helpers/transcription";
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;

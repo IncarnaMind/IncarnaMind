@@ -9,7 +9,6 @@ import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, onTestFinished, test } from "vitest";
 import type { CheckDecisionModel, CheckMindInput, Core, Reranker } from "../../src/core";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   type PassageScores,
   type Reading,
@@ -24,6 +23,7 @@ import { createMemoryKeychain, createTempDataFolder, startCore } from "../helper
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import {

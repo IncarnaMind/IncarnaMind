@@ -10,11 +10,11 @@ import type {
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
 } from "../core/agents/claudeCodeInstaller";
-import { stopProcessTree } from "./processControl";
 import { mentionsMissingGitBash } from "../shared/claudeCodeGitBash";
 import { createCommandFinder, envValue, localClaudeBinaryPath } from "./claudeBinary";
 import { parseClaudeAuthStatusJson } from "./claudeCodeGitBash";
 import { claudeVersionsDir, installedByAnthropic } from "./claudeCodeOwnCopy";
+import { stopProcessTree } from "./processControl";
 
 /** Official unmodified Anthropic Claude Code installer URLs over HTTPS (#3638). */
 const MAC_LINUX_INSTALLER_URL = "https://claude.ai/install.sh";

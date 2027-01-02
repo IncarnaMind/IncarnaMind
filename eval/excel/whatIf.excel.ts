@@ -27,7 +27,6 @@ import {
   sameValue,
   WorkbookEngine,
 } from "../../src/core/workbooks/recalculate";
-import { whatIf } from "../../src/core/workbooks/trace";
 import {
   blankCellsWorkbook,
   dcfWorkbook,
@@ -38,6 +37,7 @@ import {
   threeStatementWorkbook,
   type WorkbookBuilder,
 } from "../../tests/helpers/financeWorkbooks";
+import { whatIf } from "../../tests/helpers/workbookTrace";
 import { convertFile, findLibreOffice } from "../word/libreoffice";
 
 const REQUIRED = process.env.INCARNAMIND_EXCEL_REQUIRE_LIBREOFFICE === "1";

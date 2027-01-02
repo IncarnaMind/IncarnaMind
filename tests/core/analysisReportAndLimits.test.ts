@@ -9,11 +9,6 @@ import { createInterface } from "node:readline";
 import { describe, expect, onTestFinished, test } from "vitest";
 import type { AnalysisRuntime } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
-import {
-  createFakeAnalysisRuntime,
-  FAKE_PYTHON,
-  type FakeAnswer,
-} from "../../src/core/analysis/fake";
 import { MAX_ANALYSES_PER_ANSWER } from "../../src/core/analysis/recorder";
 import type { AgentLaunch } from "../../src/core/api";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
@@ -22,6 +17,7 @@ import { type AnalysisJob, endedBefore, noAnalysisOutput } from "../../src/share
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime, FAKE_PYTHON, type FakeAnswer } from "../helpers/fakeAnalysis";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { type SheetRow, sheetWithRows } from "../helpers/sheetRows";

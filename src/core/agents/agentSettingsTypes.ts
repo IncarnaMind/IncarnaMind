@@ -3,7 +3,7 @@ import type { AgentClientId, AgentPairing } from "../api";
 export interface AgentSettings {
   /**
    * Connecting agents is on. Off by default; Settings and first run turn it on as the User connects
-   * an agent (`agentConnector`); off, nothing listens.
+   * an agent (`createAgentConnectors`); off, nothing listens.
    */
   enabled: boolean;
   /**
