@@ -4855,6 +4855,15 @@
     font-size: var(--text-small);
     line-height: var(--text-small--line-height);
   }
+  .note-column-reading-list--virtual {
+    max-height: 280px;
+    overflow-y: auto;
+    .note-column-reading-item,
+    .note-column-reading-group {
+      height: 20px;
+      align-items: center;
+    }
+  }
   .note-column-reading-group {
     display: flex;
     flex-direction: column;

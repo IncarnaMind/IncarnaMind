@@ -49,9 +49,16 @@ export function HomePane() {
     focusedOnOpen.current = true;
     const active = document.activeElement;
     if (active !== null && active !== document.body && active !== document.documentElement) return;
-    scroller.current
-      ?.querySelector<HTMLElement>('[data-testid="home-ask-input"], [data-testid="home-add-files"]')
-      ?.focus({ preventScroll: true });
+    const target = scroller.current?.querySelector<HTMLElement>(
+      '[data-testid="home-ask-input"], [data-testid="home-add-files"]',
+    );
+    if (!target || !scroller.current) return;
+    const scrollerBox = scroller.current.getBoundingClientRect();
+    const targetBox = target.getBoundingClientRect();
+    const inView =
+      scrollerBox.height === 0 ||
+      (targetBox.top >= scrollerBox.top && targetBox.bottom <= scrollerBox.bottom);
+    target.focus({ preventScroll: inView });
   }, [agents]);
   // ⌘A takes the list the focus is in: Recent or the Folders.
   useSelectionOrder("home", () => {

@@ -395,6 +395,51 @@ describe("what a run left running when IncarnaMind crashed", () => {
     expect(events).toEqual(["pause", "resume", "pause", "end"]);
   });
 
+  // protects=closing a live persistent JSON process with buffered valid JSON stdout resumes the stream so close finishes right away without hitting STOP_WAIT_MS or logging a warning, and keeps stdin/child error listeners attached during drain so pending writes do not emit uncaught EPIPE; fails_when=removing the data listener pauses stdout and stalls close for 5 s with console.warn or removing error listeners early lets EPIPE escape
+  it("drains buffered stdout immediately on close without waiting, warning, or uncaught EPIPE", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        'const rl=require("readline").createInterface({input:process.stdin});rl.on("line",()=>{process.stdout.write(JSON.stringify({ready:true})+"\\n"+JSON.stringify({pad:"x".repeat(131072)})+"\\n");});',
+      ],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const proc = openPersistentJsonProcess(child, {
+      agent: "Claude Code",
+      end: () => {
+        child.kill("SIGKILL");
+      },
+    });
+    try {
+      // Complete one valid turn so the process is proven alive and stdout holds unread buffered JSON.
+      const ready = await proc.runTurn<boolean>({
+        signal: new AbortController().signal,
+        kept: keptBytes(1024),
+        lineMaxBytes: MAX_LINE_BYTES,
+        begin(stdin) {
+          stdin.write('{"ping":true}\n');
+        },
+        onMessage(message) {
+          return message.ready === true ? true : undefined;
+        },
+      });
+      expect(ready).toBe(true);
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBeNull();
+      // Queue a large stdin write right before close to verify EPIPE is absorbed during drain.
+      child.stdin?.write(`${JSON.stringify({ big: "y".repeat(262144) })}\n`);
+      const started = performance.now();
+      await proc.close();
+      expect(performance.now() - started).toBeLessThan(2_000);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+  });
+
   // protects=an idle paused warm session with only baseline children runs one /bin/ps look per 30 s and no more; a request-started child keeps 2 s looks for as long as it lives and falls back to 30 s at the first look after it is gone (#4184); fails_when=idle polling runs faster than 30 s, a live request-started child drops back to 30 s after equal looks, or polling fails to drop back to 30 s once the child exits
   it.skipIf(process.platform === "win32")(
     "polls an idle paused session once per 30 s, keeps 2 s while a non-baseline child lives, and falls back to 30 s once it is gone",

@@ -28,7 +28,7 @@ import { repeatedClick } from "../repeatedClick";
 import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
-import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
+import { barSizeOf, type ChangeBarBox, footBarPlace } from "./changeBarPlace";
 import {
   changeCardMarksKey,
   groupChangeCardsIn,
@@ -349,11 +349,12 @@ function useFootBarPlace(
         .querySelector(".note-ask-foot > .mind-measure")
         ?.getBoundingClientRect();
       const columnBox = columnRect && columnRect.width > 0 ? boxOf(columnRect) : null;
+      element.style.left = "0px";
       element.style.maxWidth = "";
-      const size = { width: element.offsetWidth, height: element.offsetHeight };
+      const size = barSizeOf(element);
       const placed = footBarPlace(pageBox, columnBox, inputBox, size, bottom);
       element.style.maxWidth = `${placed.maxWidth}px`;
-      const fitted = { width: element.offsetWidth, height: element.offsetHeight };
+      const fitted = barSizeOf(element);
       const finalPlace =
         fitted.width === size.width && fitted.height === size.height
           ? placed
@@ -368,6 +369,9 @@ function useFootBarPlace(
       // ancestor places a fixed element from its own corner: put the bar back where it was meant
       // to stand, and again once the glide ends.
       const drawn = element.getBoundingClientRect();
+      const ceiling = inputBox ? Math.min(inputBox.top, bottom) : bottom;
+      if (finalPlace.fits && drawn.bottom > ceiling + 0.5)
+        Object.assign(element.style, { visibility: "hidden", pointerEvents: "none" });
       const off = { x: drawn.left - finalPlace.x, y: drawn.top - finalPlace.y };
       if (Math.abs(off.x) < 0.5 && Math.abs(off.y) < 0.5) return;
       element.style.left = `${finalPlace.x - off.x}px`;
