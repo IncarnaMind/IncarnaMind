@@ -814,6 +814,50 @@ describe("hidden Proposal zero-width editing table", () => {
       (dir, unit, edge) => checkMappedBoundary(dir, unit, edge, oldSide),
     );
 
+  it("handles a word deletion whose target range touches a hidden original edge", () => {
+    const oldText = "Old original words.";
+    const shown = "New replacement words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    for (const oldSide of ["before", "after"] as const) {
+      const { editor } = openFixture((blocks) => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+        const text = new Y.XmlText();
+        const oldAt = oldSide === "before" ? 0 : shown.length;
+        const shownAt = oldSide === "before" ? oldText.length : 0;
+        text.insert(0, oldSide === "before" ? oldText + shown : shown + oldText);
+        text.format(oldAt, oldText.length, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.format(shownAt, shown.length, {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        paragraph.insert(0, [text]);
+        blocks.insert(0, [paragraph]);
+      });
+      const before = editor.getJSON();
+      const block = findBlock(editor, 0);
+      const shownStart = block.start + (oldSide === "before" ? oldText.length : 0);
+      const from = oldSide === "before" ? shownStart : shownStart + "New replacement ".length;
+      const to = oldSide === "before" ? shownStart + "New".length : shownStart + shown.length;
+      setPos(editor, oldSide === "before" ? to : from);
+      expect(
+        applyTargetRangeDelete(
+          editor.view,
+          hiddenProposalRanges(editor.state),
+          { from, to },
+          oldSide === "before" ? -1 : 1,
+          "word",
+        ),
+      ).toBe(true);
+      expect(hiddenTextParts(editor)).toEqual([oldText]);
+      expect(visibleText(editor)).toBe(
+        oldSide === "before" ? " replacement words." : "New replacement ",
+      );
+      undoOnce(editor);
+      expect(editor.getJSON()).toEqual(before);
+    }
+  });
+
   it.each([
     ["Backspace", { altKey: true }],
     ["Delete", { ctrlKey: true }],
@@ -1039,12 +1083,13 @@ describe("hidden Proposal zero-width editing table", () => {
             expect(editor.getJSON()).toEqual(before);
           });
 
+  const wordMod = process.platform === "darwin" ? { altKey: true } : { ctrlKey: true };
   for (const direction of ["out of"] as const)
     it.each([
       ["Backspace", "Backspace", {}],
       ["Delete", "Delete", {}],
-      ["Option+Backspace", "Backspace", { altKey: true }],
-      ["Option+Delete", "Delete", { altKey: true }],
+      ["word Backspace", "Backspace", wordMod],
+      ["word Delete", "Delete", wordMod],
     ] as const)(
       `%s keeps the original when selecting ${direction} a rewritten paragraph`,
       (_name, key, mods) => {

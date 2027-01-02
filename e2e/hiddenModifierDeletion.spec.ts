@@ -398,13 +398,23 @@ for (const language of ["en", "zh-CN"] as const)
               );
               plugin?.getState(note.state)?.undoManager.clear();
             });
-            await editor.locator('[data-id="picture-new"]').click();
+            await editor.getByTestId("mind-picture").first().click();
+            await expect
+              .poll(() =>
+                editor.evaluate((dom) => {
+                  const selection = (dom as unknown as { editor: Editor }).editor.state.selection;
+                  return "node" in selection
+                    ? (selection.node as { attrs: { id: string } }).attrs.id
+                    : null;
+                }),
+              )
+              .toBe("picture-old");
             await window.keyboard.press("ArrowRight");
             const gap = await editor.evaluate((dom) => {
               const note = (dom as unknown as { editor: Editor }).editor;
               let pictureEnd = -1;
               note.state.doc.descendants((node, pos) => {
-                if (node.attrs.id === "picture-new") pictureEnd = pos + node.nodeSize;
+                if (node.attrs.id === "picture-old") pictureEnd = pos + node.nodeSize;
               });
               return { at: note.state.selection.from, pictureEnd, focused: note.view.hasFocus() };
             });

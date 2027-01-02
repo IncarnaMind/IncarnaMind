@@ -100,7 +100,7 @@ export function applyTargetRangeDelete(
     const cur = textblockAt(doc, target.from);
     if (!cur) return false;
     const inline = inlineIn(hidden, cur.start, cur.end);
-    if (!inline.some((h) => h.from < target.to && h.to > target.from)) return false;
+    if (!inline.some((h) => h.from <= target.to && h.to >= target.from)) return false;
     const tr = state.tr;
     if (!deleteVisibleBetween(tr, target.from, target.to, inline))
       return applyVisibleDelete(view, hidden, dir, unit, undefined, rendered);
