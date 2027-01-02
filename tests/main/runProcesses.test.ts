@@ -395,6 +395,35 @@ describe("what a run left running when IncarnaMind crashed", () => {
     expect(events).toEqual(["pause", "resume", "pause", "end"]);
   });
 
+  // protects=closing a persistent JSON process with buffered stdout resumes the stream so close finishes right away without hitting STOP_WAIT_MS or logging a stayed-open warning; fails_when=removing the data listener pauses stdout and stalls close for 5 s with a console.warn
+  it("drains buffered stdout immediately on close without waiting or logging a warning", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        'process.stdout.write(JSON.stringify({ok:true})+"\\n"+"x".repeat(65536)+"\\n");setInterval(()=>{},1000);',
+      ],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const proc = openPersistentJsonProcess(child, {
+      agent: "Claude Code",
+      end: () => {
+        child.kill("SIGKILL");
+      },
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const started = performance.now();
+      await proc.close();
+      expect(performance.now() - started).toBeLessThan(2_000);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+  });
+
   // protects=an idle paused warm session with only baseline children runs one /bin/ps look per 30 s and no more; a request-started child keeps 2 s looks for as long as it lives and falls back to 30 s at the first look after it is gone (#4184); fails_when=idle polling runs faster than 30 s, a live request-started child drops back to 30 s after equal looks, or polling fails to drop back to 30 s once the child exits
   it.skipIf(process.platform === "win32")(
     "polls an idle paused session once per 30 s, keeps 2 s while a non-baseline child lives, and falls back to 30 s once it is gone",

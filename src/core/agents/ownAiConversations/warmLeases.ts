@@ -21,6 +21,7 @@ export interface WarmLeasesContext {
 
 export function createWarmLeases(ctx: WarmLeasesContext) {
   const { options, WARM_LEASE_IDLE_MS, warmLeases, retiringWarms, preflightReady } = ctx;
+  const backgroundRunnerCloses = new Set<Promise<void>>();
 
   const closeLeaseEntry = async (entry: WarmLeaseEntry) => {
     clearLeaseTimer(entry);
@@ -38,6 +39,7 @@ export function createWarmLeases(ctx: WarmLeasesContext) {
     client?: OwnAiClient;
     conversationId?: string;
     idleOnly?: boolean;
+    backgroundRunner?: boolean;
   }) => {
     const matching = [...warmLeases.values()].filter((entry) => {
       if (filter?.pairingId !== undefined && entry.pairingId !== filter.pairingId) return false;
@@ -93,7 +95,28 @@ export function createWarmLeases(ctx: WarmLeasesContext) {
     } else if (!anyInUse) {
       runnerTasks.push(closeRunner(filter?.client, filter?.conversationId));
     }
-    await Promise.all([...toClose.map((entry) => closeLeaseEntry(entry)), ...runnerTasks]);
+    if (filter?.backgroundRunner) {
+      for (const task of runnerTasks) {
+        const tracked = task.finally(() => {
+          backgroundRunnerCloses.delete(tracked);
+        });
+        backgroundRunnerCloses.add(tracked);
+      }
+      await Promise.all(toClose.map((entry) => closeLeaseEntry(entry)));
+      return;
+    }
+    const draining =
+      filter?.pairingId === undefined &&
+      filter?.client === undefined &&
+      filter?.conversationId === undefined &&
+      !filter?.idleOnly
+        ? [...backgroundRunnerCloses]
+        : [];
+    await Promise.all([
+      ...toClose.map((entry) => closeLeaseEntry(entry)),
+      ...runnerTasks,
+      ...draining,
+    ]);
   };
   const isWarmSessionClient = (client: OwnAiClient) =>
     client === "claude-code" ||

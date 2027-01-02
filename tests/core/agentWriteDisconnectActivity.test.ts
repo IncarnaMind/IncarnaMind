@@ -169,4 +169,122 @@ describe("agent write activity across cooperative turn pauses", () => {
       await core.close();
     }
   });
+
+  // protects=read_request refused during a cooperative pause leaves the request unread so retrying after agents are turned back on delivers the original request; fails_when=markRead commits before inCheckTurnGuarded and a pause-time refusal loses the request
+  test("keeps a read_request retryable when agents are turned off during the cooperative pause", async () => {
+    await buildAgentShim();
+    const { core } = await startAgentsCore(replyingModel());
+    const note = await core.createMind({ title: "Harbour Plan" });
+    await core.setAgentsEnabled(true);
+    const { pairing, launch } = await core.connectAgent({
+      name: "Reader AI",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    await core.askAgent({
+      pairingId: pairing.id,
+      mindId: note.id,
+      ask: { kind: "check" },
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      // Hold the main thread for 50 ms while the MCP shim writes read_request to the socket;
+      // as soon as the spin ends, read_request runs with sliceBusyMs >= 4 ms so inCheckTurnGuarded
+      // pauses for TYPING_PAUSE_MS (40 ms), and disable runs 10 ms into that pause before commit().
+      let disableDone: Promise<unknown> | null = null;
+      const callPromise = agent.callTool({
+        name: "read_request",
+        arguments: {},
+      });
+      noteInteractiveEdit();
+      void inCheckTurn(() => {
+        spinMs(50);
+        noteInteractiveEdit();
+        setTimeout(() => {
+          disableDone = core.setAgentsEnabled(false);
+        }, 10);
+      });
+
+      let refusedOrClosed = false;
+      try {
+        const refused = await callPromise;
+        refusedOrClosed = refused.isError === true;
+      } catch {
+        refusedOrClosed = true;
+      }
+      await expect.poll(() => disableDone !== null).toBe(true);
+      await disableDone;
+      // Let the paused read_request wake up and hit onYield() while agents are still disabled.
+      await inCheckTurn(() => undefined);
+      expect(refusedOrClosed).toBe(true);
+      expect(
+        (await core.listAgentActivity(pairing.id)).find((each) => each.tool === "read_request"),
+      ).toMatchObject({ tool: "read_request", outcome: "refused", problem: "off" });
+
+      await core.setAgentsEnabled(true);
+      const agent2 = await connectLegacyAgent(launch);
+      try {
+        const retried = await agent2.callTool({
+          name: "read_request",
+          arguments: {},
+        });
+        expect(retried.isError).not.toBe(true);
+        const content = retried.structuredContent as { mindId: string | null; request: string };
+        expect(content.mindId).toBe(note.id);
+        expect(content.request).toContain("Harbour Plan");
+      } finally {
+        await agent2.close().catch(() => {});
+      }
+    } finally {
+      await agent.close().catch(() => {});
+      await core.close();
+    }
+  });
+
+  // protects=read_mind on a Note with no citations re-checks Note reach after a cooperative pause and refuses delivery if its Folder was revoked during the wait; fails_when=empty documentIds skips Note reach revalidation and returns revoked Note text
+  test("refuses read_mind on an uncited Note when its Folder is revoked during the cooperative pause", async () => {
+    await buildAgentShim();
+    const { core } = await startAgentsCore(replyingModel());
+    const folder = await core.createLibraryGroup({
+      name: "Board Vault",
+      description: "Private board notes.",
+    });
+    const note = await core.createMind({ title: "Private Agenda", folderId: folder.id });
+    const client = await connectToMind(core, note.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p-secret" },
+        content: [{ type: "text", text: "Confidential board salary figure 420k." }],
+      },
+    ]);
+    await client.settled();
+
+    await core.setAgentsEnabled(true);
+    const { pairing, launch } = await core.connectAgent({
+      name: "Reader AI",
+      folderIds: [folder.id],
+      propose: false,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      noteInteractiveEdit();
+      void inCheckTurn(() => spinMs(6));
+      const revokeDone = new Promise<void>((resolve) => {
+        setTimeout(() => {
+          void core.updateAgent(pairing.id, { folderIds: [] }).then(() => resolve());
+        }, 5);
+      });
+      const result = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: note.id },
+      });
+      await revokeDone;
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("420k");
+    } finally {
+      await agent.close().catch(() => {});
+      await core.close();
+    }
+  });
 });

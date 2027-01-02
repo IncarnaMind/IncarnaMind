@@ -176,6 +176,7 @@ function showsOver(editor: Editor, pressed: boolean): boolean {
   const { selection, doc } = editor.state;
   if (pressed || editor.view.composing || !editor.isEditable) return false;
   if (menuClosedOver(editor)) return false;
+  if (document.querySelector('[data-testid="block-actions"]:popover-open')) return false;
   if (selection.empty || !(selection instanceof TextSelection)) return false;
   // Across lines My notes hides, only what Delete, typing and the marks keys do applies.
   if (selection instanceof VisibleTextSelection) return false;

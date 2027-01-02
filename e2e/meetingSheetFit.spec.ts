@@ -11,6 +11,7 @@ import {
   dismissChatSetup,
   expectSheetFootOneRow,
   firstTranscriptLine,
+  forceQuit,
   launchApp,
   motionSettled,
   openMeetingSheet,
@@ -24,7 +25,13 @@ import {
   stopMeeting,
   transcriptSaved,
 } from "./app";
-import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /**
  * A call's control and its Transcript sheet in a real window (#3762): the time a paused call's
@@ -478,4 +485,126 @@ test("in three narrow groups the call's input stays whole inside its group", asy
     await expect(sheet).toHaveCount(0);
   }
   await app.close();
+});
+
+// protects=in a Meeting Note with waiting changes, the waiting-changes foot bar stands above the
+// meeting bar and its Resume / Write notes / recording lines without overlapping them in English
+// or Chinese, at the narrowest window (640x460) and at zoom level 4 (Seed 151); fails_when=the
+// waiting-changes bar covers meeting-line-resume, meeting-write-notes, or meeting-foot.
+test("waiting changes bar stays clear above paused, recording, and writing meeting bars", async () => {
+  const testInfo = test.info();
+  test.setTimeout(240_000);
+  const scenarioDir = await createDataFolder();
+  const checkClear = async (
+    app: Awaited<ReturnType<typeof launchWithOwnAi>>["app"],
+    window: Page,
+    meetingLocators: readonly Locator[],
+    captureName?: string,
+  ) => {
+    const bw = await app.browserWindow(window);
+    const footBar = window.getByTestId("changes-foot-bar");
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      for (const [width, height, zoom, mustShowBar] of [
+        [640, 460, 0, true],
+        [1280, 800, 4, true],
+        [640, 460, 4, false],
+      ] as const) {
+        await setWindowSize(app, window, width, height);
+        await bw.evaluate((win, level) => win.webContents.setZoomLevel(level), zoom);
+        await motionSettled(window);
+        if (mustShowBar) await expect(footBar).toBeVisible();
+        const barVisible = await footBar.isVisible();
+        if (barVisible) {
+          const barBox = await boxOf(footBar);
+          for (const target of meetingLocators) {
+            if (!(await target.isVisible())) continue;
+            const targetBox = await boxOf(target);
+            expect(
+              barBox.y + barBox.height,
+              `${language} ${width}x${height} z=${zoom}`,
+            ).toBeLessThanOrEqual(targetBox.y + 1);
+          }
+        }
+        if (captureName && language === "en" && width === 640 && height === 460 && zoom === 0) {
+          const shotPath = testInfo.outputPath(`${captureName}.png`);
+          await window.screenshot({ path: shotPath });
+          await testInfo.attach(captureName, { path: shotPath, contentType: "image/png" });
+          await shot(window, captureName);
+        }
+      }
+      await bw.evaluate((win) => win.webContents.setZoomLevel(0));
+    }
+  };
+
+  try {
+    const first = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    await setWindowSize(first.app, first.window, 1280, 800);
+    await dismissChatSetup(first.window);
+    const pairingId = await connectOwnAiStandIn(first.window);
+    await (await coreOf(first.window)).evaluate(async (core, id) => {
+      await core.updateSettings({ device: { meetingNotesAgentId: id } });
+    }, pairingId);
+    const control = await recordMeeting(first.window);
+    await firstTranscriptLine(first.window);
+
+    // Write two short lines and have the stand-in AI propose a rewrite so waiting changes appear.
+    const editor = first.window.locator('[data-testid="mind-editor"]:visible');
+    await pointAndClick(first.window, editor);
+    await first.window.keyboard.type("North quay lights are scheduled before winter.");
+    await first.window.keyboard.press("Enter");
+    await first.window.keyboard.type("The dredger returns on Monday morning.");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [
+        {
+          matchText: "North quay lights are scheduled",
+          text: "North quay lighting order confirmed before winter.",
+        },
+        {
+          matchText: "The dredger returns on Monday",
+          text: "The dredger returns on Tuesday morning.",
+        },
+      ],
+    });
+    await askNoteOwnAi(first.window, "Rewrite both lines clearly");
+    await expect(first.window.getByTestId("changes-foot-bar")).toBeVisible({ timeout: 30_000 });
+
+    // 1. Recording state
+    await checkClear(first.app, first.window, [
+      control,
+      first.window.locator(".meeting-foot-over"),
+    ]);
+
+    // 2. Paused (interrupted) state with Resume recording line (Seed 151)
+    await forceQuit(first.app);
+    const second = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    try {
+      const resumedControl = second.window.getByTestId("meeting-foot");
+      await expect(resumedControl).toHaveAttribute("data-status", "paused", { timeout: 30_000 });
+      const resumeLine = second.window.getByTestId("meeting-line-resume");
+      await expect(resumeLine).toBeVisible();
+      await expect(second.window.getByTestId("changes-foot-bar")).toBeVisible({ timeout: 30_000 });
+      await checkClear(
+        second.app,
+        second.window,
+        [resumedControl, resumeLine, second.window.locator(".meeting-foot-over")],
+        "meeting-proposals-paused-narrow-en",
+      );
+
+      // 3. Writing state (stopped with Write notes button)
+      await stopMeeting(second.window);
+      const writeBtn = second.window.getByTestId("meeting-write-notes");
+      await expect(writeBtn).toBeVisible({ timeout: 30_000 });
+      await checkClear(second.app, second.window, [resumedControl, writeBtn]);
+    } finally {
+      await second.app.close();
+    }
+  } finally {
+    await removeDataFolder(scenarioDir);
+  }
 });

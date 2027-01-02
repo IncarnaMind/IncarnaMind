@@ -2,7 +2,13 @@
  * One-line follow-up input and live status row under an own-AI Change Card (#3655).
  * Sends its line to the Note's conversation with that AI and shows waiting -> working -> new card.
  */
-import { type KeyboardEvent as ReactKeyboardEvent, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
 import { AskArrowIcon } from "../components/icons";
 import { ProblemMark } from "../components/ProblemLine";
@@ -33,7 +39,11 @@ export function ChangeCardFollowUp({
   const limitId = useId();
   const tabId = useTabPlace()?.tabId;
   const [text, setText] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
+  const keepFocusInCard = useRef(false);
+  const wasShowingStatus = useRef(false);
   const trimmedLength = text.trim().length;
   const tooLong = trimmedLength > MAX_NOTE_ASK_CHARS;
 
@@ -46,10 +56,43 @@ export function ChangeCardFollowUp({
       : followUp?.phase === "working" || followUp?.phase === "sending"
         ? t("proposal.followup.working", { agent: followUp.agent })
         : null;
+  const showingStatus = Boolean(busy && statusText);
+
+  useLayoutEffect(() => {
+    const prev = wasShowingStatus.current;
+    wasShowingStatus.current = showingStatus;
+    if (!prev && showingStatus) {
+      if (keepFocusInCard.current || document.activeElement === document.body) {
+        statusRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (prev && !showingStatus) {
+      const active = document.activeElement;
+      if (
+        keepFocusInCard.current ||
+        active === document.body ||
+        (active !== null && rootRef.current?.contains(active))
+      ) {
+        keepFocusInCard.current = false;
+        if (inputRef.current) {
+          inputRef.current.focus({ preventScroll: true });
+        } else {
+          const cardRoot = rootRef.current?.closest<HTMLElement>("[data-testid]");
+          cardRoot
+            ?.querySelector<HTMLElement>(
+              "button:not(:disabled), input:not(:disabled), textarea:not(:disabled)",
+            )
+            ?.focus({ preventScroll: true });
+        }
+      }
+    }
+  }, [showingStatus]);
 
   const submit = async () => {
     const trimmed = text.trim();
     if (trimmed === "" || trimmed.length > MAX_NOTE_ASK_CHARS) return;
+    keepFocusInCard.current = rootRef.current?.contains(document.activeElement) === true;
     setText("");
     const ok = await sendCardFollowUp({
       mindId,
@@ -81,17 +124,19 @@ export function ChangeCardFollowUp({
   };
 
   return (
-    <div className="change-card-followup" data-testid="change-card-followup">
-      {busy && statusText ? (
+    <div ref={rootRef} className="change-card-followup" data-testid="change-card-followup">
+      {showingStatus ? (
         <div
+          ref={statusRef}
           role="status"
+          tabIndex={-1}
           data-testid="change-card-followup-status"
-          data-followup-state={followUp.phase === "waiting" ? "waiting" : "working"}
+          data-followup-state={followUp?.phase === "waiting" ? "waiting" : "working"}
           className="change-card-followup-status"
         >
           <span
             aria-hidden="true"
-            className={`change-card-dot${followUp.phase === "waiting" ? " change-card-dot--waiting" : ""}`}
+            className={`change-card-dot${followUp?.phase === "waiting" ? " change-card-dot--waiting" : ""}`}
           />
           <span>{statusText}</span>
         </div>
