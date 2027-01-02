@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AllItem } from "../../allItems";
 import { core } from "../../core";
 import { logCaught } from "../../errorLog";
+import { useAppStore } from "../../store";
 
 const SETTLE_MS = 150;
 const SAVE_DEBOUNCE_MS = 500;
@@ -13,6 +14,10 @@ interface CacheEntry {
 }
 
 const previewCache = new Map<string, CacheEntry>();
+
+export function clearMindPreviewCache(): void {
+  previewCache.clear();
+}
 
 function storePreview(mindId: string, version: string, text: string) {
   if (previewCache.has(mindId)) previewCache.delete(mindId);
@@ -41,6 +46,7 @@ export function useMindPreviews(
   const signature = targets.map((each) => `${each.id}:${each.version}`).join("|");
   const targetsRef = useRef(targets);
   targetsRef.current = targets;
+  const minds = useAppStore((state) => state.minds);
   const [tick, setTick] = useState(0);
   const [saveSeq, setSaveSeq] = useState(0);
   const initialized = useRef(false);
@@ -65,7 +71,7 @@ export function useMindPreviews(
     };
   }, [enabled]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: signature tracks drawn Note ids and versions.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: signature tracks drawn Note ids/versions and minds retries refused previews on list reload.
   useEffect(() => {
     if (!enabled || targetsRef.current.length === 0) return;
     let current = true;
@@ -98,7 +104,7 @@ export function useMindPreviews(
       current = false;
       clearTimeout(timer);
     };
-  }, [enabled, signature, saveSeq]);
+  }, [enabled, signature, saveSeq, minds]);
 
   const map = new Map<string, string>();
   if (!enabled) return map;

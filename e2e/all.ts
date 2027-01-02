@@ -60,6 +60,34 @@ export const allItems = (window: Page): Locator =>
 export const allItemByKey = (window: Page, key: string): Locator =>
   allPage(window).locator(`[data-item="${key}"]`);
 
+/** Brings an item into All's virtualized viewport, clearing a folder filter and scrolling if needed. */
+async function revealInAll(window: Page, item: Locator): Promise<void> {
+  const line = window.locator('[data-testid="all-folder-line"], [data-testid="all-linked-line"]');
+  if ((await item.count()) === 0 && (await line.isVisible())) {
+    await line.getByTestId("all-folder-clear").click();
+  }
+  if ((await item.count()) > 0) return;
+  const scroller = allPage(window).getByTestId("all-scroller");
+  if ((await scroller.count()) === 0) return;
+  const bounds = await scroller.evaluate((el) => ({
+    height: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+  const step = Math.max(200, Math.floor(bounds.height * 0.75));
+  for (let top = 0; top <= bounds.scrollHeight; top += step) {
+    await scroller.evaluate(
+      (el, next) =>
+        new Promise<void>((resolve) => {
+          el.scrollTop = next;
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+      top,
+    );
+    if ((await item.count()) > 0) return;
+    if (top + bounds.height >= bounds.scrollHeight) break;
+  }
+}
+
 /** Opens an item from All by its name, as a click on it does: in its tab. */
 export async function openFromAll(
   window: Page,
@@ -68,10 +96,7 @@ export async function openFromAll(
 ): Promise<void> {
   await openAll(window);
   const item = allItem(window, name, exact).first();
-  const line = window.locator('[data-testid="all-folder-line"], [data-testid="all-linked-line"]');
-  if ((await item.count()) === 0 && (await line.isVisible())) {
-    await line.getByTestId("all-folder-clear").click();
-  }
+  await revealInAll(window, item);
   await expect(item).toBeVisible();
   await item.getByTestId("all-open").click();
 }
@@ -163,10 +188,7 @@ export async function showAllAs(window: Page, shown: "grid" | "list"): Promise<v
 export async function openFromAllByKey(window: Page, key: string): Promise<void> {
   await openAll(window);
   const item = allItemByKey(window, key);
-  const line = window.locator('[data-testid="all-folder-line"], [data-testid="all-linked-line"]');
-  if ((await item.count()) === 0 && (await line.isVisible())) {
-    await line.getByTestId("all-folder-clear").click();
-  }
+  await revealInAll(window, item);
   await expect(item).toBeVisible();
   await item.getByTestId("all-open").click();
 }
@@ -212,6 +234,7 @@ export const documentInAll = (window: Page, name: string | RegExp): Locator =>
 export async function openDocumentFromAll(window: Page, name: string | RegExp): Promise<void> {
   await openAll(window);
   const item = documentInAll(window, name).first();
+  await revealInAll(window, item);
   await expect(item).toBeVisible();
   await item.getByTestId("all-open").click();
 }

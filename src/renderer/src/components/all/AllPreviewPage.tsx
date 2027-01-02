@@ -1,7 +1,18 @@
+import type { AllKind } from "../../allItems";
+import { AllKindIcon } from "./AllKindIcon";
+
 const pageFrame = "mx-auto h-full overflow-hidden rounded-t-[3px] border border-b-0 border-rule";
 
 const sameTitle = (line: string, name: string): boolean =>
   line.trim().toLowerCase() === name.trim().toLowerCase();
+
+function PreviewIcon({ kind }: { kind: AllKind }) {
+  return (
+    <span data-testid="all-preview-icon" className="all-preview-icon text-ink-meta/45">
+      <AllKindIcon kind={kind} aria-hidden="true" />
+    </span>
+  );
+}
 
 /** A drawn first page of a PDF Document, kept paper-white in light and dark themes. */
 export function PdfPagePicture({ src }: { src: string }) {
@@ -15,27 +26,54 @@ export function PdfPagePicture({ src }: { src: string }) {
   );
 }
 
-/** A small slide showing a deck's first line. */
-export function MiniSlide({ text, name }: { text: string; name: string }) {
+/** A small slide showing a deck's first line, or its icon when no preview text is available. */
+export function MiniSlide({
+  text,
+  kind = "pptx",
+}: {
+  text: string;
+  name?: string;
+  kind?: AllKind;
+}) {
   const first = text.split("\n").find((line) => line.trim() !== "");
   return (
     <div
       data-testid="all-slide-preview"
+      data-empty={first === undefined ? "" : undefined}
       className={`${pageFrame} flex w-[88%] items-center justify-center bg-sheet px-4 text-center text-[13px] leading-[18px] font-semibold text-ink`}
     >
-      <span className="line-clamp-3">{first || name}</span>
+      {first ? <span className="line-clamp-3">{first}</span> : <PreviewIcon kind={kind} />}
     </div>
   );
 }
 
 /** A small page with the item's first lines, its first short line as a heading (never repeating name). */
-export function MiniPage({ text, name }: { text: string; name: string }) {
+export function MiniPage({
+  text,
+  name,
+  kind = "note",
+}: {
+  text: string;
+  name: string;
+  kind?: AllKind;
+}) {
   const lines = text
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
   const first = lines[0];
   const rest = first !== undefined && sameTitle(first, name) ? lines.slice(1) : lines;
+  if (rest.length === 0) {
+    return (
+      <div
+        data-testid="all-page-preview"
+        data-empty=""
+        className={`${pageFrame} flex w-[78%] items-center justify-center bg-sheet`}
+      >
+        <PreviewIcon kind={kind} />
+      </div>
+    );
+  }
   const lead = rest[0];
   const headed = lead !== undefined && lead.length <= 90 && rest.length > 1;
   const body = headed ? rest.slice(1) : rest;
@@ -74,8 +112,19 @@ export function sheetPreviewRows(text: string): { rows: string[][]; columns: num
 }
 
 /** A small sheet grid showing a workbook or CSV's first rows in their own columns (up to four). */
-export function MiniSheet({ text }: { text: string }) {
+export function MiniSheet({ text, kind = "xlsx" }: { text: string; kind?: AllKind }) {
   const { rows, columns } = sheetPreviewRows(text);
+  if (rows.length === 0) {
+    return (
+      <div
+        data-testid="all-sheet-preview"
+        data-empty=""
+        className={`${pageFrame} flex w-[88%] items-center justify-center bg-sheet`}
+      >
+        <PreviewIcon kind={kind} />
+      </div>
+    );
+  }
   return (
     <div
       data-testid="all-sheet-preview"

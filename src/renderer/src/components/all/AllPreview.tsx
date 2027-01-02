@@ -3,6 +3,7 @@ import { plainText } from "../../../../shared/plainText";
 import type { AllItem } from "../../allItems";
 import { core } from "../../core";
 import { logCaught } from "../../errorLog";
+import { useAppStore } from "../../store";
 import { MiniPage, MiniSheet, MiniSlide, PdfPagePicture } from "./AllPreviewPage";
 import { firstPagePicture, peekFirstPagePicture } from "./firstPagePicture";
 
@@ -13,6 +14,10 @@ const MAX_CACHED_WORDS = 500;
 
 /** Each Document's first words, by version: read once, as its card first shows (#4169). */
 const firstWords = new Map<string, Promise<string>>();
+
+export function clearFirstWordsCache(): void {
+  firstWords.clear();
+}
 
 const plainCells = (line: string) =>
   line
@@ -57,7 +62,9 @@ function useFirstWords(item: AllItem): string {
   const documentId = item.ref.kind === "document" ? item.ref.id : null;
   const contentHash = item.status === "ready" ? item.contentHash : null;
   const sheet = item.kind === "xlsx" || item.kind === "csv";
+  const documents = useAppStore((state) => state.documents);
   const [preview, setPreview] = useState<{ contentHash: string; words: string } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: documents reload retries refused previews without re-reading cached ones.
   useEffect(() => {
     if (!documentId || !contentHash) return;
     let current = true;
@@ -67,7 +74,7 @@ function useFirstWords(item: AllItem): string {
     return () => {
       current = false;
     };
-  }, [documentId, contentHash, sheet]);
+  }, [documentId, contentHash, sheet, documents]);
   return preview?.contentHash === contentHash ? preview.words : "";
 }
 
@@ -78,12 +85,14 @@ function useFirstPage(
 ): string | null {
   const documentId = item.ref.kind === "document" && item.kind === "pdf" ? item.ref.id : null;
   const contentHash = item.status === "ready" ? item.contentHash : null;
+  const documents = useAppStore((state) => state.documents);
   const [state, setState] = useState<{ key: string; url: string | null } | null>(() => {
     if (!documentId || !contentHash) return null;
     const hit = peekFirstPagePicture(documentId, contentHash);
     return hit === undefined ? null : { key: `${documentId}:${contentHash}`, url: hit };
   });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: documents reload retries uncached failed PDF pictures.
   useEffect(() => {
     if (!documentId || !contentHash) return;
     const key = `${documentId}:${contentHash}`;
@@ -138,7 +147,7 @@ function useFirstPage(
       observer.disconnect();
       cancel();
     };
-  }, [documentId, contentHash, boxRef, scroller]);
+  }, [documentId, contentHash, boxRef, scroller, documents]);
 
   if (!documentId || !contentHash) return null;
   const key = `${documentId}:${contentHash}`;
@@ -181,11 +190,11 @@ export function AllPreview({
       {picture ? (
         <PdfPagePicture src={picture} />
       ) : item.kind === "pptx" ? (
-        <MiniSlide text={text} name={item.name} />
+        <MiniSlide text={text} name={item.name} kind={item.kind} />
       ) : item.kind === "xlsx" || item.kind === "csv" ? (
-        <MiniSheet text={text} />
+        <MiniSheet text={text} kind={item.kind} />
       ) : (
-        <MiniPage text={text} name={item.name} />
+        <MiniPage text={text} name={item.name} kind={item.kind} />
       )}
     </div>
   );
