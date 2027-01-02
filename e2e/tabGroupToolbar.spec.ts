@@ -101,6 +101,8 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(left?.label).toBe(false);
 
       await resize(window, 0.75);
+      await expect(narrow).not.toHaveAttribute("data-tight");
+      await expect(narrow).not.toHaveAttribute("data-export-icon");
       await expect
         .poll(async () => {
           [left, right] = await strips(window);

@@ -35,7 +35,7 @@ useUndo.subscribe(({ line }, before) => {
   });
 });
 
-useAppStore.subscribe?.(({ layout }, before) => {
+useAppStore.subscribe(({ layout }, before) => {
   if (layout === before.layout || useJustAdded.getState().ids.size === 0) return;
   const front = currentTabOf(layout);
   const wasOpen = before.layout?.groups.some((group) =>
@@ -44,7 +44,7 @@ useAppStore.subscribe?.(({ layout }, before) => {
   if (front && !wasOpen) useJustAdded.setState({ ids: new Set() });
 });
 
-useAppStore.subscribe?.(({ documents }, before) => {
+useAppStore.subscribe(({ documents }, before) => {
   const { ids, adds, last } = useJustAdded.getState();
   if (documents === before.documents || last.size === 0) return;
   const removed = before.documents.filter(

@@ -188,6 +188,7 @@ async function runFullMainPath(options: {
     const fixtures = await createTestersPathFiles(sources, language);
     const holdFile = join(scenario, "hold-check");
     const readyFile = join(scenario, "ready-check");
+    await rm(readyFile, { force: true });
     await writeFile(holdFile, "hold\n");
     await writeOwnAiCheckConfig(scenario, {
       truth: fixtures.truth,
@@ -402,7 +403,7 @@ async function runFullMainPath(options: {
     const strip = window.getByTestId("tab-strip").first();
     let snappedIcon = false;
     let snappedTight = false;
-    for (const width of [840, 760, 700, 650, 610, 570, 530, 490, 450, 410]) {
+    for (let width = 780; width >= 420; width -= 20) {
       await setWindowSize(app, window, width, 800);
       await motionSettled(window);
       const state = await strip.evaluate((el) => {
@@ -432,6 +433,8 @@ async function runFullMainPath(options: {
         break;
       }
     }
+    expect(snappedIcon, "Expected to capture tab strip with Export as an icon").toBe(true);
+    expect(snappedTight, "Expected to capture tab strip with Export behind ⋯").toBe(true);
     await setWindowSize(app, window, 1280, 800);
     await expect(strip).not.toHaveAttribute("data-export-icon");
     await expect(strip).not.toHaveAttribute("data-tight");
@@ -676,6 +679,7 @@ async function runNoAiAndDraftFirstPath(language: AuditLanguage, dark = false): 
       installer,
     });
     if (dark) {
+      await window.emulateMedia({ colorScheme: "dark" });
       await app.evaluate(({ nativeTheme }) => {
         nativeTheme.themeSource = "dark";
       });

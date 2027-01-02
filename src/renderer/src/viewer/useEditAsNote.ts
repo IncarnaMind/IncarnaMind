@@ -88,14 +88,16 @@ export function useEditAsNote(
           if (targetCheck) requestOpenClaimInMind(made.mind.id, targetCheck);
           const sameTab =
             now.tabId &&
-            store.layout?.groups.some((group) =>
-              group.tabs.some(
-                (tab) =>
-                  tab.id === now.tabId &&
-                  tab.item.kind === "document" &&
-                  tab.item.documentId === checked.documentId,
-              ),
-            )
+            useAppStore
+              .getState()
+              .layout?.groups.some((group) =>
+                group.tabs.some(
+                  (tab) =>
+                    tab.id === now.tabId &&
+                    tab.item.kind === "document" &&
+                    tab.item.documentId === checked.documentId,
+                ),
+              )
               ? now.tabId
               : undefined;
           const shown = await store.showNewMind(made.mind, undefined, sameTab);
