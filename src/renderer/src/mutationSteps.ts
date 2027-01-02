@@ -1,4 +1,9 @@
-import { type MutationControl, reapplyPendingOverlays, withOverlay } from "./mutate";
+import {
+  type MutationControl,
+  type OverlayScope,
+  reapplyPendingOverlays,
+  withOverlay,
+} from "./mutate";
 import { type Undoable, useUndo } from "./undo";
 
 /** A change sent with `mutate`, both ways: what the window shows and what the core is told. */
@@ -12,6 +17,7 @@ interface ChangeWays {
   /** Throws `UndoRefused` before anything shows, when a fix would let it. */
   beforeUndo?(): void;
   beforeRedo?(): void;
+  overlayScopes?: readonly OverlayScope[];
 }
 
 /**
@@ -20,7 +26,7 @@ interface ChangeWays {
  * the step leaves the stack when the core refused that.
  */
 export function changeStep(control: MutationControl, ways: ChangeWays): Undoable {
-  const { said, name, showBefore, showAfter, sendBefore, sendAfter } = ways;
+  const { said, name, showBefore, showAfter, sendBefore, sendAfter, overlayScopes } = ways;
   const step: Undoable = {
     said,
     name,
@@ -29,28 +35,32 @@ export function changeStep(control: MutationControl, ways: ChangeWays): Undoable
       control.undone = true;
       control.stopOverlay();
       showBefore();
-      await withOverlay(showBefore, async () => {
-        if (!(await control.settled)) {
-          useUndo.getState().withdraw(step);
-          return;
-        }
-        try {
-          await sendBefore();
-        } catch (error) {
-          showAfter();
-          throw error;
-        }
-      });
-      reapplyPendingOverlays();
+      await withOverlay(
+        showBefore,
+        async () => {
+          if (!(await control.settled)) {
+            useUndo.getState().withdraw(step);
+            return;
+          }
+          try {
+            await sendBefore();
+          } catch (error) {
+            showAfter();
+            throw error;
+          }
+        },
+        overlayScopes,
+      );
+      reapplyPendingOverlays(overlayScopes);
     },
     redo: async () => {
       ways.beforeRedo?.();
       showAfter();
       try {
-        await withOverlay(showAfter, sendAfter);
+        await withOverlay(showAfter, sendAfter, overlayScopes);
       } catch (error) {
         showBefore();
-        reapplyPendingOverlays();
+        reapplyPendingOverlays(overlayScopes);
         throw error;
       }
     },

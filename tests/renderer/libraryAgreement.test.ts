@@ -342,6 +342,30 @@ it("leaves a Document where another window moved it since, when the first move i
   expect((await agrees()).documents).toEqual(["Doc0 in Second"]);
 });
 
+it("keeps a pending Note move in its latest Folder when an earlier mixed move replays on Library refresh", async () => {
+  const [documentId = ""] = await start(1);
+  const [folderA, folderB] = [await folder("Folder A"), await folder("Folder B")];
+  const noteId = await note("N");
+  await both.read();
+  const answer = here.hold("moveToFolder");
+  const firstMove = app().moveToFolder({ mindIds: [noteId], documentIds: [documentId] }, folderA);
+  await sent();
+  const secondMove = app().moveToFolder({ mindIds: [noteId] }, folderB);
+  await sent();
+  await app().refreshLibrary();
+  expect(shown(here)).toMatchObject({
+    notes: ["N in Folder B"],
+    documents: ["Doc0 in Folder A"],
+  });
+  answer();
+  await Promise.all([firstMove, secondMove]);
+  await quiet();
+  expect(await agrees()).toMatchObject({
+    notes: ["N in Folder B"],
+    documents: ["Doc0 in Folder A"],
+  });
+});
+
 it("takes a new Folder away when Undo is pressed while its name waits", async () => {
   await start();
   await both.read();

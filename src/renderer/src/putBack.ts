@@ -8,14 +8,14 @@ export function putBackInOrder<T extends Item>(
   gone: readonly T[],
   before: readonly T[],
 ): T[] {
+  const here = new Set(now.map((each) => each.id));
+  const missing = gone.filter((each) => !here.has(each.id));
+  if (missing.length === 0) return now as T[];
   const at = new Map(before.map((each, index) => [each.id, index]));
   const placeOf = (item: T) => at.get(item.id) ?? before.length;
-  const here = new Set(now.map((each) => each.id));
-  return [...now, ...gone.filter((each) => !here.has(each.id))].sort(
-    (a, b) => placeOf(a) - placeOf(b),
-  );
+  return [...now, ...missing].sort((a, b) => placeOf(a) - placeOf(b));
 }
 
 /** `now` with `item` back at `index`, unless it is there already. */
 export const putBackAt = <T extends Item>(now: readonly T[], item: T, index: number): T[] =>
-  now.some((each) => each.id === item.id) ? [...now] : now.toSpliced(index, 0, item);
+  now.some((each) => each.id === item.id) ? (now as T[]) : now.toSpliced(index, 0, item);
