@@ -89,6 +89,10 @@ export const messages = {
     "The first paragraphs are already waiting for review. Let the user review them before proposing more.",
   "agents.propose.formula":
     "In {name}, a Citation sits between two dollar signs, which read as a formula: write it outside them.",
+  "agents.propose.handle":
+    "In {name}, {handle} isn’t a Citation or footnote kept from this call: keep each Citation’s and footnote’s handle once where it belongs, or leave it out.",
+  "agents.propose.handleDuplicate":
+    "In {name}, {handle} is named twice: keep each Citation’s and footnote’s handle once where it belongs, or leave it out.",
   "agents.propose.heldMostText":
     "It waits for the User in the note: it rewrites most of their own text, so they can choose Apply or Discard.",
   "agents.propose.heldMostTextWithEarlier":
@@ -255,6 +259,8 @@ export const messages = {
   "agents.propose.stayedInPlace.one": "Kept in the note ({items}): only the User can delete it.",
   "agents.propose.stayedInPlace.other":
     "Kept in the note ({items}): only the User can delete them.",
+  "agents.propose.formattingStayed":
+    "Existing formatting stayed because the rewritten text had no formatting marks.",
   "agents.propose.unplaced":
     "These changes would add a Citation, footnote or figure IncarnaMind didn’t place, so nothing was written. Cite only with [:…] handles or [cite:…] tokens.",
   "agents.propose.unreadName":

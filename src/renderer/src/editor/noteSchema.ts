@@ -59,6 +59,7 @@ import { NoteTab } from "./noteTabSchema";
 import { Numbering } from "./numbering";
 import { PageBreak } from "./pageBreakSchema";
 import { Picture } from "./pictureSchema";
+import { withProposalPairedUniqueId } from "./proposalPairedIds";
 import { ProposalAttributes, ProposalDelete, ProposalInsert } from "./proposalSchema";
 import { Answer, MindDocument, Question, QuestionContextFlag } from "./questionSchema";
 import { SafeBrowserDelete } from "./safeBrowserDelete";
@@ -101,13 +102,41 @@ const BLOCK_TYPES: readonly string[] = [
  */
 const NO_MARK_PASTE_RULES = new Set(["bold", "italic", "strike"]);
 
+const isProposalDom = (element: HTMLElement): boolean =>
+  element.classList.contains("proposal-insert") ||
+  element.classList.contains("proposal-delete") ||
+  element.classList.contains("proposal-node--insert") ||
+  element.classList.contains("proposal-node--delete");
+
 const NoteStarterKit = StarterKit.extend({
   addExtensions() {
-    return (this.parent?.() ?? []).map((extension) =>
-      NO_MARK_PASTE_RULES.has(extension.name)
-        ? extension.extend({ addPasteRules: () => [] })
-        : extension,
-    );
+    return (this.parent?.() ?? []).map((extension) => {
+      if (extension.name === "strike") {
+        return extension.extend({
+          addPasteRules: () => [],
+          parseHTML() {
+            return [
+              { tag: "s" },
+              {
+                tag: "del",
+                getAttrs: (element: HTMLElement | string) =>
+                  typeof element !== "string" && isProposalDom(element) ? false : null,
+              },
+              { tag: "strike" },
+              {
+                style: "text-decoration",
+                consuming: false,
+                getAttrs: (style: string) => (style.includes("line-through") ? {} : false),
+              },
+            ];
+          },
+        });
+      }
+      if (NO_MARK_PASTE_RULES.has(extension.name)) {
+        return extension.extend({ addPasteRules: () => [] });
+      }
+      return extension;
+    });
   },
 });
 
@@ -331,10 +360,14 @@ export function noteExtensions({
     // The anchor of a comment on the text (#328), stored only in the Mind.
     Comment,
     uniqueIds
-      ? UniqueID.configure({
-          attributeName: BLOCK_ID_ATTRIBUTE,
-          types: [...BLOCK_TYPES, FOOTNOTE_NODE, CALCULATED_FIGURE_NODE, ANALYSIS_TABLE_NODE],
-        })
+      ? withProposalPairedUniqueId(
+          UniqueID.configure({
+            attributeName: BLOCK_ID_ATTRIBUTE,
+            types: [...BLOCK_TYPES, FOOTNOTE_NODE, CALCULATED_FIGURE_NODE, ANALYSIS_TABLE_NODE],
+          }),
+          [...BLOCK_TYPES, FOOTNOTE_NODE, CALCULATED_FIGURE_NODE, ANALYSIS_TABLE_NODE],
+          BLOCK_ID_ATTRIBUTE,
+        )
       : Extension.create({
           name: "readOnlyBlockId",
           addGlobalAttributes: () => [

@@ -710,7 +710,21 @@ for (const language of ["en", "zh-CN"] as const)
             expect(visible.match(/潮汐/g)).toHaveLength(1);
             expect(visible).toContain("x");
             expect(visible).not.toContain("chao");
-            await window.keyboard.press("ControlOrMeta+z");
+            const committedMarks = await editor.evaluate((dom) => {
+              const marks: string[] = [];
+              (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+                if (node.isText) marks.push(...node.marks.map((m) => m.type.name));
+              });
+              return [...new Set(marks)];
+            });
+            expect(committedMarks).not.toContain("underline");
+            expect(committedMarks).not.toContain("strike");
+            expect(committedMarks).not.toContain("textColor");
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              await window.keyboard.press("ControlOrMeta+z");
+              const now = await saved(window, id);
+              if (JSON.stringify(now) === JSON.stringify(before)) break;
+            }
           } else {
             await window.keyboard.press("Escape");
             await cdp.send("Input.imeSetComposition", {
@@ -923,7 +937,7 @@ for (const language of ["en", "zh-CN"] as const)
         const after = await savedAsShown(window, id);
         if (withKey) expect(JSON.stringify(after)).not.toContain('"type":"picture"');
         else expect(JSON.stringify(after)).toContain('"type":"picture"');
-        expect(editor).toContainText("海");
+        await expect(editor).toContainText("海");
         await window.keyboard.press("ControlOrMeta+z");
         await expect.poll(() => savedAsShown(window, id)).toEqual(before);
       } finally {
@@ -932,3 +946,116 @@ for (const language of ["en", "zh-CN"] as const)
         await removeDataFolder(home);
       }
     });
+
+for (const language of ["en", "zh-CN"] as const)
+  test(`composing over partial waiting-change selections strips proposal look and keeps real underline (${language})`, async () => {
+    const data = await createDataFolder();
+    const home = await realpath(await createDataFolder());
+    const { app, window } = await launchApp(data, { home });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const ref1 = { id: "part-1", request: "req-1", target: recordedTarget("Old words.") };
+      const p1 = new Y.XmlText();
+      p1.insert(0, "Plain ");
+      p1.insert(6, "Old words.", { [markKeyOf(PROPOSAL_DELETE_MARK, ref1.id)]: ref1 });
+      p1.insert(16, "New words.", {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref1.id)]: ref1,
+        [GENERATED_MARK]: {},
+      });
+      p1.insert(26, " tail.");
+
+      const ref2 = { id: "part-2", request: "req-2", target: recordedTarget("Remove me.") };
+      const p2 = new Y.XmlText();
+      p2.insert(0, "Keep under.", { underline: {} });
+      p2.insert(11, "Remove me.", { [markKeyOf(PROPOSAL_DELETE_MARK, ref2.id)]: ref2 });
+      p2.insert(21, "Add me.", {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref2.id)]: ref2,
+        [GENERATED_MARK]: {},
+      });
+
+      const id = await makeNote(window, "Partial look", [
+        mindNode("paragraph", { id: "p1" }, [p1]),
+        mindNode("paragraph", { id: "p2" }, [p2]),
+      ]);
+      await openFromAllByKey(window, `mind:${id}`);
+      const editor = frontMind(window).getByTestId("mind-editor");
+      const before = await saved(window, id);
+      const cdp = await window.context().newCDPSession(window);
+
+      const marksOf = (needle: string) =>
+        editor.evaluate((dom, text) => {
+          const found: string[] = [];
+          (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+            if (node.isText && node.text?.includes(text)) {
+              found.push(...node.marks.map((m) => m.type.name));
+            }
+          });
+          return [...new Set(found)].sort();
+        }, needle);
+
+      const selectRangeIn = (blockId: string, startText: string, endText: string) =>
+        editor.evaluate(
+          (dom, args) => {
+            const ed = (dom as unknown as { editor: Editor }).editor;
+            let base = -1;
+            let full = "";
+            ed.state.doc.descendants((node, pos) => {
+              if (node.type.name === "paragraph" && node.attrs.id === args.blockId) {
+                base = pos + 1;
+                full = node.textContent;
+                return false;
+              }
+              return true;
+            });
+            const from = base + full.indexOf(args.startText);
+            const to = base + full.indexOf(args.endText) + args.endText.length;
+            ed.commands.focus();
+            ed.commands.setTextSelection({ from, to });
+          },
+          { blockId, startText, endText },
+        );
+
+      const composeAndUndo = async (word: string, expectedMarks: string[]) => {
+        await cdp.send("Input.imeSetComposition", {
+          text: "hai",
+          selectionStart: 3,
+          selectionEnd: 3,
+        });
+        await cdp.send("Input.insertText", { text: word });
+        await expect
+          .poll(() =>
+            editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
+          )
+          .toBe(false);
+        await expect(editor).toContainText(word);
+        expect(await marksOf(word)).toEqual(expectedMarks);
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          await window.keyboard.press("ControlOrMeta+z");
+          const now = await saved(window, id);
+          if (JSON.stringify(now) === JSON.stringify(before)) break;
+        }
+        await expect.poll(() => saved(window, id)).toEqual(before);
+      };
+
+      try {
+        // 1. Selection starts in plain text and ends inside proposalInsert -> no underline/strike/colour
+        await selectRangeIn("p1", "Plain ", "New");
+        await composeAndUndo("海风", []);
+
+        // 2. Selection starts inside proposalDelete (struck half) and ends in tail -> no strike/underline/colour
+        await selectRangeIn("p1", "Old", " tail.");
+        await composeAndUndo("海浪", []);
+
+        // 3. Selection starts in User's real underlined text and crosses into proposalDelete -> keeps underline, no strike
+        await selectRangeIn("p2", "Keep", "Remove");
+        await composeAndUndo("潮汐", ["underline"]);
+      } finally {
+        await cdp.detach();
+      }
+    } finally {
+      await app.close();
+      await removeDataFolder(data);
+      await removeDataFolder(home);
+    }
+  });

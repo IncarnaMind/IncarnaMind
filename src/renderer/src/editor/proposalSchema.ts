@@ -18,6 +18,7 @@ import { ySyncOf } from "../../../shared/markKeys";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { proposalRollbackUndoPlugin } from "./proposalRollbackUndo";
 import { carryEscapedProposalText, isLocalEdit, ownProposalMarksPlugin } from "./proposalTyping";
+import { proposalTypingLookPlugin } from "./proposalTypingLook";
 
 /**
  * The node types that can carry a `proposal` attribute: every Block of a Note, and a tab's start
@@ -161,6 +162,7 @@ export const ProposalAttributes = Extension.create({
   addProseMirrorPlugins() {
     return [
       ownProposalMarksPlugin(),
+      proposalTypingLookPlugin(),
       proposalRollbackUndoPlugin(),
       new Plugin<boolean>({
         key: proposalBlocksTypedKey,
