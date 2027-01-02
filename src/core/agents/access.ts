@@ -177,6 +177,7 @@ import { createNoteCreate } from "./access/noteCreate";
 import { createNotePaging } from "./access/notePaging";
 import { createNoteReadWrite } from "./access/noteReadWrite";
 import { createNoteTold } from "./access/noteTold";
+import { toldWriteUpdate } from "./access/noteToldGiven";
 import type {
   AdmittedPairing,
   AgentHeldCall,
@@ -273,7 +274,7 @@ import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
 import { howBeside } from "./monthFiles";
 import { takenOutBeyond } from "./movedNames";
-import { changeEndOf, nextKnownNames, resolveChangeEnd } from "./namedNotePlaces";
+import { changeEndOf, nextKnownNames } from "./namedNotePlaces";
 import {
   buildCheckReportUsage,
   createNewerVersionCheckStopper,
@@ -5730,31 +5731,17 @@ export function createAgentAccess(
           key,
           written.now,
           written.settled,
-          unchanged
-            ? {
-                act: "given",
-                readNumbers: null,
-                known: nextKnown.known,
-                movedFrom: nextKnown.movedFrom,
-              }
-            : applied
-              ? {
-                  act: "applied",
-                  endedAt: written.adds ? resolveChangeEnd(written.adds, written.now) : null,
-                  known: nextKnown.known,
-                  movedFrom: nextKnown.movedFrom,
-                  rawVersion: written.rawVersion,
-                  neutralSettled: written.neutralSettled,
-                }
-              : {
-                  act: "waiting",
-                  waitingRequest: request,
-                  waitingEnd: written.adds,
-                  known: nextKnown.known,
-                  movedFrom: nextKnown.movedFrom,
-                  rawVersion: written.rawVersion,
-                  neutralSettled: written.neutralSettled,
-                },
+          toldWriteUpdate({
+            unchanged,
+            applied,
+            request,
+            now: written.now,
+            adds: written.adds,
+            known: nextKnown.known,
+            movedFrom: nextKnown.movedFrom,
+            rawVersion: written.rawVersion,
+            neutralSettled: written.neutralSettled,
+          }),
         );
         if (!unchanged && appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           try {
