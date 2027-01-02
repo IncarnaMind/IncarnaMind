@@ -39,15 +39,22 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
 
-const makeCheck = (id: string, text: string): ClaimCheckAttributes => ({
+const makeCheck = (
+  id: string,
+  text: string,
+  kind: "contradicted" | "unsupported" = "contradicted",
+): ClaimCheckAttributes => ({
   id,
   request: "req-1",
   action: "check-against-documents",
-  state: "contradicted",
+  state: kind,
   text,
   evidence: null,
-  says: "Source differs.",
-  unsupported: null,
+  says: kind === "contradicted" ? "Source differs." : null,
+  unsupported:
+    kind === "unsupported"
+      ? { word: "not-found", reason: "No source.", covered: null, uncovered: null }
+      : null,
   calculation: null,
   reason: null,
   detail: null,
@@ -426,9 +433,9 @@ test("Previous and Next on an open check card leave one More for this check butt
     await setWindowSize(app, window, 1280, 760);
     await newMind(window);
 
-    const c1 = makeCheck("menu-chk-1", "First harbour sentence.");
-    const c2 = makeCheck("menu-chk-2", "Second harbour sentence.");
-    const c3 = makeCheck("menu-chk-3", "Third harbour sentence.");
+    const c1 = makeCheck("menu-chk-1", "First harbour sentence.", "unsupported");
+    const c2 = makeCheck("menu-chk-2", "Second harbour sentence.", "unsupported");
+    const c3 = makeCheck("menu-chk-3", "Third harbour sentence.", "unsupported");
     await frontMind(window)
       .getByTestId("mind-editor")
       .evaluate(
@@ -478,8 +485,9 @@ test("Previous and Next on an open check card leave one More for this check butt
 
     // Open ⋯ on check 2 and press Remove mark: must remove ONLY check 2, leaving 1 and 3 intact.
     await pointAndClick(window, card.getByTestId("check-menu"));
-    await expect(card.getByTestId("check-actions")).toBeVisible();
-    await pointAndClick(window, card.getByTestId("claim-remove"));
+    const menu = card.getByTestId("check-actions");
+    await expect(menu).toBeVisible();
+    await pointAndClick(window, menu.getByTestId("claim-remove"));
 
     await expect(
       frontMind(window).locator('[data-testid="claim-mark"][data-claim="menu-chk-2"]'),
