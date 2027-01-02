@@ -18,7 +18,7 @@ export const messages = {
     "To keep what Claude makes here, add a line in Claude’s Settings › Your Claude",
   "agents.pairing.keepHere.copy": "Copy the line",
   "agents.pairing.keepHere.line":
-    "When you make a finished piece for me (a report, article, plan, letter, web page or chart), keep it in IncarnaMind with its tools, not in your own documents or artifacts. If IncarnaMind isn't connected, work as usual.",
+    "When you make a finished piece for me (a report, article, plan, letter, web page or chart), keep it in IncarnaMind with its tools, not in your own documents or artifacts. If IncarnaMind isn’t connected, work as usual.",
   "agents.pairing.lastUsed": "Last used {when}",
   "agents.pairing.notUsed": "Not used yet",
   "agents.pairing.proposes": "Writes notes, Canvases and files; edits notes; proposes deck changes",

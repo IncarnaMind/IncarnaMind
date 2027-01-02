@@ -63,12 +63,12 @@ export const EARLIER_SKILL_HASHES: readonly string[] = [
   "5b523498aa2e1f2e2dc3a67ef100bbece5de7aad18586aad4d46e49ea51f8556",
   "2a1a9f24a44e572e485827c87399a4f10746d4343a0db2e3b08694a24f669030",
   "7e879d87eac23a32d5157834213aae58778d203548cacdf76f03a6a23a8f62f6",
-  "be083b2b4e743c18cfbc7f30a41fe0b4caf9300c6d3ebdcd69c2275a8533b472",
+  "486ffd2664561d9492d5d2dff6c41ce8736539e2d91855694eccd734895b6916",
 ];
 
 export const SKILL_MARKDOWN = `---
 name: ${SKILL_NAME}
-description: Answer from the User's own IncarnaMind Library, their Documents, files, reports and Notes, with Citations IncarnaMind checks. Use for any question about the User's own documents, in English or Chinese, for example "using my IncarnaMind Library", "in my documents", "what do my notes say", "根据我的 IncarnaMind 文库回答", "我的文档/笔记里怎么说". For a handoff from a Note, file, meeting or search scope in IncarnaMind (not a Note's conversation, whose first line gives the Note's mindId), read the pending request before replying, even when the opening line has no question. Also use it whenever the User asks you to write or make a finished piece, on any subject, from their Documents or not: an article, report, letter, plan, web page, web app or tool, chart, artifact, slide deck, workbook or Word file (“写一篇文章”, “做个网页/小工具/图表/PPT/表格”, “存成 Word 文件”). It is kept in IncarnaMind. Not for scripts or the files of a project you work in.
+description: Answer from the User's own IncarnaMind Library, their Documents, files, reports and Notes, with Citations IncarnaMind checks. Use for any question about the User's own documents, in English or Chinese, for example "using my IncarnaMind Library", "in my documents", "what do my notes say", "根据我的 IncarnaMind 文库回答", "我的文档/笔记里怎么说". For a handoff from a Note, file, meeting or search scope in IncarnaMind (not a Note's conversation, whose first line gives the Note's mindId), read the pending request before replying, even when the opening line has no question. Also use it whenever the User asks you to write or make a finished piece, such as an article, report, letter, plan, web page, web app or tool, chart, artifact, slide deck, workbook or Word file (“写一篇文章”, “做个网页/小工具/图表/PPT/表格”, “存成 Word 文件”), on any subject, from their Documents or not. It is kept in IncarnaMind. Not for scripts or the files of a project you work in.
 ---
 
 # IncarnaMind
