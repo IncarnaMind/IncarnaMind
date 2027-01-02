@@ -22,6 +22,14 @@ export function clearJustAdded(): void {
   if (useJustAdded.getState().ids.size > 0) useJustAdded.setState({ ids: new Set() });
 }
 
+/** The files of the last add still waiting on Home, matching the sidebar's count and Show. */
+export function latestAddedIds(
+  ids: ReadonlySet<string>,
+  adds: readonly ReadonlySet<string>[],
+): ReadonlySet<string> {
+  return ids.size === 0 ? ids : (adds.at(-1) ?? ids);
+}
+
 useUndo.subscribe(({ line }, before) => {
   const added =
     line === before.line || !line?.change || line.restored ? undefined : line.change.addedDocuments;
@@ -38,10 +46,10 @@ useUndo.subscribe(({ line }, before) => {
 useAppStore.subscribe(({ layout }, before) => {
   if (layout === before.layout || useJustAdded.getState().ids.size === 0) return;
   const front = currentTabOf(layout);
-  const wasOpen = before.layout?.groups.some((group) =>
-    group.tabs.some((tab) => sameTabItem(tab.item, front?.item ?? null)),
-  );
-  if (front && !wasOpen) useJustAdded.setState({ ids: new Set() });
+  const beforeFront = currentTabOf(before.layout);
+  if (front && !sameTabItem(front.item, beforeFront?.item ?? null)) {
+    useJustAdded.setState({ ids: new Set() });
+  }
 });
 
 useAppStore.subscribe(({ documents }, before) => {
@@ -53,5 +61,9 @@ useAppStore.subscribe(({ documents }, before) => {
   if (removed.length === 0) return;
   const gone = new Set(removed.map(({ id }) => id));
   const left = (each: ReadonlySet<string>) => new Set([...each].filter((id) => !gone.has(id)));
-  useJustAdded.setState({ ids: left(ids), last: left(last), adds: adds.map(left) });
+  useJustAdded.setState({
+    ids: left(ids),
+    last: left(last),
+    adds: adds.map(left).filter((batch) => batch.size > 0),
+  });
 });

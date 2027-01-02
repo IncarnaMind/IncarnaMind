@@ -39,9 +39,12 @@ vi.mock("../../src/renderer/src/motion", () => ({
   useBreathing: () => undefined,
 }));
 
+import { useAllView } from "../../src/renderer/src/allView";
+import { documentsAdded } from "../../src/renderer/src/changes";
 import { useAddedUnreadWatch } from "../../src/renderer/src/components/AddedUnread";
+import { HomeJustAdded } from "../../src/renderer/src/components/home/HomeJustAdded";
 import { UndoLine } from "../../src/renderer/src/components/UndoLine";
-import { useJustAdded } from "../../src/renderer/src/justAdded";
+import { latestAddedIds, useJustAdded } from "../../src/renderer/src/justAdded";
 import { useAppStore } from "../../src/renderer/src/store";
 import { type Undoable, useUndo } from "../../src/renderer/src/undo";
 
@@ -101,8 +104,10 @@ beforeEach(() => {
   });
   useAppStore.setState({
     documents: [],
+    layout: null,
     settings: { language: "en", motion: "off" } as never,
   });
+  useAllView.setState({ batchIds: null });
   useJustAdded.setState({ ids: new Set(), last: new Set(), adds: [] });
 });
 
@@ -267,5 +272,101 @@ describe("useAddedUnreadWatch", () => {
     expect(useJustAdded.getState().adds).toEqual(addsBefore);
     expect(container?.querySelector('[data-testid="undo-action"]')).toBeNull();
     expect(undoLog).toEqual([]);
+  });
+});
+
+describe("Home just-added row and add Undo", () => {
+  test("after two adds in a row, count and Show them use the last add only while Check keeps the draft from the first", async () => {
+    const draft = {
+      ...doc("draft-1", "ready"),
+      name: "Harbour report.docx",
+      kind: "docx" as const,
+    };
+    const source1 = { ...doc("src-1", "ready"), name: "Facts.md", kind: "markdown" as const };
+    const source2 = { ...doc("src-2", "ready"), name: "Ramps.md", kind: "markdown" as const };
+    const openLibrary = vi.fn();
+    await act(async () => {
+      useAppStore.setState({ documents: [draft, source1, source2], openLibrary });
+      useUndo.getState().push(addChange([draft.id, source1.id]));
+      useUndo.getState().push(addChange([source2.id]));
+    });
+    const { ids, adds } = useJustAdded.getState();
+    const shownIds = latestAddedIds(ids, adds);
+    expect([...shownIds]).toEqual([source2.id]);
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(HomeJustAdded, {
+          ids,
+          shownIds,
+          adds,
+          count: shownIds.size,
+        }),
+      );
+    });
+    expect(container.querySelector('[data-testid="home-just-added-count"]')?.textContent).toBe(
+      "Added 1 Document",
+    );
+    expect(container.querySelector('[data-testid="home-just-added-check"]')?.textContent).toContain(
+      "Harbour report",
+    );
+
+    const show = container.querySelector<HTMLButtonElement>('[data-testid="home-just-added-show"]');
+    await act(async () => {
+      show?.click();
+    });
+    expect(openLibrary).toHaveBeenCalledWith("all");
+    expect([...(useAllView.getState().batchIds ?? [])]).toEqual([source2.id]);
+    expect(useJustAdded.getState().ids.size).toBe(0);
+  });
+
+  test("Undo of an add clears All's batch filter after Show them and keeps remaining ids when only a subset is undone", async () => {
+    const first = documentsAdded(["d1", "d2"], async () => [
+      { kind: "document", id: "d1" },
+      { kind: "document", id: "d2" },
+    ]);
+    useAllView.setState({ batchIds: new Set(["d1", "d2"]) });
+    await first.undo();
+    expect(useAllView.getState().batchIds).toBeNull();
+
+    const second = documentsAdded(["d2"], async () => [{ kind: "document", id: "d2" }]);
+    useAllView.setState({ batchIds: new Set(["d1", "d2"]) });
+    await second.undo();
+    expect([...(useAllView.getState().batchIds ?? [])]).toEqual(["d1"]);
+  });
+
+  test("opening a Note that already had a tab clears the just-added row on Home", async () => {
+    const tabHome = {
+      id: "tab-home",
+      item: { kind: "home" as const },
+      preview: false,
+      pinned: false,
+    };
+    const tabMind = {
+      id: "tab-mind",
+      item: { kind: "mind" as const, mindId: "mind-1" },
+      preview: false,
+      pinned: false,
+    };
+    const makeLayout = (activeTabId: string) =>
+      ({
+        focusedGroupId: "g1",
+        groups: [{ id: "g1", activeTabId, tabs: [tabHome, tabMind] }],
+      }) as never;
+
+    await act(async () => {
+      useAppStore.setState({ documents: [doc("d1", "ready")], layout: makeLayout("tab-home") });
+      useUndo.getState().push(addChange(["d1"]));
+    });
+    expect([...useJustAdded.getState().ids]).toEqual(["d1"]);
+
+    await act(async () => {
+      useAppStore.setState({ layout: makeLayout("tab-mind") });
+    });
+    expect(useJustAdded.getState().ids.size).toBe(0);
+    expect([...useJustAdded.getState().last]).toEqual(["d1"]);
   });
 });

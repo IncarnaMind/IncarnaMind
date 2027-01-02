@@ -117,7 +117,13 @@ export function documentsAdded(
             }),
     undo: async () => {
       taken = await take();
-      if (useAllView.getState().batchIds === added) useAllView.setState({ batchIds: null });
+      const shown = useAllView.getState().batchIds;
+      if (!shown) return;
+      const removed = new Set(taken.map((ref) => ref.id));
+      const left = [...shown].filter((id) => !removed.has(id));
+      if (left.length !== shown.size) {
+        useAllView.setState({ batchIds: left.length === 0 ? null : new Set(left) });
+      }
     },
     redo: async () => {
       await core.restore(taken);

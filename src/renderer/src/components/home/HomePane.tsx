@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useExports } from "../../exports";
 import { useHomeView, useMindNoteStates, useOwnMinds } from "../../home";
-import { useJustAdded } from "../../justAdded";
+import { latestAddedIds, useJustAdded } from "../../justAdded";
 import { useMinuteClock } from "../../minuteClock";
 import { usePasteStartsNote } from "../../pasteStartsNote";
 import { rowsIn, useSelectionOrder } from "../../selection";
@@ -34,10 +34,14 @@ export function HomePane() {
     state.documents.some((document) => isOwnDocument(document, allExamples(state))),
   );
   const { ids: addedIds, adds: addedBatches } = useJustAdded();
+  const latestAdded = latestAddedIds(addedIds, addedBatches);
   const addedCount = useAppStore((state) =>
-    addedIds.size === 0
+    latestAdded.size === 0
       ? 0
-      : state.documents.reduce((total, document) => total + (addedIds.has(document.id) ? 1 : 0), 0),
+      : state.documents.reduce(
+          (total, document) => total + (latestAdded.has(document.id) ? 1 : 0),
+          0,
+        ),
   );
   const next = useHomeNextStep(minds, notes, exported, saved);
   useReadAgentsToAsk(null);
@@ -87,7 +91,12 @@ export function HomePane() {
           <HomeHeader now={now} welcome={minds.length === 0 && !hasDocuments} />
           <HomeAsk starting={starting} empty={empty} />
           {addedCount > 0 ? (
-            <HomeJustAdded ids={addedIds} adds={addedBatches} count={addedCount} />
+            <HomeJustAdded
+              ids={addedIds}
+              shownIds={latestAdded}
+              adds={addedBatches}
+              count={addedCount}
+            />
           ) : (
             next && (
               <div className="mb-6">

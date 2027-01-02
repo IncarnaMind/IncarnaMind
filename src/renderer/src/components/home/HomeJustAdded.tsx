@@ -14,10 +14,12 @@ import { buttonStyle } from "../ui";
  */
 export function HomeJustAdded({
   ids,
+  shownIds = ids,
   adds,
   count,
 }: {
   ids: ReadonlySet<string>;
+  shownIds?: ReadonlySet<string>;
   adds: readonly ReadonlySet<string>[];
   count: number;
 }) {
@@ -47,7 +49,7 @@ export function HomeJustAdded({
     useMemo(() => (whole ? { label: whole, busy, run: runDraft } : null), [whole, busy, runDraft]),
   );
   const showThem = () => {
-    const batch = new Set(ids);
+    const batch = new Set(shownIds);
     clearJustAdded();
     useAppStore.getState().openLibrary("all");
     useAllView.setState({ batchIds: batch });
