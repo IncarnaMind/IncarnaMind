@@ -2,7 +2,7 @@
  * Editing commands that treat hidden Proposal stretches as zero-width: block joins, visible-only
  * deletions, Enter at a hidden boundary, and visible text insertion/replacement.
  */
-import type { Slice } from "@tiptap/pm/model";
+import { Fragment, type Node as ProseMirrorNode, type Slice } from "@tiptap/pm/model";
 import { type EditorState, TextSelection } from "@tiptap/pm/state";
 import { canJoin, liftTarget } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
@@ -42,6 +42,24 @@ function hiddenStartJump(
   return null;
 }
 
+function targetCanHold(target: ProseMirrorNode, source: ProseMirrorNode): boolean {
+  const stripped: ProseMirrorNode[] = [];
+  for (let i = 0; i < source.childCount; i++) {
+    const child = source.child(i);
+    if (
+      child.marks.some(
+        (m) =>
+          (m.type.name === PROPOSAL_DELETE_MARK || m.type.name === PROPOSAL_INSERT_MARK) &&
+          !target.type.allowsMarkType(m.type),
+      )
+    ) {
+      return false;
+    }
+    stripped.push(child.mark(target.type.allowedMarks(child.marks)));
+  }
+  return target.type.validContent(target.content.append(Fragment.from(stripped)));
+}
+
 function joinVisibleBlocks(
   view: EditorView,
   cur: TextblockRef,
@@ -71,6 +89,7 @@ function joinVisibleBlocks(
   ) {
     return true;
   }
+  if (!targetCanHold(target.node, source.node)) return true;
   const leading = inlineIn(hidden, source.start, source.end).find((h) => h.from === source.start);
   const tr = state.tr;
   let at = target.end;
@@ -142,6 +161,7 @@ export function applyVisibleDelete(
     atEdge &&
     unit !== "line" &&
     inline.length > 0 &&
+    !adj?.crossedHiddenBlock &&
     selectBeside(view, dir === -1 ? "before" : "after", rendered, true)
   )
     return true;

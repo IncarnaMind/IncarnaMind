@@ -107,6 +107,7 @@ test("selecting text with the mouse or the keyboard opens a menu: Turn into, for
   }).toPass({ timeout: 5_000 });
 
   // The menu sits over the lines below: Esc puts it away to click one.
+  await expect(menu).toBeVisible();
   await window.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
