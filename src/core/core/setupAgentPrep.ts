@@ -87,6 +87,7 @@ export function setupAgentPrep(ctx: Stage29) {
     reach: ReadonlySet<string> | null,
   ): Omit<HandedMarks, "needLook" | "left"> & {
     needLook: (FoundClaim & { checkId: string })[];
+    places: ReadonlyMap<string, string | null>;
     supportedIds: string[];
     outdated: { all: number; look: number };
   } {
@@ -192,6 +193,7 @@ export function setupAgentPrep(ctx: Stage29) {
         isTabularDocument(verification, docKind) &&
         notFoundCheckIds.size > 0 &&
         mostlyUncoveredCounts(supportedIds.length, contradictedCount, unsupportedCount);
+      const places = new Map(needLook.map((claim) => [claim.checkId, claim.where]));
       const shownNeedLook = splitApart
         ? needLook.filter((claim) => !notFoundCheckIds.has(claim.checkId))
         : needLook;
@@ -204,6 +206,7 @@ export function setupAgentPrep(ctx: Stage29) {
         outdated,
         judged,
         needLook: shownNeedLook,
+        places,
         ...(notFound > 0 && { notFound }),
         formulas: workbook
           ? {
