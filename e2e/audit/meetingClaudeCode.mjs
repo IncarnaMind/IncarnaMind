@@ -128,7 +128,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   if (message.type !== "user") return;
   const prompt = String(message.message?.content ?? "");
-  const words = /\p{Script=Han}/u.test(prompt) || mode.endsWith("-zh") ? WORDS.zh : WORDS.en;
+  const words = mode.endsWith("-en")
+    ? WORDS.en
+    : /\p{Script=Han}/u.test(prompt) || mode.endsWith("-zh")
+      ? WORDS.zh
+      : WORDS.en;
   const agent = new Client({ name: "fake-claude-code", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
   const { tools } = await agent.listTools();

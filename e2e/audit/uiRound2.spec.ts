@@ -708,7 +708,7 @@ test("row 7: Meetings — list, recording, writing notes, and finished notes wit
     const transcriptDocId = (await meetingsOf()).find((m: Meeting) => m.id === active.id)
       ?.transcript?.documentId;
     await writeFile(`${modeFile}.doc`, transcriptDocId ?? "");
-    await writeFile(modeFile, "notes");
+    await writeFile(modeFile, "notes-en");
     await writeFile(holdNotesFile, "1");
     await pointAndClick(window, window.getByTestId("meeting-write-notes"));
     await window.waitForTimeout(1500);
