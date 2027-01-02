@@ -67,6 +67,12 @@ export const evidenceCommands: readonly Command[] = [
         ? t("evidence.notCitedMany", { count: countNow(count) })
         : t("evidence.notCited");
     },
+    menuLabel: (ctx, t) => {
+      const count = documentsOf(ctx).length;
+      return count > 1
+        ? t("evidence.notCitedMany", { count: countNow(count) })
+        : t("evidence.notCited.menu");
+    },
     hint: "evidence.notCited.hint",
     group: "main",
     appliesTo: ["document"],
@@ -90,6 +96,18 @@ export const evidenceCommands: readonly Command[] = [
       return count > 1
         ? t("evidence.citeAgainMany", { count: countNow(count) })
         : t("evidence.citeAgain");
+    },
+    menuLabel: (ctx, t) => {
+      const documents = documentsOf(ctx);
+      const count = documents.length;
+      if (allHanded(documents)) {
+        return count > 1
+          ? t("evidence.citeHandedMany", { count: countNow(count) })
+          : t("evidence.citeHanded.menu");
+      }
+      return count > 1
+        ? t("evidence.citeAgainMany", { count: countNow(count) })
+        : t("evidence.citeAgain.menu");
     },
     group: "main",
     appliesTo: ["document"],

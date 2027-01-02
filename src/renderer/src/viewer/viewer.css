@@ -1014,10 +1014,10 @@
     color: var(--color-ink-meta);
 
     &[data-side="left"] {
-      left: 2px;
+      left: 4px;
     }
     &[data-side="right"] {
-      right: 2px;
+      right: 4px;
     }
     &[data-corner] {
       @apply inset-y-auto z-[1] my-0 size-3 rounded-full bg-sheet;
@@ -1300,6 +1300,12 @@
   font-family: "Times New Roman", var(--font-serif);
   font-size: 10pt;
   line-height: normal;
+}
+.docx-view .docx-wrapper > section.docx.docx-placeholder {
+  width: min(816px, calc(100% - 48px));
+  min-height: min(1056px, calc(100vh - 140px));
+  margin: 0 auto;
+  background: var(--color-sheet);
 }
 /* A document with comments keeps a margin for their notes beside its pages, as Word does. */
 .docx-view.docx-view--notes .docx-wrapper {

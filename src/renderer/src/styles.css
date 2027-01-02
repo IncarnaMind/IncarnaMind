@@ -1600,7 +1600,7 @@
     width: 12px;
     height: 12px;
     flex-shrink: 0;
-    padding: 1px;
+    padding: 0;
     border-radius: 3px;
   }
   /* The ring and its "+" (#3019). */
@@ -1608,19 +1608,21 @@
     width: 18px;
   }
   .check-row:is([data-part="found"], [data-part="supported"]) .mind-health-icon {
-    padding: 0;
     color: var(--color-success);
   }
   .check-row:is([data-part="unsupported"], [data-part="notFound"], [data-part="look"])
     .mind-health-icon {
+    padding: 1px;
     background: var(--color-warning);
     color: var(--color-sheet);
   }
   .check-row[data-part="contradicted"] .mind-health-icon {
+    padding: 1px;
     box-shadow: inset 0 0 0 1.25px var(--color-danger);
     color: var(--color-danger);
   }
   .check-row:is([data-part="ownViews"], [data-part="worksOut"]) .mind-health-icon {
+    padding: 1px;
     background: var(--color-chip);
     color: var(--color-ink-secondary);
   }
@@ -2191,7 +2193,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
+    width: 28px;
     height: 28px;
     border-radius: 6px;
     color: var(--color-ink-secondary);
@@ -2213,6 +2215,7 @@
       padding: 0 8px;
     }
     .note-check-stop {
+      width: 24px;
       height: 24px;
     }
     :is(.note-check-button:not([data-state="check"], [data-state="look"]), .note-check-stop):is(
@@ -2361,6 +2364,10 @@
       outline: 2px solid var(--color-accent);
       outline-offset: -2px;
     }
+  }
+  .check-row-mark {
+    display: grid;
+    place-items: center;
   }
   /* The supported sentences only the User's own notes back, named under the supported row: its
      mark sits under that row's words. */
@@ -2563,7 +2570,6 @@
   /* Check again: quiet words at the foot's end, never a second dark button (#3840). */
   .check-card-again {
     height: 28px;
-    margin-inline-start: auto;
     padding: 0 8px;
     border-radius: 6px;
     font-size: var(--text-ui);
@@ -2585,8 +2591,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 4px 8px;
+    justify-content: flex-start;
+    gap: 8px;
     padding: 2px 8px;
   }
   .check-card-sep {
@@ -3321,7 +3327,7 @@
     color: var(--color-ink);
     transition: border-color 80ms ease-out;
     &:has(.note-ask-input-text:focus) {
-      border-color: var(--color-accent);
+      border-color: var(--color-rule-strong);
     }
     &[data-too-long],
     &[data-too-long]:has(.note-ask-input-text:focus) {
@@ -3706,6 +3712,9 @@
   }
   .note-ask-agent-chevron--hidden {
     visibility: hidden;
+  }
+  .note-ask-under[data-agent-tight] .note-ask-agent-chevron--hidden {
+    display: none;
   }
   .note-ask-model[data-mode] {
     flex: none;
@@ -9498,6 +9507,7 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
+    color-scheme: light;
   }
   /* The slide or cell a row of a file's check card goes to, over its sentence. */
   .file-check-place {
@@ -9530,9 +9540,18 @@
       padding-block: 6px;
     }
     & .check-row-mark {
-      display: grid;
-      place-items: center;
       height: var(--text-ui--line-height);
+    }
+    & .check-row[data-state="contradicted"] .mind-health-icon {
+      color: var(--color-danger);
+    }
+    &
+      .check-row:is([data-state="unsupported"], [data-state="recheck"], [data-state="look"])
+      .mind-health-icon {
+      color: var(--color-warning);
+    }
+    & .check-row[data-state="supported"] .mind-health-icon {
+      color: var(--color-success);
     }
   }
   .file-check-words {

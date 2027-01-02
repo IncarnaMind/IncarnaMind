@@ -1486,7 +1486,7 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
             if (!hasScope) expect(res.rows, `${tag} no scope stays 1 row`).toBe(1);
 
             const agentMark = 14 + (agentButton ? 14 : 0);
-            const agentFull = 14 + 2 + sc.agentName + 2 + 12;
+            const agentFull = 14 + 2 + sc.agentName + (agentButton || !res.agentTight ? 2 + 12 : 0);
             const modelFull = sc.modelNameWidth + 14;
             const modelArrow = 12;
             const modelMin = res.modelMinPx ?? modelFull;

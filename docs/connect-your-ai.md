@@ -6,7 +6,7 @@ IncarnaMind connects to the AI program you already have on your computer, so you
 
 ## Ask in a Note
 
-Open `Settings` › `AI` (or `Your AI` on first run). Under `On this computer`, turn on the switch for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, Kimi Code or Goose. No settings file is written. Press `Refresh` after installing one, or use `Another program…`.
+Open `Settings` › `AI` (or `Your AI` on first run). Under `On this computer`, turn on the switch for Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, Kimi Code or Goose. No settings file is written. Press `Refresh` after installing one, or open `Connect another AI…` and use `Another program…`.
 
 ## Also use IncarnaMind from your AI's own app
 

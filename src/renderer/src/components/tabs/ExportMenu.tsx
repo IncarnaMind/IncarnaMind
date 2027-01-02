@@ -254,7 +254,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
               testId="export-citation-style-menu"
               icon={<QuoteIcon className="shrink-0" />}
               label={t("export.citationStyle")}
-              {...(styleName && { hint: styleName })}
+              {...(styleName && { detail: styleName })}
               onClick={() => {
                 const button = menu.buttonProps.ref.current;
                 menu.close();

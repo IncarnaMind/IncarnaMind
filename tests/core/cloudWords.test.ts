@@ -1175,7 +1175,7 @@ describe("The lines name every source the words come from, and each is sent (#10
     ];
     expect(sentWords("soniox", cloud)).toEqual(byClause.flatMap((each) => each.words));
     for (const key of LINES) {
-      expect(en[key], key).toContain("the names and other capitalised words in its note");
+      expect(en[key], key).toContain("the names and other capitalized words in its note");
       expect(zhCN[key], key).toContain("文档里的名字和首字母大写的词");
       for (const clause of byClause) {
         expect(en[key].toLowerCase(), key).toContain(clause.en.toLowerCase());

@@ -2,10 +2,13 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { unescapeTableCell } from "../../shared/markdownTables";
 import { comparableSentence, hasWords, sentenceSpans, wordsAt } from "../../shared/sentences";
 import { inDifferentLanguages } from "../documents/textLanguage";
+import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { plainWordsOf } from "../proposals/diff";
+import { inlineFormulaClose } from "../proposals/inlineFormula";
 import { paragraphStretches, plainWords } from "./access/changeParse";
 import { clip } from "./access/text";
 import type { SelectedInBlock } from "./askedChecks";
+import { findDroppedPieces, type OutputSentence } from "./droppedSentenceMatch";
 import type { NamedChange, NamedNote } from "./proposals";
 
 const MAX_DROPPED_QUOTE = 120;
@@ -41,6 +44,33 @@ function sentencePieces(part: string): { raw: string; display: string }[] {
   return pieces;
 }
 
+const INLINE_PIC_RE = new RegExp(
+  String.raw`!\[[^\]\n]*\]\((?:${PICTURE_IN_NOTE}|${LEGACY_PICTURE_IN_NOTE})\)`,
+  "g",
+);
+
+function stripInlineFormulas(text: string): string {
+  if (!text.includes("$")) return text;
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "$" && text[i - 1] !== "\\") {
+      const close = inlineFormulaClose(text, i + 1, new Set(), true);
+      if (close > i + 1) {
+        out += " ";
+        i = close + 1;
+        continue;
+      }
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+const stripInlineArtifacts = (text: string) =>
+  stripInlineFormulas(text.replace(INLINE_PIC_RE, " "));
+
 function plainChangeText(
   change: Exclude<NamedChange, { kind: "remove" }>,
   inTable: ReadonlySet<number>,
@@ -49,7 +79,7 @@ function plainChangeText(
     change.kind === "rewrite" && inTable.has(change.at)
       ? unescapeTableCell(change.text)
       : change.text;
-  return plainWords(raw);
+  return plainWords(stripInlineArtifacts(raw));
 }
 
 function resultOf(
@@ -62,13 +92,32 @@ function resultOf(
   return { kind, quote: clip(first, MAX_DROPPED_QUOTE), more: missing.length - 1, paragraphs };
 }
 
+function sentencesFromChange(
+  change: Exclude<NamedChange, { kind: "remove" }>,
+  inTable: ReadonlySet<number>,
+): OutputSentence[] {
+  const ownerAt = change.kind === "rewrite" ? change.at : change.after;
+  const parts =
+    change.kind === "add"
+      ? change.text.split(/\n+/).map((part) => comparableSentence(plainWords(part)))
+      : [comparableSentence(plainChangeText(change, inTable))];
+  const out: OutputSentence[] = [];
+  for (const part of parts) {
+    for (const piece of sentencePieces(part)) {
+      const words = plainWordsOf(piece.display);
+      if (words.length > 0) out.push({ ownerAt, words, used: words.map(() => false) });
+    }
+  }
+  return out;
+}
+
 /**
  * Sentences of non-left-out paragraphs that a `propose_changes` call took out:
  * - When `selection` is given (waiting change beyond a selection): unselected sentences of
  *   selected paragraphs that are no longer verbatim in the proposed text (`kind: "selection"`).
  * - Otherwise (or when nothing outside the selection was dropped): sentences of `kind: "rewrite"`
- *   paragraphs with fewer than half of their words left in any text of the same call, skipping
- *   paragraphs sent in another language (`kind: "rewrite"`).
+ *   paragraphs with no matching run of words left in any single output sentence of the same call,
+ *   skipping paragraphs sent in another language (`kind: "rewrite"`).
  */
 export function droppedSentences(
   placed: readonly NamedChange[],
@@ -111,22 +160,15 @@ export function droppedSentences(
     if (fromSelection) return fromSelection;
   }
 
-  const callCounts = new Map<string, number>();
-  for (const change of placed) {
-    if (change.kind === "remove") continue;
-    for (const word of plainWordsOf(comparableSentence(plainChangeText(change, inTable)))) {
-      callCounts.set(word, (callCounts.get(word) ?? 0) + 1);
-    }
-  }
-
+  const outputSentences: OutputSentence[] = [];
   const addedAfterCounts = new Map<number, number>();
   for (const change of placed) {
-    if (change.kind !== "add" || change.after === null) continue;
-    let added = 0;
-    for (const part of change.text.split(/\n+/)) {
-      added += sentencePieces(comparableSentence(plainWords(part))).length;
+    if (change.kind === "remove") continue;
+    const built = sentencesFromChange(change, inTable);
+    outputSentences.push(...built);
+    if (change.kind === "add" && change.after !== null) {
+      addedAfterCounts.set(change.after, (addedAfterCounts.get(change.after) ?? 0) + built.length);
     }
-    addedAfterCounts.set(change.after, (addedAfterCounts.get(change.after) ?? 0) + added);
   }
 
   const missing: string[] = [];
@@ -144,27 +186,24 @@ export function droppedSentences(
     ) {
       continue;
     }
-    const was = comparableSentence(plainWords(paragraph.text));
+    const was = comparableSentence(plainWords(stripInlineArtifacts(paragraph.text)));
     const now = comparableSentence(plainChangeText(change, inTable));
-    if (was === "" || inDifferentLanguages(was, now)) continue;
+    if (was === "") continue;
     const pieces = sentencePieces(was);
     const inPlaceCount = sentencePieces(now).length + (addedAfterCounts.get(change.at) ?? 0);
     // Rewording into the same or more sentences (including splits right after) dropped no sentence.
     if (inPlaceCount >= pieces.length) continue;
-    let missedHere = false;
-    for (const piece of pieces) {
-      const words = plainWordsOf(piece.display);
-      if (words.length === 0) continue;
-      const need = new Map<string, number>();
-      for (const word of words) need.set(word, (need.get(word) ?? 0) + 1);
-      let kept = 0;
-      for (const [word, count] of need) kept += Math.min(count, callCounts.get(word) ?? 0);
-      if (kept * 2 < words.length) {
-        missing.push(piece.display);
-        missedHere = true;
-      }
+
+    const missed = findDroppedPieces(
+      pieces,
+      outputSentences,
+      change.at,
+      inDifferentLanguages(was, now),
+    );
+    if (missed.length > 0) {
+      missing.push(...missed);
+      if (!paragraphs.includes(paragraph.name)) paragraphs.push(paragraph.name);
     }
-    if (missedHere && !paragraphs.includes(paragraph.name)) paragraphs.push(paragraph.name);
   }
   return resultOf("rewrite", missing, paragraphs);
 }

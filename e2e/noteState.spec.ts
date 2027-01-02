@@ -53,7 +53,7 @@ const WORDS = {
     notChecked: "1 sentence not checked yet",
     look: "1 needs a look",
     checked: "Checked ",
-    checkFirst: "1 sentence not checked yet · Check first",
+    checkFirst: "1 not checked yet · Check first",
     see: "Show",
     running: "A check is running",
     checkingHead: "Checking…",

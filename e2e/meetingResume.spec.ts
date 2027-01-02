@@ -34,7 +34,11 @@ test.afterEach(async () => {
 });
 
 const WORDS = {
-  en: { resume: "Resume", resumeName: "Record more of this meeting", transcript: "Transcript" },
+  en: {
+    resume: "Resume recording",
+    resumeName: "Record more of this meeting",
+    transcript: "Transcript",
+  },
   "zh-CN": { resume: "继续录制", resumeName: "继续录制这场会议", transcript: "转写稿" },
 } as const;
 

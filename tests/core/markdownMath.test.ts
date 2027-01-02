@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import { createElement, type NodeJSON, nodeOf } from "../../src/core/answers/blocks";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
+import { MIND_CONTENT_FIELD } from "../../src/core/api";
+import { decideProposals } from "../../src/shared/proposals";
+import { optionsWith } from "../helpers/agentChanges";
 
 /** A line a model may write that starts with an escaped bracket and never closes it. */
 const UNCLOSED_EN = String.raw`\[note:1] is higher than the shelf below.`;
@@ -162,5 +168,94 @@ describe("display mathematics in Markdown", () => {
     expect(markdownToBlocks("$$\nx^2\n+ y^2\n$$")).toEqual([
       { type: "blockMath", attrs: { latex: "x^2\n+ y^2" } },
     ]);
+  });
+
+  test("inline $...$ formula in a paragraph holding dollar amounts is still read as a formula", () => {
+    const zh = markdownToBlocks("费用$48.2且公式$E = mc^2$。");
+    expect(zh).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "费用$48.2且公式" },
+          { type: "inlineMath", attrs: { latex: "E = mc^2" } },
+          { type: "text", text: "。" },
+        ],
+      },
+    ]);
+    const paren = markdownToBlocks("Cost $48.2 ($r = 0.115$).");
+    expect(paren).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Cost $48.2 (" },
+          { type: "inlineMath", attrs: { latex: "r = 0.115" } },
+          { type: "text", text: ")." },
+        ],
+      },
+    ]);
+
+    const rewriteParagraph = (initial: string, written: string): NodeJSON => {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      let id = 0;
+      const nextId = () => `mm-${++id}`;
+      blocks.insert(0, [
+        createElement({
+          type: "paragraph",
+          attrs: { id: nextId() },
+          content: [{ type: "text", text: initial }],
+        }),
+      ]);
+      const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+      doc.transact(() =>
+        proposeNamed(
+          blocks,
+          note,
+          [{ kind: "rewrite", at: 0, text: written }],
+          optionsWith(nextId),
+        ),
+      );
+      doc.transact(() => decideProposals(blocks, () => true, "accept"));
+      return nodeOf(blocks.get(0) as Y.XmlElement);
+    };
+
+    // Real formulas beside money amounts become inlineMath through propose_changes
+    const rewrittenFormula = rewriteParagraph(
+      "Revenue is $48.2 million and formula holds.",
+      "Revenue is $48.2 million and $E = mc^2$ holds.",
+    );
+    expect(rewrittenFormula.content).toContainEqual({
+      type: "inlineMath",
+      attrs: { latex: "E = mc^2" },
+    });
+    const rewrittenSubscript = rewriteParagraph(
+      "Budget is $48.2 million for phase one.",
+      "Budget is $48.2 million for $x_{1}$ and $\\frac{a}{b}$.",
+    );
+    expect(rewrittenSubscript.content).toContainEqual({
+      type: "inlineMath",
+      attrs: { latex: "x_{1}" },
+    });
+    expect(rewrittenSubscript.content).toContainEqual({
+      type: "inlineMath",
+      attrs: { latex: "\\frac{a}{b}" },
+    });
+
+    // Shell-variable paths and plain "$" text stay literal text when rewritten
+    for (const [initial, written] of [
+      ["Use ${HOME}/${USER} first.", "Use ${HOME}/${USER} now."],
+      ["Set $foo_bar/$baz_qux first.", "Set $foo_bar/$baz_qux now."],
+      ["It costs 5$/h and 10$/h in busy ports.", "It costs 5$/h and 10$/h in calm ports."],
+      ["I paid 5$, she paid 10$, ok.", "I paid 5$, she paid 10$, done."],
+      ["Set $HOME/$USER first.", "Set $HOME/$USER now."],
+      ["=SUM($A$1:$B$2) is slow.", "=SUM($A$1:$B$2) is fast."],
+      ["花了5$和10$左右，很贵。", "花了5$和10$左右，合理。"],
+    ] as const) {
+      const node = rewriteParagraph(initial, written);
+      const mathNodes = (node.content ?? []).filter((child) => child.type === "inlineMath");
+      expect(mathNodes, written).toEqual([]);
+      const plain = (node.content ?? []).map((child) => child.text ?? "").join("");
+      expect(plain, written).toBe(written);
+    }
   });
 });

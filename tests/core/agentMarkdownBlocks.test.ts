@@ -226,17 +226,23 @@ describe("Markdown blocks through propose_changes (#3747)", () => {
   // protects=a paragraph asked for as a title and a list, written as the title in its place and the list after it (¶1, then ¶+), or taken out with the title and the list added after it, the list keeping the paragraph's Citation and footnote by handle, lands as a heading and a list holding them, in order, as Haiku 5.5 wrote it; fails_when=the handles land as words and the Citation and footnote go, or the title lands after the list
   it("keeps the handles of a list written after the paragraph it rewrites or takes out", async () => {
     const list = "- The ferry waits for the tide [kept:1]\n- Seen in March [note:1]";
-    for (const changes of [
+    for (const [isRemove, changes] of [
       [
-        { paragraph: "¶1", text: "## Spring tides" },
-        { paragraph: "¶+", text: list },
+        false,
+        [
+          { paragraph: "¶1", text: "## Spring tides" },
+          { paragraph: "¶+", text: list },
+        ],
       ],
       [
-        { paragraph: "¶1", remove: true },
-        { paragraph: "¶1+", text: "## Spring tides" },
-        { paragraph: "¶+", text: list },
+        true,
+        [
+          { paragraph: "¶1", remove: true },
+          { paragraph: "¶1+", text: "## Spring tides" },
+          { paragraph: "¶+", text: list },
+        ],
       ],
-    ]) {
+    ] as const) {
       const { agent, client, mindId } = await citedNote();
       const read = (await agent.callTool({
         name: "read_mind",
@@ -250,7 +256,7 @@ describe("Markdown blocks through propose_changes (#3747)", () => {
       await client.settled();
       expect(await decided(client, "accept")).toEqual(["heading:2", "bulletList", "p:2"]);
       const [, kept] = readMind(client).toJSON().content ?? [];
-      expectKept(kept, true);
+      expectKept(kept, !isRemove);
       expect(JSON.stringify(readMind(client).toJSON())).not.toMatch(/kept:|note:/);
     }
   }, 60_000);
@@ -308,7 +314,96 @@ describe("Markdown blocks through propose_changes (#3747)", () => {
       const all = ids(client);
       expect(new Set(all).size, `${title} ${list}: ${JSON.stringify(all)}`).toBe(all.length);
     }
-  }, 60_000);
+
+    // Same four decided outcomes for remove + add: accepting the whole move keeps the original
+    // ids; any decision that leaves both halves standing gives the added list fresh ids, and Undo
+    // of that decision brings the waiting state back.
+    const removeAddChanges = [
+      { paragraph: "¶1", remove: true },
+      { paragraph: "¶1+", text: "## Spring tides" },
+      {
+        paragraph: "¶+",
+        text: "- The ferry waits for the tide [kept:1]\n- Seen in March [note:1]",
+      },
+    ];
+    for (const [removal, list] of [
+      ["reject", "accept"],
+      ["accept", "reject"],
+      ["accept", "accept"],
+      ["reject", "reject"],
+    ] as const) {
+      for (const order of ["list-first", "removal-first"] as const) {
+        const { agent, client, mindId } = await citedNote();
+        const read = (await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId, named: true },
+        })) as { structuredContent?: { version?: string } };
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.structuredContent?.version,
+            changes: removeAddChanges,
+          },
+        });
+        await client.settled();
+        const listRef = client.blocks
+          .toArray()
+          .flatMap((each) =>
+            each instanceof Y.XmlElement && each.nodeName === "bulletList"
+              ? [readProposalAttribute(each.getAttribute(PROPOSAL_ATTRIBUTE))?.id]
+              : [],
+          )[0];
+        expect(listRef).toBeTruthy();
+        const undo = new Y.UndoManager(client.blocks, { trackedOrigins: new Set(["user"]) });
+        const beforeSecond = JSON.stringify(readMind(client).toJSON());
+        const step1 = () =>
+          client.doc.transact(() => {
+            if (order === "list-first") {
+              decideProposals(client.blocks, (ref) => ref.id === listRef, list);
+            } else {
+              decideProposals(client.blocks, (ref) => ref.id !== listRef, removal);
+            }
+          }, "user");
+        const step2 = () =>
+          client.doc.transact(() => {
+            if (order === "list-first") {
+              decideProposals(client.blocks, (ref) => ref.id !== listRef, removal);
+            } else {
+              decideProposals(client.blocks, (ref) => ref.id === listRef, list);
+            }
+          }, "user");
+        step1();
+        await client.settled();
+        const afterFirst = JSON.stringify(readMind(client).toJSON());
+        undo.stopCapturing();
+        step2();
+        await client.settled();
+        const all = ids(client);
+        expect(
+          new Set(all).size,
+          `remove+add ${removal}/${list} (${order}): ${JSON.stringify(all)}`,
+        ).toBe(all.length);
+        if (removal === "accept" && list === "accept") {
+          expect(all).toEqual([tides.id, "n1", harbours.id]);
+        } else if (removal === "reject" && list === "accept") {
+          expect(all).toHaveLength(6);
+          expect(all.slice(0, 3)).toEqual([tides.id, "n1", harbours.id]);
+          for (const addedId of all.slice(3)) {
+            expect([tides.id, "n1", harbours.id]).not.toContain(addedId);
+          }
+        }
+        // Undo of the second decision brings the waiting state before it back.
+        undo.undo();
+        await client.settled();
+        expect(JSON.stringify(readMind(client).toJSON())).toBe(afterFirst);
+        undo.undo();
+        await client.settled();
+        expect(JSON.stringify(readMind(client).toJSON())).toBe(beforeSecond);
+        undo.destroy();
+      }
+    }
+  }, 120_000);
   // protects=in one call, each of two paragraphs rewritten as a title with a list added after it: each list keeps only the handles it names, of the paragraph it follows; the first keeps its Citation and not its footnote, the second its own Citation; fails_when=a handle keeps the other paragraph's Citation, or a handle left out still keeps its footnote
   it("keeps, after each of two rewritten paragraphs, only the handles named of the paragraph it follows", async () => {
     const { agent, client, mindId } = await citedNote([

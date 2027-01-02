@@ -470,7 +470,7 @@ test("a selection of Documents in All makes one Folder with all of them by the r
 
     // An unselected item's menu is for that item alone.
     await pointAndClick(window, opener("Gamma"), { button: "right" });
-    await expect(window.getByTestId("folder.newWith")).toHaveText(/New Folder with this Document/);
+    await expect(window.getByTestId("folder.newWith")).toHaveText(/New Folder with it/);
     await window.keyboard.press("Escape");
   } finally {
     await app.close();

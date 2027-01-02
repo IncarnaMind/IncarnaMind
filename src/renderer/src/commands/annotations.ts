@@ -90,6 +90,7 @@ export const annotationCommands: readonly Command[] = [
   {
     id: "document.showAnnotations",
     label: "command.annotations.list",
+    menuLabel: "command.annotations.list.menu",
     group: "main",
     appliesTo: ["document"],
     when: (ctx) => documentOf(ctx) !== null,
@@ -122,6 +123,7 @@ export const annotationCommands: readonly Command[] = [
   {
     id: "document.exportAnnotations",
     label: "command.annotations.export",
+    menuLabel: "command.annotations.export.menu",
     group: "file",
     appliesTo: ["document"],
     when: (ctx) => documentOf(ctx) !== null,

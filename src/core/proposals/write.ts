@@ -31,6 +31,7 @@ import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../shared/aiText";
 import { citationsBeforeTheStop, citedAttributesCover } from "../../shared/citationStop";
 import { LIST_ITEMS } from "../../shared/emptiedLists";
+import { withoutInertBrackets } from "../../shared/inertBrackets";
 import {
   hasTablePipe,
   looksLikeTable,
@@ -49,6 +50,7 @@ import {
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
+import { emphasisOfWithInline } from "../agents/inlineEmphasis";
 import {
   alignBlockInline,
   alignTableInline,
@@ -63,10 +65,15 @@ import {
   collapsedMarksOf,
   type RewriteFormatOptions,
 } from "../agents/keptFormattingBlocks";
-import { collectOmittedKept, unplacedKeptTokens } from "../agents/stayedInPlace";
+import {
+  collectOmittedKept,
+  FORMATTING_STAYED,
+  hasAddedEmphasis,
+  hasUntouchedEmphasis,
+  unplacedKeptTokens,
+} from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
-  emphasisOf,
   escapeEmphasis,
   escapeRemovedMark,
   type Look,
@@ -201,6 +208,8 @@ interface InlineNode {
   source?: Y.XmlElement;
   /** For a Citation the new text cites again: the id of the selection's Citation it is (#1933). */
   cites?: string;
+  /** Keeps the source node's exact `id` when moving from a paragraph removed in the same call. */
+  preserveId?: true;
 }
 
 /** The part of one paragraph or heading the selection covers. */
@@ -243,6 +252,9 @@ export interface Selection {
    * `figures`): marker "[=n]" is `figures[n - 1]`. Otherwise a figure reads as nothing.
    */
   figures: Y.XmlElement[];
+  /** 1-based marker indices moved from paragraphs removed in the same call (keep original ids). */
+  movedCitations?: ReadonlyMap<number, Attributes>;
+  movedFootnotes?: ReadonlySet<number>;
   /** Markers for material withheld from a model and the labels shown for it. */
   withheld?: { marker: string; label: string }[];
   /** Inline sources to check again if a Folder's wall changes before the request. */
@@ -354,7 +366,7 @@ const hasProposal = (attributes: Attributes | undefined) =>
  * after a character no text holds (`n`: a Citation's or footnote's marker).
  */
 const keyOf = {
-  text: plainSpaces,
+  text: (word: string) => plainSpaces(withoutInertBrackets(word)),
   citation: (n: number) => `\u0000c${n}`,
   footnote: (n: number) => `\u0000f${n}`,
   figure: (n: number) => `\u0000g${n}`,
@@ -1318,26 +1330,31 @@ function newParagraphs(
   // Written with an id of its own; which one is the selection's Citation is settled once the
   // changes are written (`settleCitedIds`).
   const citationNode = (n: number): NewToken | null => {
-    const was = selection.citations[n - 1];
+    const moved = selection.movedCitations?.get(n);
+    const was = moved ?? selection.citations[n - 1];
     const now = fresh.get(n) ?? was;
     if (!now) return null;
+    const key = `${keyOf.citation(n)}${fresh.has(n) ? "*" : ""}`;
+    if (moved) return { key, node: { name: CITATION_NODE, attributes: now, preserveId: true } };
     const { [BLOCK_ID_ATTRIBUTE]: _, ...attributes } = now;
     const cites = was?.[BLOCK_ID_ATTRIBUTE];
     return {
-      key: `${keyOf.citation(n)}${fresh.has(n) ? "*" : ""}`,
-      node: {
-        name: CITATION_NODE,
-        attributes,
-        ...(typeof cites === "string" && { cites }),
-      },
+      key,
+      node: { name: CITATION_NODE, attributes, ...(typeof cites === "string" && { cites }) },
     };
   };
   const footnoteNode = (n: number): NewToken | null => {
     const source = selection.footnotes[n - 1];
     if (!source) return null;
+    const attributes = source.getAttributes() as Attributes;
     return {
       key: keyOf.footnote(n),
-      node: { name: FOOTNOTE_NODE, attributes: source.getAttributes() as Attributes, source },
+      node: {
+        name: FOOTNOTE_NODE,
+        attributes,
+        source,
+        ...(selection.movedFootnotes?.has(n) && { preserveId: true as const }),
+      },
     };
   };
   const figureNode = (n: number): NewToken | null => {
@@ -1358,9 +1375,12 @@ function newParagraphs(
     "g",
   );
   let marksLeft = selection.marks;
+  const inlineShowns = selection.segments.flatMap((seg) =>
+    seg.tokens.flatMap((t) => (t.inlineShown ? [t.inlineShown] : [])),
+  );
   const tokensOf = (written: string, notes: Notes, droppedRepeats: Attributes[]): NewToken[] => {
     const tokens: NewToken[] = [];
-    const emphasis = emphasisOf(written);
+    const emphasis = emphasisOfWithInline(written, inlineShowns);
     const paragraph = emphasis?.plain ?? withoutEmphasisEscapes(written);
     // A paragraph with none of its own leaves the words it adds with the marks they sit beside.
     const looks = emphasis?.looks.some((look) => look.bold || look.italic || look.strike)
@@ -1747,7 +1767,7 @@ function elementOf(node: InlineNode, newId: () => string): Y.XmlElement {
   if (node.source) {
     const copy = node.source.clone();
     copy.removeAttribute(PROPOSAL_ATTRIBUTE);
-    copy.setAttribute(BLOCK_ID_ATTRIBUTE, newId());
+    if (!node.preserveId) copy.setAttribute(BLOCK_ID_ATTRIBUTE, newId());
     return copy;
   }
   const element = createElement({
@@ -2175,6 +2195,7 @@ function writeHunks(
     hunks = [{ oldFrom: 0, oldTo: segment.tokens.length, newFrom: 0, newTo: tokens.length }];
   }
   hunks = splitHunksAroundKept(hunks, segment.tokens, tokens);
+  let keptEmphasis = Boolean(stayed && !looked && hasUntouchedEmphasis(segment.tokens, hunks));
   const refs = hunks.map((hunk) => next(targetOf(segment.tokens.slice(hunk.oldFrom, hunk.oldTo))));
   for (let at = hunks.length - 1; at >= 0; at--) {
     const hunk = hunks[at] as (typeof hunks)[number];
@@ -2194,6 +2215,7 @@ function writeHunks(
       : firstWords
         ? marksFrom(firstWords)
         : besideMarks(segment, end);
+    if (stayed && !looked && !keptEmphasis && hasAddedEmphasis(added, marks)) keptEmphasis = true;
     insertTokens(segment.element, end, ...keptComments(removed, added, marks), ref, newId);
     if (removed.length > 0) markRemoved(segment.element, removed[0]?.from ?? end, end, ref);
     for (const token of removed) noteCitation(notes.removed, token);
@@ -2201,6 +2223,7 @@ function writeHunks(
     notes.characters.removed += lengthOf(removed);
     notes.characters.added += lengthOf(added);
   }
+  if (stayed && keptEmphasis) stayed.push(FORMATTING_STAYED);
 }
 
 /** A Proposal maker: each new Proposal of `request`, recording the text it changes, in order. */

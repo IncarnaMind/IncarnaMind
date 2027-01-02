@@ -344,6 +344,7 @@ ${sourceOf(document)}`
           <ObjectMenu
             target={{ kind: "document", id: document.id }}
             label={t("documents.more", { name: displayName(document) })}
+            without={["document.open", "document.openTab"]}
             {...(tabId && { tabId })}
             here={{
               ...(onRetry && { "document.retry": onRetry }),

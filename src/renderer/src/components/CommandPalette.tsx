@@ -143,15 +143,21 @@ function Palette() {
         ...actionGroup([], context, language, found.names),
       ];
     }
+    const byName = nameGroups(words, found);
+    const namedMinds = new Set<string>();
+    const namedDocs = new Set<string>();
+    for (const group of byName) {
+      for (const item of group.items) {
+        if (item.kind !== "object") continue;
+        if (item.ref.kind === "mind") namedMinds.add(item.ref.id);
+        else if (item.ref.kind === "document") namedDocs.add(item.ref.id);
+      }
+    }
     return [
-      ...rankedNamesAndActions(
-        nameGroups(words, found),
-        actionGroup(words, context, language, found.names),
-        words,
-      ),
-      ...(notes ? noteGroup(notes.items, minds, t) : []),
+      ...rankedNamesAndActions(byName, actionGroup(words, context, language, found.names), words),
+      ...(notes ? noteGroup(notes.items, minds, t, namedMinds) : []),
       ...(passages ? meetingTextGroup(meetingTextItems(passages.items, documents, minds, t)) : []),
-      ...(passages ? documentTextGroup(passages.items, documents, t, alike) : []),
+      ...(passages ? documentTextGroup(passages.items, documents, t, alike, namedDocs) : []),
       ...(annotations ? annotationTextGroup(annotations.items, documents, t, alike) : []),
       ...(said ? conversationTextGroup(said.items, minds, t) : []),
     ];

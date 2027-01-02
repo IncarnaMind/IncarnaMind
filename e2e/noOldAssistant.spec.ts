@@ -545,7 +545,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
         .getByTestId("document-file-actions")
         .filter({ visible: true })
         .getByTestId("document.ask");
-      await expect(oneAsk).toHaveText("Ask about this Document");
+      await expect(oneAsk).toHaveText("Ask about it");
       await oneAsk.click();
       await check("document");
 
