@@ -5,6 +5,7 @@ import {
   CLAIM_CHECK_MARK,
   COMMENT_MARK,
   GENERATED_MARK,
+  KEPT_USER_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -30,14 +31,16 @@ export function withoutProposals(attributes: Attributes | undefined): Attributes
   const kept: Attributes = {};
   for (const [key, value] of Object.entries(attributes ?? {})) {
     const mark = keyedMarkOf(key);
-    if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK) kept[key] = value;
+    if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK && key !== KEPT_USER_MARK) {
+      kept[key] = value;
+    }
   }
   return kept;
 }
 
-/** The marks of words a Proposal adds: marked as AI text (`GENERATED_MARK`), preserving `{ kept: true }` on carried User words. */
+/** The marks of words a Proposal adds: marked as AI text (`GENERATED_MARK`), leaving `KEPT_USER_MARK` runs as carried User text. */
 export const asAiText = (marks: Attributes): Attributes =>
-  GENERATED_MARK in marks ? marks : { ...marks, [GENERATED_MARK]: {} };
+  KEPT_USER_MARK in marks || GENERATED_MARK in marks ? marks : { ...marks, [GENERATED_MARK]: {} };
 
 export const sameMarks = (a: Attributes, b: Attributes): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -116,10 +119,11 @@ export function keptComments<T extends NewWords>(
   replaced: readonly ReplacedToken[],
   added: readonly T[],
   marks: Attributes,
+  skipComments?: ReadonlySet<string>,
 ): [T[], Attributes] {
   if (!replaced.some((token) => token.text !== undefined)) return [[...added], marks];
   const base = withoutComments(marks);
-  const alreadyPlaced = new Set<string>();
+  const alreadyPlaced = new Set<string>(skipComments);
   for (const token of added) {
     for (const key of Object.keys(token.marks ?? {})) {
       if (keyedMarkOf(key) === COMMENT_MARK) alreadyPlaced.add(key);

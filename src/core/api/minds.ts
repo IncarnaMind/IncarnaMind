@@ -408,8 +408,13 @@ export const DEFAULT_MIND_KIND: MindKind = "mind";
  *   being a column-wide change (#5192). A version-75 editor would read that cell's Proposal as a
  *   full-column change and mark it out of date or delete neighbouring cells, so it opens these
  *   Notes read-only. Older content is version 75 content as it is.
+ * - 77: unchanged User words carried inside a waiting Proposal may carry `KEPT_USER_MARK` (no
+ *   attributes) so Accept restores them as User text while Reject removes them and local typing
+ *   beside them stays the User's. A version-76 editor does not know the mark and would strip it on
+ *   write or leave carried words marked as AI text on Accept, so it opens these Notes read-only.
+ *   Older content is version 76 content as it is: Notes without the mark behave as before.
  */
-export const CONTENT_SCHEMA_VERSION = 76;
+export const CONTENT_SCHEMA_VERSION = 77;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -683,6 +688,14 @@ export const PROPOSAL_ATTRIBUTE = "proposal";
  * older Answer is AI text as a whole. Readers and exports treat it as no mark.
  */
 export const GENERATED_MARK = "generated";
+
+/**
+ * Unchanged User words carried inside a waiting Proposal, with no attributes. It has no look,
+ * isn't inclusive (so User typing beside or inside it never inherits it), is cleared on Accept so
+ * the words stay the User's, and is removed with the Proposal on Reject. Copies, exports, snapshots
+ * sent to an AI, and Check ignore it.
+ */
+export const KEPT_USER_MARK = "keptUser";
 
 /**
  * A check of a sentence the User wrote (#96): Check against Documents puts

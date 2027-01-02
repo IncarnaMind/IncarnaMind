@@ -20,6 +20,7 @@ import { holdsAiWords, keepsTypedWords } from "../../shared/typedWords";
 import {
   BLOCK_ID_ATTRIBUTE,
   GENERATED_MARK,
+  KEPT_USER_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_INSERT_MARK,
@@ -45,7 +46,7 @@ const ADD_ONLY = addOnlyTargets();
 /** Matches `resolveProposalText`: unmarked runs inside `proposalInsert` are User words kept on reject. */
 function isProposedInsertRun(attributes: Record<string, unknown> | undefined): boolean {
   if (!hasMarkIn(PROPOSAL_INSERT_MARK, attributes)) return false;
-  if (attributes?.[GENERATED_MARK] != null) return true;
+  if (attributes?.[GENERATED_MARK] != null || attributes?.[KEPT_USER_MARK] != null) return true;
   return (
     readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, attributes))?.id.startsWith(
       WORD_CHANGE_ID,
@@ -61,7 +62,9 @@ function readingOf(nodes: readonly Child[], inInsert = false): string {
       for (const run of child.toDelta() as Run[]) {
         if (
           inInsert
-            ? run.attributes?.[GENERATED_MARK] != null || isProposedInsertRun(run.attributes)
+            ? run.attributes?.[GENERATED_MARK] != null ||
+              run.attributes?.[KEPT_USER_MARK] != null ||
+              isProposedInsertRun(run.attributes)
             : isProposedInsertRun(run.attributes)
         )
           continue;

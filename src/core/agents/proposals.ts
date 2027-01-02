@@ -142,16 +142,9 @@ import {
   wrongFigureShown,
 } from "./figureHandles";
 import { hasExtraInlineVisual } from "./inlineKeep";
-import {
-  additionKeepsFor,
-  holdsOtherBlocksFor,
-  insertAroundKept,
-  markCopiedFootnotes,
-  tableFormatTokens,
-  withIdsOf,
-  withoutProposal,
-} from "./keptBlockMatch";
+import { createFormatTracker, holdsOtherBlocksFor, insertAroundKept } from "./keptBlockMatch";
 import type { FormattingOldToken } from "./keptFormatting";
+import { markCopiedFootnotes, withIdsOf, withoutProposal } from "./keptFormattingBlocks";
 import {
   type ChosenPart,
   type ChosenWords,
@@ -1813,15 +1806,18 @@ export function newBlocks(
     handles.some((each) => !each.back) ||
     kept.search(HOLDING_KEPT) >= 0;
   if (lost) throw new ChangeRefused("agents.propose.lost", name);
+  const placedTabs = placeTabs(nodes);
+  const segs = keeps?.replace && keeps.selection.segments ? keeps.selection.segments : [];
   const restored =
-    (keeps?.replace && keeps.selection.segments) || keeps?.extraFormatTokens?.length
+    segs.length > 0 || keeps?.extraFormatTokens?.length
       ? restoreReplacedInline(
-          placeTabs(nodes),
-          keeps?.replace && keeps.selection.segments ? keeps.selection.segments : [],
+          placedTabs,
+          segs,
           heldInline.heldKeys,
           keeps?.extraFormatTokens,
+          keeps?.usedOldTokens,
         )
-      : { nodes: placeTabs(nodes), stayed: [] };
+      : { nodes: placedTabs, stayed: [] };
   return {
     nodes: restored.nodes,
     cited,
@@ -2143,8 +2139,10 @@ interface Keeps {
   strict?: boolean;
   /** True when the new Blocks replace the paragraph whole (`holdsOtherBlocks`), keeping its inline nodes and comments. */
   replace?: boolean;
-  /** Tokens of removed sibling paragraphs in the same call, for carrying kept formatting on merges. */
+  /** Ordered source tokens (in ascending Note order) for carrying kept formatting on replacements/merges. */
   extraFormatTokens?: readonly FormattingOldToken[];
+  /** Shared set tracking consumed source tokens across all edits in one call. */
+  usedOldTokens?: Set<FormattingOldToken>;
 }
 
 /** Puts what a change keeps by handle into `placed`. */
@@ -2408,6 +2406,7 @@ function writeChanges(
 
   const boxed: BoxedItem[] = [];
   const rewrites: {
+    at: number;
     element: Y.XmlElement;
     part: ChosenPart;
     selection: Selection;
@@ -2417,15 +2416,20 @@ function writeChanges(
     kept: string[];
   }[] = [];
   const adds = new Map<number | null, string[]>();
-  const replaces: { element: Y.XmlElement; name: string; text: string; keeps?: Keeps }[] = [];
+  const replaces: {
+    at: number;
+    element: Y.XmlElement;
+    name: string;
+    text: string;
+    keeps?: Keeps;
+  }[] = [];
   const citedAnew: Attributes[] = [];
   const leftOut: VisualRefused[] = [];
   // What is added after a paragraph these changes rewrite or take out may keep what it held by
   // handle, as its rewrite may (#3747): a model asked for a paragraph as a title and a list writes
   // the title in its place, or takes the paragraph out, and adds the list after it.
   const keepsAt = new Map<number, Keeps>();
-  const removedAt = new Set<number>();
-  const removedTokens: FormattingOldToken[] = [];
+  const formats = createFormatTracker();
   for (const change of changes) {
     if (change.kind === "add") {
       if (change.after !== null) elementAt(change.after);
@@ -2446,24 +2450,25 @@ function writeChanges(
     if (paragraph.visual || paragraph.whole || paragraph.table) {
       const keeps = paragraph.table ? keepsOfTable(element) : undefined;
       if (keeps) keepsAt.set(change.at, keeps);
-      const tableTokens = paragraph.table
-        ? tableFormatTokens(includedIn(element), (cell, id) => {
-            const { from, to } = wholeOf(cell, id, "whole");
-            const r = readSelection(blocks, from, to, null, true);
-            return r.ok ? r.selection.segments.flatMap((s) => s.tokens) : [];
-          })
-        : [];
-      if (change.kind === "remove" && tableTokens.length > 0) {
-        removedAt.add(change.at);
-        removedTokens.push(...tableTokens);
-      }
+      const nextKeeps = paragraph.table
+        ? formats.withTableTokens(
+            change.at,
+            change.kind === "remove",
+            keeps,
+            includedIn(element),
+            (cell, id) => {
+              const { from, to } = wholeOf(cell, id, "whole");
+              const r = readSelection(blocks, from, to, null, true);
+              return r.ok ? r.selection.segments.flatMap((s) => s.tokens) : [];
+            },
+          )
+        : keeps;
       replaces.push({
+        at: change.at,
         element,
         name: paragraph.name,
         text: change.kind === "remove" ? "" : change.text,
-        ...(keeps && {
-          keeps: tableTokens.length > 0 ? { ...keeps, extraFormatTokens: tableTokens } : keeps,
-        }),
+        ...(nextKeeps && { keeps: nextKeeps }),
       });
       continue;
     }
@@ -2497,10 +2502,7 @@ function writeChanges(
     if (!read.ok) throw new HeldParagraph(paragraph, read.reason === "busy" ? "busy" : "waiting");
     const keeps: Keeps = { selection: read.selection, named: new Set() };
     keepsAt.set(change.at, keeps);
-    if (change.kind === "remove") {
-      removedAt.add(change.at);
-      removedTokens.push(...read.selection.segments.flatMap((segment) => segment.tokens));
-    }
+    if (change.kind === "remove") formats.noteRemoved(change.at, read.selection.segments);
     const box =
       change.kind === "rewrite" && part === "whole" && boxedItem(element, paragraph, change);
     if (box) {
@@ -2517,7 +2519,7 @@ function writeChanges(
       element.parent === blocks &&
       holdsOtherBlocks(change.text, element)
     ) {
-      replaces.push({ element, name: paragraph.name, text: change.text, keeps });
+      replaces.push({ at: change.at, element, name: paragraph.name, text: change.text, keeps });
       continue;
     }
     const written =
@@ -2534,7 +2536,14 @@ function writeChanges(
         handleKey(marker.startsWith("[^") ? "note" : "kept", Number(/\d+/.exec(marker)?.[0])),
       );
     }
-    rewrites.push({ element, part, selection: read.selection, name: paragraph.name, ...written });
+    rewrites.push({
+      at: change.at,
+      element,
+      part,
+      selection: read.selection,
+      name: paragraph.name,
+      ...written,
+    });
   }
 
   const placed = tallyCiting(new Map(), blocks, options.request);
@@ -2556,11 +2565,12 @@ function writeChanges(
     value: { waiting: 0, uncited: [], refused: [] },
     ...report,
   });
+  formats.finishRemovals();
   const stayed: string[] = [];
-  for (const { selection, name, text, fresh, kept } of rewrites) {
+  for (const { at, selection, name, text, fresh, kept } of rewrites) {
     const written = proposeRewrite(selection, text, options.request, options.newId, fresh, {
       oneForOne: true,
-      ...(text !== "" && removedTokens.length > 0 && { extraOldTokens: removedTokens }),
+      ...formats.forRewrite(at, text, selection.segments),
     });
     if (refusalOf(written)) return refused({ ...written, at: name });
     const moved = movedKeptWithheld(selection, kept);
@@ -2607,30 +2617,21 @@ function writeChanges(
       }),
     );
   };
-  for (const { element, name, text, keeps } of replaces) {
+  for (const { at, element, name, text, keeps } of replaces) {
     const above =
       element.parent === blocks ? blocks.get(blocks.toArray().indexOf(element) - 1) : null;
-    const extraFormatTokens =
-      keeps?.extraFormatTokens ?? (removedTokens.length > 0 ? removedTokens : undefined);
     const made = newBlocks(
       text,
       name,
       options,
       tableAbove(above instanceof Y.XmlElement ? above : null),
-      keeps
-        ? {
-            ...keeps,
-            replace: true,
-            ...(extraFormatTokens?.length ? { extraFormatTokens } : {}),
-          }
-        : undefined,
+      formats.forReplace(keeps, at),
     );
     const [left] = made.refused;
     if (left) throw new ChangeRefused("agents.propose.visualKept", name, left);
     citedAnew.push(...made.cited);
-    if (keeps && insertAroundKept(blocks, element, made.nodes, (s) => proposedBlocks(s, options))) {
+    if (keeps && insertAroundKept(blocks, element, made.nodes, (s) => proposedBlocks(s, options)))
       continue;
-    }
     if (keeps) tallyKept(placed, element, options.request, made.kept);
     else tallyCiting(placed, element, options.request, -1);
     if (made.stayed.length > 0) stayed.push(...made.stayed);
@@ -2742,13 +2743,12 @@ function writeChanges(
     }
     // What is added first after a table's paragraph follows the table: a chart there draws it.
     const nodes = texts.flatMap((text, index) => {
-      const fromRemoved = after !== null && removedAt.has(after) && removedTokens.length > 0;
       const made = newBlocks(
         text,
         name,
         options,
         index === 0 ? tableAbove(anchor?.element ?? null) : null,
-        additionKeepsFor(keeps, fromRemoved, removedTokens, options.newId, () => ({
+        formats.forAddition(keeps, after, options.newId, () => ({
           selection: { citations: [], footnotes: [], figures: [] },
           named: new Set<string>(),
         })),

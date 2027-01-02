@@ -36,7 +36,12 @@ export function createNoteTold(
     settled: Settled,
     update:
       | { act: "read"; readNumbers: readonly number[] | null }
-      | { act: "given"; readNumbers: readonly number[] | null }
+      | {
+          act: "given";
+          readNumbers: readonly number[] | null;
+          known?: ReadonlySet<number>;
+          movedFrom?: number | null;
+        }
       | {
           act: "applied";
           endedAt: string | null;
@@ -62,15 +67,17 @@ export function createNoteTold(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
     const knownInfo =
-      update.act === "read" || update.act === "given"
-        ? mergeReadKnown({
-            existing: kept,
-            version: note.version,
-            settled: settled.version,
-            blocks,
-            readNumbers: update.readNumbers,
-          })
-        : { known: update.known, movedFrom: update.movedFrom };
+      update.act === "given" && update.known !== undefined
+        ? { known: update.known, movedFrom: update.movedFrom ?? null }
+        : update.act === "read" || update.act === "given"
+          ? mergeReadKnown({
+              existing: kept,
+              version: note.version,
+              settled: settled.version,
+              blocks,
+              readNumbers: update.readNumbers,
+            })
+          : { known: update.known, movedFrom: update.movedFrom };
     if (update.act === "read") {
       const rk = `${key}\u0001${note.version}`;
       if (update.readNumbers === null) {

@@ -717,9 +717,12 @@ export async function runMeetingTemplates(options: {
             });
 
       const now = snapshot ? blocksBelowTitle(snapshot) : new Map<string, string>();
-      const earlierBlocksLeft = [...earlierBlocks].filter(
-        ([id, block]) => now.get(id) === block,
-      ).length;
+      const earlierBlocksLeft = [...earlierBlocks].filter(([id, block]) => {
+        if (now.get(id) !== block) return false;
+        // Same-template refill keeps an unchanged heading Block id in place; duplicated headings
+        // are caught by `staleEarlierHeadings` above.
+        return !(spec.expectedHeadings.length === 0 && block.startsWith('{"type":"heading"'));
+      }).length;
       const duplicateSentences = findDuplicateSentences(inspected.nonHeadingBlocks);
       const templateHeadingsInOrder =
         spec.expectedHeadings.length > 0

@@ -4,24 +4,22 @@
  */
 import * as Y from "yjs";
 import { keyedMarkOf } from "../../shared/markKeys";
-import { pendingProposals } from "../../shared/proposals";
+import { pendingProposals, readProposalAttribute } from "../../shared/proposals";
 import { type NodeJSON, nodeOf } from "../answers/blocks";
 import { markdownToBlocks } from "../answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
-  CALCULATED_FIGURE_NODE,
-  CITATION_NODE,
   CLAIM_CHECK_MARK,
-  FOOTNOTE_NODE,
   GENERATED_MARK,
+  KEPT_USER_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
-  type ProposalAttribute,
   type ProposalRef,
 } from "../api";
 import { diffSteps } from "../proposals/diff";
 import type { FormattingOldToken } from "./keptFormatting";
+import type { RewriteFormatOptions } from "./keptFormattingBlocks";
 
 const WORD_RE = /[\p{L}\p{N}]/u;
 const MIN_BLOCK_OVERLAP = 0.45;
@@ -92,6 +90,7 @@ function normalizedInline(content: readonly NodeJSON[] | undefined): string {
           const keyed = keyedMarkOf(mark.type);
           return (
             mark.type !== GENERATED_MARK &&
+            mark.type !== KEPT_USER_MARK &&
             keyed !== PROPOSAL_INSERT_MARK &&
             keyed !== PROPOSAL_DELETE_MARK &&
             keyed !== CLAIM_CHECK_MARK
@@ -190,77 +189,137 @@ export function touchedRewriteIds(
     }
   };
   walk(blocks);
+  const hasBlockProposal = (el: Y.XmlElement): boolean => {
+    for (let cur: unknown = el; cur instanceof Y.XmlElement; cur = cur.parent) {
+      const attr = readProposalAttribute(cur.getAttribute(PROPOSAL_ATTRIBUTE));
+      if (attr && mine(attr)) return true;
+    }
+    return false;
+  };
   const touched = new Set<string>();
   for (const change of placed) {
     if (change.kind !== "rewrite" || change.at === undefined) continue;
     const id = paragraphs[change.at]?.blockId;
     if (!id) continue;
     const el = byId.get(id);
-    if (!el || pendingProposals(el).some(mine)) touched.add(id);
+    if (!el || hasBlockProposal(el) || pendingProposals(el).some(mine)) touched.add(id);
   }
   return touched;
 }
 
-/** Collects old formatting tokens from a table's cells when replacing the table with prose. */
-export function tableFormatTokens(
-  cells: readonly { element: Y.XmlElement }[],
-  readCell: (cell: Y.XmlElement, id: string) => readonly FormattingOldToken[],
+function orderedFormatTokens(
+  targetAt: number,
+  targetTokens: readonly FormattingOldToken[],
+  removedByIndex: readonly { at: number; tokens: readonly FormattingOldToken[] }[],
 ): FormattingOldToken[] {
-  return cells.flatMap(({ element }) => {
-    const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-    return typeof id === "string" ? readCell(element, id) : [];
-  });
-}
-
-/** Builds the `keeps` option for an addition after a removed paragraph so it carries kept formatting. */
-export function additionKeepsFor<
-  K extends { copies?: () => string; extraFormatTokens?: readonly FormattingOldToken[] },
->(
-  keeps: K | undefined,
-  fromRemoved: boolean,
-  removedTokens: readonly FormattingOldToken[],
-  newId: () => string,
-  emptyKeeps: () => K,
-): K | undefined {
-  const base = keeps ?? (fromRemoved ? emptyKeeps() : undefined);
-  return (
-    base && {
-      ...base,
-      copies: newId,
-      ...(fromRemoved && { extraFormatTokens: removedTokens }),
+  if (removedByIndex.length === 0) return [...targetTokens];
+  const out: FormattingOldToken[] = [];
+  let placed = false;
+  for (const entry of removedByIndex) {
+    if (!placed && entry.at > targetAt) {
+      out.push(...targetTokens);
+      placed = true;
     }
-  );
-}
-
-export const withoutProposal = (node: NodeJSON): NodeJSON => ({
-  ...node,
-  attrs: Object.fromEntries(
-    Object.entries(node.attrs ?? {}).filter(([key]) => key !== PROPOSAL_ATTRIBUTE),
-  ),
-});
-
-/** `node` with an id of its own, and each Citation and footnote in it one of its own too. */
-export function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
-  const owned =
-    node.type === CITATION_NODE ||
-    node.type === FOOTNOTE_NODE ||
-    node.type === CALCULATED_FIGURE_NODE;
-  return {
-    ...node,
-    ...(owned && { attrs: { ...node.attrs, [BLOCK_ID_ATTRIBUTE]: newId() } }),
-    ...(node.content && { content: node.content.map((each) => withIdsOf(each, newId)) }),
-  };
-}
-
-/** Tags copied footnotes inside an inserted Block with its Proposal so Reject drops them without touching User-authored footnotes. */
-export function markCopiedFootnotes(node: NodeJSON, proposal: ProposalAttribute): NodeJSON {
-  const content = node.content?.map((child) => markCopiedFootnotes(child, proposal));
-  if (node.type === FOOTNOTE_NODE) {
-    return {
-      ...node,
-      attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal },
-      ...(content && { content }),
-    };
+    out.push(...entry.tokens);
   }
-  return content ? { ...node, content } : node;
+  if (!placed) out.push(...targetTokens);
+  return out;
+}
+
+/** Tracks removed source tokens in Note order and single-use consumption across one `writeChanges` call. */
+export function createFormatTracker() {
+  const removedAt = new Set<number>();
+  const removedByIndex: { at: number; tokens: readonly FormattingOldToken[] }[] = [];
+  const used = new Set<FormattingOldToken>();
+  let removedTokens: FormattingOldToken[] = [];
+  return {
+    noteRemoved(at: number, segments: readonly { tokens: readonly FormattingOldToken[] }[]) {
+      const tokens = segments.flatMap((s) => s.tokens);
+      if (tokens.length === 0) return;
+      removedAt.add(at);
+      removedByIndex.push({ at, tokens });
+    },
+    withTableTokens<K extends { extraFormatTokens?: readonly FormattingOldToken[] }>(
+      at: number,
+      remove: boolean,
+      keeps: K | undefined,
+      cells: readonly { element: Y.XmlElement }[],
+      readCell: (cell: Y.XmlElement, id: string) => readonly FormattingOldToken[],
+    ): K | undefined {
+      const tokens = cells.flatMap(({ element }) => {
+        const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+        return typeof id === "string" ? readCell(element, id) : [];
+      });
+      if (remove && tokens.length > 0) {
+        removedAt.add(at);
+        removedByIndex.push({ at, tokens });
+      }
+      return keeps && tokens.length > 0 ? { ...keeps, extraFormatTokens: tokens } : keeps;
+    },
+    finishRemovals() {
+      removedByIndex.sort((a, b) => a.at - b.at);
+      removedTokens = removedByIndex.flatMap((entry) => entry.tokens);
+    },
+    forRewrite(
+      at: number,
+      text: string,
+      segments: readonly { tokens: readonly FormattingOldToken[] }[],
+    ): RewriteFormatOptions {
+      if (text === "" || removedTokens.length === 0) return { usedOldTokens: used };
+      return {
+        usedOldTokens: used,
+        extraOldTokens: removedTokens,
+        orderedOldTokens: orderedFormatTokens(
+          at,
+          segments.flatMap((s) => s.tokens),
+          removedByIndex,
+        ),
+      };
+    },
+    forReplace<
+      K extends {
+        selection: { segments?: readonly { tokens: readonly FormattingOldToken[] }[] };
+        replace?: boolean;
+        extraFormatTokens?: readonly FormattingOldToken[];
+        usedOldTokens?: Set<FormattingOldToken>;
+      },
+    >(keeps: K | undefined, at: number): K | undefined {
+      if (!keeps) return undefined;
+      const own =
+        keeps.extraFormatTokens ?? keeps.selection.segments?.flatMap((s) => s.tokens) ?? [];
+      const formatTokens =
+        removedByIndex.length > 0
+          ? orderedFormatTokens(at, own, removedByIndex)
+          : keeps.extraFormatTokens;
+      return {
+        ...keeps,
+        replace: true,
+        usedOldTokens: used,
+        ...(formatTokens?.length ? { extraFormatTokens: formatTokens } : {}),
+      };
+    },
+    forAddition<
+      K extends {
+        copies?: () => string;
+        extraFormatTokens?: readonly FormattingOldToken[];
+        usedOldTokens?: Set<FormattingOldToken>;
+      },
+    >(
+      keeps: K | undefined,
+      after: number | null,
+      copies: () => string,
+      empty: () => K,
+    ): K | undefined {
+      const fromRemoved = after !== null && removedAt.has(after) && removedTokens.length > 0;
+      const base = keeps ?? (fromRemoved ? empty() : undefined);
+      return (
+        base && {
+          ...base,
+          copies,
+          usedOldTokens: used,
+          ...(fromRemoved && { extraFormatTokens: removedTokens }),
+        }
+      );
+    },
+  };
 }

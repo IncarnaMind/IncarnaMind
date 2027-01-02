@@ -1,7 +1,7 @@
 /**
  * Multi-paragraph and table handling for one-paragraph agent rewrites (`oneForOne`): carries kept
- * formatting across all output paragraphs/cells in one diff pass and keeps the best-matching
- * existing Block in place when the AI adds Blocks before or after it.
+ * formatting across all output paragraphs/cells in Note order, reserves retained words before
+ * formatting sibling additions, and keeps the best-matching existing Block in place.
  */
 import type * as Y from "yjs";
 import { bestMatchingBlockIndex } from "../agents/keptBlockMatch";
@@ -9,6 +9,7 @@ import {
   carryKeptFormattingInTokens,
   type FormattingNewToken,
   type FormattingOldToken,
+  reserveMatchedOldTokens,
 } from "../agents/keptFormatting";
 import type { BlockKind } from "../api";
 import { kindBeside } from "./blockKinds";
@@ -23,14 +24,18 @@ export interface OneForOneParagraph<T extends FormattingNewToken> {
 export function formatParagraphGroups<
   T extends FormattingNewToken,
   P extends { tokens: T[]; table?: { rows: T[][][] } },
->(oldTokens: readonly FormattingOldToken[], list: readonly P[]): P[] {
+>(
+  oldTokens: readonly FormattingOldToken[],
+  list: readonly P[],
+  used?: Set<FormattingOldToken>,
+): P[] {
   const groups: T[][] = [];
   for (const p of list) {
     if (p.table) {
       for (const row of p.table.rows) for (const cell of row) groups.push(cell);
     } else groups.push(p.tokens);
   }
-  const formatted = carryKeptFormattingInTokens(oldTokens, groups, false);
+  const formatted = carryKeptFormattingInTokens(oldTokens, groups, false, { used });
   let cursor = 0;
   return list.map((p) => {
     if (!p.table) return { ...p, tokens: formatted[cursor++] ?? p.tokens };
@@ -49,16 +54,17 @@ export function runOneForOne<
 >(params: {
   segment: { element: Y.XmlElement; kind: BlockKind; tokens: readonly FormattingOldToken[] };
   paragraphs: readonly P[];
-  extraOldTokens?: readonly FormattingOldToken[];
+  orderedOldTokens?: readonly FormattingOldToken[];
+  used?: Set<FormattingOldToken>;
   setPlaceBefore: () => void;
   pairWith: (paragraph: P) => void;
   addNew: (paragraph: P, alignInline: boolean) => void;
 }): boolean {
-  const { segment, paragraphs, extraOldTokens, setPlaceBefore, pairWith, addNew } = params;
+  const { segment, paragraphs, orderedOldTokens, used, setPlaceBefore, pairWith, addNew } = params;
   if (paragraphs.length === 0) return false;
-  const formatOld = extraOldTokens ? [...segment.tokens, ...extraOldTokens] : segment.tokens;
+  const formatOld = orderedOldTokens ?? segment.tokens;
   if (paragraphs.length === 1 && paragraphs[0]?.table) {
-    const [formattedTable] = formatParagraphGroups(formatOld, [paragraphs[0]]);
+    const [formattedTable] = formatParagraphGroups(formatOld, [paragraphs[0]], used);
     if (formattedTable) addNew(formattedTable, true);
     return true;
   }
@@ -72,7 +78,6 @@ export function runOneForOne<
       isTable: Boolean(p.table),
     })),
   );
-  const formatted = formatParagraphGroups(formatOld, paragraphs);
   const sideKind = (p: P): P =>
     p.table || p.kind === "table"
       ? p
@@ -82,16 +87,42 @@ export function runOneForOne<
             kindBeside(segment.kind, p.kind, false) ??
             (segment.kind.startsWith("heading:") ? "paragraph" : null),
         };
+  const sharedUsed = used ?? new Set<FormattingOldToken>();
   if (match) {
-    if (match.index > 0) {
-      setPlaceBefore();
-      for (const p of formatted.slice(0, match.index)) addNew(sideKind(p), false);
-    }
     const matched = paragraphs[match.index];
+    // Reserve words that `pairWith` keeps in `segment` so additions beside it cannot steal them,
+    // without blocking `pairWith` itself from reading its own `segment.tokens`.
+    const reserved = new Set<FormattingOldToken>();
+    if (matched) reserveMatchedOldTokens(segment.tokens, matched.tokens, reserved);
+    const sideUsed = new Set<FormattingOldToken>([...sharedUsed, ...reserved]);
+    const before = paragraphs.slice(0, match.index);
+    const after = paragraphs.slice(match.index + 1);
+    const formattedSides = formatParagraphGroups(formatOld, [...before, ...after], sideUsed);
+    for (const token of sideUsed) if (!reserved.has(token)) sharedUsed.add(token);
+    const formattedBefore = formattedSides.slice(0, before.length);
+    const formattedAfter = formattedSides.slice(before.length);
+    if (formattedBefore.length > 0) {
+      setPlaceBefore();
+      for (const p of formattedBefore) addNew(sideKind(p), false);
+    }
     if (matched) pairWith(matched);
-    for (const p of formatted.slice(match.index + 1)) addNew(sideKind(p), false);
-  } else {
-    for (const p of formatted) addNew(sideKind(p), true);
+    for (const p of formattedAfter) addNew(sideKind(p), false);
+    return true;
   }
+  // No Block matched `segment`: rewrite `segment` in place with `paragraphs[0]` when compatible
+  // (as `main` does), or replace `segment` whole when `paragraphs[0]` is a table or other kind.
+  const first = paragraphs[0];
+  const firstKind =
+    first && !first.table && first.kind !== "table"
+      ? kindBeside(segment.kind, first.kind, true)
+      : "table";
+  if (first && firstKind !== "table" && (firstKind === null || firstKind === segment.kind)) {
+    pairWith(first);
+    const formattedRest = formatParagraphGroups(formatOld, paragraphs.slice(1), sharedUsed);
+    for (const p of formattedRest) addNew(sideKind(p), false);
+    return true;
+  }
+  const formatted = formatParagraphGroups(formatOld, paragraphs, sharedUsed);
+  for (const p of formatted) addNew(sideKind(p), true);
   return true;
 }

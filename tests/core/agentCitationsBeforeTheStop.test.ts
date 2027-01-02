@@ -196,7 +196,9 @@ describe("a Citation an agent writes after the stop", () => {
       ]);
 
       const repeated = await createNote(core, agent, start);
-      expect(await rewrite(agent, repeated.mindId, `${start}${space}${one}${two}`)).toBe("applied");
+      expect(await rewrite(agent, repeated.mindId, `${start}${space}${one}${two}`)).toBe(
+        "unchanged",
+      );
       expect(await paragraphs(repeated.client, language)).toEqual([
         `${first}${space}[1][2]${stop}`,
       ]);
@@ -215,7 +217,7 @@ describe("a Citation an agent writes after the stop", () => {
         })),
       );
       await older.client.settled();
-      expect(await rewrite(agent, older.mindId, `${start}${space}${one}${two}`)).toBe("applied");
+      expect(await rewrite(agent, older.mindId, `${start}${space}${one}${two}`)).toBe("unchanged");
       expect(await paragraphs(older.client, language)).toEqual([`${first}${space}[1][2]${stop}`]);
 
       // The Note's own Citation after a stop is the Note's: only the new one goes before it.
@@ -351,13 +353,13 @@ describe("a Passage the sentence cites from a Document is cited again from its c
       const made = await createNote(core, agent, start);
       expect(await reads(made.client)).toEqual([`${first}${space}[A]${stop}`]);
 
-      expect(await rewrite(agent, made.mindId, `${start}${space}${cites.b}`)).toBe("applied");
+      expect(await rewrite(agent, made.mindId, `${start}${space}${cites.b}`)).toBe("unchanged");
       expect(await reads(made.client)).toEqual([`${first}${space}[A]${stop}`]);
 
       const before = await createNote(core, agent, start);
       expect(
         await rewrite(agent, before.mindId, `${first}${space}${cites.a}${cites.b}${stop}`),
-      ).toBe("applied");
+      ).toBe("unchanged");
       expect(await reads(before.client)).toEqual([`${first}${space}[A]${stop}`]);
 
       const changed = await createNote(core, agent, start);

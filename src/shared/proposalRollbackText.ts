@@ -6,6 +6,7 @@
 import * as Y from "yjs";
 import {
   GENERATED_MARK,
+  KEPT_USER_MARK,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalRef,
@@ -31,16 +32,17 @@ interface TextEdit {
 const hasGeneratedMark = (attributes: Record<string, unknown> | undefined): boolean =>
   attributes?.[GENERATED_MARK] != null;
 
-export const isKeptGenerated = (attributes: Record<string, unknown> | undefined): boolean => {
-  const value = attributes?.[GENERATED_MARK];
-  return typeof value === "object" && value !== null && (value as { kept?: unknown }).kept === true;
-};
+export const hasKeptUserMark = (attributes: Record<string, unknown> | undefined): boolean =>
+  attributes?.[KEPT_USER_MARK] != null;
+
+export const hasProposalWordMark = (attributes: Record<string, unknown> | undefined): boolean =>
+  hasGeneratedMark(attributes) || hasKeptUserMark(attributes);
 
 /**
- * Clears temporary `{ kept: true }` AI markers inside an accepted Block so unchanged User words
- * stay theirs, returning how many characters were cleared.
+ * Clears `KEPT_USER_MARK` inside an accepted Block so unchanged User words stay theirs, returning
+ * how many characters were cleared.
  */
-export function clearKeptGenerated(
+export function clearKeptUser(
   element: Y.XmlElement,
   hasPendingInsertBlock: (child: Y.XmlElement) => boolean,
 ): number {
@@ -54,17 +56,17 @@ export function clearKeptGenerated(
         const hasPendingInsert = Object.entries(run.attributes ?? {}).some(
           ([key, value]) => value != null && keyedMarkOf(key) === PROPOSAL_INSERT_MARK,
         );
-        if (!hasPendingInsert && isKeptGenerated(run.attributes)) {
+        if (!hasPendingInsert && hasKeptUserMark(run.attributes)) {
           edits.push({ at, length });
           cleared += length;
         }
         at += length;
       }
       for (const edit of edits.reverse()) {
-        child.format(edit.at, edit.length, { [GENERATED_MARK]: null });
+        child.format(edit.at, edit.length, { [KEPT_USER_MARK]: null });
       }
     } else if (child instanceof Y.XmlElement && !hasPendingInsertBlock(child)) {
-      cleared += clearKeptGenerated(child, hasPendingInsertBlock);
+      cleared += clearKeptUser(child, hasPendingInsertBlock);
     }
   }
   return cleared;
@@ -109,7 +111,7 @@ export function resolveProposalText(
   for (const run of text.toDelta() as TextRun[]) {
     const length = typeof run.insert === "string" ? run.insert.length : 1;
     const cleared: Record<string, null> = {};
-    const isAi = hasGeneratedMark(run.attributes);
+    const isAi = hasProposalWordMark(run.attributes);
     const hasInsert = Object.entries(run.attributes ?? {}).some(
       ([key, value]) => value != null && keyedMarkOf(key) === PROPOSAL_INSERT_MARK,
     );
@@ -123,11 +125,11 @@ export function resolveProposalText(
       const keep = leakedDelete || (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
       const usersWords =
         mark === PROPOSAL_INSERT_MARK && !isAi && !ref.id.startsWith(WORD_CHANGE_ID);
-      const keptUser = isKeptGenerated(run.attributes);
+      const keptUser = hasKeptUserMark(run.attributes);
       if (keep || usersWords) {
         cleared[key] = null;
         if (keep && mark === PROPOSAL_INSERT_MARK && keptUser) {
-          cleared[GENERATED_MARK] = null;
+          cleared[KEPT_USER_MARK] = null;
         }
       } else gone = true;
       onNote(ref, keep && mark === PROPOSAL_INSERT_MARK && !keptUser ? length : 0);
@@ -193,7 +195,7 @@ export function collectStagedOrAiSpans(
   for (const run of text.toDelta() as TextRun[]) {
     const length = typeof run.insert === "string" ? run.insert.length : 1;
     const runEnd = at + length;
-    if (hasGeneratedMark(run.attributes)) {
+    if (hasProposalWordMark(run.attributes)) {
       spans.push({ at, length });
     } else {
       advanceTo(at);

@@ -57,12 +57,12 @@ import {
   prepareRewriteTokens,
   splitHunksAroundKept,
 } from "../agents/inlineKeep";
+import { keepsLaterOf } from "../agents/keptFormatting";
 import {
   carryHunkFormatting,
   commonMarksOf,
-  type FormattingOldToken,
-  keepsLaterOf,
-} from "../agents/keptFormatting";
+  type RewriteFormatOptions,
+} from "../agents/keptFormattingBlocks";
 import { collectOmittedKept, unplacedKeptTokens } from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
@@ -2135,7 +2135,7 @@ function writeHunks(
   notes: CitationNotes,
   stayed?: string[],
   allowEmphasisRemoval = true,
-  extraOldTokens?: readonly FormattingOldToken[],
+  format?: RewriteFormatOptions,
 ): void {
   const { tokens, looked, heldPairs } = prepareRewriteTokens(
     segment.tokens,
@@ -2175,7 +2175,8 @@ function writeHunks(
       removed,
       tokens.slice(hunk.newFrom, hunk.newTo),
       !looked,
-      extraOldTokens,
+      format?.extraOldTokens,
+      format?.usedOldTokens,
     );
     const end = removed.at(-1)?.to ?? segment.tokens[hunk.oldFrom]?.from ?? segment.end;
     const firstWords = removed.find((token) => token.text !== undefined);
@@ -2626,19 +2627,14 @@ export function proposeRewrite(
     named = false,
     removesOnly = false,
     oneForOne = false,
-    extraOldTokens,
-  }: {
-    named?: boolean;
-    removesOnly?: boolean;
-    oneForOne?: boolean;
-    extraOldTokens?: readonly FormattingOldToken[];
-  } = {},
+    ...format
+  }: { named?: boolean; removesOnly?: boolean; oneForOne?: boolean } & RewriteFormatOptions = {},
 ): Written {
   const rewrite = createRewriteStream(selection, request, newId, () => fresh, {
     named,
     removesOnly,
     oneForOne,
-    extraOldTokens,
+    ...format,
   });
   rewrite.write(text, true);
   rewrite.finish();
@@ -2721,6 +2717,8 @@ export function createRewriteStream(
     addsNothing = false,
     oneForOne = false,
     extraOldTokens,
+    orderedOldTokens,
+    usedOldTokens,
   }: {
     leftOut?: "keep" | "remove";
     named?: boolean;
@@ -2735,9 +2733,7 @@ export function createRewriteStream(
      * item, where `counterpart` would take it out and add the new one after it.
      */
     oneForOne?: boolean;
-    /** Tokens of sibling paragraphs removed in the same call, for carrying kept formatting on merges. */
-    extraOldTokens?: readonly FormattingOldToken[];
-  } = {},
+  } & RewriteFormatOptions = {},
 ) {
   const { proposals, next } = proposalsOf(request, newId);
   const notes = notesOf();
@@ -3003,7 +2999,10 @@ export function createRewriteStream(
   const writtenOver = new Map<Segment, Reading>();
 
   const writeSegment = (segment: Segment, tokens: readonly NewToken[]) =>
-    writeHunks(segment, tokens, next, newId, notes, stayed, !addsNothing, extraOldTokens);
+    writeHunks(segment, tokens, next, newId, notes, stayed, !addsNothing, {
+      extraOldTokens,
+      usedOldTokens,
+    });
 
   const pairWith = (paragraph: NewParagraph, index: number) => {
     const segment = segments[index];
@@ -3630,7 +3629,8 @@ export function createRewriteStream(
             runOneForOne({
               segment,
               paragraphs,
-              extraOldTokens,
+              orderedOldTokens,
+              used: usedOldTokens,
               setPlaceBefore: () => {
                 place = { element: segment.element, kind: segment.kind, side: "before" };
               },

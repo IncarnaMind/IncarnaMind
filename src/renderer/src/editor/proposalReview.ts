@@ -16,6 +16,7 @@ import {
   CITATION_NODE,
   type CitationAttributes,
   GENERATED_MARK,
+  KEPT_USER_MARK,
   type KeptCitationText,
   MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_REVISIONS_FIELD,
@@ -170,12 +171,13 @@ const EDITOR_READING: TargetReading<ProseMirrorNode> = {
 const targetTextOf = (node: ProseMirrorNode, figures = true): string =>
   targetTextIn(node, EDITOR_READING, figures);
 
+const isWordMark = (name: string) => name === GENERATED_MARK || name === KEPT_USER_MARK;
 const PM_CELL_READING: CellNodeReading<ProseMirrorNode> = {
   name: (n) => n.type.name,
   children: (n) => n.children,
   textRuns: (n) =>
     n.isText
-      ? [{ text: n.text ?? "", generated: n.marks.some((m) => m.type.name === GENERATED_MARK) }]
+      ? [{ text: n.text ?? "", generated: n.marks.some((m) => isWordMark(m.type.name)) }]
       : null,
   proposalKind: (n) => readProposalAttribute(n.attrs[PROPOSAL_ATTRIBUTE])?.kind ?? null,
 };

@@ -9,7 +9,7 @@ import { COMMENT_MARK, IMAGE_NODE, PROPOSAL_ATTRIBUTE } from "../api";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { splitWords } from "../proposals/diff";
 import { keptComments } from "../proposals/newWordMarks";
-import { carryKeptFormattingInBlocks } from "./keptFormatting";
+import { carryKeptFormattingInBlocks } from "./keptFormattingBlocks";
 import {
   afterOrAt,
   type BlockPos,
@@ -223,7 +223,7 @@ function restoreComments(
       }
     }
   }
-  const [withComments] = keptComments(oldTokens, flat, {});
+  const [withComments] = keptComments(oldTokens, flat, {}, skipComments);
   const byBlock: NodeJSON[][] = textblocks.map(() => []);
   for (const piece of withComments) {
     if (piece.blockIndex < 0) continue;
@@ -250,15 +250,15 @@ export function restoreReplacedInline(
   nodes: readonly NodeJSON[],
   segments: readonly ReplacedSegment[],
   heldKeys: ReadonlySet<string>,
-  extraFormatTokens: readonly ReplacedToken[] = [],
+  orderedFormatTokens?: readonly ReplacedToken[],
+  used?: Set<ReplacedToken>,
 ): { nodes: NodeJSON[]; stayed: string[] } {
   const oldTokens = segments.flatMap((segment) => segment.tokens);
-  const formatTokens =
-    extraFormatTokens.length > 0 ? [...oldTokens, ...extraFormatTokens] : oldTokens;
+  const formatTokens = orderedFormatTokens ?? oldTokens;
   if (formatTokens.length === 0) return { nodes: [...nodes], stayed: [] };
   const cloned = cloneNodes(nodes);
   const stayed = oldTokens.length > 0 ? restoreInlineNodes(cloned, oldTokens, heldKeys) : [];
-  const restoredComments = carryKeptFormattingInBlocks(cloned, formatTokens, splitWords);
+  const restoredComments = carryKeptFormattingInBlocks(cloned, formatTokens, splitWords, used);
   restoreComments(cloned, formatTokens, restoredComments);
   return { nodes: cloned, stayed };
 }

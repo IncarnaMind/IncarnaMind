@@ -12,7 +12,7 @@ import { agentImageMarkdown } from "../exports/markdown";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { readImage } from "../mindText";
 import { diffWithHeldPairs, type HeldPair, resolveInlineMatches } from "./heldInlineDiff";
-import { clearEmphasisOnly } from "./keptFormatting";
+import { clearEmphasisOnly } from "./keptFormattingBlocks";
 import { holdPictures } from "./pictures";
 
 export { diffWithHeldPairs, type HeldPair };

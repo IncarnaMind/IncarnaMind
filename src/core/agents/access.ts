@@ -5706,12 +5706,18 @@ export function createAgentAccess(
           wroteNames: wroteStretch?.shown ?? [],
           outlineLines: writtenInfo.outline,
         });
-        if (!unchanged) {
-          told(
-            key,
-            written.now,
-            written.settled,
-            applied
+        told(
+          key,
+          written.now,
+          written.settled,
+          unchanged
+            ? {
+                act: "given",
+                readNumbers: null,
+                known: nextKnown.known,
+                movedFrom: nextKnown.movedFrom,
+              }
+            : applied
               ? {
                   act: "applied",
                   endedAt: written.adds ? resolveChangeEnd(written.adds, written.now) : null,
@@ -5729,8 +5735,7 @@ export function createAgentAccess(
                   rawVersion: written.rawVersion,
                   neutralSettled: written.neutralSettled,
                 },
-          );
-        }
+        );
         if (!unchanged && appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           try {
             deps.recordAiUse?.(written.aiUse);

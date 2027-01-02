@@ -47,7 +47,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollback";
-import { clearKeptGenerated } from "./proposalRollbackText";
+import { clearKeptUser } from "./proposalRollbackText";
 import {
   type ColumnPlace,
   cellsInColumnsOf,
@@ -585,7 +585,7 @@ function resolveExactly(
         if (keep) {
           child.removeAttribute(PROPOSAL_ATTRIBUTE);
           if (attribute.kind === "insert") {
-            clearedKept = clearKeptGenerated(
+            clearedKept = clearKeptUser(
               child,
               (inner) =>
                 readProposalAttribute(inner.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert",
