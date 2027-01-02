@@ -194,13 +194,13 @@ test("Settings › AI offers a cloud route once a key is saved, says what choosi
     );
     const consent = settings.getByTestId("meetings-route-consent");
     await expect(consent).toHaveText(
-      "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     );
     expect((await bridge(window).settings()).device.transcriptionRoute).toBeNull();
 
     await route.selectOption("soniox");
     await expect(consent).toHaveText(
-      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     );
     await expect
       .poll(async () => (await bridge(window).settings()).device.transcriptionRoute)
@@ -212,9 +212,9 @@ test("Settings › AI offers a cloud route once a key is saved, says what choosi
 
 const MEETING_ROUTE_LINES = {
   en: {
-    once: "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    once: "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     sends:
-      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     paused: "Paused: “Keep everything on this computer” is on.",
   },
   "zh-CN": {

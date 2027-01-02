@@ -283,8 +283,10 @@ export function usePopoverMenu({
     if (!open || !element) return;
     const observer = new MutationObserver(() => {
       markMenuMutated(element);
-      if (element.matches(":popover-open")) fitMenuHeight(element);
-      else place();
+      if (element.matches(":popover-open")) {
+        if (align === "end" && !touched.current) place();
+        else fitMenuHeight(element);
+      } else place();
       if (
         !touched.current &&
         element.matches(":popover-open") &&
@@ -294,7 +296,7 @@ export function usePopoverMenu({
     });
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [open, first, place]);
+  }, [open, first, align, place]);
 
   usePlacedOnResize(open, () => {
     const anchor = button.current;

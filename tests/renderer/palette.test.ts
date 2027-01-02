@@ -542,4 +542,130 @@ describe("what is typed", () => {
     expect(palette.activeOf([stalePassage, ...found], null, isStale)).toBe(found[0]);
     expect(palette.activeOf([stalePassage], null, () => false)).toBe(stalePassage);
   });
+
+  test("omits text hits whose snippet only repeats the item's own title", () => {
+    const minds = [
+      {
+        id: "m-title-only",
+        title: "Harbour Concession — Credit Memo",
+        autoTitle: "",
+        kind: "note" as const,
+        folderId: null,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        deletedAt: null,
+      },
+      {
+        id: "m-body",
+        title: "Harbour Concession — Credit Memo",
+        autoTitle: "",
+        kind: "note" as const,
+        folderId: null,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        deletedAt: null,
+      },
+    ];
+    const notes = palette.noteGroup(
+      [
+        {
+          mindId: "m-title-only",
+          blockId: "b-1",
+          heading: "",
+          excerpt: "Harbour Concession — Credit Memo",
+          highlights: [{ start: 0, end: 7 }],
+        },
+        {
+          mindId: "m-body",
+          blockId: "b-2",
+          heading: "",
+          excerpt: "Annual dredging cost stood at £320,000 in Harbour Operations.",
+          highlights: [{ start: 42, end: 49 }],
+        },
+      ],
+      minds,
+      (key) => translate("en", key),
+      new Set(["m-title-only", "m-body"]),
+    );
+    expect(notes.map((g) => g.items.map((i) => i.key))).toEqual([["note:m-body"]]);
+
+    // When the item is not already listed by name (e.g. multi-word or closest search), keep it.
+    const keptWithoutName = palette.noteGroup(
+      [
+        {
+          mindId: "m-title-only",
+          blockId: "b-1",
+          heading: "",
+          excerpt: "Harbour Concession — Credit Memo",
+          highlights: [{ start: 0, end: 7 }],
+        },
+      ],
+      minds,
+      (key) => translate("en", key),
+      new Set(),
+    );
+    expect(keptWithoutName.map((g) => g.items.map((i) => i.key))).toEqual([["note:m-title-only"]]);
+
+    const docs: Palette.NamedDocument[] = [
+      {
+        id: "d-title-only",
+        name: "Harbour Operations Audit 2026.pdf",
+        title: "Harbour Operations Audit 2026",
+        kind: "pdf",
+        meetingMindId: null,
+      },
+      {
+        id: "d-body",
+        name: "Harbour Operations Audit 2026.pdf",
+        title: "Harbour Operations Audit 2026",
+        kind: "pdf",
+        meetingMindId: null,
+      },
+      {
+        id: "d-one-line",
+        name: "Lease 01.md",
+        title: "The notice period of unit 1 is ninety days.",
+        kind: "markdown",
+        meetingMindId: null,
+      },
+    ];
+    const docGroups = palette.documentTextGroup(
+      [
+        {
+          passageId: "p-title",
+          documentId: "d-title-only",
+          excerpt: "Harbour Operations Audit 2026",
+          highlights: [{ start: 0, end: 7 }],
+          pageFrom: 1,
+          pageTo: 1,
+          atMs: null,
+        },
+        {
+          passageId: "p-body",
+          documentId: "d-body",
+          excerpt: "Prepared for the Harbour Authority finance committee.",
+          highlights: [{ start: 17, end: 24 }],
+          pageFrom: 2,
+          pageTo: 2,
+          atMs: null,
+        },
+        {
+          passageId: "p-one-line",
+          documentId: "d-one-line",
+          excerpt: "The notice period of unit 1 is ninety days.",
+          highlights: [{ start: 4, end: 17 }],
+          pageFrom: null,
+          pageTo: null,
+          atMs: null,
+        },
+      ],
+      docs,
+      (key, params) => translate("en", key, params),
+      undefined,
+      new Set(["d-title-only", "d-body", "d-one-line"]),
+    );
+    expect(docGroups.map((g) => g.items.map((i) => i.key))).toEqual([
+      ["passage:p-body", "passage:p-one-line"],
+    ]);
+  });
 });

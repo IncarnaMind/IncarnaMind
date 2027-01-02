@@ -203,7 +203,7 @@ test("deleting a Mind, a Document and a Folder asks nothing and lands in Recentl
   await expect(row(window, "Shortlist").getByTestId("deleted-was-in")).toHaveText("Finance");
   await expect(row(window, "Invoice 4471").getByTestId("deleted-was-in")).toHaveText("Finance");
   await expect(row(window, "Finance").getByTestId("deleted-was-in")).toHaveText("Library");
-  await expect(rows(window).getByTestId("deleted-left")).toHaveText(Array(3).fill("30 days"));
+  await expect(rows(window).getByTestId("deleted-left")).toHaveText(Array(3).fill("30 days left"));
   await expect(rows(window).getByTestId("deleted-when").first()).toContainText("Today");
   await screenshot(window, "recently-deleted-rows-en");
 
@@ -430,7 +430,10 @@ test("emptying Recently deleted with many items asks once, counting what is lost
   await window.getByTestId("deleted-empty").click();
   const dialog = window.getByTestId("delete-permanently-dialog");
   await expect(dialog.getByRole("heading")).toHaveText("Empty Recently deleted?");
-  await expect(dialog).toContainText("Your text in 12 notes is gone.");
+  await expect(dialog).toContainText(
+    "This deletes your text in 12 notes for good. It can’t be undone.",
+  );
+  await expect(dialog).not.toContainText("Your files stay where they are.");
   await dialog.getByTestId("confirm-delete-permanently").click();
   await nothingDeleted(window);
   expect(await deletedNames(window)).toEqual([]);
@@ -573,7 +576,7 @@ for (const language of ["en", "zh-CN"] as const) {
         language === "en" ? "Delete Permanently…" : "彻底删除…",
       );
       await expect(target.getByTestId("deleted-left")).toHaveText(
-        language === "en" ? "30 days" : "30 天",
+        language === "en" ? "30 days left" : "还剩 30 天",
       );
       await expect(target.getByTestId("deleted-menu")).toHaveAttribute(
         "aria-label",
@@ -585,8 +588,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(dialog).toBeVisible();
       await expect(dialog).toContainText(
         language === "en"
-          ? "This can’t be undone. Your files stay where they are."
-          : "此操作无法撤销。你的文件仍在原处。",
+          ? "It can’t be undone. Your files stay where they are."
+          : "无法撤销。你的文件仍在原处。",
       );
       await expect(dialog.getByRole("heading")).toContainText(name);
       await window.keyboard.press("Escape");

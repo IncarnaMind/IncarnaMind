@@ -41,7 +41,7 @@ Test builds are not yet signed on every platform (see the [code signing policy](
 ## An AI program isn't found or isn't signed in
 
 - **Not found — what you see:** `Claude Code wasn’t found on this computer`, `Claude Code isn’t installed on this computer.`, or `Not found on this computer.` under `Available to install` in `Settings` › `AI` (shown once another command-line AI appears under `On this computer`).
-- **What to do:** install the program (or click `Install`), then click `Refresh` in `Settings` › `AI`. If still not found, check its command runs in a new terminal, or add a custom command under `Another program…` and click `Check and use`.
+- **What to do:** install the program (or click `Install`), then click `Refresh` in `Settings` › `AI`. If still not found, check its command runs in a new terminal, or open `Connect another AI…`, add a custom command under `Another program…`, and click `Check and use`.
 - **Not signed in — what you see:** `Claude Code isn’t signed in on this computer.` or `Claude Code isn’t signed in on this computer. Sign in to Claude Code in a terminal.`
 - **What to do:** click `Sign in` when offered and finish in your browser (`Signed in to Claude Code.`), or sign in in that program. Then send again, or click `Try again`.
 

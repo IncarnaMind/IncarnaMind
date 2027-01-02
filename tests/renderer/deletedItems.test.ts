@@ -65,9 +65,8 @@ describe("what a confirmation says is lost", () => {
     expect(translate("en", sentence.key, sentence.params)).toBe(
       "IncarnaMind forgets the text it read from 3 Documents.",
     );
-    expect(translate("en", "deleted.confirm.foot")).toBe(
-      "This can’t be undone. Your files stay where they are.",
-    );
+    expect(translate("en", "deleted.confirm.foot")).toBe("It can’t be undone.");
+    expect(translate("en", "deleted.confirm.filesStay")).toBe("Your files stay where they are.");
     expect(translate("zh-CN", sentence.key, sentence.params)).toContain("3 个文档");
   });
 });
@@ -84,22 +83,22 @@ describe("what a Meeting's note loses with it (#1253)", () => {
     const plain = { kind: "mind", name: "Tide tables" } as const;
 
     expect(lostSentences([meeting(true, true)], name).map(say("en"))).toEqual([
-      "Your text in “Weekly call” is gone.",
+      "This deletes your text in “Weekly call” for good.",
       "Its recording and Transcript are deleted too.",
     ]);
     expect(lostSentences([meeting(false, true)], name).map(say("zh-CN"))).toEqual([
-      "“Weekly call”中你写的内容将丢失。",
+      "这会彻底删除“Weekly call”中你写的内容。",
       "会议的转写稿也将彻底删除。",
     ]);
     expect(lostSentences([meeting(true, false)], name).map(say("en"))).toEqual([
-      "Your text in “Weekly call” is gone.",
+      "This deletes your text in “Weekly call” for good.",
       "Its recording is deleted too.",
     ]);
     expect(lostSentences([plain], name).map(say("en"))).toEqual([
-      "Your text in “Tide tables” is gone.",
+      "This deletes your text in “Tide tables” for good.",
     ]);
     expect(lostSentences([plain, meeting(true, false)], name).map(say("zh-CN"))).toEqual([
-      "这 2 篇笔记中你写的内容将丢失。",
+      "这会彻底删除 2 篇笔记中你写的内容。",
       "其中会议的录音也将彻底删除。",
     ]);
   });

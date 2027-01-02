@@ -240,10 +240,7 @@ export function DeckAskBox({
   if (!showInput && !activeProposal && !receipt && !shownError && !working) return null;
 
   const placeholder = selection
-    ? t("viewer.deck.ask.shapePlaceholder", {
-        shape: selection.shapeName,
-        slide: selection.slide,
-      })
+    ? t("viewer.deck.ask.shapePlaceholder")
     : t("viewer.deck.ask.placeholder", { slide });
 
   const isBusy = sending || working !== null;

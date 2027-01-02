@@ -564,3 +564,20 @@ describe("what a note's request sends, once taken back", () => {
     }
   });
 });
+
+describe("meeting notes working wording", () => {
+  test.each([
+    ["en", "Writing your notes"],
+    ["zh-CN", "正在写会议笔记"],
+  ] as const)("says %s while writing meeting notes instead of Writing reply", (language, label) => {
+    const t: Parameters<typeof doingOf>[1] = (key, params) => translate(language, key, params);
+    const base = {
+      doing: { kind: "said", text: "Notes" } as const,
+      quiet: false as const,
+      agent: "Claude Code",
+      documentsFound: 0,
+    };
+    expect(doingOf({ ...base, purpose: { kind: "meeting-notes" } }, t)).toBe(label);
+    expect(doingOf(base, t)).toBe(t("noteAsk.doing.reply"));
+  });
+});

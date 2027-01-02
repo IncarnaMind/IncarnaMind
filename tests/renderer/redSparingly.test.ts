@@ -28,6 +28,7 @@ const RED_RULES = [
   'src/styles.css .citation-run &[data-check="contradicted"]',
   "src/styles.css .chart-check--contradicted",
   'src/styles.css .check-row[data-part="contradicted"] .mind-health-icon',
+  'src/styles.css .file-check-places & .check-row[data-state="contradicted"] .mind-health-icon',
   "src/styles.css .claim-wash--contradicted",
   // A note's state when a claim is contradicted (D266): the margin's red, in words.
   'src/styles.css .home-recent-state[data-tone="error"]',

@@ -57,7 +57,7 @@ const WORDS = {
       `Restored “${name}” without its audio: it was no longer on this computer.`,
     gone: /^Recorded 0:\d\d · Audio deleted on \d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
     question: (name: string) =>
-      `Your text in “${name}” is gone. Its recording and Transcript are deleted too. This can’t be undone. Your files stay where they are.`,
+      `This deletes your text in “${name}” for good. Its recording and Transcript are deleted too. It can’t be undone.`,
   },
   "zh-CN": {
     transcript: "转写稿",
@@ -67,7 +67,7 @@ const WORDS = {
     lost: (name: string) => `已恢复“${name}”，但音频已不在这台电脑上，无法恢复。`,
     gone: /^已录制 0:\d\d · 音频已于(\d{4}年)?\d{1,2}月\d{1,2}日删除$/,
     question: (name: string) =>
-      `“${name}”中你写的内容将丢失。会议的录音和转写稿也将彻底删除。此操作无法撤销。你的文件仍在原处。`,
+      `这会彻底删除“${name}”中你写的内容。会议的录音和转写稿也将彻底删除，无法撤销。`,
   },
 } as const;
 

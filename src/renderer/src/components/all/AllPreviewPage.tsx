@@ -26,14 +26,14 @@ export function PdfPagePicture({ src }: { src: string }) {
   );
 }
 
-/** A small slide showing a deck's first line, or its icon when no preview text is available. */
+/** A small slide showing a deck's first line (paper-white in dark mode), or its icon when empty. */
 export function MiniSlide({ text, kind = "pptx" }: { text: string; kind?: AllKind }) {
   const first = text.split("\n").find((line) => line.trim() !== "");
   return (
     <div
       data-testid="all-slide-preview"
       data-empty={first === undefined ? "" : undefined}
-      className={`${pageFrame} flex w-[88%] items-center justify-center bg-sheet px-4 text-center text-[13px] leading-[18px] font-semibold text-ink`}
+      className={`${pageFrame} flex w-[88%] items-center justify-center bg-sheet px-4 text-center text-[13px] leading-[18px] font-semibold text-ink ${first !== undefined ? "[color-scheme:light]" : ""}`}
     >
       {first ? <span className="line-clamp-3">{first}</span> : <PreviewIcon kind={kind} />}
     </div>
@@ -73,7 +73,7 @@ export function MiniPage({
   return (
     <div
       data-testid="all-page-preview"
-      className={`${pageFrame} w-[78%] bg-sheet px-4 pt-3.5 text-[9px] leading-[14px] text-ink-secondary`}
+      className={`${pageFrame} w-[78%] bg-sheet px-4 pt-3.5 text-[9px] leading-[14px] text-ink-secondary ${kind === "docx" ? "[color-scheme:light]" : ""}`}
     >
       {headed && (
         <b className="mb-1 line-clamp-2 text-[11px] leading-[15px] font-semibold text-ink">
@@ -122,7 +122,7 @@ export function MiniSheet({ text, kind = "xlsx" }: { text: string; kind?: AllKin
     <div
       data-testid="all-sheet-preview"
       data-columns={columns}
-      className={`${pageFrame} w-[88%] bg-sheet text-[9px] leading-[15px] text-ink-secondary`}
+      className={`${pageFrame} w-[88%] bg-sheet text-[9px] leading-[15px] text-ink-secondary [color-scheme:light]`}
     >
       {rows.map((row, r) => (
         <div

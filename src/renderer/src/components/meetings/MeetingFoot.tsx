@@ -47,7 +47,7 @@ import { useTabPlace } from "../tabs/tabItems";
 import { buttonStyle } from "../ui";
 import { useFocusKept } from "../useFocusKept";
 import { useTip } from "../useTip";
-import { CaptureLine } from "./CaptureLine";
+import { CaptureLine, SlotLevel } from "./CaptureLine";
 import { LevelBars, levelName } from "./LevelBars";
 import { MeetingAgentUnavailable } from "./MeetingAgentNotes";
 import { SheetFoot, SheetMore, SheetTime } from "./MeetingSheetFoot";
@@ -111,6 +111,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const open = useSheetOpen(tabId, mindId);
   const stack = useRef<HTMLDivElement>(null);
   const [handed, setHanded] = useState(0);
+  const [levelHovered, setLevelHovered] = useState(false);
   const refocus = useSheet((state) => state.refocus[tabId] ?? 0);
   useFocusKept(stack, () => setHanded((count) => count + 1));
   const live = isLive(meeting);
@@ -222,7 +223,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
                 <TranscriptLines
                   meeting={meeting}
                   over
-                  fallback={<CaptureLine meeting={meeting} />}
+                  fallback={<CaptureLine meeting={meeting} hovered={levelHovered} />}
                 />
               )
             }
@@ -329,7 +330,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
                 />
               </SlotLevel>
             ) : (
-              <SlotLevel tip={t(levelName(meeting))}>
+              <SlotLevel tip={t(levelName(meeting))} onHover={setLevelHovered}>
                 <LevelBars meeting={meeting} />
               </SlotLevel>
             )}
@@ -367,18 +368,6 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
         )}
       </fieldset>
     </div>
-  );
-}
-
-/**
- * The level bars' slot. Not a control, so no Tab stop: the bars give a screen reader their name,
- * and the pointer gets it as their title.
- */
-function SlotLevel({ tip, children }: { tip: string; children: ReactNode }) {
-  return (
-    <span data-testid="meeting-foot-level" title={tip} className="meeting-foot-slot">
-      {children}
-    </span>
   );
 }
 

@@ -56,11 +56,19 @@ describe("a file's card with its source beside it", () => {
     expect(await reference(document, { y: 241, height: 28 })).toBeUndefined();
   });
 
-  test("is placed as ever in a file on its own, and with a file only on its right", () => {
+  test("stays inside its own pane in a file on its own and with a file on its right", () => {
     const alone = page(DRAFT, BOXES);
-    expect(named(clearOfTheSource(alone.getElementById("mark") as unknown as Element))).toEqual([]);
+    expect(named(clearOfTheSource(alone.getElementById("mark") as unknown as Element))).toEqual([
+      "asWideAsItsHalf",
+      "clearOfTheSentence",
+      "inItsOwnHalf",
+    ]);
     const right = page(DRAFT + SOURCE, { ...BOXES, source: [1092, 40, 1600, 560] });
-    expect(named(clearOfTheSource(right.getElementById("mark") as unknown as Element))).toEqual([]);
+    expect(named(clearOfTheSource(right.getElementById("mark") as unknown as Element))).toEqual([
+      "asWideAsItsHalf",
+      "clearOfTheSentence",
+      "inItsOwnHalf",
+    ]);
   });
 
   test("leaves a Note's card to the Note's own column", () => {

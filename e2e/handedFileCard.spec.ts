@@ -145,7 +145,7 @@ for (const language of ["en", "zh-CN"] as const) {
           ask: "Ask Claude Code to fix it",
           handedHint:
             "Claude Code made this for you to check; it isn’t a source until you cite it.",
-          cite: "Cite this Document",
+          cite: "Cite",
           differs: "Total · 2027: saved 17,300, worked out 16,300",
           needLook: "2 need a look",
         }

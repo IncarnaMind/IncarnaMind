@@ -132,12 +132,16 @@ for (const language of ["en", "zh-CN"] as const) {
         translate(language, "agents.ask.corrections", { agent: "Claude Code" }),
         translate(language, "corrections.copy"),
         translate(language, "checks.file.editAsNote"),
+        translate(language, "claim.checkAgain"),
       ]);
+      const editAsNote = (await openCard()).getByRole("button", {
+        name: translate(language, "checks.file.editAsNote"),
+      });
 
       // Saved over since it was checked, the file isn't opened as a Note with old results: the card
       // says so and checks the new version. The pointer rests on the action before the save: once the
       // app has read the new version by itself, the card offers something else there.
-      await actions.last().hover();
+      await editAsNote.hover();
       await writeFile(join(sources, "Harbour report.docx"), reportWith(paragraph("Signed.")));
       await window.mouse.down();
       await window.mouse.up();
@@ -150,7 +154,7 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await notesNamed(window, "Harbour report")).toBe(0);
       const runs = (await readFile(log, "utf8")).length;
       await openCard();
-      await pointAndClick(window, actions.last());
+      await pointAndClick(window, editAsNote);
 
       const note = frontMind(window);
       await expect(note.getByTestId("mind-editor")).toContainText(TRIPS);

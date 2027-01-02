@@ -193,6 +193,7 @@ const QUOTES: readonly DocQuote[] = [
     params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
   },
   { page: "connectAi", key: "agents.programs.refresh" },
+  { page: "connectAi", key: "agents.settings.connectAnother" },
   { page: "connectAi", key: "agents.customAcp.title" },
   { page: "connectAi", key: "agents.connect.allow" },
   { page: "connectAi", key: "agents.connect.anyway" },
@@ -270,6 +271,7 @@ const QUOTES: readonly DocQuote[] = [
   { page: "troubleshooting", key: "settings.pages.ai" },
   { page: "troubleshooting", key: "agents.programs.installLink" },
   { page: "troubleshooting", key: "agents.programs.refresh" },
+  { page: "troubleshooting", key: "agents.settings.connectAnother" },
   { page: "troubleshooting", key: "agents.customAcp.title" },
   { page: "troubleshooting", key: "agents.customAcp.use" },
   {
@@ -483,7 +485,7 @@ describe("the data pages name the words a cloud transcription route is sent", ()
       language: "en",
       row: "| Meeting transcription |",
       clause:
-        "the names and other capitalised words in its Note, calendar event and Folder's Documents",
+        "the names and other capitalized words in its Note, calendar event and Folder's Documents",
       most: "at most 40 in all, a name of several words counting as one",
     },
     {
