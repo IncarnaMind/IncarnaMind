@@ -112,15 +112,16 @@ export function inDifferentLanguages(one: string, other: string): boolean {
   if (!/\p{L}/u.test(one) || !/\p{L}/u.test(other)) return false;
   const [first, second] = [detectOwnLanguage(one), detectOwnLanguage(other)];
   if (first !== null && second !== null) return first !== second;
-  const scriptOf = (text: string) => {
+  const scriptOf = (text: string, known: TextLanguage | null) => {
     const latin = count(text, /\p{Script=Latin}+/gu);
     const cjk = count(text, CJK);
     const cyrillic = count(text, /\p{Script=Cyrillic}+/gu);
     if (cjk > 0 && cjk >= latin && cjk >= cyrillic) return "cjk";
-    if (cyrillic > 0 && cyrillic >= latin && cyrillic >= cjk) return "cyrillic";
+    if (cyrillic > 0 && (cyrillic >= latin || (known === null && cyrillic >= 2)) && cyrillic >= cjk)
+      return "cyrillic";
     return "latin";
   };
-  return scriptOf(one) !== scriptOf(other);
+  return scriptOf(one, first) !== scriptOf(other, second);
 }
 
 /** A language holds a fair part of a text from this share of it: two halves of a call, not a quotation. */

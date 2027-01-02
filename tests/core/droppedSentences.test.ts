@@ -617,4 +617,53 @@ describe("dropped sentences on immediate propose_changes with nothing selected",
       }),
     );
   });
+
+  it("still names a dropped sentence in Russian prose containing Latin product names", async () => {
+    let result: AgentToolResult | null = null;
+    const { core, mind, askAndWait } = await setupCore(async (agent) => {
+      const read = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: mind.id, named: true },
+      });
+      const { version } = read.structuredContent as { version: string };
+      result = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version,
+          changes: [
+            {
+              paragraph: "¶1",
+              text: "Мы используем Microsoft Teams и Google Meet.",
+            },
+          ],
+        },
+      });
+      return { kind: "finished", reply: "Обновлено." };
+    });
+
+    await core.applyMindUpdate(
+      mind.id,
+      makePlainDoc([
+        {
+          id: "blk-1",
+          text: "Мы используем Microsoft Teams и Google Meet. Срок истекает завтра.",
+        },
+        {
+          id: "blk-2",
+          text: "Дополнительный контекст остается без изменений, чтобы большая часть заметки сохранилась.",
+        },
+      ]),
+    );
+    await askAndWait("Поправь формулировку.");
+
+    const body = structuredOf(result);
+    expect(body.status).toBe("applied");
+    expect(body.removed).toBe(
+      translate("en", "agents.propose.droppedSentence", {
+        quote: "Срок истекает завтра.",
+        paragraph: "¶1",
+      }),
+    );
+  });
 });

@@ -56,6 +56,7 @@ describe("Whether the window applies an asked-for change at once (#880)", () => 
   test.each([
     ["翻成英文", false],
     ["把它翻成中文", false],
+    ["把这段翻为日文", false],
     ["翻为英文", false],
     ["译为英文", false],
     ["全文翻译成英文", false],
@@ -64,6 +65,8 @@ describe("Whether the window applies an asked-for change at once (#880)", () => 
     ["翻页", true],
     ["翻番", true],
     ["营收翻了一倍", true],
+    ["推翻成本过高的方案，重新写一版", true],
+    ["推翻为期三年的计划，重新写一版", true],
   ])("whole-note rewrite for %s waits=%s", (instruction, expectedWaits) => {
     const doc = new Y.Doc();
     try {

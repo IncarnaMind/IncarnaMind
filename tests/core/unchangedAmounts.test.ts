@@ -3,6 +3,7 @@ import * as Y from "yjs";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
 import {
   BLOCK_ID_ATTRIBUTE,
+  COMMENT_MARK,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MISSING_NUMBER_NODE,
@@ -10,7 +11,8 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import { proposeRewrite, readSelection } from "../../src/core/proposals/write";
-import { markValueOf } from "../../src/shared/markKeys";
+import { INLINE_CODE_MARK } from "../../src/shared/aiText";
+import { markKeyOf, markValueOf } from "../../src/shared/markKeys";
 import { resolveProposals } from "../../src/shared/proposals";
 
 interface DeltaRun {
@@ -276,6 +278,119 @@ describe("unchanged dollar amounts and non-node markers in newParagraphs", () =>
         .map((r) => r.text)
         .join(""),
     ).toBe("Acme Inc reported revenue of $48.2 million.");
+    expect(aiMarkedText(blocks)).toBe("Inc ");
+    doc.destroy();
+  });
+
+  const amountMarks: readonly {
+    name: string;
+    attrs: Record<string, unknown>;
+    clear: Record<string, null>;
+    markdown?: (amount: string) => string;
+  }[] = [
+    { name: "highlight", attrs: { highlight: { color: "yellow" } }, clear: { highlight: null } },
+    { name: "underline", attrs: { underline: {} }, clear: { underline: null } },
+    { name: "colour", attrs: { textStyle: { color: "#2563eb" } }, clear: { textStyle: null } },
+    { name: "inline code", attrs: { [INLINE_CODE_MARK]: {} }, clear: { [INLINE_CODE_MARK]: null } },
+    {
+      name: "link",
+      attrs: { link: { href: "https://example.com" } },
+      clear: { link: null },
+    },
+    {
+      name: "bold",
+      attrs: { bold: true },
+      clear: { bold: null },
+      markdown: (amount) => `**${amount}**`,
+    },
+    {
+      name: "comment",
+      attrs: { [markKeyOf(COMMENT_MARK, "c-1")]: { id: "c-1" } },
+      clear: { [markKeyOf(COMMENT_MARK, "c-1")]: null },
+    },
+  ];
+
+  it.each(amountMarks)(
+    "preserves formatting and AI marks when '$' is plain and only '48.2' has $name (English and Chinese)",
+    ({ attrs, clear, markdown }) => {
+      const en = makeDoc([
+        { text: "Acme reported revenue of $" },
+        { text: "48.2", attrs },
+        { text: " million.", attrs: clear },
+      ]);
+      const shown = markdown ? `$${markdown("48.2")}` : "$48.2";
+      applyRewrite(en.doc, en.blocks, `Acme Inc reported revenue of ${shown} million.`);
+      const enRuns = runsOf(en.blocks);
+      expect(enRuns.map((r) => r.text).join("")).toBe(
+        "Acme Inc reported revenue of $48.2 million.",
+      );
+      const enNum = enRuns.find((r) => r.text === "48.2");
+      expect(enNum?.attrs).toEqual(attrs);
+      expect(aiMarkedText(en.blocks)).toBe("Inc ");
+      en.doc.destroy();
+
+      const zh = makeDoc([
+        { text: "公司营收$" },
+        { text: "48.2", attrs },
+        { text: "万元。", attrs: clear },
+      ]);
+      applyRewrite(zh.doc, zh.blocks, `公司今年营收${shown}万元。`);
+      const zhRuns = runsOf(zh.blocks);
+      expect(zhRuns.map((r) => r.text).join("")).toBe("公司今年营收$48.2万元。");
+      const zhNum = zhRuns.find((r) => r.text === "48.2");
+      expect(zhNum?.attrs).toEqual(attrs);
+      expect(aiMarkedText(zh.blocks)).toBe("今年");
+      zh.doc.destroy();
+    },
+  );
+
+  it.each(amountMarks)(
+    "preserves formatting and AI marks when the whole '$48.2' has $name (English and Chinese)",
+    ({ attrs, clear, markdown }) => {
+      const en = makeDoc([
+        { text: "Acme reported revenue of " },
+        { text: "$48.2", attrs },
+        { text: " million.", attrs: clear },
+      ]);
+      const shown = markdown ? markdown("$48.2") : "$48.2";
+      applyRewrite(en.doc, en.blocks, `Acme Inc reported revenue of ${shown} million.`);
+      const enRuns = runsOf(en.blocks);
+      expect(enRuns.map((r) => r.text).join("")).toBe(
+        "Acme Inc reported revenue of $48.2 million.",
+      );
+      const enWhole = enRuns.find((r) => r.text === "$48.2");
+      expect(enWhole?.attrs).toEqual(attrs);
+      expect(aiMarkedText(en.blocks)).toBe("Inc ");
+      en.doc.destroy();
+
+      const zh = makeDoc([
+        { text: "公司营收" },
+        { text: "$48.2", attrs },
+        { text: "万元。", attrs: clear },
+      ]);
+      applyRewrite(zh.doc, zh.blocks, `公司今年营收${shown}万元。`);
+      const zhRuns = runsOf(zh.blocks);
+      expect(zhRuns.map((r) => r.text).join("")).toBe("公司今年营收$48.2万元。");
+      const zhWhole = zhRuns.find((r) => r.text === "$48.2");
+      expect(zhWhole?.attrs).toEqual(attrs);
+      expect(aiMarkedText(zh.blocks)).toBe("今年");
+      zh.doc.destroy();
+    },
+  );
+
+  it("keeps both a uniformly formatted and a partially formatted identical amount in one paragraph", () => {
+    const { doc, blocks } = makeDoc([
+      { text: "Acme paid " },
+      { text: "$48.2", attrs: { highlight: { color: "yellow" } } },
+      { text: " and billed $", attrs: { highlight: null } },
+      { text: "48.2", attrs: { underline: {} } },
+      { text: " today.", attrs: { underline: null } },
+    ]);
+    applyRewrite(doc, blocks, "Acme Inc paid $48.2 and billed $48.2 today.");
+    const runs = runsOf(blocks);
+    expect(runs.map((r) => r.text).join("")).toBe("Acme Inc paid $48.2 and billed $48.2 today.");
+    expect(runs.find((r) => r.text === "$48.2")?.attrs).toEqual({ highlight: { color: "yellow" } });
+    expect(runs.find((r) => r.text === "48.2")?.attrs).toEqual({ underline: {} });
     expect(aiMarkedText(blocks)).toBe("Inc ");
     doc.destroy();
   });
