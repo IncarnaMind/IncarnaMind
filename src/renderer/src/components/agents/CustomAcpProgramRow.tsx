@@ -40,6 +40,10 @@ export interface CustomAcpProgramRowProps {
   settings: AgentSettings;
   folders: readonly LibraryGroup[];
   canKeepKey?: boolean;
+  hidden?: boolean;
+  focusEditOnMount?: boolean;
+  onConfigured?(): void;
+  onFocused?(): void;
   onSecretStorageError?(): void;
   onSettingsChange(next: AgentSettings): void;
 }
@@ -48,6 +52,10 @@ export function CustomAcpProgramRow({
   settings,
   folders,
   canKeepKey = true,
+  hidden = false,
+  focusEditOnMount = false,
+  onConfigured,
+  onFocused,
   onSecretStorageError,
   onSettingsChange,
 }: CustomAcpProgramRowProps) {
@@ -64,6 +72,13 @@ export function CustomAcpProgramRow({
   const returnFocus = useRef(false);
   const openButtonRef = useRef<HTMLButtonElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (focusEditOnMount) {
+      editButtonRef.current?.focus();
+      onFocused?.();
+    }
+  }, [focusEditOnMount, onFocused]);
 
   useEffect(() => {
     if (editing) {
@@ -105,6 +120,7 @@ export function CustomAcpProgramRow({
       const { result, settings: updated } = await core.setCustomAcpCommand(draft);
       onSettingsChange(updated);
       if (result.kind === "ready" || result.kind === "cleared") {
+        if (result.kind === "ready" && !configured) onConfigured?.();
         returnFocus.current = true;
         setEditing(false);
         setDraft(result.kind === "ready" ? result.command : "");
@@ -160,10 +176,11 @@ export function CustomAcpProgramRow({
 
   return (
     <SettingsRow
+      hidden={hidden}
       data-testid="custom-acp-row"
       data-configured={configured ? "true" : "false"}
       data-ticked={ticked ? "true" : "false"}
-      align="start"
+      align={configured ? "start" : "center"}
       leading={<AgentMark id={configured ? "custom-acp" : "other"} name={label} />}
       label={label}
       detail={

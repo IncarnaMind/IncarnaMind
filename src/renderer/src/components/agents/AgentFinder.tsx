@@ -25,9 +25,19 @@ export function useAgentFinder(
   const searching = text !== "";
   const shown = agentsShown(clients ?? [], text, (client) => clientName(client, t));
   const matches = new Set<string>(shown.map((client) => client.id));
-  if ([t("agents.customAcp.title"), "ACP"].some((name) => agentNameMatches(name, text))) {
+  const customAcpTerms = [
+    t("agents.customAcp.title"),
+    t("agents.customAcp.detail"),
+    "Another program",
+    "ACP",
+    "command",
+  ];
+  if (customAcpTerms.some((name) => agentNameMatches(name, text))) {
     matches.add("custom-acp");
   }
+  const otherMatches = [t("agents.client.other"), "Other agent"].some((name) =>
+    agentNameMatches(name, text),
+  );
   const named = connected.filter((pairing) => agentNameMatches(pairing.name, text));
   for (const pairing of named) {
     if (pairing.client) matches.add(pairing.client);
@@ -41,9 +51,7 @@ export function useAgentFinder(
     searching &&
     named.length === 0 &&
     !matches.has("custom-acp") &&
-    shown.every(
-      (client) => client.id === "other" && !agentNameMatches(clientName(client, t), text),
-    );
+    shown.every((client) => client.id === "other" && !otherMatches);
 
   const search = open && (
     <div data-testid="agents-clients" className="flex flex-col gap-2">

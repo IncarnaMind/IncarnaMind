@@ -504,6 +504,55 @@ describe("Folder page title, All crumb, and tab title", () => {
       }
     });
   });
+
+  test("AllFilterMenu hides its blue dot for a titled Folder and shows it only for user-set filters", async () => {
+    await withDomAsync(async (container) => {
+      const [{ AllFilterMenu }, { useAllView }, { NO_FOLDER_FILTER }] = await Promise.all([
+        import("../../src/renderer/src/components/all/AllFilterMenu"),
+        import("../../src/renderer/src/allView"),
+        import("../../src/renderer/src/allItems"),
+      ]);
+      const prevView = useAllView.getState();
+      const renderMenu = (folderTitle: boolean) => {
+        const root = createRoot(container);
+        act(() =>
+          root.render(
+            createElement(AllFilterMenu, {
+              folders: [],
+              hasUnfiled: false,
+              kinds: ["note", "pdf"],
+              folderTitle,
+            }),
+          ),
+        );
+        const dot = container.querySelector('[data-testid="all-filter-dot"]') !== null;
+        const label =
+          container
+            .querySelector('[data-testid="all-filter-button"]')
+            ?.getAttribute("aria-label") ?? "";
+        act(() => root.unmount());
+        return { dot, label };
+      };
+      try {
+        // Inside a Folder's page with no other filter: no blue dot.
+        useAllView.setState({ folderIds: new Set(["grp-1"]), kinds: new Set() });
+        expect(renderMenu(true)).toEqual({ dot: false, label: "Filter and sort" });
+
+        // Adding a format filter inside that Folder's page shows the dot for that one filter.
+        useAllView.setState({ folderIds: new Set(["grp-1"]), kinds: new Set(["pdf"]) });
+        expect(renderMenu(true)).toEqual({ dot: true, label: "Filter and sort (1)" });
+
+        // On All (no Folder title), "Not in a Folder" or multiple Folders still show the dot.
+        useAllView.setState({ folderIds: new Set([NO_FOLDER_FILTER]), kinds: new Set() });
+        expect(renderMenu(false)).toEqual({ dot: true, label: "Filter and sort (1)" });
+
+        useAllView.setState({ folderIds: new Set(["grp-1", "grp-2"]), kinds: new Set() });
+        expect(renderMenu(false)).toEqual({ dot: true, label: "Filter and sort (2)" });
+      } finally {
+        useAllView.setState(prevView, true);
+      }
+    });
+  });
 });
 
 describe("Quiet check marks, conversation labels, and unified counts", () => {

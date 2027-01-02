@@ -237,8 +237,19 @@ function runSteps(window: Page, language: "en" | "zh-CN") {
   const stop = strip.getByTestId("note-check-stop");
   let activeHold: Awaited<ReturnType<typeof holdNextCheck>> | null = null;
 
+  /** Wait for ResizeObserver -> rAF strip refit and its React commit before reading the strip. */
+  const afterRefit = () =>
+    window.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+        ),
+    );
   /** The strip once it has fitted: two looks, a moment apart, that agree. */
   const settled = async () => {
+    await afterRefit();
     let last = "";
     await expect
       .poll(async () => {
@@ -483,6 +494,7 @@ for (const language of ["en", "zh-CN"] as const) {
         })
         .toBe(false);
       const rest = await settled();
+      expect(rest.tabHidden, "every tab stays whole at rest").toBe(false);
       for (const title of await strip.getByTestId("tab-title").all()) {
         await expect(title).toBeInViewport({ ratio: 1 });
       }

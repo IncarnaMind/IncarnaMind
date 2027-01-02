@@ -615,7 +615,7 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
       expect(none.connectFor("codex")).toBeNull();
     }
 
-    // 2. One CLI program only (Claude Code): folded Connect another agent…, Available to install has uninstalled CLIs with Connect; search finds Connect in both lists.
+    // 2. One CLI program only (Claude Code): folded Connect another AI…, Available to install has uninstalled CLIs with Connect; search finds Connect in both lists.
     {
       const oneCli = await mount(
         sorted(base({ "claude-code": { installed: true, noteConversationReady: true } })),

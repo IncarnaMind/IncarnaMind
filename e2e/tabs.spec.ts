@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   type CDPSession,
   type ElectronApplication,
@@ -7,19 +9,26 @@ import {
   test,
 } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { allItem, expectNoteCount, fromAllItemMenu, openAll } from "./all";
 import {
+  closeSettings,
+  confirmLink,
   createDataFolder,
   dismissChatSetup,
   dragTabTo,
   enterContent,
+  expectReadyDocuments,
   frontMind,
   frontMindName,
+  interceptOpenDialog,
   launchApp,
   nameMind,
   newMind as newMindFromMenu,
   pointAndClick,
+  previewLink,
   removeDataFolder,
+  setLanguage,
   setWindowSize,
   splitFromTabMenu,
   WINDOW_SIZE,
@@ -569,4 +578,113 @@ test("a Note is renamed in place from its item in All", async () => {
   await expect(activeTab(window)).toContainText("Beta research");
 
   await app.close();
+});
+
+// protects=the page with no tab open shows the same starting buttons as Home's empty state, switches the dark button from Add Documents… to New note once Documents exist, keeps Connect your AI when none is connected, and matches Home's New menu and actions; fails_when=the old Start a note sentence stays, a button is missing or broken, or the dark button stays on Add Documents… after files are added
+test("the empty page offers the same starting buttons as Home and switches the primary button once Documents exist", async () => {
+  const testInfo = test.info();
+  const sources = await createDataFolder();
+  const linked = await createDataFolder();
+  const noteFile = join(sources, "Harbour facts.md");
+  await writeFile(noteFile, "# Harbour\n\nFerries run every hour.\n");
+  await writeFile(join(linked, "Tide.md"), "# Tide\n\nHigh tide at 09:00.\n");
+
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    const page = window.getByTestId("mind-none-open");
+    await expect(page).toBeVisible();
+
+    const captureSet = async (prefix: string) => {
+      if (process.env.INCARNAMIND_KEEP_ARTIFACTS !== "1") return;
+      for (const [lang, appearance] of [
+        ["en", "light"],
+        ["zh-CN", "light"],
+        ["en", "dark"],
+        ["zh-CN", "dark"],
+      ] as const) {
+        await setLanguage(window, lang);
+        await window.evaluate(
+          (mode) =>
+            (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+              device: { appearance: mode },
+            }),
+          appearance,
+        );
+        await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+        for (const [width, height] of [
+          [1440, 900],
+          [640, 460],
+        ] as const) {
+          await setWindowSize(app, window, width, height);
+          await window.screenshot({
+            path: testInfo.outputPath(`${prefix}-${lang}-${appearance}-${width}.png`),
+          });
+        }
+      }
+      await setLanguage(window, "en");
+      await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+          device: { appearance: "light" },
+        }),
+      );
+      await expect(window.locator("html")).toHaveAttribute("data-theme", "light");
+      await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
+    };
+
+    // Empty Library: title only (no body paragraph), Add Documents… is primary, Connect your AI shows.
+    await expect(page.getByRole("heading")).toHaveText(translate("en", "mind.noneOpen.title"));
+    await expect(page.locator("p")).toHaveCount(1);
+    await expect(page.getByTestId("empty-page-paste")).toHaveText(translate("en", "home.paste"));
+    await expect(page.getByTestId("empty-page-add-files")).toHaveClass(/\bbg-ink\b/);
+    await expect(page.getByTestId("empty-page-new-mind")).not.toHaveClass(/\bbg-ink\b/);
+    await expect(page.getByTestId("empty-page-no-ai")).toBeVisible();
+    await captureSet("empty-page-empty");
+
+    // New menu matches Home / sidebar + menu.
+    await window.getByTestId("plus-menu").click();
+    const sidebarItems = await window
+      .getByTestId("plus-menu-items")
+      .getByRole("menuitem")
+      .allTextContents();
+    await window.keyboard.press("Escape");
+    await page.getByTestId("empty-page-new-menu").click();
+    await expect(window.getByTestId("empty-page-plus-menu-items").getByRole("menuitem")).toHaveText(
+      sidebarItems,
+    );
+    await window.keyboard.press("Escape");
+
+    // Connect your AI opens Settings › AI.
+    await page.getByTestId("empty-page-connect").click();
+    await expect(window.getByTestId("settings-page-ai")).toBeVisible();
+    await closeSettings(window);
+
+    // Add Documents… adds a file and switches the dark button to New note (with its split trigger).
+    await interceptOpenDialog(app, [noteFile]);
+    await pointAndClick(window, page.getByTestId("empty-page-add-files"));
+    await expectReadyDocuments(window, 1);
+    await window.keyboard.press("Escape");
+    await expect(page.getByTestId("empty-page-add-files")).not.toHaveClass(/\bbg-ink\b/);
+    await expect(page.getByTestId("empty-page-new-mind")).toHaveClass(/\bbg-ink\b/);
+    await expect(page.getByTestId("empty-page-new-menu")).toHaveClass(/\bbg-ink\b/);
+    await captureSet("empty-page-docs");
+
+    // New note creates a Note and focuses the editor; closing returns to the empty page.
+    await page.getByTestId("empty-page-new-mind").click();
+    await expect(tabsOf(window)).toHaveCount(1);
+    await expect(window.getByTestId("mind-editor")).toBeFocused();
+    await window.keyboard.press("ControlOrMeta+w");
+    await expect(page).toBeVisible();
+    await expect(window.getByTestId("new-tab")).toBeFocused();
+
+    // Link a folder… runs the same preview-and-link flow as Home (opening All for the folder).
+    await confirmLink(
+      await previewLink(app, window, linked, page.getByTestId("empty-page-link-folder")),
+    );
+    await expectReadyDocuments(window, 2);
+  } finally {
+    await app.close();
+    await removeDataFolder(sources);
+    await removeDataFolder(linked);
+  }
 });

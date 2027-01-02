@@ -5,7 +5,7 @@ export const messages = {
   "agents.customAcp.change": "更改命令",
   "agents.customAcp.checking": "正在检查…",
   "agents.customAcp.commandLabel": "以 ACP 模式启动该程序的命令",
-  "agents.customAcp.detail": "输入启动 AI 的命令。",
+  "agents.customAcp.detail": "在笔记里向它提问：输入启动它的命令",
   "agents.customAcp.placeholder": "mytool acp",
   "agents.customAcp.problem.empty": "请输入启动该程序的命令。",
   "agents.customAcp.problem.failed": "无法启动这个程序进行检查。",
