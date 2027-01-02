@@ -323,8 +323,11 @@ for (const language of ["en", "zh-CN"] as const) {
       const exportWord = frontStrip(window).locator('[data-testid="export-mind"] > span');
       const frontTab = frontStrip(window).locator('[role="tab"][aria-selected="true"]');
       await expect(button).toHaveAttribute("data-state", "check");
-      // With room above the front tab's least width, both Export and Check keep their words.
-      await expect(exportWord).toBeVisible();
+      // On Linux/macOS a 900px window leaves room for both Export and Check worded; on Windows
+      // the 138px window-control buttons share the top strip, so Export yields its word first
+      // while Check stays worded and both stay hittable.
+      if (process.platform === "win32") await expect(exportWord).toBeHidden();
+      else await expect(exportWord).toBeVisible();
       await expect(button.locator(".note-check-words")).toHaveText(words.check);
       await expect.poll(() => wordDrawn(button)).toBe(true);
       expect(await hittable(button)).toBe(true);
