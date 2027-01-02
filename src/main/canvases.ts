@@ -26,15 +26,14 @@ import type { Core, Logger } from "../core";
 import { FILES_CHANNELS } from "../shared/bridge";
 import {
   CANVAS_CHANNEL,
+  CANVAS_IN_CHANNEL,
   CANVAS_PARTITION,
   CANVAS_SCHEME,
   type CanvasDrop,
   type CanvasFrameNews,
-  type CanvasStorageDelta,
   canvasFrameUrl,
   canvasHostOf,
   canvasStorageDeltaChars,
-  mergeCanvasStorageDelta,
   offeredLink,
   readCanvasMessage,
 } from "../shared/canvases";
@@ -46,11 +45,12 @@ import {
   canvasWebPreferences,
 } from "./canvasPolicy";
 import { createCanvasRequests } from "./canvasRequests";
-import { createCanvasStorageQueue } from "./canvasStorageQueue";
 
 export { CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 
 const MEMORY_CHECK_MS = 1000;
+/** Cap on flushing open Canvases' gathered `localStorage` before quit, so a hung page never blocks exit. */
+const QUIT_FLUSH_MS = 250;
 /** Messages a Canvas may send in a second; past it, they are dropped. */
 const MESSAGES_A_SECOND = 30;
 /** A drop's reason is logged once in this long for each Canvas, with how many there were. */
@@ -83,6 +83,8 @@ interface Guest {
   stoppedForMemory: boolean;
   sent: number[];
   drops: Map<CanvasDrop, { count: number; loggedAt: number }>;
+  storageWrites: number;
+  storageChars: number;
 }
 
 export interface CanvasOptions {
@@ -151,23 +153,35 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
     proxyRules: `socks5://127.0.0.1:${port}`,
     proxyBypassRules: "<-loopback>",
   });
-  const commitStorage = (host: string, delta: CanvasStorageDelta) => {
-    const outcome = core.writeCanvasStorage(host, delta);
-    if (!outcome) return;
-    if (outcome.ok) {
-      log.info("canvas.storageSaved", {
-        written: outcome.written,
-        removed: outcome.removed,
-        chars: outcome.totalChars,
-      });
-    } else {
-      log.warn("canvas.storageQuota", { chars: canvasStorageDeltaChars(delta) });
-    }
+  app.once("will-quit", () => proxy.close());
+
+  let flushingQuit = false;
+  let flushedForQuit = false;
+  const flushBeforeQuit = async () => {
+    const live = [...guests.values()].filter((each) => !each.contents.isDestroyed());
+    await Promise.allSettled(
+      live.map((guest) => {
+        guest.contents.send(CANVAS_IN_CHANNEL, { kind: "flush" });
+        return Promise.race([
+          guest.contents.executeJavaScript("0").catch(() => undefined),
+          new Promise<void>((done) => setTimeout(done, QUIT_FLUSH_MS)),
+        ]);
+      }),
+    );
   };
-  const storageQueue = createCanvasStorageQueue(commitStorage);
-  app.once("will-quit", () => {
-    storageQueue.flushAll();
-    proxy.close();
+  app.on("before-quit", (event) => {
+    if (event.defaultPrevented || flushedForQuit || guests.size === 0) return;
+    event.preventDefault();
+    if (flushingQuit) return;
+    flushingQuit = true;
+    void flushBeforeQuit().finally(() => {
+      flushingQuit = false;
+      flushedForQuit = true;
+      setTimeout(() => {
+        flushedForQuit = false;
+      }, 2_000).unref?.();
+      setTimeout(() => app.quit(), 0);
+    });
   });
 
   const tell = (contents: WebContents, news: CanvasFrameNews) => {
@@ -185,7 +199,14 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
   };
 
   const guard = (contents: WebContents) => {
-    const guest: Guest = { contents, stoppedForMemory: false, sent: [], drops: new Map() };
+    const guest: Guest = {
+      contents,
+      stoppedForMemory: false,
+      sent: [],
+      drops: new Map(),
+      storageWrites: 0,
+      storageChars: 0,
+    };
     guests.set(contents.id, guest);
     contents.once("did-start-navigation", ({ url }) =>
       options.drawing(contents, core.canvasShowing(canvasHostOf(url) ?? "")),
@@ -236,7 +257,12 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
       });
     });
     contents.once("destroyed", () => {
-      storageQueue.flush(contents.id);
+      if (guest.storageWrites > 0) {
+        log.info("canvas.storageSaved", {
+          writes: guest.storageWrites,
+          chars: guest.storageChars,
+        });
+      }
       guests.delete(contents.id);
       requests.forget(contents.id);
     });
@@ -301,38 +327,27 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
     }
     const now = Date.now();
     guest.sent = guest.sent.filter((at) => now - at < 1000);
-    const overLimit = guest.sent.length >= MESSAGES_A_SECOND;
-    const isStorageShape =
-      typeof value === "object" &&
-      value !== null &&
-      (value as Record<string, unknown>).kind === "storage";
-    if (overLimit && !isStorageShape) {
+    if (guest.sent.length >= MESSAGES_A_SECOND) {
       dropped(guest, "too-many");
       return;
     }
+    guest.sent.push(now);
     const read = readCanvasMessage(value);
     if ("dropped" in read) {
       dropped(guest, read.dropped);
       return;
     }
     if (read.message.kind === "storage") {
-      const delta: CanvasStorageDelta = {
-        clear: read.message.clear,
-        changes: read.message.changes,
-      };
-      if (overLimit) {
-        const delayMs = Math.max(10, 1000 - (now - (guest.sent[0] ?? now)));
-        if (!storageQueue.enqueue(guest.contents.id, host, delta, delayMs)) {
-          dropped(guest, "bad-storage");
-        }
-        return;
+      const delta = { clear: read.message.clear, changes: read.message.changes };
+      const outcome = core.writeCanvasStorage(host, delta);
+      if (outcome?.ok) {
+        guest.storageWrites += 1;
+        guest.storageChars = outcome.totalChars;
+      } else if (outcome) {
+        log.warn("canvas.storageQuota", { chars: canvasStorageDeltaChars(delta) });
       }
-      guest.sent.push(now);
-      const queued = storageQueue.take(guest.contents.id, host);
-      commitStorage(host, queued ? mergeCanvasStorageDelta(queued, delta) : delta);
       return;
     }
-    guest.sent.push(now);
     log.info(read.message.kind === "cite" ? "canvas.citationAsked" : "canvas.textRead");
     tell(event.sender, { host, ...read.message });
   });

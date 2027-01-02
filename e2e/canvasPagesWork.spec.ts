@@ -238,7 +238,60 @@ test("real AI-made Canvas pages work: pomodoro counts, ledger form saves across 
         .poll(() => inCanvas(app, updatedUrl, "document.getElementById('list')?.innerText ?? ''"))
         .toContain("地铁卡");
 
+      // 5. Close the agent first, then add two records back-to-back so the second sits inside the
+      //    300 ms gather window and quit the app immediately via app.quit() (Cmd+Q path).
       await agent.close();
+      const addQuick = async (amount: string, note: string) => {
+        await inCanvas(
+          app,
+          updatedUrl,
+          `(() => {
+            document.getElementById("amount").value = ${JSON.stringify(amount)};
+            document.getElementById("note").value = ${JSON.stringify(note)};
+          })()`,
+        );
+        const submit = await pointInCanvas(
+          app,
+          window,
+          ledgerId,
+          updatedUrl,
+          "#addForm button[type=submit]",
+        );
+        await window.mouse.click(submit.x, submit.y);
+      };
+      await addQuick("9.00", "早餐");
+      await addQuick("18.00", "咖啡");
+      await expect
+        .poll(() => inCanvas(app, updatedUrl, "document.querySelectorAll('#list tr').length"))
+        .toBe(4);
+
+      const exited = new Promise<void>((resolve) => {
+        app.process().once("exit", () => resolve());
+      });
+      await app.evaluate(({ app: electronApp }) => {
+        electronApp.quit();
+      });
+      await exited;
+    } finally {
+      await app.close().catch(() => {});
+    }
+  }
+
+  // 6. Relaunch after app.quit() and verify the record entered right before quitting survived.
+  {
+    const { app, window } = await launchApp(dataDir, { home, sandboxed: true });
+    try {
+      await dismissChatSetup(window);
+      await openFromAllByKey(window, `canvas:${ledgerId}`);
+      const afterQuitUrl = await showCanvasTab(window, ledgerId);
+      for (const note of ["午饭", "地铁卡", "早餐", "咖啡"]) {
+        await expect
+          .poll(() =>
+            inCanvas(app, afterQuitUrl, "document.getElementById('list')?.innerText ?? ''"),
+          )
+          .toContain(note);
+      }
+      await window.screenshot({ path: test.info().outputPath("ledger-persisted.png") });
     } finally {
       await app.close();
     }

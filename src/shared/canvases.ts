@@ -62,6 +62,7 @@ export const CANVAS_STORAGE_LIMIT_CHARS = 5_000_000;
 export const CANVAS_STORAGE_MAX_KEYS = 50_000;
 /** DOM event and temporary element tag used by the Canvas storage shim to hand deltas to preload. */
 export const CANVAS_STORAGE_EVENT = "incarnamind-canvas-storage";
+export const CANVAS_STORAGE_FLUSH_EVENT = "incarnamind-canvas-storage-flush";
 export const CANVAS_STORAGE_TAG = "incarnamind-storage";
 
 /** A batch of key changes from a Canvas's `localStorage`: `null` deletes that key. */
@@ -85,8 +86,8 @@ export type CanvasMessage =
   | { kind: "text"; lines: CanvasLine[]; charts: number }
   | ({ kind: "storage" } & CanvasStorageDelta);
 
-/** What the window asks of a Canvas it shows: its text, or to bring a sentence into view a moment. */
-export type CanvasAsk = { kind: "read" } | { kind: "show"; text: string };
+/** What the window or main process asks of a Canvas: its text, to highlight a sentence, or to flush storage before quit. */
+export type CanvasAsk = { kind: "read" } | { kind: "show"; text: string } | { kind: "flush" };
 
 /** Why a message from a Canvas was dropped, as the log names it. */
 export type CanvasDrop =
@@ -207,7 +208,7 @@ function readStorage(
 export function readCanvasAsk(value: unknown): CanvasAsk | null {
   if (typeof value !== "object" || value === null) return null;
   const { kind, text } = value as Record<string, unknown>;
-  if (kind === "read") return { kind };
+  if (kind === "read" || kind === "flush") return { kind };
   return kind === "show" && typeof text === "string" && text.length <= 4_000
     ? { kind, text }
     : null;

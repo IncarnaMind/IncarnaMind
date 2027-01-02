@@ -1,5 +1,6 @@
 import {
   CANVAS_STORAGE_EVENT,
+  CANVAS_STORAGE_FLUSH_EVENT,
   CANVAS_STORAGE_LIMIT_CHARS,
   CANVAS_STORAGE_TAG,
 } from "../../shared/canvases";
@@ -72,12 +73,14 @@ export function canvasStorageScript(
 ): string {
   const payload = escapeInlineJson(initial);
   const eventName = escapeInlineJson(CANVAS_STORAGE_EVENT);
+  const flushEventName = escapeInlineJson(CANVAS_STORAGE_FLUSH_EVENT);
   const tagName = escapeInlineJson(CANVAS_STORAGE_TAG);
   return (
     `<script>(function(){` +
     `var LIMIT=${CANVAS_STORAGE_LIMIT_CHARS};` +
     `var WRITABLE=${writable ? "true" : "false"};` +
     `var EVENT=${eventName};` +
+    `var FLUSH=${flushEventName};` +
     `var TAG=${tagName};` +
     `var MapCtor=Map,ErrorCtor=Error,DOMExc=typeof DOMException==="function"?DOMException:null;` +
     `var stringify=JSON.stringify,EventCtor=Event,doc=document,win=window;` +
@@ -176,6 +179,7 @@ export function canvasStorageScript(
     `Object.defineProperty(win,"localStorage",{value:ls,configurable:true,enumerable:true});` +
     `Object.defineProperty(win,"sessionStorage",{value:ss,configurable:true,enumerable:true});` +
     `if(WRITABLE){` +
+    `win.addEventListener(FLUSH,flush,true);` +
     `win.addEventListener("pagehide",flush,true);` +
     `win.addEventListener("beforeunload",flush,true);` +
     `win.addEventListener("blur",flush,true);` +

@@ -547,9 +547,10 @@ export async function assertConversationArtifactsIntact(
     const htmlServed = await core.serveCanvas(host, "/");
     expect(htmlServed, `${label}: canvas v${ver} html`).not.toBeNull();
     const htmlText = new TextDecoder().decode(htmlServed?.bytes);
-    expect(htmlText, `${label}: canvas v${ver} html text`).toContain(
-      expectedHtml.replace(/^<!doctype\b[^>]*>/i, ""),
-    );
+    expect(
+      htmlText.replace(/<script>\(function\(\)\{[\s\S]*?<\/script>/, ""),
+      `${label}: canvas v${ver} html text`,
+    ).toBe(expectedHtml);
     if (expectedAsset) {
       const assetServed = await core.serveCanvas(host, `/${artifacts.canvasAssetName}`);
       expect(assetServed, `${label}: canvas v${ver} asset`).not.toBeNull();

@@ -14,6 +14,7 @@ import {
   CANVAS_CHANNEL,
   CANVAS_IN_CHANNEL,
   CANVAS_STORAGE_EVENT,
+  CANVAS_STORAGE_FLUSH_EVENT,
   CANVAS_STORAGE_TAG,
   CANVAS_TEXT_LIMITS,
   type CanvasLine,
@@ -28,6 +29,17 @@ const MARKER = "incarnamind-cite[data-token]";
 const CHART_SIZE = { width: 120, height: 80 };
 /** Changes to a Canvas's `localStorage` gather over this window so rapid writes stay well below the channel limit. */
 const STORAGE_GATHER_MS = 300;
+/** Keep headroom under main's 30/s limit so gathered storage updates never get dropped. */
+const PRELOAD_MESSAGES_A_SECOND = 25;
+
+let sentAt: number[] = [];
+
+function sendOut(message: unknown): void {
+  const now = Date.now();
+  sentAt = sentAt.filter((at) => now - at < 1000);
+  sentAt.push(now);
+  ipcRenderer.send(CANVAS_CHANNEL, message);
+}
 
 function pressed(event: Event): void {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
@@ -35,7 +47,7 @@ function pressed(event: Event): void {
   if (!marker) return;
   event.preventDefault();
   event.stopPropagation();
-  ipcRenderer.send(CANVAS_CHANNEL, { kind: "cite", token: marker.getAttribute("data-token") });
+  sendOut({ kind: "cite", token: marker.getAttribute("data-token") });
 }
 
 const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -110,16 +122,24 @@ let pendingStorage: CanvasStorageDelta | null = null;
 let storageTimer: ReturnType<typeof setTimeout> | null = null;
 let lastStorageSentAt = 0;
 
-function flushStorage(): void {
+function flushStorage(force = false): void {
   if (storageTimer !== null) {
     clearTimeout(storageTimer);
     storageTimer = null;
   }
   const delta = pendingStorage;
   if (!delta) return;
+  const now = Date.now();
+  sentAt = sentAt.filter((at) => now - at < 1000);
+  if (!force && sentAt.length >= PRELOAD_MESSAGES_A_SECOND) {
+    // Keep gathering until the 1-second window has room so no storage value is ever dropped.
+    const waitMs = Math.max(20, 1000 - (now - (sentAt[0] ?? now)) + 10);
+    storageTimer = setTimeout(() => flushStorage(false), waitMs);
+    return;
+  }
   pendingStorage = null;
-  lastStorageSentAt = Date.now();
-  ipcRenderer.send(CANVAS_CHANNEL, {
+  lastStorageSentAt = now;
+  sendOut({
     kind: "storage",
     clear: delta.clear,
     changes: delta.changes,
@@ -130,11 +150,11 @@ function scheduleStorageFlush(): void {
   if (!pendingStorage) return;
   const elapsed = Date.now() - lastStorageSentAt;
   if (elapsed >= STORAGE_GATHER_MS) {
-    flushStorage();
+    flushStorage(false);
     return;
   }
   if (storageTimer === null) {
-    storageTimer = setTimeout(flushStorage, STORAGE_GATHER_MS - elapsed);
+    storageTimer = setTimeout(() => flushStorage(false), STORAGE_GATHER_MS - elapsed);
   }
 }
 
@@ -163,7 +183,7 @@ window.addEventListener(
 );
 
 const flushTrusted = (event: Event) => {
-  if (event.isTrusted) flushStorage();
+  if (event.isTrusted) flushStorage(true);
 };
 window.addEventListener("pagehide", flushTrusted, true);
 window.addEventListener("beforeunload", flushTrusted, true);
@@ -171,13 +191,17 @@ window.addEventListener("blur", flushTrusted, true);
 document.addEventListener(
   "visibilitychange",
   (event) => {
-    if (event.isTrusted && document.visibilityState === "hidden") flushStorage();
+    if (event.isTrusted && document.visibilityState === "hidden") flushStorage(true);
   },
   true,
 );
 
 ipcRenderer.on(CANVAS_IN_CHANNEL, (_event, value: unknown) => {
   const ask = readCanvasAsk(value);
-  if (ask?.kind === "read") ipcRenderer.send(CANVAS_CHANNEL, { kind: "text", ...pageText() });
+  if (ask?.kind === "read") sendOut({ kind: "text", ...pageText() });
   else if (ask?.kind === "show") show(ask.text);
+  else if (ask?.kind === "flush") {
+    window.dispatchEvent(new Event(CANVAS_STORAGE_FLUSH_EVENT));
+    flushStorage(true);
+  }
 });

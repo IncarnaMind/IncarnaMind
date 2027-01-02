@@ -248,13 +248,6 @@ body { background: url("${web}/background.png"); font-family: Probe; }
       Object.fromEntries(Object.keys(attempts).map((name) => [name, "refused"])),
     );
     expect(Object.keys(attempts)).toHaveLength(19);
-    // Logs may record counts and sizes, never a kept storage key or value.
-    await expect
-      .poll(async () => (await logLines("canvas.storageSaved")).length, { timeout: 5_000 })
-      .toBeGreaterThanOrEqual(1);
-    const fullLog = await readFile(join(dataDir, "logs", "incarnamind.log"), "utf8");
-    expect(fullLog).not.toContain("sandboxSecretKey");
-    expect(fullLog).not.toContain("sandboxSecretValue98765");
     expect(JSON.parse(pictures ?? "[]"), "its own picture, and another Canvas's").toEqual([1, 0]);
     expect(JSON.parse(reach ?? "{}")).toEqual({
       incarnamind: "undefined",
@@ -281,6 +274,17 @@ body { background: url("${web}/background.png"); font-family: Probe; }
     await app.evaluate(({ netLog }) => netLog.stopLogging());
     expect(await readFile(looked, "utf8")).not.toContain(prefetched);
     expect(network.heard).toEqual([]);
+
+    // Closing the showing logs storage counts/sizes once, never any kept key or value.
+    const probeTab = window.locator(`[data-testid="canvas-tab"][data-canvas-id="${probes}"]`);
+    await probeTab.locator("..").getByTestId("tab-close").click({ force: true });
+    await expect(probeTab).toHaveCount(0);
+    await expect
+      .poll(async () => (await logLines("canvas.storageSaved")).length, { timeout: 5_000 })
+      .toBe(1);
+    const fullLog = await readFile(join(dataDir, "logs", "incarnamind.log"), "utf8");
+    expect(fullLog).not.toContain("sandboxSecretKey");
+    expect(fullLog).not.toContain("sandboxSecretValue98765");
     await agent.close();
   } finally {
     await app.close();
