@@ -259,3 +259,34 @@ export function hunksOf(steps: readonly Step[], joins: (from: number, to: number
   }
   return hunks;
 }
+
+const HAN = /^\p{Script=Han}+$/u;
+
+/**
+ * The words of a run, for telling how alike two runs are: no spaces or punctuation, any case.
+ * Chinese runs count by pairs of characters, as any two Chinese paragraphs share many single ones.
+ */
+export function wordsOf(tokens: readonly { key: string; text?: string }[]): string[] {
+  const words: string[] = [];
+  let run: string[] = [];
+  const endRun = () => {
+    if (run.length === 1) words.push(run[0] ?? "");
+    for (let index = 1; index < run.length; index++) words.push(`${run[index - 1]}${run[index]}`);
+    run = [];
+  };
+  for (const token of tokens) {
+    if (token.text !== undefined && HAN.test(token.text)) {
+      run.push(...token.text);
+      continue;
+    }
+    endRun();
+    if (token.text === undefined) words.push(token.key.replace(/\*$/, ""));
+    else if (/[\p{L}\p{N}]/u.test(token.text)) words.push(token.text.toLowerCase());
+  }
+  endRun();
+  return words;
+}
+
+/** Plain text split into the same comparable word bag as `wordsOf`. */
+export const plainWordsOf = (text: string): string[] =>
+  wordsOf(splitWords(text).map((word) => ({ key: word, text: word })));

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { OfficeConversion, OfficeConverter, OfficeTarget, ProcessLauncher } from "../core";
-import { looksLikeSecret } from "../core/execution";
+import { looksLikeSecret } from "./processControl";
 
 /** How long LibreOffice may take to say it is there. */
 const VERSION_TIMEOUT_MS = 20_000;

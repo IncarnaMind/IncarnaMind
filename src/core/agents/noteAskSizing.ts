@@ -27,6 +27,7 @@ import {
 } from "./noteRequestGates";
 import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
 import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
+import { hasEarlierTurn } from "./saidEarlier";
 
 export type BoundPairing = Pick<AgentPairing, "id" | "name" | "client">;
 
@@ -39,7 +40,6 @@ export function createNoteRequestSizing(
     agentName(pairingId: string): string;
     titleOf(mindId: string): string;
     titleForAi?(mindId: string): string;
-    language?(): string | null;
     authorName?(): string | null;
     allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
     conversationFiles?: ConversationFilesTurnHooks;
@@ -63,18 +63,20 @@ export function createNoteRequestSizing(
   ): void => {
     const client = deps.agentClient?.(pairing.id) ?? pairing.client;
     if (requestBytesFor(client) === undefined) return;
-    const languageName = deps.language?.() ?? null;
     const files = deps.conversationFiles;
     const libraryDir =
       files && ctx?.conversationId
         ? (files.libraryDir(ctx.conversationId) ?? undefined)
         : undefined;
     const hasUserName = ctx?.isMeetingNotes === true && (deps.authorName?.()?.trim() ?? "") !== "";
+    const followUp =
+      ctx?.conversationId !== undefined && hasEarlierTurn(deps.db, ctx.conversationId);
     const filesOpts = {
       ...(files && libraryDir ? { libraryDir } : {}),
       ...(hasUserName ? { hasUserName: true } : {}),
+      ...(followUp ? { followUp: true } : {}),
     };
-    const instructions = conversationInstructions(languageName, files, filesOpts);
+    const instructions = conversationInstructions(files, filesOpts);
     const meeting = withMeetingTemplate(
       deps.liveMeeting?.(targetMindId, ctx?.isMeetingNotes ?? false) ?? null,
       ctx?.meetingTemplate,
@@ -93,7 +95,6 @@ export function createNoteRequestSizing(
         quoteText,
         caretText,
         meeting,
-        languageName,
         checkAsItLands,
         empty,
         sealed,

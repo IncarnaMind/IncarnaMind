@@ -5,7 +5,7 @@
  * the test moves.
  */
 import { vi } from "vitest";
-import type { Core } from "../../src/core";
+import type { Core, Logger } from "../../src/core";
 import { CLAIM_TIME_LIMIT_MS } from "../../src/core/answers/checks/runCheck";
 import type { PaceTimers } from "../../src/core/sources/pace";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -47,10 +47,11 @@ const PLANS: Record<string, Plan> = Object.fromEntries(
 const numberOf = (call: ModelCall) => Number(/Spring tide (\d+) /.exec(sentenceOf(call))?.[1]);
 
 /** A session on Claude Haiku 5.5 with the tide table in a Folder, every model request `model`'s. */
-async function coast(model: ReturnType<typeof scriptedModel>, timers: PaceTimers) {
+async function coast(model: ReturnType<typeof scriptedModel>, timers: PaceTimers, log?: Logger) {
   const core = startCore(await createTempDataFolder(), {
     createChatModel: scriptedModels(model).createChatModel,
     paceTimers: timers,
+    ...(log && { log }),
   });
   core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
   await core.updateSettings({ user: { checkAssistantWrites: true } });
@@ -71,6 +72,81 @@ async function coast(model: ReturnType<typeof scriptedModel>, timers: PaceTimers
   return { core, folder };
 }
 
+interface WorkTracker {
+  /** True while work that needs no clock advance (a model reply or sort stream) is in flight. */
+  busy(): boolean;
+  /** Bumps whenever non-clock work makes progress, so `virtualClock` waits for it to settle. */
+  activity(): number;
+}
+
+function trackModel(
+  model: ReturnType<typeof scriptedModel>,
+  onActivity: () => void,
+): { busy(): boolean } {
+  let inFlight = 0;
+  const origGenerate = model.doGenerate.bind(model);
+  model.doGenerate = async (options) => {
+    inFlight++;
+    onActivity();
+    try {
+      return await origGenerate(options);
+    } finally {
+      inFlight--;
+      onActivity();
+    }
+  };
+  const origStream = model.doStream.bind(model);
+  model.doStream = async (options) => {
+    inFlight++;
+    onActivity();
+    let heldStream = false;
+    try {
+      const result = await origStream(options);
+      // Unclocked streams (such as find-claims) finish without waiting on the virtual clock.
+      if (!options.tools?.length) {
+        heldStream = true;
+        const release = () => {
+          if (!heldStream) return;
+          heldStream = false;
+          inFlight--;
+          onActivity();
+        };
+        options.abortSignal?.addEventListener("abort", release, { once: true });
+        const reader = result.stream.getReader();
+        const stream = new ReadableStream({
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                release();
+                controller.close();
+              } else {
+                onActivity();
+                controller.enqueue(value);
+              }
+            } catch (error) {
+              release();
+              controller.error(error);
+            }
+          },
+          cancel(reason) {
+            release();
+            return reader.cancel(reason);
+          },
+        });
+        return { ...result, stream };
+      }
+      return result;
+    } finally {
+      if (!heldStream) {
+        inFlight--;
+        onActivity();
+      }
+    }
+  };
+  return { busy: () => inFlight > 0 };
+}
+
 /**
  * The User checks a Note of `count` sentences, each its own paragraph, a new Note each time
  * `check` is called, in one session; each check replies as `PLANS` says, unless `hold` holds or
@@ -80,14 +156,24 @@ async function noteChecked(
   count: number,
   hold: (call: ModelCall, reply: ScriptedReply) => ScriptedReply,
   timers: PaceTimers,
+  onActivity?: () => void,
 ) {
-  const model = scriptedModel((call) => hold(call, checkReply(call, PLANS)), {
-    generate: judgesNothing,
-  });
-  const { core, folder } = await coast(model, timers);
+  const model = scriptedModel(
+    (call) => {
+      onActivity?.();
+      return hold(call, checkReply(call, PLANS));
+    },
+    { generate: judgesNothing },
+  );
+  const tracker = onActivity ? trackModel(model, onActivity) : null;
+  const log: Logger | undefined = onActivity
+    ? { info: () => onActivity(), warn: () => onActivity(), error: () => onActivity() }
+    : undefined;
+  const { core, folder } = await coast(model, timers, log);
   let notes = 0;
   return {
     core,
+    busy: () => tracker?.busy() ?? false,
     /** Check this Note on a new Note of the session, which it gives once checked. */
     async check(): Promise<MindClient> {
       notes++;
@@ -120,11 +206,6 @@ function marksOf(client: MindClient): Map<number, string> {
   );
 }
 
-/** Lets every callback already due run: a request that was about to go out has. */
-const settle = async () => {
-  for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
-};
-
 /** The longest timer `virtualClock` leaves to the computer's own clock: the test's own waits. */
 const OWN_TIMER_MS = 50;
 
@@ -137,12 +218,24 @@ const SDK_WAIT = "@ai-sdk/provider-utils";
  * limit never comes. Time moves only once all the work that can go on without it has, so the
  * times a run gets don't depend on this computer.
  */
-export function virtualClock() {
+export function virtualClock(work?: WorkTracker) {
   let now = 0;
+  let clockActivity = 0;
   const due: { at: number; fire(): void }[] = [];
+  const pushDue = (entry: { at: number; fire(): void }) => {
+    clockActivity++;
+    due.push(entry);
+  };
+  const removeDue = (entry: { at: number; fire(): void }) => {
+    const at = due.indexOf(entry);
+    if (at >= 0) {
+      clockActivity++;
+      due.splice(at, 1);
+    }
+  };
   const after = (ms: number) =>
     new Promise<void>((resolve) => {
-      due.push({ at: now + ms, fire: resolve });
+      pushDue({ at: now + ms, fire: resolve });
     });
   const timers: PaceTimers = {
     now: () => now,
@@ -150,12 +243,11 @@ export function virtualClock() {
       new Promise((resolve, reject) => {
         if (signal.aborted) return reject(signal.reason);
         const entry = { at: now + Math.max(0, ms), fire: () => resolve() };
-        if (ms < CLAIM_TIME_LIMIT_MS) due.push(entry);
+        if (ms < CLAIM_TIME_LIMIT_MS) pushDue(entry);
         signal.addEventListener(
           "abort",
           () => {
-            const at = due.indexOf(entry);
-            if (at >= 0) due.splice(at, 1);
+            removeDue(entry);
             reject(signal.reason);
           },
           { once: true },
@@ -186,7 +278,7 @@ export function virtualClock() {
         hasRef: () => false,
       };
       virtual.add(entry);
-      due.push(entry);
+      pushDue(entry);
       return entry;
     }) as unknown as typeof setTimeout);
     const clear = vi.spyOn(globalThis, "clearTimeout").mockImplementation(((
@@ -195,8 +287,7 @@ export function virtualClock() {
       const entry = [...virtual].find((each) => each === (timer as unknown));
       if (!entry) return realClear(timer);
       virtual.delete(entry);
-      const at = due.indexOf(entry);
-      if (at >= 0) due.splice(at, 1);
+      removeDue(entry);
     }) as typeof clearTimeout);
     return () => {
       set.mockRestore();
@@ -208,11 +299,11 @@ export function virtualClock() {
     after,
     now: () => now,
     /** Runs `work` to its end, moving the clock to the next thing due whenever nothing else can go on. */
-    async until<T>(work: () => Promise<T>): Promise<T> {
+    async until<T>(run: () => Promise<T>): Promise<T> {
       const restore = ownTimers();
       try {
         let done = false;
-        const result = work();
+        const result = run();
         result.then(
           () => {
             done = true;
@@ -222,11 +313,17 @@ export function virtualClock() {
           },
         );
         while (!done) {
-          await settle();
+          let quiet = 0;
+          while (!done && quiet < 5) {
+            const before = clockActivity + (work?.activity() ?? 0);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (work?.busy() || clockActivity + (work?.activity() ?? 0) !== before) quiet = 0;
+            else quiet++;
+          }
           if (done || due.length === 0) continue;
           now = Math.min(...due.map((each) => each.at));
           for (const each of due.filter((entry) => entry.at <= now)) {
-            due.splice(due.indexOf(each), 1);
+            removeDue(each);
             each.fire();
           }
         }
@@ -265,9 +362,9 @@ export const keyNotes = (
   states: boolean,
   checks = 2,
 ): Promise<KeyWrite[]> =>
-  onKey(replyMs, key, states, checks, async (hold, timers) => {
-    const { core, check } = await noteChecked(count, hold, timers);
-    return { core, run: check };
+  onKey(replyMs, key, states, checks, async (hold, timers, onActivity) => {
+    const { core, check, busy } = await noteChecked(count, hold, timers, onActivity);
+    return { core, run: check, busy };
   });
 
 /** `runs` runs of what `start` gives, one after another in one session, on a key shaped as `key`. */
@@ -279,45 +376,58 @@ async function onKey(
   start: (
     hold: (call: ModelCall, reply: ScriptedReply) => ScriptedReply,
     timers: PaceTimers,
-  ) => Promise<{ core: Core; run(): Promise<MindClient> }>,
+    onActivity: () => void,
+  ) => Promise<{ core: Core; run(): Promise<MindClient>; busy(): boolean }>,
 ): Promise<KeyWrite[]> {
-  const clock = virtualClock();
+  let workActivity = 0;
+  let isBusy = () => false;
+  const clock = virtualClock({
+    busy: () => isBusy(),
+    activity: () => workActivity,
+  });
   const scripted = scriptedKey(key, replyMs);
   let refused = 0;
   let sent = 0;
   let started = 0;
   const order: string[] = [];
   const timeline: string[] = [];
-  const { core, run } = await start((call, planned) => {
-    const answer = scripted.send(clock.now(), call.results.length);
-    const request = `${numberOf(call)}:${call.step}`;
-    order.push(request);
-    timeline.push(`${clock.now() - started} ${request}${answer.fits ? "" : " refused"}`);
-    if (!answer.fits) {
-      refused++;
+  const { core, run, busy } = await start(
+    (call, planned) => {
+      const answer = scripted.send(clock.now(), call.results.length);
+      const request = `${numberOf(call)}:${call.step}`;
+      order.push(request);
+      timeline.push(`${clock.now() - started} ${request}${answer.fits ? "" : " refused"}`);
+      if (!answer.fits) {
+        refused++;
+        return {
+          error: {
+            status: 429,
+            message: "Rate limit reached.",
+            retryable: true,
+            ...(answer.retryAfter !== null && { retryAfter: String(answer.retryAfter) }),
+          },
+        };
+      }
+      sent++;
+      const given = clock.after(replyMs).then(() => scripted.replied());
+      const stated = states ? scripted.stated(clock.now()) : null;
       return {
-        error: {
-          status: 429,
-          message: "Rate limit reached.",
-          retryable: true,
-          ...(answer.retryAfter !== null && { retryAfter: String(answer.retryAfter) }),
-        },
+        ...planned,
+        pause: { after: 0, until: given },
+        ...(stated && {
+          headers: {
+            "anthropic-ratelimit-requests-remaining": String(stated.requests),
+            "anthropic-ratelimit-input-tokens-remaining": String(stated.inputTokens),
+          },
+        }),
       };
-    }
-    sent++;
-    const given = clock.after(replyMs).then(() => scripted.replied());
-    const stated = states ? scripted.stated(clock.now()) : null;
-    return {
-      ...planned,
-      pause: { after: 0, until: given },
-      ...(stated && {
-        headers: {
-          "anthropic-ratelimit-requests-remaining": String(stated.requests),
-          "anthropic-ratelimit-input-tokens-remaining": String(stated.inputTokens),
-        },
-      }),
-    };
-  }, clock.timers);
+    },
+    clock.timers,
+    () => {
+      workActivity++;
+    },
+  );
+  isBusy = busy;
   const waits: (number | null)[] = [];
   core.on("rateLimit.waiting", ({ resumesAt }) =>
     waits.push(resumesAt === null ? null : Date.parse(resumesAt) - started),

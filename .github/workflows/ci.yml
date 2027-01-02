@@ -84,12 +84,6 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # tests/main/sandbox.test.ts runs the OS sandbox, which needs bubblewrap, socat and ripgrep,
-      # and unprivileged user namespaces, which Ubuntu 24.04 restricts through AppArmor.
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: bubblewrap socat ripgrep
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Vitest's --changed doesn't follow a change to the dependencies, the tests' own setup or CI,
       # nor to a Markdown file, which a test reads as text and never imports.
       - env:

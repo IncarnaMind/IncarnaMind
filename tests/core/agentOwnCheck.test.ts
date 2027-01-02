@@ -12,7 +12,6 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
 import { fitsSheetResultBound } from "../../src/core/agents/sheetParts";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   createWorkbookSnapshotPool,
   WORKBOOK_SNAPSHOTS_KEPT,
@@ -49,6 +48,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";

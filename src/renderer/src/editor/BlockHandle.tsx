@@ -17,6 +17,7 @@ import { ClipboardMenuItems } from "./clipboardItems";
 import { focusNow } from "./footnoteSchema";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { hiddenProposalRanges } from "./proposalRewrites";
+import { closeSelectionMenu } from "./selectionDismissal";
 
 function firstVisibleIn(state: EditorState, textblock: ProseMirrorNode, pos: number): number {
   let at = pos + 1;
@@ -278,7 +279,10 @@ export function BlockHandle({
   // While the menu is open, the handle stays on its Block.
   const onOpenChange = (open: boolean) => {
     menuOpen.current = open;
-    if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta("lockDragHandle", open));
+    if (!editor.isDestroyed) {
+      if (open) closeSelectionMenu(editor);
+      editor.view.dispatch(editor.state.tr.setMeta("lockDragHandle", open));
+    }
   };
 
   const menu = useObjectMenu(null, (row, point) => {

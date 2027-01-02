@@ -323,4 +323,24 @@ describe("a conversation its AI program no longer has (#5092)", () => {
     expect(talk.requests.at(-1)?.conversation?.resume).toBe(false);
     expect(earlierIn(talk.last())).toContain("call it Heron");
   });
+
+  it("leaves the follow-up scope line out of the first message, and includes it on the second and after a restart", async () => {
+    const followUpLine =
+      "A follow-up that names no place (“shorter”, “more formal”, “translate it”, “delete it”) is about the piece of text this conversation has been working on: what you added, or the part they last asked you to change. Leave their other text as it is.";
+    const talk = await conversing(() => "Done.");
+
+    await talk.ask("精简一点。");
+    expect(talk.last()).not.toContain(followUpLine);
+
+    await talk.ask("More formal.");
+    expect(talk.requests.at(-1)?.conversation?.resume).toBe(true);
+    expect(talk.last()).toContain(followUpLine);
+
+    talk.forget();
+    await talk.reopen();
+    await talk.ask("Shorter.");
+    expect(talk.requests.at(-1)?.conversation?.resume).toBe(false);
+    expect(earlierIn(talk.last())).toContain("More formal.");
+    expect(talk.last()).toContain(followUpLine);
+  });
 });

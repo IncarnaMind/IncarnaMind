@@ -7,7 +7,7 @@ import { catalogMenu } from "../../src/core/providers/catalog";
 import {
   catalogProvider,
   isPreset,
-  keyProviderGroups,
+  KEY_PROVIDERS,
   kindOfCatalogId,
 } from "../../src/core/providers/catalog/providers";
 import { anthropicModelFacts, openRouterModelFacts } from "../../src/core/providers/modelLists";
@@ -291,7 +291,7 @@ describe("The key form's Model list (#890)", () => {
   }
 
   test("for each first-class company, it holds what Settings' Default model menu lists once the key is saved, in that order", async () => {
-    const firstClass = keyProviderGroups().main;
+    const firstClass = KEY_PROVIDERS.filter((id) => catalogProvider(id)?.support === "first-class");
     expect(firstClass).toEqual(expect.arrayContaining(["anthropic", "openai", "deepseek"]));
     for (const catalogId of firstClass) {
       const form = catalogMenu(catalogId);
@@ -323,10 +323,12 @@ describe("The key form's Model list (#890)", () => {
       "claude-opus-4-8",
       "claude-opus-5",
       "claude-opus-5-5",
+      "claude-opus-5-6",
       "claude-sonnet-4-5-20250929",
       "claude-sonnet-4-6",
       "claude-sonnet-5",
       "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
     ]);
     const settings = await settingsMenu("anthropic", "claude-haiku-5-5");
     const names = (ids: string[]) => ids.map((id) => modelName(id, { kind: "anthropic" }));

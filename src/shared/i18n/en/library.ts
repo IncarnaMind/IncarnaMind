@@ -76,7 +76,6 @@ export const messages = {
   "library.preset.reports.description": "Industry reports, project updates and presentation decks.",
   "library.preset.research": "Research papers",
   "library.preset.research.description": "Academic papers, experiments and research methods.",
-  "library.review.separator": ", ",
   "library.save": "Save Folder",
   "library.unsorted": "Not in a Folder",
 } as const satisfies Record<string, string>;

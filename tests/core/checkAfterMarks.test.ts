@@ -20,7 +20,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { DATABASE_FILE, MIND_SETTINGS_FIELD } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { parseRange, readRange, sheetRows } from "../../src/core/analysis/ranges";
 import { rangeInput } from "../../src/core/analysis/tool";
 import { createJudgedOutside } from "../../src/core/answers/checks/judgedOutside";
@@ -65,6 +64,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { xlsxOf } from "../helpers/office";

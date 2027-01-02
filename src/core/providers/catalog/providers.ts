@@ -752,8 +752,6 @@ const PROVIDERS = [
   },
 ] as const satisfies readonly CatalogProvider[];
 
-export type CatalogProviderId = (typeof PROVIDERS)[number]["id"];
-
 /**
  * The ChatGPT plan's models for the jobs that aren't Answers: it has no entry
  * of its own (it serves OpenAI's models, see ../chatgpt), and the User picks
@@ -816,14 +814,6 @@ export function kindOfCatalogId(id: string): ChatProviderKind {
   return kind;
 }
 
-/**
- * A preset whose Answers model hasn't passed the citing evaluation (#185): its
- * models are labelled "Not yet tested for checked Citations" and it is never
- * recommended, whatever else its row says.
- */
-export const untestedForCitations = (provider: CatalogProvider | undefined): boolean =>
-  isPreset(provider) && provider.citingTested === undefined;
-
 /** The presets that run on this computer (LM Studio, Unsloth Studio), by catalog id: set up beside Ollama, not by a key. */
 export const LOCAL_PRESETS: readonly string[] = CATALOG_PROVIDERS.filter(
   (each) => isPreset(each) && each.group === "local",
@@ -839,15 +829,6 @@ export const KEY_PROVIDERS: readonly string[] = CATALOG_PROVIDERS.filter(
     (each.endpoints.length > 0 || each.id === "openai-compatible") &&
     !LOCAL_PRESETS.includes(each.id),
 ).map((each) => each.id);
-
-/**
- * The providers to offer for a key, in the two groups the screens show: `main`,
- * the first-class ones, and `more`, the rest, under "More…".
- */
-export function keyProviderGroups(): { main: string[]; more: string[] } {
-  const main = KEY_PROVIDERS.filter((id) => catalogProvider(id)?.support === "first-class");
-  return { main, more: KEY_PROVIDERS.filter((id) => !main.includes(id)) };
-}
 
 export const fieldAccepts = (field: EndpointField, value: string): boolean =>
   field.choices

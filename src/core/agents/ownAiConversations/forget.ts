@@ -33,6 +33,7 @@ export interface ForgetContext {
     client?: OwnAiClient;
     conversationId?: string;
     idleOnly?: boolean;
+    backgroundRunner?: boolean;
   }) => Promise<void>;
   readonly filesCleanup: ReturnType<typeof convFiles.conversationFilesCleanup>;
   readonly nextHeld: (conversationId: string) => void;
@@ -97,6 +98,7 @@ export function createForget(ctx: ForgetContext) {
   async function forget(
     rows: readonly Pick<ConversationRow, "id">[],
     recheck?: (ids: readonly string[]) => string[],
+    forgetOptions?: { backgroundRunner?: boolean },
   ): Promise<string[]> {
     if (rows.length === 0) return [];
     // Mark as deleting before stopping so a stopped run's cleanup never starts a queued or held turn.
@@ -182,7 +184,12 @@ export function createForget(ctx: ForgetContext) {
         lastEnded.delete(id);
         sessions.delete(id);
       }
-      for (const id of deletedIds) await ctx.closeWarmLeases({ conversationId: id });
+      for (const id of deletedIds) {
+        await ctx.closeWarmLeases({
+          conversationId: id,
+          ...(forgetOptions?.backgroundRunner && { backgroundRunner: true }),
+        });
+      }
       await ctx.filesCleanup.clearAndPurge(deletedIds, purged);
       return deletedIds;
     } finally {

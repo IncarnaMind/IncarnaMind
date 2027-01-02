@@ -4,7 +4,6 @@
  * over a CSV, or in a table quote's cells.
  */
 import { beforeAll, describe, expect, test } from "vitest";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { readRange, sheetRows, WHOLE } from "../../src/core/analysis/ranges";
 import { WHOLE_TABLE_LIMITS, workbookToWholeTable } from "../../src/core/analysis/wholeFile";
 import { quoteCells } from "../../src/core/answers/quoteCells";
@@ -16,6 +15,7 @@ import { checkingModel, isCheckRun } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { structured } from "../helpers/handedFiles";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 

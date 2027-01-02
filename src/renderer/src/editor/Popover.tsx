@@ -64,15 +64,26 @@ const heightPlaced: Middleware = {
 
 /** Native popovers that are open, in the order they opened. */
 const openPopovers: HTMLElement[] = [];
+const popoverDismissers = new Map<HTMLElement, () => void>();
 
 /** A native picker portaled out of an editor Popover joins the stack for outside presses and Esc. */
-export function registerNativePopover(element: HTMLElement): void {
+export function registerNativePopover(element: HTMLElement, onOutsideDismiss?: () => void): void {
   if (!openPopovers.includes(element)) openPopovers.push(element);
+  if (onOutsideDismiss) popoverDismissers.set(element, onOutsideDismiss);
 }
 
 export function unregisterNativePopover(element: HTMLElement): void {
   const index = openPopovers.indexOf(element);
   if (index !== -1) openPopovers.splice(index, 1);
+  popoverDismissers.delete(element);
+}
+
+/** Closes every open Popover outside `modal` when a modal dialog opens above the page. */
+export function dismissPopoversOutside(modal: HTMLElement): void {
+  for (const element of [...openPopovers]) {
+    if (modal.contains(element)) continue;
+    popoverDismissers.get(element)?.();
+  }
 }
 
 /**
@@ -130,7 +141,7 @@ export function Popover({
     const element = ref.current;
     if (!element) return;
     element.showPopover();
-    registerNativePopover(element);
+    registerNativePopover(element, () => dismiss.current("outside"));
     return () => {
       unregisterNativePopover(element);
       if (element.matches(":popover-open")) element.hidePopover();

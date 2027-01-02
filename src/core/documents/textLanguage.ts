@@ -94,6 +94,17 @@ const SET_APART =
 export const detectOwnLanguage = (text: string): TextLanguage | null =>
   detectLanguage(text.replace(SET_APART, " ")) ?? detectLanguage(text);
 
+const REQUEST_QUOTED = /“[^“”]*”|"[^"]*"|「[^」]*」/gu;
+const NON_LATIN_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}]/u;
+
+/** The language a request's own words are in, or null when mixed or too short to tell. */
+export function requestLanguage(request: string): TextLanguage | null {
+  const words = request.replace(REQUEST_QUOTED, " ");
+  if (/\p{Script=Latin}/u.test(words) && NON_LATIN_SCRIPT.test(words)) return null;
+  return detectOwnLanguage(words);
+}
+
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 /** Whether two texts are in different languages; one too short to tell is told by its script. */
@@ -101,9 +112,16 @@ export function inDifferentLanguages(one: string, other: string): boolean {
   if (!/\p{L}/u.test(one) || !/\p{L}/u.test(other)) return false;
   const [first, second] = [detectOwnLanguage(one), detectOwnLanguage(other)];
   if (first !== null && second !== null) return first !== second;
-  const inCjk = (text: string) =>
-    count(text, CJK) > 0 && count(text, CJK) >= count(text, /\p{Script=Latin}+/gu);
-  return inCjk(one) !== inCjk(other);
+  const scriptOf = (text: string, known: TextLanguage | null) => {
+    const latin = count(text, /\p{Script=Latin}+/gu);
+    const cjk = count(text, CJK);
+    const cyrillic = count(text, /\p{Script=Cyrillic}+/gu);
+    if (cjk > 0 && cjk >= latin && cjk >= cyrillic) return "cjk";
+    if (cyrillic > 0 && (cyrillic >= latin || (known === null && cyrillic >= 2)) && cyrillic >= cjk)
+      return "cyrillic";
+    return "latin";
+  };
+  return scriptOf(one, first) !== scriptOf(other, second);
 }
 
 /** A language holds a fair part of a text from this share of it: two halves of a call, not a quotation. */

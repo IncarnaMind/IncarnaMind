@@ -1,9 +1,6 @@
 import { describe, expect, test } from "vitest";
-import {
-  type OllamaPullProgress,
-  RECOMMENDED_OLLAMA_DOWNLOAD_GB,
-  RECOMMENDED_OLLAMA_MODEL,
-} from "../../src/core";
+import { type OllamaPullProgress, RECOMMENDED_OLLAMA_MODEL } from "../../src/core";
+import { LOCAL_MODELS } from "../../src/core/providers/catalog/local";
 import { translate } from "../../src/shared/i18n";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { startOllamaStub, unusedLocalUrl } from "../helpers/ollama";
@@ -105,7 +102,12 @@ describe("Ollama", () => {
 
   test("one click offers Qwen3.5-4B, naming its download size in English and in Chinese", () => {
     expect(RECOMMENDED_OLLAMA_MODEL).toBe("qwen3.5:4b");
-    const size = `${RECOMMENDED_OLLAMA_DOWNLOAD_GB} GB`;
+    const downloadGb =
+      Math.round(
+        (LOCAL_MODELS.find((model) => model.tag === RECOMMENDED_OLLAMA_MODEL)?.download.gguf ?? 0) *
+          10,
+      ) / 10;
+    const size = `${downloadGb} GB`;
     for (const language of ["en", "zh-CN"] as const) {
       const model = { model: RECOMMENDED_OLLAMA_MODEL };
       expect(translate(language, "providers.ollama.use", model)).toContain(size);

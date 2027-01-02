@@ -23,11 +23,9 @@ import {
   catalogRoleModel,
   type EndpointField,
   isNonChatModel,
-  LOCAL_MODEL_TIERS,
   LOCAL_MODELS,
   modelsProviderOfKind,
   providersWithModels,
-  recommendedLocalModels,
 } from "../../src/core/providers/catalog";
 import { OVERRIDES } from "../../src/core/providers/catalog/overrides";
 import { PRESETS } from "../../src/core/providers/catalog/presets";
@@ -38,10 +36,8 @@ import {
   fieldUrl,
   isPreset,
   KEY_PROVIDERS,
-  keyProviderGroups,
   kindOfCatalogId,
   LOCAL_PRESETS,
-  untestedForCitations,
 } from "../../src/core/providers/catalog/providers";
 import { KNOWN_PLAN_MODELS } from "../../src/core/providers/chatgpt/planEndpoint";
 import {
@@ -53,8 +49,6 @@ import {
 } from "../../src/core/providers/kinds";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
-
-const GIB = 1024 ** 3;
 
 const sampleFieldValue = (field: EndpointField): string =>
   field.choices?.[0]?.value ??
@@ -499,23 +493,7 @@ describe("The provider catalog", () => {
     expect(readsImages(fromCatalog(kind, modelId))).toBe(reads);
   });
 
-  test("models recommended for Ollama follow this computer's memory", () => {
-    const tags = (gb: number) => recommendedLocalModels(gb * GIB).map((model) => model.tag);
-    expect(tags(4)).toEqual(["qwen3.5:4b", "qwen3.5:2b"]);
-    expect(tags(8)).toEqual(["qwen3.5:4b", "qwen3.5:2b"]);
-    expect(tags(16)).toEqual(["qwen3.5:4b", "qwen3.5:9b", "gemma4:12b"]);
-    expect(tags(15.6)).toEqual(tags(16));
-    expect(tags(32)[0]).toBe("qwen3.5:9b");
-    expect(tags(64)[0]).toBe("qwen3.6:35b-a3b");
-    expect(tags(128)).toEqual(tags(64));
-    for (const tier of LOCAL_MODEL_TIERS) {
-      for (const tag of tier.models) {
-        expect(
-          LOCAL_MODELS.some((model) => model.tag === tag),
-          tag,
-        ).toBe(true);
-      }
-    }
+  test("local models have human-readable names and only the evaluated one is marked so", () => {
     for (const model of LOCAL_MODELS) {
       expect(model.name.trim(), model.tag).not.toBe("");
       expect(model.name, model.tag).not.toBe(model.tag);
@@ -616,7 +594,7 @@ describe("What is known of a model", () => {
       window: { tokens: 1_000_000, outputTokens: 32_000, maxInput: 991_808 },
     });
     expect(of("openrouter", "qwen/qwen3.7-flash")).toEqual({
-      facts: { context: 1_000_000, maxInput: 991_808, maxOutput: 65_536 },
+      facts: { context: 1_000_000, maxInput: 991_808, maxOutput: 131_072 },
       window: { tokens: 1_000_000, outputTokens: 32_000, maxInput: 991_808 },
     });
     expect(of("qwen", "MiniMax-M2.5")).toEqual({
@@ -899,8 +877,7 @@ describe("Support tiers (ADR-0019)", () => {
       expect(preset.adapter, where).toBe("openai-compatible");
       expect(kindOfCatalogId(preset.id), where).toBe("openai-compatible");
       expect(preset.endpoints.length, where).toBeGreaterThan(0);
-      expect(untestedForCitations(preset), where).toBe(preset.citingTested === undefined);
-      if (untestedForCitations(preset)) expect(preset.support, where).toBe("best-effort");
+      if (preset.citingTested === undefined) expect(preset.support, where).toBe("best-effort");
       if (preset.group === "local") {
         // The models are whatever the User has loaded: none is named here.
         expect(preset.roles, where).toEqual({});
@@ -923,19 +900,15 @@ describe("Support tiers (ADR-0019)", () => {
         output(preset.roles.answers) ?? Number.NaN,
       );
     }
-    // Rows that aren't presets are never marked untested.
-    expect(
-      CATALOG_PROVIDERS.filter((each) => untestedForCitations(each) && !isPreset(each)),
-    ).toEqual([]);
   });
 
-  test("the key providers are the first-class ones that take a key, then every other", () => {
-    const { main, more } = keyProviderGroups();
+  test("the key providers cover first-class providers that take a key plus every other", () => {
+    const main = KEY_PROVIDERS.filter((id) => catalogProvider(id)?.support === "first-class");
+    const more = KEY_PROVIDERS.filter((id) => !main.includes(id));
     const expected = CATALOG_PROVIDERS.filter(
       (each) => each.support === "first-class" && each.endpoints.length > 0,
     ).map((each) => each.id);
     expect(main).toEqual(expected);
-    // "More…" holds the rest, and nothing is lost between the two.
     expect([...main, ...more].sort()).toEqual([...KEY_PROVIDERS].sort());
     expect(more).toEqual(expect.arrayContaining([...BEST_EFFORT, "openai-compatible"]));
   });

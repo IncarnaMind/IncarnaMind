@@ -26,6 +26,7 @@ export interface PairingLifecycleContext {
   readonly forget: (
     rows: readonly Pick<ConversationRow, "id">[],
     recheck?: (ids: readonly string[]) => string[],
+    forgetOptions?: { backgroundRunner?: boolean },
   ) => Promise<string[]>;
   readonly heldUnsent: (conversationId: string, only?: (each: Held) => boolean) => boolean;
   readonly toldHeld: (conversationId: string) => void;
@@ -34,6 +35,7 @@ export interface PairingLifecycleContext {
     client?: OwnAiClient;
     conversationId?: string;
     idleOnly?: boolean;
+    backgroundRunner?: boolean;
   }) => Promise<void>;
   readonly filesCleanup: ReturnType<typeof convFiles.conversationFilesCleanup>;
   readonly stop: (key: string, reason?: typeof USER_STOP) => void;
@@ -137,7 +139,7 @@ export function createPairingLifecycle(ctx: PairingLifecycleContext) {
         pairingId,
         running,
         preflighting,
-        closeWarm: () => ctx.closeWarmLeases({ pairingId }),
+        closeWarm: () => ctx.closeWarmLeases({ pairingId, backgroundRunner: true }),
       });
       await ctx.filesCleanup.clearAfterStop(pairingId, stopOpts?.skipFilesClear);
     },
@@ -177,12 +179,14 @@ export function createPairingLifecycle(ctx: PairingLifecycleContext) {
       }
       choiceHelpers.clearPairing(pairingId);
       notePairingModels.dropPairing(db, options.now(), pairingId);
-      await ctx.closeWarmLeases({ pairingId });
+      await ctx.closeWarmLeases({ pairingId, backgroundRunner: true });
       await ctx.forget(
         db.all<{ id: string }>(
           "SELECT id FROM own_ai_conversations WHERE pairing_id = ? AND deleted_at IS NULL",
           [pairingId],
         ),
+        undefined,
+        { backgroundRunner: true },
       );
       await ctx.filesCleanup.clearOwnedByPairing(pairingId);
       activeNoteConversation.dropPairing(db, options.newId, options.now(), pairingId);

@@ -48,7 +48,8 @@ describe("Recently deleted daily cleanup while the app stays open", { timeout: 3
       now: clock.now,
       requestTraces,
     });
-    const deletedChanged = vi.fn();
+    const purged = Promise.withResolvers<void>();
+    const deletedChanged = vi.fn(() => purged.resolve());
     core.on("deleted.changed", deletedChanged);
 
     const openNote = await core.createMind({ title: "Open note" });
@@ -91,6 +92,7 @@ describe("Recently deleted daily cleanup while the app stays open", { timeout: 3
     // Day 31 while still open: the daily cleanup purges both items and removes their files.
     clock.advance(DAY);
     await vi.advanceTimersByTimeAsync(DAY);
+    await purged.promise;
 
     expect(await core.listDeleted()).toEqual([]);
     expect(

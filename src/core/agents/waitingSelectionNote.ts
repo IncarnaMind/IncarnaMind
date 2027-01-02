@@ -238,6 +238,7 @@ export function withTurnPromptOptions(
     selection?: readonly NoteSelectionBlock[] | null;
     hasUserName?: boolean;
     saidEarlier?: readonly string[];
+    followUp?: boolean;
   },
 ): ConversationFilesPromptOptions {
   const base = withExamplesLine(opts, readers, context.pairingId, context.mindId);
@@ -252,6 +253,7 @@ export function withTurnPromptOptions(
     ...waiting,
     ...(context.hasUserName && { hasUserName: true }),
     ...(context.saidEarlier && { saidEarlier: context.saidEarlier }),
+    ...(context.followUp && { followUp: true }),
   };
 }
 
