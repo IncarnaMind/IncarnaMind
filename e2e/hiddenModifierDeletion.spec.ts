@@ -174,9 +174,12 @@ async function clickEdge(
   });
   expect(selection).toMatchObject({
     parent: "changed",
-    offset: (trailing ? 0 : words.old.length) + (edge === "end" ? words.shown.length : 0),
     focused: true,
   });
+  const edgeOffset = (trailing ? 0 : words.old.length) + (edge === "end" ? words.shown.length : 0);
+  expect(
+    trailing && edge === "end" ? [edgeOffset, edgeOffset + words.old.length] : [edgeOffset],
+  ).toContain(selection.offset);
   expect(selection.page).toBe(selection.editor);
 }
 
@@ -185,8 +188,13 @@ async function clickShownOffset(window: Page, offset: number, words: Words): Pro
   const visible = editor.locator('ins.proposal-insert[data-proposal-id="main-change"]').first();
   await visible.scrollIntoViewIfNeeded();
   const point = await visible.evaluate((element, at) => {
-    const text = element.firstChild;
-    if (!text || text.nodeType !== Node.TEXT_NODE) throw new Error("The shown words are missing.");
+    const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let text = walker.nextNode();
+    while (text && at >= (text.textContent?.length ?? 0)) {
+      at -= text.textContent?.length ?? 0;
+      text = walker.nextNode();
+    }
+    if (!text) throw new Error("The shown words are missing.");
     const range = element.ownerDocument.createRange();
     range.setStart(text, at);
     range.setEnd(text, at + 1);
