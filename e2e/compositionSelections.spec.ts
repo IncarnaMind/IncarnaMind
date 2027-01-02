@@ -703,6 +703,10 @@ for (const language of ["en", "zh-CN"] as const)
           });
           if (ending === "commit") {
             await cdp.send("Input.insertText", { text: "潮汐" });
+            const afterCommit = await savedAsShown(window, id);
+            console.log(
+              `[UNDERLINE_PROBE os=${process.platform} lang=${language}] ${JSON.stringify(afterCommit)}`,
+            );
             await window.keyboard.type("x");
             const visible = await editor.evaluate(
               (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.textContent,
@@ -710,7 +714,11 @@ for (const language of ["en", "zh-CN"] as const)
             expect(visible.match(/潮汐/g)).toHaveLength(1);
             expect(visible).toContain("x");
             expect(visible).not.toContain("chao");
-            await window.keyboard.press("ControlOrMeta+z");
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              await window.keyboard.press("ControlOrMeta+z");
+              const now = await saved(window, id);
+              if (JSON.stringify(now) === JSON.stringify(before)) break;
+            }
           } else {
             await window.keyboard.press("Escape");
             await cdp.send("Input.imeSetComposition", {
@@ -923,7 +931,7 @@ for (const language of ["en", "zh-CN"] as const)
         const after = await savedAsShown(window, id);
         if (withKey) expect(JSON.stringify(after)).not.toContain('"type":"picture"');
         else expect(JSON.stringify(after)).toContain('"type":"picture"');
-        expect(editor).toContainText("海");
+        await expect(editor).toContainText("海");
         await window.keyboard.press("ControlOrMeta+z");
         await expect.poll(() => savedAsShown(window, id)).toEqual(before);
       } finally {

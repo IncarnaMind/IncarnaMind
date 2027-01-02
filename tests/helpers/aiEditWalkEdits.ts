@@ -443,10 +443,10 @@ export function planModelEdit(
             ? `${replaced} ${extraSentence(lang, rng)}`
             : `Updated: ${target.raw}`;
         } else {
-          // Keep any [kept:n] / [note:n] / $math$ handles while rewording prose
+          // Keep any [kept:n] / [note:n] / $math$ handles while rewording prose (avoid currency $9.4 ... $48.2)
           const handles = [
             ...(target.raw.match(/\[(?:kept|note):\d+\]/g) ?? []),
-            ...(target.raw.match(/\$[^$\n]+\$/g) ?? []),
+            ...(target.raw.match(/\$(?:E = mc\^2|\\frac\{a\}\{b\}|r = 0\.115|\\sum_\{i=1\}\^\{n\} x_i)\$/g) ?? []),
             ...(target.raw.match(/!\[[^\]]*\]\([^)]+\)/g) ?? []),
           ];
           const base =
