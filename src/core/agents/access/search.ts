@@ -1,6 +1,7 @@
 import { keywordTerms } from "../../documents/keywords";
 import { notReadSummary } from "../../documents/notRead";
 import type { WindowedPassage } from "../../documents/search";
+import { yieldTurnIfLong } from "../passagesWithPauses";
 import type { RunCallDeclaredScope } from "../readCoverage";
 import { text, whole } from "../refusals";
 import { safeSlice } from "../resultBound";
@@ -130,7 +131,16 @@ export function createAccessSearch(
         // A Document's Passages come one after another in its result (`searchPage`).
         const results: { passages: AgentPassage[]; matched: number }[] = [];
         let previousPassage: WindowedPassage | undefined;
+        let turnStarted = Date.now();
         for (const passage of searched.passages) {
+          const nextTurn = await yieldTurnIfLong(turnStarted);
+          if (nextTurn !== turnStarted) {
+            turnStarted = nextTurn;
+            if (!reachStillUnchanged()) {
+              allOpenCount = null;
+              reach = new Set(searchScopeOf(granted, input?.folderIds));
+            }
+          }
           if (reach !== null && !reach.has(passage.documentId)) continue;
           let ownStart = 0;
           if (passage.matches && passage.position > 0) {
