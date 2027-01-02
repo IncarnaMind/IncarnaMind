@@ -163,14 +163,11 @@ async function switchToDarkThroughSettings(
   await expect(window.locator("html")).toHaveAttribute("data-theme", "dark");
   await recorder.snap(window, "01d-settings-dark", "Switched to Dark in Settings › General");
   // Also capture Settings › AI in dark mode since Settings AI recently changed.
-  const aiNav = window.getByRole("button", {
-    name: language === "en" ? /^AI$/ : /^AI$/,
-  });
-  if ((await aiNav.count()) > 0 && (await aiNav.first().isVisible())) {
-    await pointAndClick(window, aiNav.first());
-    await window.waitForTimeout(300);
-    await recorder.snap(window, "01e-settings-ai-dark", "Settings › AI in dark mode");
-  }
+  const aiNav = window.getByRole("button", { name: /^AI$/ }).first();
+  await expect(aiNav).toBeVisible({ timeout: 10_000 });
+  await pointAndClick(window, aiNav);
+  await window.waitForTimeout(300);
+  await recorder.snap(window, "01e-settings-ai-dark", "Settings › AI in dark mode");
   await window.keyboard.press("Escape");
 }
 
@@ -250,19 +247,49 @@ async function runFullMainPath(options: {
     await interceptOpenDialog(app, fixtures.allPaths);
     await pointAndClick(window, addDocsOnHome);
 
-    // Wait until the app offers to check the draft (on the bottom line and/or Home next step).
+    // Wait briefly so the add toast is visible, then check whether "Check <draft>" is offered.
+    // (When 2+ .docx files are added together, no Check offer appears and Home shows no files.)
+    await window.waitForTimeout(1_000);
     const checkOfferLabel = say(language, "undo.checkAdded", { name: fixtures.draftName });
     const checkOfferBtn = window.getByRole("button", { name: checkOfferLabel }).first();
-    await expect(checkOfferBtn).toBeVisible({ timeout: 30_000 });
+    const hadCheckOffer = await checkOfferBtn.isVisible().catch(() => false);
     await recorder.snap(
       window,
       "02b-added-all-at-once",
-      `Added 4 files in one go; visible Check offer: ${checkOfferLabel}`,
+      hadCheckOffer
+        ? `Added 4 files in one go; visible Check offer: ${checkOfferLabel}`
+        : "Added 4 files in one go (2 .docx + PDF + xlsx): NO Check offer on toast or Home; Home shows no files",
     );
 
-    // Also look at All / Library view briefly? No, a stranger sees "Check '<draft>'" right here!
-    // STEP 3: Press Check -> capture while running -> release -> capture when done.
-    await pointAndClick(window, checkOfferBtn);
+    // STEP 3: Find Check and press it -> capture while running -> release -> capture when done.
+    if (hadCheckOffer) {
+      await pointAndClick(window, checkOfferBtn);
+    } else {
+      // A stranger on blank Home has to go to All, open their draft Word file, and press Check.
+      await pointAndClick(
+        window,
+        window.getByRole("button", { name: say(language, "sidebar.all") }),
+      );
+      const draftRow = window.getByRole("button", { name: new RegExp(fixtures.draftName) }).first();
+      await expect(draftRow).toBeVisible({ timeout: 30_000 });
+      await recorder.snap(
+        window,
+        "02c-all-after-add-all",
+        "Opened All to find the 4 newly added files",
+      );
+      await pointAndClick(window, draftRow);
+      const viewerCheckBtn = window
+        .getByRole("button", { name: new RegExp(`^${say(language, "mindCheck.check")}`) })
+        .first();
+      await expect(viewerCheckBtn).toBeVisible({ timeout: 30_000 });
+      await expect(viewerCheckBtn).toBeEnabled({ timeout: 30_000 });
+      await recorder.snap(
+        window,
+        "02d-draft-opened-from-all",
+        "Draft Word file opened from All with Check button ready",
+      );
+      await pointAndClick(window, viewerCheckBtn);
+    }
     await waitForFile(readyFile, 45_000);
     await window.waitForTimeout(300);
     await recorder.snap(window, "03a-check-running", "Check running on the Word draft");
@@ -586,18 +613,17 @@ async function runNoAiAndDraftFirstPath(language: AuditLanguage): Promise<void> 
       window,
       window.getByRole("button", { name: say(language, "sidebar.settings") }),
     );
-    const aiNav = window.getByRole("button", { name: /^AI$/ });
-    if ((await aiNav.count()) > 0 && (await aiNav.first().isVisible())) {
-      await pointAndClick(window, aiNav.first());
-      await window.waitForTimeout(300);
-      await recorder.snap(window, "01h-settings-ai", "Settings › AI after connecting Claude Code");
-    }
+    const aiNav = window.getByRole("button", { name: /^AI$/ }).first();
+    await expect(aiNav).toBeVisible({ timeout: 10_000 });
+    await pointAndClick(window, aiNav);
+    await window.waitForTimeout(300);
+    await recorder.snap(window, "01h-settings-ai", "Settings › AI after connecting Claude Code");
     await window.keyboard.press("Escape");
 
     // Close the example tab so we also see the Empty Page state before adding the draft first!
     await window.keyboard.press("ControlOrMeta+w");
     await window.waitForTimeout(300);
-    await recorder.snap(window, "02c-empty-page", "Empty page with no tabs open");
+    await recorder.snap(window, "02g-empty-page", "Empty page with no tabs open");
 
     // STEP 2b: Add ONLY the draft first (via sidebar + menu "New or add" -> "Add Documents…").
     await interceptOpenDialog(app, [fixtures.draftPath]);
@@ -615,7 +641,7 @@ async function runNoAiAndDraftFirstPath(language: AuditLanguage): Promise<void> 
     await expect(checkDraftBtn).toBeVisible({ timeout: 30_000 });
     await recorder.snap(
       window,
-      "02d-draft-first-added",
+      "02h-draft-first-added",
       "Draft added alone (empty page + toast offering Check)",
     );
 
@@ -632,7 +658,7 @@ async function runNoAiAndDraftFirstPath(language: AuditLanguage): Promise<void> 
     const hadAddInCard = await addDocsInCard.isVisible().catch(() => false);
     await recorder.snap(
       window,
-      "02e-draft-checked-no-sources",
+      "02i-draft-checked-no-sources",
       hadAddInCard
         ? "Draft checked alone: card offered Add Documents…"
         : "Draft checked alone: checked against shipped files (offered Edit as a note instead of Add Documents…)",
@@ -661,7 +687,7 @@ async function runNoAiAndDraftFirstPath(language: AuditLanguage): Promise<void> 
       .catch(() => false);
     await recorder.snap(
       window,
-      "02f-sources-added-later",
+      "02j-sources-added-later",
       offeredCheckAgain
         ? "Source files added later: offers Check of the draft again"
         : "Source files added later: draft Check NOT offered on bottom line",
