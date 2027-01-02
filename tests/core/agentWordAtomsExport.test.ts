@@ -783,7 +783,7 @@ describe("Real imported .docx transforms with Word pieces", () => {
           changes: [
             {
               paragraph: "¶1",
-              text: "| Col |\n| --- |\n| Summary |\n\nUnder Clause 4.2 applies.",
+              text: "| Col |\n| --- |\n| Summary |\n\nSee Clause 4.2 for full details below.",
             },
           ],
         },
