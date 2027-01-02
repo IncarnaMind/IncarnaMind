@@ -1,0 +1,227 @@
+import { realpath } from "node:fs/promises";
+import { expect, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
+import { openFromAllByKey } from "./all";
+import {
+  createDataFolder,
+  dismissChatSetup,
+  focusSettled,
+  frontMind,
+  launchApp,
+  removeDataFolder,
+} from "./app";
+import { readContent, reset, seedKeyNote, stateOf } from "./audit/editorKeyHelpers";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+
+async function setCaretAtParagraph(
+  window: Page,
+  paragraphId: string,
+  side: "start" | "end",
+): Promise<void> {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  await editor.evaluate(
+    (dom, { id, edge }) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      const plugin = note.state.plugins.find(
+        (item) => (item as unknown as { key: string }).key === "y-undo$",
+      );
+      const manager = plugin?.getState(note.state) as
+        | { undoManager?: { clear(): void; stopCapturing(): void } }
+        | undefined;
+      manager?.undoManager?.clear();
+      manager?.undoManager?.stopCapturing();
+      let at = -1;
+      note.state.doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.attrs.id === id) {
+          at = pos + 1 + (edge === "end" ? node.content.size : 0);
+          return false;
+        }
+        return true;
+      });
+      if (at < 0) throw new Error(`Missing paragraph ${id}`);
+      note.commands.setTextSelection(at);
+      note.commands.focus();
+    },
+    { id: paragraphId, edge: side },
+  );
+  await focusSettled(window, editor);
+}
+
+async function setGapBeforeBlock(window: Page, blockId: string): Promise<void> {
+  const editor = frontMind(window).getByTestId("mind-editor");
+  await editor.evaluate((dom, id) => {
+    const note = (dom as unknown as { editor: Editor }).editor;
+    const plugin = note.state.plugins.find(
+      (item) => (item as unknown as { key: string }).key === "y-undo$",
+    );
+    const manager = plugin?.getState(note.state) as
+      | { undoManager?: { clear(): void; stopCapturing(): void } }
+      | undefined;
+    manager?.undoManager?.clear();
+    manager?.undoManager?.stopCapturing();
+    let at = -1;
+    note.state.doc.descendants((node, pos) => {
+      if (node.attrs.id === id) {
+        at = pos;
+        return false;
+      }
+      return true;
+    });
+    if (at < 0) throw new Error(`Missing block ${id}`);
+    note.commands.setNodeSelection(at);
+    note.commands.focus();
+  }, blockId);
+  await focusSettled(window, editor);
+  await window.keyboard.press("ArrowLeft");
+}
+
+async function editorJson(window: Page): Promise<unknown> {
+  return frontMind(window)
+    .getByTestId("mind-editor")
+    .evaluate((dom) => (dom as unknown as { editor: Editor }).editor.getJSON());
+}
+
+async function waitForCore(window: Page, id: string, doc: unknown): Promise<void> {
+  await expect
+    .poll(async () => {
+      const stored = await readContent(window, id);
+      const normalized = await frontMind(window)
+        .getByTestId("mind-editor")
+        .evaluate((dom, json) => {
+          const note = (dom as unknown as { editor: Editor }).editor;
+          return note.schema.nodeFromJSON(json).toJSON();
+        }, stored);
+      return JSON.stringify(normalized);
+    })
+    .toBe(JSON.stringify(doc));
+}
+
+test("F1, F2, and F3: browser delete guard, word-delete before atoms, and GapCursor composition Undo", async () => {
+  test.setTimeout(180_000);
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const sources = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    const id = await seedKeyNote(window, sources);
+    await openFromAllByKey(window, `mind:${id}`);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await expect(editor).toContainText("End 最后。");
+
+    const original = await stateOf(window, id);
+    const initialDoc = await editorJson(window);
+    await waitForCore(window, id, initialDoc);
+    const cdp = await window.context().newCDPSession(window);
+
+    // F1 (macOS real Shift+Delete, and all OSes synthetic beforeinput deleteContentForward across Block edge):
+    // joining across paragraph edges never destroys citations, footnotes, chips, figures, checks, or proposals.
+    for (const [paraId, mustKeep] of [
+      ["page-break", '"type":"footnote"'],
+      ["footnote", '"type":"citation"'],
+      ["check", '"type":"documentChip"'],
+      ["formula", '"type":"calculatedFigure"'],
+      ["generated", '"type":"claimCheck"'],
+      ["chip", '"type":"proposalDelete"'],
+    ] as const) {
+      await reset(window, id, original, initialDoc);
+      await setCaretAtParagraph(window, paraId, "end");
+      if (process.platform === "darwin") {
+        await window.keyboard.press("Shift+Delete");
+      } else {
+        await editor.evaluate((dom) => {
+          const target = dom.querySelector(".ProseMirror") ?? dom;
+          target.dispatchEvent(
+            new InputEvent("beforeinput", {
+              inputType: "deleteContentForward",
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        });
+      }
+      const after = await editorJson(window);
+      const afterStr = JSON.stringify(after);
+      expect(afterStr, `F1 ${paraId}`).toContain(mustKeep);
+      if (paraId === "page-break") expect(afterStr).toContain("Footnote words.");
+      if (paraId === "chip") expect(afterStr).toContain('"type":"proposalInsert"');
+      await waitForCore(window, id, after);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(() => editorJson(window)).toEqual(initialDoc);
+    }
+
+    // F2 (Windows and Linux Control+Delete before an inline atom): deletes the word (and trailing
+    // space on Windows), keeping documentChip, inlineMath, and calculatedFigure intact.
+    if (process.platform !== "darwin") {
+      const expectedRest = process.platform === "win32" ? " end." : "  end.";
+      for (const [paraId, atomType] of [
+        ["chip", "documentChip"],
+        ["formula", "inlineMath"],
+        ["figure", "calculatedFigure"],
+      ] as const) {
+        await reset(window, id, original, initialDoc);
+        await setCaretAtParagraph(window, paraId, "start");
+        await window.keyboard.press("Control+Delete");
+        const after = await editorJson(window);
+        expect(JSON.stringify(after), `F2 ${paraId}`).toContain(`"type":"${atomType}"`);
+        const paraText = await editor.evaluate((dom, pid) => {
+          const note = (dom as unknown as { editor: Editor }).editor;
+          let text = "";
+          note.state.doc.descendants((node) => {
+            if (node.type.name === "paragraph" && node.attrs.id === pid) {
+              text = node.textBetween(0, node.content.size, "", "");
+              return false;
+            }
+            return true;
+          });
+          return text;
+        }, paraId);
+        expect(paraText, `F2 text ${paraId}`).toBe(expectedRest);
+        await waitForCore(window, id, after);
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => editorJson(window)).toEqual(initialDoc);
+      }
+
+      // On Linux and Windows Shift+Delete stays Cut: empty selection at paragraph end does not join.
+      await reset(window, id, original, initialDoc);
+      await setCaretAtParagraph(window, "check", "end");
+      await window.keyboard.press("Shift+Delete");
+      expect(await editorJson(window)).toEqual(initialDoc);
+    }
+
+    // F3 (all OSes): IME composition at a GapCursor beside a picture, chart, or divider undoes
+    // both the committed words and the created paragraph in one Undo, and Redo restores both.
+    for (const blockId of ["chart", "divider"]) {
+      await reset(window, id, original, initialDoc);
+      await setGapBeforeBlock(window, blockId);
+      await cdp.send("Input.imeSetComposition", {
+        text: "chao",
+        selectionStart: 4,
+        selectionEnd: 4,
+      });
+      await cdp.send("Input.insertText", { text: "潮汐" });
+      await expect
+        .poll(() =>
+          editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
+        )
+        .toBe(false);
+      const afterCommit = await editorJson(window);
+      expect(JSON.stringify(afterCommit), `F3 commit ${blockId}`).toContain("潮汐");
+      await waitForCore(window, id, afterCommit);
+
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(() => editorJson(window)).toEqual(initialDoc);
+      await waitForCore(window, id, initialDoc);
+
+      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await expect.poll(() => editorJson(window)).toEqual(afterCommit);
+      await waitForCore(window, id, afterCommit);
+    }
+
+    await cdp.detach();
+  } finally {
+    await app.close();
+    for (const folder of [data, home, sources]) await removeDataFolder(folder);
+  }
+});

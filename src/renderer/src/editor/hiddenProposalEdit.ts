@@ -12,7 +12,6 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   applyVisibleDelete,
@@ -21,7 +20,11 @@ import {
   insertVisibleText,
   pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
-import { applyTargetRangeDelete, visibleDeleteKeyDir } from "./hiddenProposalBeforeInput";
+import {
+  applyTargetRangeDelete,
+  readTargetRange,
+  visibleDeleteKeyDir,
+} from "./hiddenProposalBeforeInput";
 import { moveVisibleSelection } from "./hiddenProposalDrag";
 import {
   type DeleteUnit,
@@ -47,18 +50,6 @@ const INPUT_DELETES: Readonly<Record<string, readonly [-1 | 1, DeleteUnit]>> = {
   deleteSoftLineForward: [1, "line"],
   deleteHardLineForward: [1, "line"],
 };
-
-function readTargetRange(view: EditorView, event: InputEvent): { from: number; to: number } | null {
-  const range = event.getTargetRanges?.()[0];
-  if (!range) return null;
-  try {
-    const a = view.posAtDOM(range.startContainer, range.startOffset);
-    const b = view.posAtDOM(range.endContainer, range.endOffset);
-    return { from: Math.min(a, b), to: Math.max(a, b) };
-  } catch {
-    return null;
-  }
-}
 
 function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange[]): boolean {
   let current: HiddenProposalRange[] = [...hidden];

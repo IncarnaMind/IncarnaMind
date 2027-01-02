@@ -10,6 +10,21 @@ import {
   visibleMap,
 } from "./hiddenProposalRanges";
 
+export function readTargetRange(
+  view: EditorView,
+  event: InputEvent,
+): { from: number; to: number } | null {
+  const range = event.getTargetRanges?.()[0];
+  if (!range) return null;
+  try {
+    const a = view.posAtDOM(range.startContainer, range.startOffset);
+    const b = view.posAtDOM(range.endContainer, range.endOffset);
+    return { from: Math.min(a, b), to: Math.max(a, b) };
+  } catch {
+    return null;
+  }
+}
+
 export function atVisibleEdge(
   state: EditorState,
   hidden: readonly HiddenProposalRange[],

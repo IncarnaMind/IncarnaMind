@@ -26,11 +26,9 @@ const word = (key: KeyAction) =>
 
 function sameOutsideSelection(before: KeyReading, after: KeyReading, allowBreak = false): boolean {
   const normalize = (value: string) => (allowBreak ? value.replaceAll("\n", "") : value);
-  const left = before.visibleBeforeCaret;
-  const right = before.visible.slice(left.length + before.visibleSelected.length);
   return (
     normalize(after.visible) === normalize(before.visible) ||
-    normalize(after.visible) === normalize(left + right)
+    normalize(after.visible) === normalize(before.visibleOutsideSelection)
   );
 }
 
@@ -77,8 +75,8 @@ function validDeletion(before: KeyReading, after: KeyReading, key: KeyAction): b
 }
 
 function targetTouches(item: KeyObject, reading: KeyReading, key: KeyAction): boolean {
-  const { from, to, empty } = reading.selection;
-  if (!empty) return item.from < to && item.to > from;
+  const { from, empty, ranges } = reading.selection;
+  if (!empty) return ranges.some((r) => item.from < r.to && item.to > r.from);
   if (backward(key)) return item.from < from && item.to >= from;
   if (forward(key)) return item.from <= from && item.to > from;
   return item.from <= from && item.to >= from;
@@ -140,10 +138,18 @@ export function keyProblems(before: KeyReading, after: KeyReading, key: KeyActio
     if (!validDeletion(before, after, key)) problems.push("more or different visible text changed");
   } else if (key === "letter" || key === "composition") {
     const added = key === "letter" ? "x" : "潮汐";
-    const left = before.visibleBeforeCaret;
-    const right = before.visible.slice(left.length + before.visibleSelected.length);
-    if (after.visible !== left + added + right)
-      problems.push("typed text landed elsewhere or replaced words");
+    if (before.selection.kind === "cell") {
+      // Typing over a CellSelection clears the selected cells and inserts into the cell without
+      // changing any visible text outside the selected cells.
+      const withoutAdded = after.visible.replace(added, "");
+      if (!after.visible.includes(added) || withoutAdded !== before.visibleOutsideSelection)
+        problems.push("typed text landed elsewhere or replaced words");
+    } else {
+      const left = before.visibleBeforeCaret;
+      const right = before.visible.slice(left.length + before.visibleSelected.length);
+      if (after.visible !== left + added + right)
+        problems.push("typed text landed elsewhere or replaced words");
+    }
   } else {
     const lineBreak = key === "Enter" || key === "Shift+Enter";
     if (!sameOutsideSelection(before, after, lineBreak))
