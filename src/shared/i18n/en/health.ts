@@ -18,8 +18,6 @@ export const messages = {
   "health.state.look.one": "1 needs a look",
   "health.state.needsCheck": "{count} sentences not checked yet",
   "health.state.needsCheck.one": "1 sentence not checked yet",
-  "health.state.needsCheck.short": "{count} not checked yet",
-  "health.state.needsCheck.short.one": "1 not checked yet",
   "health.state.notChecked": "Not checked yet",
   "health.state.notRecalculated": "{count} figures not recalculated",
   "health.state.notRecalculated.one": "1 figure not recalculated",
