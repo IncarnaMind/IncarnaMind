@@ -74,6 +74,7 @@ export function apiLifecycle(
     ownAiConversations,
     privacy,
     publicFetcher,
+    purgedCleanup,
     quickNoteDrafts,
     reframed,
     rerankingModel,
@@ -135,6 +136,7 @@ export function apiLifecycle(
       documents.awake();
       citedPages.awake();
       libraryCopies.awake();
+      purgedCleanup.awake();
       events.emit("system.awake", null);
     },
     checkWatchedFolders: () => {
@@ -160,6 +162,7 @@ export function apiLifecycle(
       sleep.close();
       lifetime.abort();
       libraryCopies.close();
+      purgedCleanup.close();
       // First, so no layout reads a Document after the database below has closed.
       const filesDone = filesClosing.closingFiles();
       checkItems.close();

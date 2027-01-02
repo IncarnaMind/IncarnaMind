@@ -201,8 +201,12 @@ function purge(
   if (kind === "document") endPurgedHanded(db, at);
 }
 
-export function purgeExpired(db: Database, now: string, documentText: DocumentText): void {
+/** Items deleted permanently by `purgeExpired`, grouped by kind. */
+export type PurgedByKind = Record<DeletedKind, string[]>;
+
+export function purgeExpired(db: Database, now: string, documentText: DocumentText): PurgedByKind {
   const before = earliestRestorable(now);
+  const purged = Object.fromEntries(KINDS.map((kind) => [kind, [] as string[]])) as PurgedByKind;
   db.transaction(() => {
     dropPurgedChecks(db, [], now);
     for (const kind of KINDS) {
@@ -211,11 +215,13 @@ export function purgeExpired(db: Database, now: string, documentText: DocumentTe
         [before],
       );
       const list = ids.map((row) => row.id);
+      purged[kind] = list;
       purge(db, kind, list, now, documentText);
     }
     forgetPurged(db, now);
   });
   forgetGonePlaces(db, now);
+  return purged;
 }
 
 interface DeletedRow {
@@ -556,11 +562,13 @@ export function createRecentlyDeleted(options: {
     },
 
     /**
-     * Deletes permanently what has waited `RECENTLY_DELETED_DAYS`; run once at start-up. What the
-     * layout kept for their tabs needs no dropping: it is this session's, and none is kept yet.
+     * Deletes permanently what has waited `RECENTLY_DELETED_DAYS`. Run at start-up and once a day
+     * while open.
      */
-    expire(): void {
-      purgeExpired(db, now(), documentText);
+    expire(): PurgedByKind {
+      const purged = purgeExpired(db, now(), documentText);
+      for (const mindId of purged.mind) content.forget(mindId);
+      return purged;
     },
 
     /** See `CoreApi.deletePermanently`. Returns the Minds it deleted permanently. */

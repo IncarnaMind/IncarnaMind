@@ -35,15 +35,20 @@ interface DeletedState {
 
 let reads = 0;
 
-export const useDeleted = create<DeletedState>()((set) => ({
+const sameDeleted = (a: readonly DeletedItem[] | null, b: readonly DeletedItem[]): boolean =>
+  a !== null &&
+  a.length === b.length &&
+  (b.length === 0 || JSON.stringify(a) === JSON.stringify(b));
+
+export const useDeleted = create<DeletedState>()((set, get) => ({
   items: null,
   async refresh() {
     const ticket = ++reads;
     // A Tag an earlier version deleted has nowhere to come back to: it isn't listed.
     const items = (await core.listDeleted()).filter((item) => item.kind !== "tag");
-    if (ticket === reads) {
+    if (ticket === reads && !sameDeleted(get().items, items)) {
       set({ items });
-      reapplyPendingOverlays();
+      reapplyPendingOverlays("deleted");
     }
   },
 }));
@@ -192,6 +197,7 @@ export async function restoreItems(items: readonly DeletedItem[]): Promise<void>
         },
       ),
     sendAfter: restore,
+    overlayScopes: ["deleted"],
   });
 
   await mutate({
@@ -202,6 +208,7 @@ export async function restoreItems(items: readonly DeletedItem[]): Promise<void>
       useUndo.getState().push(step);
     },
     overlay: takeOut,
+    overlayScopes: ["deleted"],
     revert: putBack,
     call: restore,
     problem: (error) => mutationProblem("deleted", error, () => restoreItems(items)),
@@ -227,6 +234,7 @@ export function watchDeleted(onChange: () => void): () => void {
     core.on("conversations.changed", onChange),
     core.on("library.changed", onChange),
     core.on("documents.removed", onChange),
+    core.on("deleted.changed", onChange),
     // A Document's restore is told only as its status, as every step of reading one is.
     core.on("document.status", ({ id }) => {
       if (useDeleted.getState().items?.some((item) => item.id === id)) onChange();

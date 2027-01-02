@@ -587,12 +587,23 @@ const addingBatches = new Set<string>();
  * Library itself flushes them first, so nothing older lands on top of it.
  */
 const documentUpdates = createDocumentUpdates((changes) => {
-  useAppStore.setState((state) => ({
-    documents: applyDocumentChanges(state.documents, changes.upserted, changes.removed),
-    // Before the Library is loaded there is nothing to change: loading reads it whole.
-    ...(state.library && { library: applyAssignments(state.library, changes.assignments) }),
-  }));
-  reapplyPendingOverlays();
+  let docsChanged = false;
+  let libChanged = false;
+  useAppStore.setState((state) => {
+    const documents = applyDocumentChanges(state.documents, changes.upserted, changes.removed);
+    const library = state.library
+      ? applyAssignments(state.library, changes.assignments)
+      : state.library;
+    docsChanged = documents !== state.documents;
+    libChanged = library !== state.library;
+    if (!docsChanged && !libChanged) return state;
+    return {
+      ...(docsChanged && { documents }),
+      ...(libChanged && library && { library }),
+    };
+  });
+  if (docsChanged) reapplyPendingOverlays("documents");
+  if (libChanged) reapplyPendingOverlays("library");
 });
 
 /**
@@ -652,7 +663,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       // The assignments that came before the snapshot are in it already: it replaces them.
       documentUpdates.flush();
       set(librarySnapshotState(library, get().libraryFolderId));
-      reapplyPendingOverlays();
+      reapplyPendingOverlays("library");
     },
   );
   onReadAgain((still) =>
@@ -2222,7 +2233,7 @@ core.on("minds.changed", (minds) => {
   pushed("minds");
   const state = useAppStore.getState();
   useAppStore.setState({ minds });
-  reapplyPendingOverlays();
+  reapplyPendingOverlays("minds");
   // An example Mind deleted like any other: no longer an example.
   for (const examples of allExamples(state)) {
     if (examples.mindId && !minds.some((mind) => mind.id === examples.mindId)) {

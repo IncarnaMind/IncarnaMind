@@ -23,6 +23,7 @@ import {
   createMutationControl,
   mutate,
   mutationProblem,
+  type OverlayScope,
   reapplyPendingOverlays,
   withOverlay,
 } from "./mutate";
@@ -41,24 +42,24 @@ interface OptimisticDeleteOptions {
   beforeApply?(): void;
   afterRestore?(): Promise<void>;
   decorate?(step: Undoable): void;
+  overlayScopes?: readonly OverlayScope[];
 }
 
 /** Runs an optimistic delete with instant Undo (even while the delete is still in flight). */
 async function runOptimisticDelete(options: OptimisticDeleteOptions): Promise<boolean> {
-  const { place, shown, refs, takeOut, putBack, remove, retry, beforeApply, afterRestore } =
-    options;
+  const { place, shown, refs, takeOut, putBack, remove, retry, overlayScopes } = options;
   const control = createMutationControl();
   const base = deleted(
     shown,
     refs,
     async () => {
-      beforeApply?.();
+      options.beforeApply?.();
       takeOut();
       try {
-        await withOverlay(takeOut, remove);
+        await withOverlay(takeOut, remove, overlayScopes);
       } catch (error) {
         putBack();
-        reapplyPendingOverlays();
+        reapplyPendingOverlays(overlayScopes);
         throw error;
       }
     },
@@ -67,30 +68,27 @@ async function runOptimisticDelete(options: OptimisticDeleteOptions): Promise<bo
   options.decorate?.(base);
 
   let settled = false;
+  const restoreNow = async () => {
+    await base.undo();
+    await options.afterRestore?.();
+  };
   const step: Undoable = {
     ...base,
     undo: async () => {
-      if (settled) {
-        await withOverlay(putBack, async () => {
-          await base.undo();
-          await afterRestore?.();
-        });
-        reapplyPendingOverlays();
-        return;
+      const run = settled
+        ? restoreNow
+        : async () => {
+            if (!(await control.settled)) return void useUndo.getState().withdraw(step);
+            await restoreNow();
+          };
+      if (!settled) {
+        settled = true;
+        control.undone = true;
+        control.stopOverlay();
+        putBack();
       }
-      settled = true;
-      control.undone = true;
-      control.stopOverlay();
-      putBack();
-      await withOverlay(putBack, async () => {
-        if (!(await control.settled)) {
-          useUndo.getState().withdraw(step);
-          return;
-        }
-        await base.undo();
-        await afterRestore?.();
-      });
-      reapplyPendingOverlays();
+      await withOverlay(putBack, run, overlayScopes);
+      reapplyPendingOverlays(overlayScopes);
     },
   };
   control.onRefused = () => useUndo.getState().withdraw(step);
@@ -102,11 +100,12 @@ async function runOptimisticDelete(options: OptimisticDeleteOptions): Promise<bo
     place,
     control,
     apply: () => {
-      beforeApply?.();
+      options.beforeApply?.();
       takeOut();
       useUndo.getState().push(step);
     },
     overlay: takeOut,
+    overlayScopes,
     revert: putBack,
     call: remove,
     problem: (error) => mutationProblem(place, error, retry),
@@ -128,9 +127,15 @@ export async function optimisticDeleteDocuments(
   const gone = new Set(live);
   const removed = before.filter((each) => gone.has(each.id));
   const takeOut = () =>
-    host.set((state) => ({ documents: state.documents.filter((each) => !gone.has(each.id)) }));
+    host.set((state) => {
+      if (!state.documents.some((each) => gone.has(each.id))) return state;
+      return { documents: state.documents.filter((each) => !gone.has(each.id)) };
+    });
   const putBack = () =>
-    host.set((state) => ({ documents: putBackInOrder(state.documents, removed, before) }));
+    host.set((state) => {
+      const next = putBackInOrder(state.documents, removed, before);
+      return next === state.documents ? state : { documents: next };
+    });
 
   const shown = first ? displayName(first) : "";
   const onDisk = host.get().linkedFolders.find((each) => each.id === first?.linkedFolderId);
@@ -141,6 +146,7 @@ export async function optimisticDeleteDocuments(
     beforeApply: () => host.flushDocumentUpdates(),
     takeOut,
     putBack,
+    overlayScopes: ["documents"],
     remove: () =>
       live.length > 1
         ? sayWhileSlow(
@@ -186,6 +192,7 @@ export async function optimisticDeleteMind(host: LibraryMutationHost, id: string
     putBack,
     remove: () => core.deleteMind(id),
     retry: () => optimisticDeleteMind(host, id),
+    overlayScopes: transcriptIds.size > 0 ? ["minds", "documents"] : ["minds"],
   });
 }
 
@@ -271,6 +278,7 @@ export async function optimisticDeleteFolder(
     remove: () => core.deleteLibraryGroup(folderId),
     afterRestore: () => host.get().refreshLibrary(),
     retry: () => optimisticDeleteFolder(host, folderId),
+    overlayScopes: priorMinds.size > 0 ? ["library", "minds"] : ["library"],
     decorate: (step) => {
       const { said } = step;
       const files = priorAssignments.filter((a) => listed.has(a.documentId)).length;
@@ -303,5 +311,6 @@ export async function optimisticDeleteCanvas(id: string): Promise<void> {
     putBack,
     remove: () => core.deleteCanvas(id),
     retry: () => optimisticDeleteCanvas(id),
+    overlayScopes: ["canvases"],
   });
 }

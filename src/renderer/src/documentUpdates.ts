@@ -28,6 +28,20 @@ export interface DocumentChanges {
  * removed one gone. Every other Document stays the same object; with nothing
  * to change, the list is the same array.
  */
+const withoutUpdatedAt = (doc: Document) => ({ ...doc, updatedAt: "" });
+
+/**
+ * Whether two Document snapshots show the same thing in the window. `updatedAt` bumps on
+ * background work and renames without changing what any view reads (`allItems.ts`), so ignoring it
+ * prevents a redundant full-list re-render when an optimistic rename or restore lands from core.
+ */
+export const sameDocument = (a: Document, b: Document): boolean =>
+  a === b ||
+  (a.id === b.id &&
+    a.name === b.name &&
+    a.status === b.status &&
+    JSON.stringify(withoutUpdatedAt(a)) === JSON.stringify(withoutUpdatedAt(b)));
+
 export function applyDocumentChanges(
   documents: readonly Document[],
   upserted: ReadonlyMap<string, Document>,
@@ -36,37 +50,55 @@ export function applyDocumentChanges(
   if (upserted.size === 0 && removed.size === 0) return documents as Document[];
   const placed = new Set<string>();
   const kept: Document[] = [];
+  let changedAny = false;
   for (const each of documents) {
-    if (removed.has(each.id)) continue;
+    if (removed.has(each.id)) {
+      changedAny = true;
+      continue;
+    }
     const changed = upserted.get(each.id);
-    if (changed) placed.add(each.id);
-    kept.push(changed ?? each);
+    if (changed) {
+      placed.add(each.id);
+      if (sameDocument(each, changed)) {
+        kept.push(each);
+      } else {
+        changedAny = true;
+        kept.push(changed);
+      }
+    } else {
+      kept.push(each);
+    }
   }
   const added = [...upserted.values()].filter((each) => !placed.has(each.id)).reverse();
-  return added.length > 0 ? [...added, ...kept] : kept;
+  if (added.length > 0) return [...added, ...kept];
+  return changedAny ? kept : (documents as Document[]);
 }
 
-/**
- * The Library with these Documents' assignments in place of theirs, and
- * those it didn't have yet at the end. The snapshot, and every assignment
- * that didn't change, stay the same objects when nothing changes.
- */
+const sameAssignment = (a: DocumentGroupAssignment, b: DocumentGroupAssignment): boolean =>
+  a === b || (a.documentId === b.documentId && a.groupId === b.groupId && a.source === b.source);
+
 export function applyAssignments(
   library: LibrarySnapshot,
   assignments: ReadonlyMap<string, DocumentGroupAssignment>,
 ): LibrarySnapshot {
   if (assignments.size === 0) return library;
   const placed = new Set<string>();
+  let changedAny = false;
   const next = library.assignments.map((each) => {
     const changed = assignments.get(each.documentId);
     if (!changed) return each;
     placed.add(each.documentId);
+    if (sameAssignment(each, changed)) return each;
+    changedAny = true;
     return changed;
   });
   for (const [documentId, changed] of assignments) {
-    if (!placed.has(documentId)) next.push(changed);
+    if (!placed.has(documentId)) {
+      changedAny = true;
+      next.push(changed);
+    }
   }
-  return { ...library, assignments: next };
+  return changedAny ? { ...library, assignments: next } : library;
 }
 
 /** When to update the store: a timer, so the tests can drive it. */

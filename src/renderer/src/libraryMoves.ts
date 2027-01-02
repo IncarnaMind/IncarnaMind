@@ -22,6 +22,7 @@ import {
   createMutationControl,
   mutate,
   mutationProblem,
+  type OverlayScope,
   readAgainOnceQuiet,
   startOf,
 } from "./mutate";
@@ -64,11 +65,21 @@ async function runMove(
   const restoreLocally = () => {
     const { mindFolders, assignments } = origins();
     host.set((state) => {
-      const nextMinds = state.minds.map((mind) =>
-        mindFolders.has(mind.id) ? { ...mind, folderId: mindFolders.get(mind.id) ?? null } : mind,
-      );
+      const mindsChanged =
+        mindFolders.size > 0 &&
+        state.minds.some(
+          (mind) =>
+            mindFolders.has(mind.id) && mind.folderId !== (mindFolders.get(mind.id) ?? null),
+        );
+      const nextMinds = mindsChanged
+        ? state.minds.map((mind) =>
+            mindFolders.has(mind.id)
+              ? { ...mind, folderId: mindFolders.get(mind.id) ?? null }
+              : mind,
+          )
+        : state.minds;
       if (!state.library || documentIds.length === 0) {
-        return { minds: nextMinds, library: state.library };
+        return mindsChanged ? { minds: nextMinds, library: state.library } : state;
       }
       const docSet = new Set(documentIds);
       const kept = state.library.assignments.filter((each) => !docSet.has(each.documentId));
@@ -83,9 +94,18 @@ async function runMove(
   const send = async () => {
     done = await core.moveToFolder({ ...itemsOf(moving), folderId });
   };
+  const moveScopes: readonly OverlayScope[] =
+    documentIds.length > 0
+      ? moving.mindIds.length > 0
+        ? ["minds", "library"]
+        : ["library"]
+      : ["minds"];
   const applyMoveLocally = () => {
     host.flushDocumentUpdates();
-    host.set((state) => movedLocally(state, moving, folderId));
+    host.set((state) => {
+      const next = movedLocally(state, moving, folderId);
+      return next.minds === state.minds && next.library === state.library ? state : next;
+    });
   };
 
   const step = changeStep(control, {
@@ -121,6 +141,7 @@ async function runMove(
       }
     },
     sendAfter: send,
+    overlayScopes: moveScopes,
   });
 
   const dropped = host.invalidateLibraryRefresh();
@@ -132,6 +153,7 @@ async function runMove(
       useUndo.getState().push(step);
     },
     overlay: applyMoveLocally,
+    overlayScopes: moveScopes,
     revert: restoreLocally,
     call: send,
     problem: (error) =>
@@ -143,18 +165,23 @@ async function runMove(
 }
 
 const setGroupParents = (host: LibraryMutationHost, updates: ReadonlyMap<string, string | null>) =>
-  host.set((state) =>
-    state.library
-      ? {
-          library: {
-            ...state.library,
-            groups: state.library.groups.map((group) =>
-              updates.has(group.id) ? { ...group, parentId: updates.get(group.id) ?? null } : group,
-            ),
-          },
-        }
-      : {},
-  );
+  host.set((state) => {
+    if (
+      !state.library?.groups.some(
+        (group) => updates.has(group.id) && group.parentId !== (updates.get(group.id) ?? null),
+      )
+    ) {
+      return state;
+    }
+    return {
+      library: {
+        ...state.library,
+        groups: state.library.groups.map((group) =>
+          updates.has(group.id) ? { ...group, parentId: updates.get(group.id) ?? null } : group,
+        ),
+      },
+    };
+  });
 
 /** Optimistically moves Folders to a new parent (or top level), with instant Undo/Redo. */
 export async function optimisticMoveFolders(
@@ -232,6 +259,7 @@ export async function optimisticMoveFolders(
       await core.moveLibraryGroups(used.map((f) => ({ id: f.id, parentId })));
       await host.get().refreshLibrary();
     },
+    overlayScopes: ["library"],
   });
 
   const dropped = host.invalidateLibraryRefresh();
@@ -243,6 +271,7 @@ export async function optimisticMoveFolders(
       useUndo.getState().push(step);
     },
     overlay: showAfter,
+    overlayScopes: ["library"],
     revert: showBefore,
     call: async () => {
       const went = new Set(

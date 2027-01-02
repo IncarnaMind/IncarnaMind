@@ -119,7 +119,7 @@ You don't need an account. IncarnaMind reads your files where they are and chang
 | Meeting audio | Transcribed on your computer, unless you choose a cloud service |
 | Optional cloud services (cloud transcription, cloud search, reranking, checking references, finding papers, calendars, installing Claude Code) | Only after you say yes |
 | Usage data and crash reports | Test builds send usage data until you turn it off; release builds don't unless you turn it on. Crash reports only if you turn them on. Never with your files |
-| API keys | Your system's secure storage |
+| API keys | Your system's secure storage. On Linux without a keyring, you can choose storage that is effectively plain text instead |
 
 What your AI's service keeps depends on your plan and settings there; IncarnaMind can't control it. Only for a model set up in an earlier version does IncarnaMind ask the provider, where it offers the choice, not to keep your requests. What each one sends, and how to turn it off, is in [docs/privacy.md](docs/privacy.md) and **Settings → Privacy**. For client work, read the [client data statement](docs/client-data-statement.md).
 
@@ -133,7 +133,7 @@ What your AI's service keeps depends on your plan and settings there; IncarnaMin
 - **Does it work offline?** Reading files, search and transcribing on your computer do, once their models are downloaded. Asking and checks need your AI.
 - **Can I use it on client documents?** Your files stay on your computer, and only the AI you connected and the services you allow receive anything. Read the [client data statement](docs/client-data-statement.md) first.
 - **Will it change my files?** Only when you edit a deck in it by hand or confirm a change your AI proposes to one. IncarnaMind keeps the file as it was first, so you can put it back. Everything else goes only to its own data folder and the files you export. An AI you ask in a note also has tools of its own, which follow your settings for that AI.
-- **How do I back up?** Copy the data folder. It holds your Notes, the search index, your settings and, for 14 days, a record of what your own AI was sent and read. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".
+- **How do I back up?** Copy the data folder. It holds your Notes, the search index, your settings and a record of what Claude Code, Codex and OpenCode were sent and read in Note requests, and of background checks. That record is deleted after 14 days without an update. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".
 
 </details>
 

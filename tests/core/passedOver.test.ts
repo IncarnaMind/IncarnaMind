@@ -528,7 +528,7 @@ test.each([
 test.each([
   {
     language: "en" as const,
-    wordCard: "Not read: headers",
+    wordCard: "Not read: page headers",
     deckCard: "Not read: slide footers",
     chartCard: "Not read: 1 chart sheet",
     formulaCard: "Not read: 1 formula result that couldn’t be worked out",

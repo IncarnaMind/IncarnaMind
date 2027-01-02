@@ -373,7 +373,7 @@ test.each([
       (key, params) => translate(language as "en" | "zh-CN", key, params),
       language as "en" | "zh-CN",
     );
-    expect(placeWords).toBe(language === "en" ? "footers" : "页脚");
+    expect(placeWords).toBe(language === "en" ? "page footers" : "页脚");
     const { readdir, readFile } = await import("node:fs/promises");
     const out = await createTempDataFolder();
     await core.setOutputLocation(out);

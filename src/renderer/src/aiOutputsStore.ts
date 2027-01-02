@@ -14,7 +14,7 @@ interface AiOutputsState {
 
 let inFlight = 0;
 
-export const useAiOutputsStore = create<AiOutputsState>((set) => ({
+export const useAiOutputsStore = create<AiOutputsState>((set, get) => ({
   items: [],
   loaded: false,
   failed: false,
@@ -25,6 +25,15 @@ export const useAiOutputsStore = create<AiOutputsState>((set) => ({
     try {
       const next = await core.listAiOutputs();
       if (seq !== inFlight) return;
+      const prev = get();
+      if (
+        prev.loaded &&
+        !prev.failed &&
+        prev.items.length === next.length &&
+        (next.length === 0 || JSON.stringify(prev.items) === JSON.stringify(next))
+      ) {
+        return;
+      }
       set({ items: next, loaded: true, failed: false });
     } catch (error) {
       if (seq !== inFlight) return;
