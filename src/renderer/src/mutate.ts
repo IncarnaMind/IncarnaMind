@@ -291,14 +291,19 @@ export function startOf<T>(key: string, shown: T, control: MutationControl): () 
 /** Re-applies active in-flight optimistic overlays matching `scope` (or all when omitted). */
 export function reapplyPendingOverlays(scope?: OverlayScope | readonly OverlayScope[]): void {
   if (activeOverlays.size === 0) return;
-  const matches = (entry: ActiveOverlay) =>
-    !scope ||
-    !entry.scopes ||
-    (typeof scope === "string"
-      ? entry.scopes.includes(scope)
-      : scope.some((each) => entry.scopes?.includes(each)));
+  if (!scope) {
+    for (const entry of activeOverlays) entry.apply();
+    return;
+  }
+  // A matching overlay may also write another list, so expand `touched` as we go to keep later
+  // overlays on that list in registration order.
+  const touched = new Set<OverlayScope>(typeof scope === "string" ? [scope] : scope);
+  let all = false;
   for (const entry of activeOverlays) {
-    if (matches(entry)) entry.apply();
+    if (!all && entry.scopes && !entry.scopes.some((each) => touched.has(each))) continue;
+    entry.apply();
+    if (!entry.scopes) all = true;
+    else for (const each of entry.scopes) touched.add(each);
   }
 }
 

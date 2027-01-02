@@ -290,6 +290,33 @@ describe("mutate", () => {
     await Promise.all([p1, p2]);
   });
 
+  test("scoped reapplyPendingOverlays preserves order when a matched overlay writes another list", async () => {
+    const order: string[] = [];
+    const call1 = deferred<void>();
+    const call2 = deferred<void>();
+    const p1 = mutate({
+      apply: () => undefined,
+      overlay: () => order.push("mixed"),
+      overlayScopes: ["minds", "library"],
+      revert: () => undefined,
+      call: () => call1.promise,
+    });
+    const p2 = mutate({
+      apply: () => undefined,
+      overlay: () => order.push("minds-only"),
+      overlayScopes: ["minds"],
+      revert: () => undefined,
+      call: () => call2.promise,
+    });
+
+    reapplyPendingOverlays("library");
+    expect(order).toEqual(["mixed", "minds-only"]);
+
+    call1.resolve(undefined);
+    call2.resolve(undefined);
+    await Promise.all([p1, p2]);
+  });
+
   test("non-retryable InvalidInputError offers Dismiss instead of Try again", () => {
     const err = Object.assign(new Error("A Document’s name can’t be longer than 500 characters."), {
       name: "InvalidInputError",
