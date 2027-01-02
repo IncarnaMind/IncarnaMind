@@ -17,7 +17,7 @@ export const messages = {
   "deleted.empty": "Nothing was deleted in the last 30 days.",
   "deleted.emptyAction": "Empty Recently deleted…",
   "deleted.intro":
-    "Unless deleted sooner, kept 30 days; removal is tried at next start. Files on disk stay.",
+    "After 30 days, the app tries to delete them at its next start. Files on disk aren’t touched.",
   "deleted.kind.canvas": "Canvas",
   "deleted.kind.conversation": "Conversation",
   "deleted.kind.document": "Document",

@@ -18,8 +18,7 @@ export const messages = {
   "deleted.deletePermanently.count": "彻底删除 {count} 项…",
   "deleted.empty": "回收站是空的。",
   "deleted.emptyAction": "清空回收站…",
-  "deleted.intro":
-    "未提前彻底删除的内容至少保留 30 天，之后在应用下次启动时尝试删除。磁盘上的文件不受影响。",
+  "deleted.intro": "满 30 天后，应用会在下次启动时尝试彻底删除。磁盘上的文件不受影响。",
   "deleted.kind.canvas": "页面",
   "deleted.kind.conversation": "对话",
   "deleted.kind.document": "文档",
