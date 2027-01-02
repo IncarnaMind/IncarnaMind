@@ -17,6 +17,7 @@ import { emptyHealth } from "../../../shared/emptyHealth";
 import { keptBinding } from "../../../shared/figureRuns";
 import { useAppStore } from "../store";
 import { useKeptInsideOf } from "../turnWall";
+import { appliedLineKey } from "./appliedEditLine";
 import { goneCitationPositions, onCitationLooksChange } from "./citationLooks";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { type NoteHealth as Health, noteHealth } from "./healthCounts";
@@ -206,6 +207,7 @@ export function useHealth(
     };
     let lastClaims = shownClaims(editor.state);
     let lastKept = keptSpans(editor.state);
+    let lastRemoteCountAt = 0;
     const later = () => {
       seen.current += 1;
       clearTimeout(timer);
@@ -217,8 +219,20 @@ export function useHealth(
       const changed = transaction.docChanged || nextClaims !== lastClaims || nextKept !== lastKept;
       lastClaims = nextClaims;
       lastKept = nextKept;
-      if (shouldCountHealthNow(transaction, { running, changed })) countNow();
-      else if (changed) later();
+      if (shouldCountHealthNow(transaction, { running, changed })) {
+        const isStreamingRemote =
+          transaction.getMeta(appliedLineKey) === undefined &&
+          Boolean(transaction.getMeta(ySyncPluginKey));
+        const now = Date.now();
+        if (isStreamingRemote && now - lastRemoteCountAt < COUNT_IDLE_MS) {
+          later();
+        } else {
+          if (isStreamingRemote) lastRemoteCountAt = now;
+          countNow();
+        }
+      } else if (changed) {
+        later();
+      }
     };
     const onAfterTransaction = (tr: Y.Transaction) => {
       if (tr.origin === ySyncPluginKey) return;

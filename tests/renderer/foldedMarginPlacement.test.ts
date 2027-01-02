@@ -33,6 +33,7 @@ import {
   startOfSentence,
 } from "../../src/renderer/src/editor/marginMarks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { checkForFootnote } from "../../src/shared/footnoteChecks";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { Q1 } from "../helpers/calculatedCharts";
 
@@ -581,7 +582,9 @@ function buildEightCaseDoc(): JSONContent {
   const cCiteAtEnd = makeCheck("case-3b-cite-at-end", "Tides peaked in April");
   const cFootnoteMid = makeCheck("case-4a-footnote-mid", "Depths were measured at noon.");
   const cFootnoteEnd = makeCheck("case-4b-footnote-end", "Depths held steady");
-  const cFootnoteInside = makeCheck("case-4c-footnote-inner", "Measured by lead line.");
+  const cFootnoteInside = checkForFootnote(
+    makeCheck("case-4c-footnote-inner", "Measured by lead line."),
+  );
   const cFigureMid = makeCheck("case-5a-figure-mid", "Growth hit 18% this quarter.");
   const cFigureEnd = makeCheck("case-5b-figure-end", "Growth hit 24%");
   const cBoldMid = makeCheck("case-6-bold-mid", "The western quay opened on Monday.");
@@ -591,6 +594,7 @@ function buildEightCaseDoc(): JSONContent {
   );
   const cTableCell = makeCheck("case-8-table-cell", "Berth four handled cargo on Tuesday.");
   const cSplit = makeCheck("case-9-split", "First half after Enter. Second half after Enter.");
+  const cSplitExcluded = makeCheck("case-10-split-excluded", "First half kept after Enter.");
 
   return {
     type: "doc",
@@ -730,6 +734,17 @@ function buildEightCaseDoc(): JSONContent {
         attrs: { blockId: "b-9b" },
         content: [checkedText("Second half after Enter.", cSplit)],
       },
+      // 10. Check split by Enter where the later Block only names its cited Document (excluded from shownClaims)
+      {
+        type: "paragraph",
+        attrs: { blockId: "b-10a" },
+        content: [checkedText("First half kept after Enter.", cSplitExcluded)],
+      },
+      {
+        type: "paragraph",
+        attrs: { blockId: "b-10b" },
+        content: [checkedText("Harbour report", cSplitExcluded), citationNode("Harbour report")],
+      },
     ],
   };
 }
@@ -821,6 +836,15 @@ describe("folded-margin check mark placement across all 8 inline cases", () => {
       };
 
       // 1. Full pass (!keepBoxes with > 8 claims)
+      const initialClaims = shownClaims(ed.state);
+      expect(
+        initialClaims.some((c) => c.check.id === "case-4c-footnote-inner"),
+        "inner footnote check must be present in shownClaims",
+      ).toBe(true);
+      expect(
+        initialClaims.filter((c) => c.check.id === "case-10-split-excluded").length,
+        "later source-name-only Block must be excluded from shownClaims",
+      ).toBe(1);
       verifyAll("full-measure");
 
       // 2. Verify case-7 truly wrapped onto 3 lines (endOfSentence.top is 2 line heights below start)

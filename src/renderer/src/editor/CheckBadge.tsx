@@ -515,9 +515,11 @@ function BadgeFrame({
   const open = useChecks((state) => state.cardOpen[place] === true);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   // From the button at the Note's top right (#3677) the card opens down, hanging from its top
-  // edge. Only read while the card is open so background updates never force layout (#3943).
-  const fromTop =
-    open && anchor !== null && anchor.getBoundingClientRect().top < window.innerHeight / 2;
+  // edge. Read once when the card opens so progress ticks never force layout during render (#3943).
+  const fromTop = useMemo(
+    () => open && anchor !== null && anchor.getBoundingClientRect().top < window.innerHeight / 2,
+    [open, anchor],
+  );
   // The card takes its first paint's height, so what lands later never moves what is above it;
   // content beyond that room scrolls, and the next open fits the result (#2313).
   const [heldHeight, setHeldHeight] = useState<number | null>(null);

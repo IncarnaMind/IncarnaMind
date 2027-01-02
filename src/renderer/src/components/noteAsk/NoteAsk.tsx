@@ -70,7 +70,7 @@ import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, NoteAskSendProblem, unaskingModeOf } from "./NoteAskPill";
 import { NoteAskStarters } from "./NoteAskStarters";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
-import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
+import { drawnNoteAskBox, noteScrollerOf, observeFootHeight } from "./noteAskBox";
 import {
   cachedTurnsForFoot,
   findThisNoteRunningAsk,
@@ -445,9 +445,13 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // nothing in the Note moves; a press on the Note outside it folds it.
   const foot = useRef<HTMLDivElement>(null);
   const folded = useRef<number | null>(null);
+  const footMounted = upward || !columnOpenWindow || slot === null;
   useLayoutEffect(() => {
-    if (!floating && foot.current) folded.current = foot.current.offsetHeight;
-  });
+    if (floating || !footMounted || !foot.current) return;
+    return observeFootHeight(foot.current, (height) => {
+      folded.current = height;
+    });
+  }, [floating, footMounted]);
   const toggle = () => setColumnOpen(!open);
 
   // Grown over the Note's foot, it gives the Note's end as much more room, so the Note's last line

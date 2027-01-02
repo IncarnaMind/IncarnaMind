@@ -8,6 +8,8 @@ const named = (sentence: string) =>
 describe("the clauses a sentence names", () => {
   it.each([
     ["Clauses 4 and 5 continue after this agreement ends.", ["clause 4", "clause 5"]],
+    ["_Clause 4_ applies.", ["clause 4"]],
+    ["Ｃｌａｕｓｅ　４ applies.", ["clause 4"]],
     ["Either party may end this agreement for a breach of clause 5.", ["clause 5"]],
     ["The fee in Section 2.3 is payable.", ["section 2.3"]],
     ["As § 7 says, clause 4(a) and Annex B apply.", ["section 7", "clause 4", "annex B"]],

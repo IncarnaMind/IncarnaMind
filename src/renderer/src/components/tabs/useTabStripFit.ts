@@ -74,7 +74,7 @@ export function useTabStripFit(
       const leadNow = shown === 0 ? START_GAP : 0;
       const bring = reveal ? shown : keep;
       const outcome =
-        tryCachedStripFit(lastFit, element, band, controlsEl, tabs, leadNow, was, bring) ??
+        tryCachedStripFit(lastFit, element, band, controlsEl, tabs, shown, leadNow, was, bring) ??
         fitStripLayout(element, spare, band, controlsEl, tabs, shown, was, bring);
       lastFit = outcome.cache;
       setHidden((current) => (current === outcome.hiding ? current : outcome.hiding));
@@ -182,7 +182,7 @@ export function useTabStripFit(
     let observedControls: Element | null = null;
     const filled = new MutationObserver(() => {
       watchControls();
-      if (wheelTimer === undefined) refit();
+      if (wheelTimer === undefined) placeLater();
     });
     const watchControls = () => {
       const next = band.querySelector('[data-testid="note-controls"]');
