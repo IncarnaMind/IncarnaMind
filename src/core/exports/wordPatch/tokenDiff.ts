@@ -32,7 +32,7 @@ interface WordDiffCost {
 }
 
 const costBetter = (a: WordDiffCost, b: WordDiffCost): boolean =>
-  a.wordInserts < b.wordInserts || (a.wordInserts === b.wordInserts && a.total < b.total);
+  (a.wordInserts === 0) === (b.wordInserts === 0) ? a.total < b.total : a.wordInserts === 0;
 
 /** Word-level edit-distance scorer against `now` for `resolvedAway`. */
 function wordDiffCostAgainst(
@@ -126,7 +126,7 @@ export function resolvedAway(
       return cost();
     };
     const allAccepted = all(true);
-    if (!costBetter(all(false), allAccepted)) all(true);
+    if (costBetter(allAccepted, all(false))) all(true);
     // Each change weighed on its own costs two comparisons of the paragraph: only for a few.
     if (ids.size <= GREEDY_CHANGES) {
       for (const id of ids) {

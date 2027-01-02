@@ -1130,6 +1130,64 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
     }
   });
 
+  test("resolving a tracked sentence and typing a new one sharing a word keeps one clean insertion", async () => {
+    const cases = [
+      {
+        label: "accepted deletion sharing 'the'",
+        base: "Rent is due monthly. ",
+        change: tracked(
+          "del",
+          10,
+          "Dana Kim",
+          "The tenant pays the service charge on the first day of the month.",
+        ),
+        how: "accept" as const,
+        typed: "Interest runs from the due date.",
+      },
+      {
+        label: "refused insertion sharing 'the'",
+        base: "Rent is due monthly. ",
+        change: tracked(
+          "ins",
+          10,
+          "Dana Kim",
+          "The tenant pays the service charge on the first day of the month.",
+        ),
+        how: "reject" as const,
+        typed: "Interest runs from the due date.",
+      },
+      {
+        label: "accepted deletion in Chinese sharing 的",
+        base: "租金按月支付。",
+        change: tracked("del", 10, "Dana Kim", "租户应在每月第一天支付服务费的全部金额。"),
+        how: "accept" as const,
+        typed: "逾期的利息从到期日起算。",
+      },
+    ];
+    for (const each of cases) {
+      const { core, mindId, client } = await openWordBody(paragraph(run(each.base) + each.change));
+      try {
+        await resolveChanges(client, each.how);
+        const text = allTexts(client.blocks)[0];
+        expect(text, each.label).toBeDefined();
+        client.doc.transact(() => text?.insert(text.length, each.typed), "editor");
+        await client.settled();
+
+        const { data } = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+        const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+        const insertions = descendants(parseXml(xml), "w:ins").map((el) =>
+          xml.slice(el.start ?? 0, el.end ?? 0).replace(/<[^>]+>/g, ""),
+        );
+        expect(insertions, each.label).toEqual([each.typed]);
+        expect(descendants(parseXml(xml), "w:del"), each.label).toHaveLength(0);
+        expect(acceptedParagraphs(xml), each.label).toEqual([each.base + each.typed]);
+        expect(rejectedParagraphs(xml), each.label).toEqual([each.base]);
+      } finally {
+        core.close();
+      }
+    }
+  });
+
   test("untouched cell at the intersection of a Word-tracked row and column keeps its revision ids verbatim", async () => {
     const ROBIN = 'w:author="Robin Vale" w:date="2026-10-02T09:00:00Z"';
     const insPara = (pId: number, tId: number, val: string) =>
