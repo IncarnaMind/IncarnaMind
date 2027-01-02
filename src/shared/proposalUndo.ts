@@ -6,7 +6,7 @@ import {
   type ProposalAttribute,
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
-import { gridOf } from "./proposals";
+import { gridOf, holdsContent } from "./proposals";
 import { layoutGrid } from "./tableRows";
 import { type ColumnStepPlan, finishColumnUndo, recordColumnStep } from "./tableUndoColumn";
 import { alignRestoredMerges, trackRelocatedRows } from "./tableUndoMerge";
@@ -63,8 +63,9 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
       for (const [r, rowEl] of rows.entries()) {
         const rowGrid = grid[r];
         if (!rowGrid || !restored.has(rowEl)) continue;
+        const cells = xmlChildren(rowEl);
         const drop = rowGrid.cells.flatMap((cell, c) =>
-          !cell.filled &&
+          !(cells[c] && holdsContent(cells[c])) &&
           cell.span === 1 &&
           isCellInsert(rowGrid.ref, cell.ref) &&
           !baseIds.has(cell.ref.id)
@@ -80,7 +81,6 @@ function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.
           (widths[r] ?? 0) - drop.length + missing.length !== baseWidth
         )
           continue;
-        const cells = xmlChildren(rowEl);
         for (const c of drop.reverse()) {
           const at = cells[c] ? rowEl.toArray().indexOf(cells[c]) : -1;
           if (at >= 0) rowEl.delete(at, 1);
@@ -249,12 +249,13 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
-    const prevRedoTop = isUndo ? manager.redoStack.at(-1) : undefined;
+    const nextStep = stack.at(-1);
+    const prevOppositeTop = isUndo ? manager.redoStack.at(-1) : manager.undoStack.at(-1);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
     const columnPlans = new Map<Y.XmlElement, ColumnStepPlan>();
     const onAfter = (tr: Y.Transaction) => {
-      if (tr.origin === manager) recordColumnStep(tr, isUndo, columnPlans);
+      if (tr.origin === manager) recordColumnStep(tr, nextStep, columnPlans);
       for (const target of tr.changed.keys()) {
         if (target instanceof Y.XmlText) {
           const spans = restoredSpansOf(target, tr.beforeState);
@@ -282,7 +283,7 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
-      finishColumnUndo(manager.doc, manager, isUndo, applied, prevRedoTop, columnPlans);
+      finishColumnUndo(manager.doc, manager, isUndo, applied, prevOppositeTop, columnPlans);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };

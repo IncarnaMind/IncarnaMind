@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
+import { isUserFilledJsonCell } from "../../../shared/cellContent";
 import { proposalRequestOf, readProposalAttribute } from "../../../shared/proposals";
 import { PROPOSAL_ATTRIBUTE, WORD_CHANGE_ID } from "../../api";
 import { isWordChange, type Pendings, type ReviewReading } from "../../mindText";
@@ -227,7 +228,10 @@ export function cellHasTyped(
     }
     const key = inner.key && host.basedOf(inner.key) ? inner.key : null;
     if (!key) {
-      if (cellPending.inserted && !isWordChange(cellPending.inserted)) continue;
+      if (cellPending.inserted && !isWordChange(cellPending.inserted)) {
+        if (isUserFilledJsonCell(inner.node, true)) return true;
+        continue;
+      }
       if (
         host
           .rawTokensOf(inner.node)

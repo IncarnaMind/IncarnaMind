@@ -25,7 +25,7 @@ import { withProposalUndo } from "../../src/shared/proposalUndo";
 import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { unzip } from "../helpers/docx";
-import type { MindClient } from "../helpers/mindClient";
+import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, readMind } from "../helpers/minds";
 import { paragraph, wordFile, table as wordTable } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
@@ -408,7 +408,7 @@ describe("Group 1: Undo/Redo of a User-added column beside AI-suggested rows (#5
     }
   }, 20_000);
 
-  test("leaves a suggested row alone when its cell holds User-typed, claimed, or commented words", async () => {
+  test("keeps a suggested row cell with User-typed, claimed, or commented words and pads other rows", async () => {
     for (const mode of ["typed", "claimed", "commented"] as const) {
       const ctx = await openWordTable(wordTable(BASE_ROWS) + paragraph("After."));
       try {
@@ -435,13 +435,31 @@ describe("Group 1: Undo/Redo of a User-added column beside AI-suggested rows (#5
         }, "agent");
 
         ctx.undo.undo();
-        expect(noteTableWidths(ctx.client), mode).toEqual([3, 3, 3, 4]);
+        expect(noteTableWidths(ctx.client), mode).toEqual([4, 4, 4, 4]);
+        expect(noteTableRows(ctx.client).slice(0, 3), mode).toEqual([
+          ["Item", "2024", "2025", ""],
+          ["North", "10", "12", ""],
+          ["South", "20", "24", ""],
+        ]);
         expect(noteTableRows(ctx.client)[3]?.[3], mode).toContain("42");
+
+        ctx.undo.redo();
+        expect(noteTableWidths(ctx.client), `${mode} redo`).toEqual([4, 4, 4, 4]);
+        expect(noteTableRows(ctx.client).slice(0, 3), `${mode} redo`).toEqual([
+          ["Item", "2024", "2025", "2026"],
+          ["North", "10", "12", "15"],
+          ["South", "20", "24", "28"],
+        ]);
+        expect(noteTableRows(ctx.client)[3]?.[3], `${mode} redo`).toContain("42");
+
+        ctx.undo.undo();
+        expect(noteTableWidths(ctx.client), `${mode} undo2`).toEqual([4, 4, 4, 4]);
+        expect(noteTableRows(ctx.client)[3]?.[3], `${mode} undo2`).toContain("42");
       } finally {
         ctx.core.close();
       }
     }
-  }, 25_000);
+  }, 30_000);
 
   test("leaves a suggested row alone when it was accepted before Undo", async () => {
     const ctx = await openWordTable(wordTable(BASE_ROWS) + paragraph("After."));
@@ -743,4 +761,202 @@ describe("Groups 3 & 4: imported <w:cellIns> columns with deleted or revived row
       ctx.core.close();
     }
   }, 20_000);
+});
+
+function cellInsTableXml(): string {
+  const author = 'w:author="Chen Wei" w:date="2026-10-02T09:00:00Z"';
+  const tc = (text: string, insId?: number) => {
+    const run = `<w:r><w:t>${text}</w:t></w:r>`;
+    const body = insId ? `<w:ins w:id="${insId + 100}" ${author}>${run}</w:ins>` : run;
+    return `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${insId ? `<w:cellIns w:id="${insId}" ${author}/>` : ""}</w:tcPr><w:p>${body}</w:p></w:tc>`;
+  };
+  return (
+    `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>` +
+    `<w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>` +
+    `<w:tr>${tc("Revenue")}${tc("42,511")}${tc("78,012", 10)}</w:tr>` +
+    `<w:tr>${tc("Harbour")}${tc("85,373")}${tc("65,837", 11)}</w:tr>` +
+    `<w:tr>${tc("Winter")}${tc("99,304")}${tc("95,935", 12)}</w:tr>` +
+    `</w:tbl>`
+  );
+}
+
+describe("Undo/Redo of a refused column beside an AI waiting row", () => {
+  test("stays uniform through Undo and Redo three times back and forth and exports uniformly", async () => {
+    const ctx = await openWordTable(cellInsTableXml() + paragraph("After."));
+    try {
+      expect(noteTableWidths(ctx.client)).toEqual([3, 3, 3]);
+      ctx.client.doc.transact(() => resolveProposals(ctx.client.blocks, () => true, "reject"));
+      expect(noteTableWidths(ctx.client)).toEqual([2, 2, 2]);
+
+      suggestTable(ctx.client, [
+        ["Revenue", "42,511"],
+        ["Harbour", "85,373"],
+        ["Winter", "99,304"],
+        ["East", "40,947"],
+      ]);
+      expect(noteTableWidths(ctx.client)).toEqual([2, 2, 2, 2]);
+
+      for (let cycle = 1; cycle <= 3; cycle++) {
+        ctx.undo.undo();
+        expect(noteTableWidths(ctx.client), `undo ${cycle}`).toEqual([3, 3, 3, 3]);
+        expect(noteTableRows(ctx.client)[3], `undo ${cycle}`).toEqual(["East", "40,947", ""]);
+
+        ctx.undo.redo();
+        expect(noteTableWidths(ctx.client), `redo ${cycle}`).toEqual([2, 2, 2, 2]);
+        expect(noteTableRows(ctx.client)[3], `redo ${cycle}`).toEqual(["East", "40,947"]);
+      }
+
+      ctx.undo.undo();
+      await ctx.client.settled();
+      expect(noteTableWidths(ctx.client)).toEqual([3, 3, 3, 3]);
+      for (const opts of [
+        { format: "docx" as const },
+        { format: "docx" as const, trackChanges: true },
+        { format: "docx" as const, includeMyComments: true, markAiText: true },
+      ]) {
+        const { data } = await ctx.core.exportMind(ctx.id, opts);
+        assertUniformWordExport(data);
+      }
+    } finally {
+      ctx.core.close();
+    }
+  }, 30_000);
+
+  test("never trims a padded cell holding User words or a comment on Redo and pads other rows", async () => {
+    for (const mode of ["typed", "commented"] as const) {
+      const ctx = await openWordTable(cellInsTableXml() + paragraph("After."));
+      try {
+        ctx.client.doc.transact(() => resolveProposals(ctx.client.blocks, () => true, "reject"));
+        suggestTable(ctx.client, [
+          ["Revenue", "42,511"],
+          ["Harbour", "85,373"],
+          ["Winter", "99,304"],
+          ["East", "40,947"],
+        ]);
+
+        ctx.undo.undo();
+        expect(noteTableWidths(ctx.client)).toEqual([3, 3, 3, 3]);
+
+        // Put User words or a comment into the AI row's padded cell (not on this UndoManager's stack).
+        ctx.client.doc.transact(() => {
+          const sugRow = atIndex(yRows(yTable(ctx.client)), 3, "suggested row");
+          const cell = atIndex(yCells(sugRow), 2, "padded cell");
+          const para = cell.toArray()[0] as Y.XmlElement;
+          const text = new Y.XmlText();
+          para.insert(0, [text]);
+          if (mode === "typed") {
+            text.insert(0, "verified");
+          } else {
+            text.insert(0, "note", {
+              [GENERATED_MARK]: {},
+              [markKeyOf(COMMENT_MARK, "c-1")]: { id: "c-1" },
+            });
+          }
+        }, "agent");
+
+        for (let cycle = 1; cycle <= 3; cycle++) {
+          ctx.undo.redo();
+          expect(noteTableWidths(ctx.client), `${mode} redo ${cycle}`).toEqual([3, 3, 3, 3]);
+          expect(noteTableRows(ctx.client).slice(0, 3), `${mode} redo ${cycle}`).toEqual([
+            ["Revenue", "42,511", ""],
+            ["Harbour", "85,373", ""],
+            ["Winter", "99,304", ""],
+          ]);
+          expect(noteTableRows(ctx.client)[3]?.[2], `${mode} redo ${cycle}`).toBe(
+            mode === "typed" ? "verified" : "note",
+          );
+
+          ctx.undo.undo();
+          expect(noteTableWidths(ctx.client), `${mode} undo ${cycle}`).toEqual([3, 3, 3, 3]);
+          expect(noteTableRows(ctx.client).slice(0, 3), `${mode} undo ${cycle}`).toEqual([
+            ["Revenue", "42,511", "78,012"],
+            ["Harbour", "85,373", "65,837"],
+            ["Winter", "99,304", "95,935"],
+          ]);
+          expect(noteTableRows(ctx.client)[3]?.[2], `${mode} undo ${cycle}`).toBe(
+            mode === "typed" ? "verified" : "note",
+          );
+        }
+
+        await ctx.client.settled();
+        const { data } = await ctx.core.exportMind(ctx.id, { format: "docx", trackChanges: true });
+        assertUniformWordExport(data);
+      } finally {
+        ctx.core.close();
+      }
+    }
+  }, 30_000);
+
+  test("keeps a second window on the same Note uniform through Undo/Redo and remote typing", async () => {
+    const ctx = await openWordTable(cellInsTableXml() + paragraph("After."));
+    const win2 = await connectToMind(ctx.core, ctx.id);
+    try {
+      ctx.client.doc.transact(() => resolveProposals(ctx.client.blocks, () => true, "reject"));
+      await ctx.client.settled();
+      await win2.settled();
+      expect(noteTableWidths(win2)).toEqual([2, 2, 2]);
+
+      suggestTable(ctx.client, [
+        ["Revenue", "42,511"],
+        ["Harbour", "85,373"],
+        ["Winter", "99,304"],
+        ["East", "40,947"],
+      ]);
+      await ctx.client.settled();
+      await win2.settled();
+      expect(noteTableWidths(win2)).toEqual([2, 2, 2, 2]);
+
+      for (let cycle = 1; cycle <= 3; cycle++) {
+        ctx.undo.undo();
+        await ctx.client.settled();
+        await win2.settled();
+        expect(noteTableWidths(ctx.client), `win1 undo ${cycle}`).toEqual([3, 3, 3, 3]);
+        expect(noteTableWidths(win2), `win2 undo ${cycle}`).toEqual([3, 3, 3, 3]);
+
+        ctx.undo.redo();
+        await ctx.client.settled();
+        await win2.settled();
+        expect(noteTableWidths(ctx.client), `win1 redo ${cycle}`).toEqual([2, 2, 2, 2]);
+        expect(noteTableWidths(win2), `win2 redo ${cycle}`).toEqual([2, 2, 2, 2]);
+      }
+
+      // Window 1 undoes to restore the column; window 2 types in the AI row's padded cell;
+      // window 1 redoes — both windows keep the typed word and uniform widths.
+      ctx.undo.undo();
+      await ctx.client.settled();
+      await win2.settled();
+      win2.doc.transact(() => {
+        const sugRow = atIndex(yRows(yTable(win2)), 3, "suggested row");
+        const cell = atIndex(yCells(sugRow), 2, "padded cell");
+        const para = cell.toArray()[0] as Y.XmlElement;
+        const text = new Y.XmlText();
+        para.insert(0, [text]);
+        text.insert(0, "kept-from-win2");
+      }, "editor");
+      await win2.settled();
+      await ctx.client.settled();
+
+      ctx.undo.redo();
+      await ctx.client.settled();
+      await win2.settled();
+      expect(noteTableWidths(ctx.client)).toEqual([3, 3, 3, 3]);
+      expect(noteTableWidths(win2)).toEqual([3, 3, 3, 3]);
+      expect(noteTableRows(ctx.client)[3]?.[2]).toBe("kept-from-win2");
+      expect(noteTableRows(win2)[3]?.[2]).toBe("kept-from-win2");
+
+      ctx.undo.undo();
+      await ctx.client.settled();
+      await win2.settled();
+      expect(noteTableWidths(ctx.client)).toEqual([3, 3, 3, 3]);
+      expect(noteTableWidths(win2)).toEqual([3, 3, 3, 3]);
+      expect(noteTableRows(win2).slice(0, 3)).toEqual([
+        ["Revenue", "42,511", "78,012"],
+        ["Harbour", "85,373", "65,837"],
+        ["Winter", "99,304", "95,935"],
+      ]);
+      expect(noteTableRows(win2)[3]?.[2]).toBe("kept-from-win2");
+    } finally {
+      ctx.core.close();
+    }
+  }, 30_000);
 });

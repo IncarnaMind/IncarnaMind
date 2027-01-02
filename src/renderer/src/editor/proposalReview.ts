@@ -15,6 +15,7 @@ import {
   CHART_NODE,
   CITATION_NODE,
   type CitationAttributes,
+  GENERATED_MARK,
   type KeptCitationText,
   MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_REVISIONS_FIELD,
@@ -27,6 +28,11 @@ import {
   WORD_CHANGE_ID,
 } from "../../../core/api";
 import { originMaps } from "../../../shared/blockOrigins";
+import {
+  type CellNodeReading,
+  isPendingAiInsertedRow,
+  isUserFilledCell,
+} from "../../../shared/cellContent";
 import { citationState } from "../../../shared/citations";
 import { type MessageKey, type MessageParams, translate } from "../../../shared/i18n";
 import {
@@ -164,15 +170,15 @@ const EDITOR_READING: TargetReading<ProseMirrorNode> = {
 const targetTextOf = (node: ProseMirrorNode, figures = true): string =>
   targetTextIn(node, EDITOR_READING, figures);
 
-/** Whether a Block holds words or an inline node (`holdsContent` in src/shared/proposals.ts). */
-function holdsContentOf(node: ProseMirrorNode): boolean {
-  let found = false;
-  node.descendants((child) => {
-    found ||= child.isInline;
-    return !found;
-  });
-  return found;
-}
+const PM_CELL_READING: CellNodeReading<ProseMirrorNode> = {
+  name: (n) => n.type.name,
+  children: (n) => n.children,
+  textRuns: (n) =>
+    n.isText
+      ? [{ text: n.text ?? "", generated: n.marks.some((m) => m.type.name === GENERATED_MARK) }]
+      : null,
+  proposalKind: (n) => readProposalAttribute(n.attrs[PROPOSAL_ATTRIBUTE])?.kind ?? null,
+};
 
 /** The end of the Block a position is in: the textblock around it, or the Block that ends there. */
 function blockEndAt(doc: ProseMirrorNode, pos: number): number {
@@ -426,19 +432,21 @@ function columnPlacesIn(
   const cellsAt: number[][] = [];
   const grid: TableGrid[number][] = [];
   table.forEach((row, rowOffset) => {
+    const rowRef = readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]);
+    const pendingAiRow = isPendingAiInsertedRow(rowRef);
     const at: number[] = [];
     const cells: TableGrid[number]["cells"][number][] = [];
     row.forEach((cell, cellOffset) => {
       at.push(tablePos + 2 + rowOffset + cellOffset);
       cells.push({
         ref: readProposalAttribute(cell.attrs[PROPOSAL_ATTRIBUTE]),
-        filled: holdsContentOf(cell),
+        filled: isUserFilledCell(cell, pendingAiRow, PM_CELL_READING),
         span: spanOf(cell.attrs.colspan),
         rowspan: spanOf(cell.attrs.rowspan),
       });
     });
     cellsAt.push(at);
-    grid.push({ ref: readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]), cells });
+    grid.push({ ref: rowRef, cells });
   });
   const { places, outOfDate } = cellsInColumnsOf(grid);
   for (const place of places) {

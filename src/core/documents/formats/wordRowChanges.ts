@@ -205,7 +205,10 @@ export function absorbTableChanges(input: {
   });
 
   const taken = tableRows.map(() => new Set<number>());
-  const colSlots = new Map<number, { rows: Set<number>; wide: boolean; entries: CellEntry[] }>();
+  const colSlots = new Map<
+    number,
+    { rows: Set<number>; wide: boolean; entries: CellEntry[]; absorbedRowCells: CellEntry[] }
+  >();
   const allCells: CellEntry[] = [];
   const liveRows = tableRows.length - absorbedRows.size;
   for (let r = 0; r < tableRows.length; r++) {
@@ -216,29 +219,44 @@ export function absorbTableChanges(input: {
       const down = Math.min(spanOf(cellNode.attrs?.rowspan), tableRows.length - r);
       for (let rr = r; rr < r + down; rr++)
         for (let cc = col; cc < col + across; cc++) taken[rr]?.add(cc);
+      const tc = origins.get(cellNode);
+      const cm = tc ? cellMarkOf(tc) : null;
+      const entry: CellEntry | null = cm
+        ? {
+            row: r,
+            rowspan: down,
+            cellNode,
+            mark: cm.mark,
+            kind: cm.kind,
+            req: requestOf(cm.mark),
+          }
+        : null;
       if (!absorbedRows.has(r)) {
-        const tc = origins.get(cellNode);
-        const cm = tc ? cellMarkOf(tc) : null;
-        const entry: CellEntry | null = cm
-          ? {
-              row: r,
-              rowspan: down,
-              cellNode,
-              mark: cm.mark,
-              kind: cm.kind,
-              req: requestOf(cm.mark),
-            }
-          : null;
         if (entry) allCells.push(entry);
         for (let cc = col; cc < col + across; cc++) {
           let slot = colSlots.get(cc);
           if (!slot) {
-            slot = { rows: new Set(), wide: false, entries: [] };
+            slot = { rows: new Set(), wide: false, entries: [], absorbedRowCells: [] };
             colSlots.set(cc, slot);
           }
           if (across > 1) slot.wide = true;
           for (let rr = r; rr < r + down; rr++) if (!absorbedRows.has(rr)) slot.rows.add(rr);
           if (entry && across === 1) slot.entries.push(entry);
+        }
+      } else if (entry && across === 1) {
+        const rowMark = rowMarks[r];
+        const sameAsRow =
+          rowMark !== null &&
+          rowMark !== undefined &&
+          rowMark.kind === entry.kind &&
+          requestOf(rowMark.mark).author === entry.req.author;
+        if (!sameAsRow) {
+          let slot = colSlots.get(col);
+          if (!slot) {
+            slot = { rows: new Set(), wide: false, entries: [], absorbedRowCells: [] };
+            colSlots.set(col, slot);
+          }
+          slot.absorbedRowCells.push(entry);
         }
       }
       col += across;
@@ -260,7 +278,10 @@ export function absorbTableChanges(input: {
       }
     }
     if (covered.size !== liveRows) continue;
-    const cells = slot.entries.map((entry) => entry.cellNode);
+    const extra = slot.absorbedRowCells
+      .filter((entry) => entry.kind === first.kind && entry.req.author === first.req.author)
+      .map((entry) => entry.cellNode);
+    const cells = [...slot.entries.map((entry) => entry.cellNode), ...extra];
     attach(
       cells,
       cells.flatMap((cell) => cell.content ?? []),
