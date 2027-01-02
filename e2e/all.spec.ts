@@ -1067,6 +1067,7 @@ test("All cards show PDF pictures, 4-column sheets, and a Folder carries its tit
     await dismissChatSetup(window);
     const pdfPath = join(sources, "Annual report.pdf");
     const missingPdfPath = join(sources, "Removed report.pdf");
+    const brokenPdfPath = join(sources, "Unreadable scan.pdf");
     const sheetPath = join(sources, "Quarterly budget.xlsx");
     const deckPath = join(sources, "Board update.pptx");
     const wordPath = join(sources, "Lease summary.docx");
@@ -1101,8 +1102,13 @@ test("All cards show PDF pictures, 4-column sheets, and a Folder carries its tit
         body: "<w:p><w:r><w:t>Lease summary</w:t></w:r></w:p><w:p><w:r><w:t>Key terms</w:t></w:r></w:p><w:p><w:r><w:t>The berth lease runs five years with an annual CPI review.</w:t></w:r></w:p>",
       }),
     );
+    await writeFile(brokenPdfPath, "not a valid pdf");
     await addDocuments(window, [pdfPath, missingPdfPath, sheetPath, deckPath, wordPath]);
     await rm(missingPdfPath);
+    await (await coreOf(window)).evaluate(
+      (core, filePath) => core.addDocuments([filePath]),
+      brokenPdfPath,
+    );
 
     const noteId = await writeNote(window, "Harbour notes for the autumn dredging plan", [
       { heading: "Harbour notes for the autumn dredging plan", level: 1 },
@@ -1137,6 +1143,8 @@ test("All cards show PDF pictures, 4-column sheets, and a Folder carries its tit
     const missingCard = allItem(window, "Removed report", false).first();
     await expect(missingCard).toBeVisible();
     await expect(missingCard.getByTestId("all-pdf-picture")).toHaveCount(0);
+    const unreadableCard = allItem(window, "Unreadable scan", false).first();
+    await expect(unreadableCard.getByTestId("all-preview-icon")).toBeVisible({ timeout: 30_000 });
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
 
     // A workbook card shows its rows in at most 4 side-by-side columns.

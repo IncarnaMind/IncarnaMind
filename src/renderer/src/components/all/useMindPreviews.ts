@@ -14,6 +14,10 @@ interface CacheEntry {
 
 const previewCache = new Map<string, CacheEntry>();
 
+export function clearMindPreviewCache(): void {
+  previewCache.clear();
+}
+
 function storePreview(mindId: string, version: string, text: string) {
   if (previewCache.has(mindId)) previewCache.delete(mindId);
   previewCache.set(mindId, { version, text });

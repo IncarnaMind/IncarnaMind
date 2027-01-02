@@ -13883,6 +13883,11 @@ svg.app-icon.note-column-saved-check-icon,
   height: 17px;
   stroke-width: 1.6;
 }
+.all-preview-icon > svg.app-icon {
+  width: 26px;
+  height: 26px;
+  stroke-width: 1.5;
+}
 
 /* A menu opened with the pointer shows no item in focus until a key is pressed (DESIGN.md, Menus; #3761, #3815). */
 [role="menu"][data-pointer-open] :focus-visible {
