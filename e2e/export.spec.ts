@@ -107,7 +107,7 @@ test("Export opens a short menu: Word and PDF, the last one used first with 鈬р
   await pointAndClick(window, window.getByTestId("export-mind"));
   await expect(items).toHaveText([
     /^Word \(\.docx\)/,
-    "1 sentence not checked yet 路 Check first",
+    "1 not checked yet 路 Check first",
     "Word, clean copyNo comments, tracked edits or AI marks",
     "PDF",
     "More formats",
@@ -133,7 +133,7 @@ test("Export opens a short menu: Word and PDF, the last one used first with 鈬р
   await expect(items).toHaveText([
     new RegExp(`^PDF${shortcut.source}`),
     "Word (.docx)",
-    "1 sentence not checked yet 路 Check first",
+    "1 not checked yet 路 Check first",
     "Word, clean copyNo comments, tracked edits or AI marks",
     "More formats",
     /^Citation style/,

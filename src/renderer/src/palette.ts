@@ -491,7 +491,7 @@ export function documentTextGroup(
     const document = byId.get(match.documentId);
     if (!document || !isListedDocument(document)) return [];
     const title = displayName(document);
-    if (isTitleOnlyExcerpt(match.excerpt, title, document.title)) return [];
+    if (isTitleOnlyExcerpt(match.excerpt, title, title.replace(/\.[a-z0-9]{1,5}$/i, ""))) return [];
     return [
       {
         kind: "passage",

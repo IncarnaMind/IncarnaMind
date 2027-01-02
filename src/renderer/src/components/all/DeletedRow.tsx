@@ -126,15 +126,7 @@ export function DeletedRow({
         </span>
         <span className="ml-auto flex shrink-0 items-center justify-end gap-1">
           {!selected && (
-            <span className="flex items-center gap-1">
-              <button
-                type="button"
-                data-testid="deleted-delete"
-                className={`${buttonStyle("ghost", "sm")} opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100`}
-                onClick={() => onDelete([item])}
-              >
-                {t("deleted.deletePermanently")}
-              </button>
+            <span className="flex flex-row-reverse items-center gap-1">
               <button
                 type="button"
                 data-testid="deleted-restore"
@@ -142,6 +134,14 @@ export function DeletedRow({
                 onClick={() => onRestore([item])}
               >
                 {t("deleted.restore")}
+              </button>
+              <button
+                type="button"
+                data-testid="deleted-delete"
+                className={`${buttonStyle("ghost", "sm")} opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100`}
+                onClick={() => onDelete([item])}
+              >
+                {t("deleted.deletePermanently")}
               </button>
             </span>
           )}

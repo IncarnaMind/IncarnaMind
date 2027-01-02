@@ -11,14 +11,6 @@ export const messages = {
     "Fastest: a second or two, less complete, cites less carefully.",
   "meetings.settings.hidden": "Keep the panel out of my screen share",
   "meetings.settings.keepAudio": "Keep a meeting’s audio",
-  "meetings.settings.keepAudioOff":
-    "Off: new recordings stay on this computer and are deleted a day after the meeting ends.",
-  "meetings.settings.keepAudioOffCloud":
-    "Off: new recordings stay on this computer and are deleted a day after the meeting ends.",
-  "meetings.settings.keepAudioOn":
-    "On: new recordings stay on this computer until you delete them.",
-  "meetings.settings.keepAudioOnCloud":
-    "On: new recordings stay on this computer until you delete them.",
   "meetings.settings.keys": "Shortcuts",
   "meetings.settings.keysBody.mac": "They work over the meeting app, only while recording.",
   "meetings.settings.keysBody.other":

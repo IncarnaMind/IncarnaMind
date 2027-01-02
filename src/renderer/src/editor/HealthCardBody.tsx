@@ -244,6 +244,7 @@ export function HealthCardBody({
                 type="button"
                 data-testid={`${testId}-health-${row}`}
                 data-count={count}
+                data-part={row}
                 disabled={onRow === null || !canGo(places, row)}
                 className="check-row"
                 onClick={() => onRow?.(row, places)}

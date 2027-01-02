@@ -603,6 +603,13 @@ describe("what is typed", () => {
         kind: "pdf",
         meetingMindId: null,
       },
+      {
+        id: "d-one-line",
+        name: "Lease 01.md",
+        title: "The notice period of unit 1 is ninety days.",
+        kind: "markdown",
+        meetingMindId: null,
+      },
     ];
     const docGroups = palette.documentTextGroup(
       [
@@ -624,10 +631,21 @@ describe("what is typed", () => {
           pageTo: 2,
           atMs: null,
         },
+        {
+          passageId: "p-one-line",
+          documentId: "d-one-line",
+          excerpt: "The notice period of unit 1 is ninety days.",
+          highlights: [{ start: 4, end: 17 }],
+          pageFrom: null,
+          pageTo: null,
+          atMs: null,
+        },
       ],
       docs,
       (key, params) => translate("en", key, params),
     );
-    expect(docGroups.map((g) => g.items.map((i) => i.key))).toEqual([["passage:p-body"]]);
+    expect(docGroups.map((g) => g.items.map((i) => i.key))).toEqual([
+      ["passage:p-body", "passage:p-one-line"],
+    ]);
   });
 });

@@ -14,6 +14,43 @@ import {
 
 const WORKING_KEEP_LETTERS = 3;
 
+export type NoteAskUnderRow2Fit = "full" | "agent-mark" | "cut-model" | "model-arrow";
+
+export function fitRow2(
+  agent: ReturnType<typeof measureAgent>,
+  model: ReturnType<typeof measureModel>,
+  r2Budget: number,
+): { r2: NoteAskUnderRow2Fit; agentTight: boolean } {
+  if (agent.full + model.full <= r2Budget) return { r2: "full", agentTight: false };
+  if (agent.fullPlain < agent.full && agent.fullPlain + model.full <= r2Budget) {
+    return { r2: "full", agentTight: true };
+  }
+  if (agent.mark + model.full <= r2Budget) return { r2: "agent-mark", agentTight: false };
+  if (model.shrinkable && agent.mark + model.min <= r2Budget) {
+    return { r2: "cut-model", agentTight: false };
+  }
+  if (model.canCollapseToArrow && agent.mark + model.min > r2Budget) {
+    return { r2: "model-arrow", agentTight: false };
+  }
+  return { r2: model.shrinkable ? "cut-model" : "agent-mark", agentTight: false };
+}
+
+export function syncDataAttr(row: HTMLElement, key: keyof DOMStringMap, value: string | null) {
+  if (value === null) {
+    if (key in row.dataset) delete row.dataset[key];
+  } else if (row.dataset[key] !== value) {
+    row.dataset[key] = value;
+  }
+}
+
+export function syncCssPx(row: HTMLElement, name: string, value: number | null) {
+  const next = value !== null ? `${value}px` : "";
+  if (row.style.getPropertyValue(name) !== next) {
+    if (next) row.style.setProperty(name, next);
+    else row.style.removeProperty(name);
+  }
+}
+
 /** Its style still gives its width where the row leaves it out (`display: none`). */
 function chevronWidth(chevron: SVGElement | null): number {
   const drawn = chevron?.getBoundingClientRect().width;
@@ -22,7 +59,7 @@ function chevronWidth(chevron: SVGElement | null): number {
 }
 
 export function measureAgent(agentEl: HTMLElement | null) {
-  if (!agentEl || isHidden(agentEl)) return { full: 0, mark: 0 };
+  if (!agentEl || isHidden(agentEl)) return { full: 0, fullPlain: 0, mark: 0 };
   return withCached(agentEl, cacheKeyOf(agentEl, `agent:${agentEl.dataset.agentId ?? ""}`), () => {
     const pad = outerMarginPad(agentEl);
     const markW =
@@ -31,11 +68,12 @@ export function measureAgent(agentEl: HTMLElement | null) {
     const nameEl = agentEl.querySelector<HTMLElement>(".note-ask-model-name");
     const nameFull = nameEl && !isHidden(nameEl) ? unclippedTextWidth(nameEl) : 0;
     const isButton = agentEl.tagName === "BUTTON";
-    const chevEl = isButton ? agentEl.querySelector<SVGElement>(".note-ask-agent-chevron") : null;
-    const chevW = isButton ? chevronWidth(chevEl) : 0;
-    const full = Math.ceil(pad + markW + 2 + nameFull + (isButton ? 2 + chevW : 0));
+    const chevEl = agentEl.querySelector<SVGElement>(".note-ask-agent-chevron");
+    const chevW = chevronWidth(chevEl);
+    const full = Math.ceil(pad + markW + 2 + nameFull + 2 + chevW);
+    const fullPlain = isButton ? full : Math.ceil(pad + markW + 2 + nameFull);
     const mark = Math.ceil(pad + markW + (isButton ? 2 + chevW : 0));
-    return { value: { full, mark }, cacheable: nameFull > 0 };
+    return { value: { full, fullPlain, mark }, cacheable: nameFull > 0 };
   });
 }
 

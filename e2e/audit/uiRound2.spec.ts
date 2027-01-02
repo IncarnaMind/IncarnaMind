@@ -484,8 +484,9 @@ test("rows 5–6: ways out of a Note and of a file, and Versions", async () => {
       return id;
     });
 
+    const endOfNote = process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End";
     await editor.click();
-    await window.keyboard.press("Control+End");
+    await window.keyboard.press(endOfNote);
     await window.keyboard.press("Enter");
     await window.keyboard.type(
       "Annual dredging cost stood at £320,000 in 2025, keeping capital reserves at £4.8 million.",
@@ -495,7 +496,7 @@ test("rows 5–6: ways out of a Note and of a file, and Versions", async () => {
     }, mindId);
 
     await editor.click();
-    await window.keyboard.press("Control+End");
+    await window.keyboard.press(endOfNote);
     await window.keyboard.press("Enter");
     await window.keyboard.type(
       "Revised recommendation: defer berth dredging contingency until Q1 2027 tender review.",
