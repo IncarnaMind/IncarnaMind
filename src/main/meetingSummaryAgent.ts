@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { TranslatableError } from "../core/errors";
-import { stopProcessTree } from "../core/execution";
+import { stopProcessTree } from "./processControl";
 import { runClaudeCodeTurn } from "./claudeCode";
 import { APP_SERVER_ARGS, appServerLine, HOSTED_RUN_ENV, initializeParams } from "./codexAppServer";
 import { keptBytes } from "./keptBytes";

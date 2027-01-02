@@ -66,7 +66,6 @@ vi.mock("../../src/main/calls/helper", () => ({
   }),
 }));
 vi.mock("../../src/main/platform", () => ({
-  seccompHelper: () => undefined,
   analysisRuntime: () => ({
     languages: [],
     run: async () => ({

@@ -12,7 +12,7 @@ import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import type { OwnAiFailure } from "../core/adapters";
-import { stopProcessTree } from "../core/execution";
+import { stopProcessTree } from "./processControl";
 import { pathFolders } from "./agentPlaces";
 import type { ProcessTreeHandle } from "./agentProcessTree";
 import { OutputTooLargeError, StalledError, UnreadableLineError } from "./agentStreamErrors";

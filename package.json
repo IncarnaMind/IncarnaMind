@@ -12,9 +12,6 @@
     "node": ">=24"
   },
   "overrides": {
-    "@anthropic-ai/sandbox-runtime": {
-      "zod": "$zod"
-    },
     "@sentry/bundler-plugins": {
       "glob": "^14.0.2"
     },
@@ -118,7 +115,6 @@
     "@ai-sdk/voyage": "2.0.58",
     "@ai-sdk/xai": "5.0.20",
     "@ai-sdk/zai": "3.0.29",
-    "@anthropic-ai/sandbox-runtime": "0.0.81",
     "@huggingface/tokenizers": "0.2.0",
     "@modelcontextprotocol/server": "2.3.1",
     "@mozilla/readability": "0.6.0",

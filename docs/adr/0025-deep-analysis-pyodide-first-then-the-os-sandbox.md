@@ -1,5 +1,5 @@
 ---
-status: decision 1, and decision 3 for Analyses, accepted (2026-10-31, #2346) — Pyodide stays; the OS-sandbox Python (decisions 2, 3 for run_code, 4, 5 and 6) was removed with the built-in assistant (issue #4689)
+status: decision 1, and decision 3 for Analyses, accepted (2026-10-31, #2346) — Pyodide stays; decisions 2, 3 for run_code, 4, 5 and 6 were taken back (#4689 removed run_code and the built-in assistant; #5346 removed the unused OS sandbox, Executor, meter, process sweeper and `@anthropic-ai/sandbox-runtime`, since nothing starts the OS sandbox and Analyses run in Pyodide inside Chromium's sandbox)
 ---
 
 # Deep analysis: more Python in the Analysis sandbox first, then code runs in the OS sandbox

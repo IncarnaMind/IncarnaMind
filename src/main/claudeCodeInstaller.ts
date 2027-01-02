@@ -10,7 +10,7 @@ import type {
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
 } from "../core/agents/claudeCodeInstaller";
-import { stopProcessTree } from "../core/execution";
+import { stopProcessTree } from "./processControl";
 import { mentionsMissingGitBash } from "../shared/claudeCodeGitBash";
 import { createCommandFinder, envValue, localClaudeBinaryPath } from "./claudeBinary";
 import { parseClaudeAuthStatusJson } from "./claudeCodeGitBash";

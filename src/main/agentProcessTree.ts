@@ -7,7 +7,7 @@
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { stopProcessTree } from "../core/execution";
+import { stopProcessTree } from "./processControl";
 import {
   createProcessRecordWriter,
   isOwnRecord,

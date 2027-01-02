@@ -583,20 +583,6 @@ describe("the workflows' report jobs", () => {
     expect(report).toContain("github.token");
   });
 
-  // protects=Nightly keeps macOS packaged and sandbox checks on one macOS runner so Nightly doesn't contend for two, while running the sandbox step even when an earlier packaged step fails and sizing the job timeout for both (#1741)
-  test("nightly.yml runs the macOS sweep and sandbox inside packaged-macos even after an earlier failure", () => {
-    const nightly = workflows.find((each) => each.file === "nightly.yml")?.text ?? "";
-    const jobs = jobsOf(nightly);
-    expect(jobs.has("run-code-macos")).toBe(false);
-    const mac = jobs.get("packaged-macos") ?? "";
-    expect(mac).toMatch(/^ {4}runs-on: macos-latest$/m);
-    expect(mac).toMatch(/^ {4}timeout-minutes: 65$/m);
-    expect(mac).toContain("- name: The sweep and the OS sandbox (macOS)");
-    expect(mac).toMatch(
-      /- name: The sweep and the OS sandbox \(macOS\)\n {8}id: sandbox\n {8}if: \$\{\{ !cancelled\(\) \}\}/,
-    );
-  });
-
   // protects=nightly.yml kept-inside shards never overlap seeds even when count exceeds 1000; fails_when=shard 2 uses a fixed +1000 stride instead of START + COUNT; no_claim=none.
   test("nightly.yml kept-inside shards start shard 2 at START + COUNT even when count exceeds 1000", () => {
     const nightly = workflows.find((each) => each.file === "nightly.yml")?.text ?? "";
