@@ -60,7 +60,7 @@ import {
 import { keepsLaterOf } from "../agents/keptFormatting";
 import {
   carryHunkFormatting,
-  commonMarksOf,
+  collapsedMarksOf,
   type RewriteFormatOptions,
 } from "../agents/keptFormattingBlocks";
 import { collectOmittedKept, unplacedKeptTokens } from "../agents/stayedInPlace";
@@ -2190,7 +2190,7 @@ function writeHunks(
     const end = removed.at(-1)?.to ?? segment.tokens[hunk.oldFrom]?.from ?? segment.end;
     const firstWords = removed.find((token) => token.text !== undefined);
     const marks = collapsed
-      ? commonMarksOf(removed)
+      ? collapsedMarksOf(removed, added)
       : firstWords
         ? marksFrom(firstWords)
         : besideMarks(segment, end);

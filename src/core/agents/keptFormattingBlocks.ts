@@ -143,10 +143,12 @@ const SKIP_COMMON_MARKS: ReadonlySet<string> = new Set([
   KEPT_USER_MARK,
 ]);
 
-/** Marks shared identically by every text token in `tokens`, excluding span-specific marks. */
+/** Marks shared identically by every word token in `tokens`, excluding span-specific marks. */
 export function commonMarksOf(tokens: readonly FormattingOldToken[]): Attributes {
-  const textTokens = tokens.filter((t) => t.text !== undefined);
-  const first = textTokens[0];
+  const wordTokens = tokens.filter((t) => isWordText(t.text));
+  const checkTokens =
+    wordTokens.length > 0 ? wordTokens : tokens.filter((t) => t.text !== undefined);
+  const first = checkTokens[0];
   if (!first) return {};
   const out: Attributes = {};
   for (const [key, value] of Object.entries(first.attributes ?? {})) {
@@ -155,19 +157,37 @@ export function commonMarksOf(tokens: readonly FormattingOldToken[]): Attributes
       SKIP_COMMON_MARKS.has(key) ||
       keyed === PROPOSAL_INSERT_MARK ||
       keyed === PROPOSAL_DELETE_MARK ||
-      keyed === CLAIM_CHECK_MARK ||
       keyed === COMMENT_MARK
     )
       continue;
     const serialized = JSON.stringify(value);
     if (
-      textTokens.every(
+      checkTokens.every(
         (t) =>
           t.attributes && key in t.attributes && JSON.stringify(t.attributes[key]) === serialized,
       )
     ) {
       out[key] = value;
     }
+  }
+  return out;
+}
+
+const hasCheckAttr = (attrs: Attributes | undefined): boolean =>
+  Boolean(attrs && Object.keys(attrs).some((key) => keyedMarkOf(key) === CLAIM_CHECK_MARK));
+
+/** Fallback marks for unmatched tokens in a collapsed hunk, preserving check marks when none matched. */
+export function collapsedMarksOf(
+  removed: readonly FormattingOldToken[],
+  added: readonly FormattingNewToken[],
+): Attributes {
+  const out = commonMarksOf(removed);
+  if (hasCheckAttr(out) || added.some((token) => hasCheckAttr(token.marks))) return out;
+  const checked = removed.find(
+    (token) => token.text !== undefined && hasCheckAttr(token.attributes),
+  );
+  for (const [key, value] of Object.entries(checked?.attributes ?? {})) {
+    if (keyedMarkOf(key) === CLAIM_CHECK_MARK) out[key] = value;
   }
   return out;
 }
