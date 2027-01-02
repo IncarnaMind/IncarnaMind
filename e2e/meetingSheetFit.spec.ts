@@ -22,6 +22,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  slideSelect,
   stopMeeting,
   transcriptSaved,
 } from "./app";
@@ -550,14 +551,20 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
     const control = await recordMeeting(first.window);
     await firstTranscriptLine(first.window);
 
-    // Write two short lines and have the stand-in AI propose a rewrite so waiting changes appear.
+    // Write four short lines, select words in the first, and have the stand-in AI propose three
+    // separate rewrites outside the selection so three waiting cards and the foot bar always show.
     const editor = first.window.locator('[data-testid="mind-editor"]:visible');
     await pointAndClick(first.window, editor);
+    await first.window.keyboard.type("Harbour watch note.");
+    await first.window.keyboard.press("Enter");
     await first.window.keyboard.type("North quay lights are scheduled before winter.");
     await first.window.keyboard.press("Enter");
     await first.window.keyboard.type("The dredger returns on Monday morning.");
+    await first.window.keyboard.press("Enter");
+    await first.window.keyboard.type("Channel markers are checked every Friday.");
     await writeOwnAiScenario(scenarioDir, {
       mode: "propose-existing",
+      separateCalls: true,
       changes: [
         {
           matchText: "North quay lights are scheduled",
@@ -567,9 +574,18 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
           matchText: "The dredger returns on Monday",
           text: "The dredger returns on Tuesday morning.",
         },
+        {
+          matchText: "Channel markers are checked",
+          text: "Channel markers are inspected every Thursday.",
+        },
       ],
     });
-    await askNoteOwnAi(first.window, "Rewrite both lines clearly");
+    await slideSelect(
+      first.window,
+      editor.locator("p", { hasText: "Harbour watch note." }),
+      "Harbour watch",
+    );
+    await askNoteOwnAi(first.window, "Rewrite the three schedule lines clearly");
     await expect(first.window.getByTestId("changes-foot-bar")).toBeVisible({ timeout: 30_000 });
 
     // 1. Recording state
