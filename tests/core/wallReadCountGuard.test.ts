@@ -44,13 +44,23 @@ function isWallTableRead(sql: string): boolean {
   );
 }
 
-async function countWallReads<T>(fn: () => Promise<T>): Promise<number> {
-  let count = 0;
+async function countWallReads<T>(
+  fn: () => Promise<T>,
+): Promise<{ count: number; reads: string[] }> {
+  const reads: string[] = [];
   const origGet = StatementSync.prototype.get;
   const origAll = StatementSync.prototype.all;
   const origIter = StatementSync.prototype.iterate;
   const check = (stmt: StatementSync) => {
-    if (isWallTableRead(stmt.sourceSQL)) count++;
+    if (isWallTableRead(stmt.sourceSQL)) {
+      const sql = stmt.sourceSQL.replace(/\s+/g, " ").trim().slice(0, 72);
+      const stack = (new Error().stack ?? "")
+        .split("\n")
+        .slice(2, 6)
+        .map((line) => line.trim())
+        .join(" <- ");
+      reads.push(`${sql} | ${stack}`);
+    }
   };
   StatementSync.prototype.get = function (this: StatementSync, ...args: unknown[]) {
     check(this);
@@ -66,7 +76,7 @@ async function countWallReads<T>(fn: () => Promise<T>): Promise<number> {
   } as typeof origIter;
   try {
     await fn();
-    return count;
+    return { count: reads.length, reads };
   } finally {
     StatementSync.prototype.get = origGet;
     StatementSync.prototype.all = origAll;
@@ -76,6 +86,7 @@ async function countWallReads<T>(fn: () => Promise<T>): Promise<number> {
 
 async function measureLibrarySize(docCount: number): Promise<{
   check: number;
+  checkReads: string[];
   exportDocx: number;
   aiList: number;
 }> {
@@ -273,7 +284,12 @@ async function measureLibrarySize(docCount: number): Promise<{
     const aiList = await countWallReads(() =>
       agent.callTool({ name: "list_minds", arguments: {} }),
     );
-    return { check, exportDocx, aiList };
+    return {
+      check: check.count,
+      checkReads: check.reads,
+      exportDocx: exportDocx.count,
+      aiList: aiList.count,
+    };
   } finally {
     await directAgent?.close().catch(() => {});
     await core.close();
@@ -289,7 +305,10 @@ describe("wall read count does not grow with Library size", () => {
     const small = await measureLibrarySize(20);
     const large = await measureLibrarySize(400);
 
-    expect(large.check).toBeLessThanOrEqual(small.check + 5);
+    expect(
+      large.check,
+      `large.check=${large.check} vs small.check=${small.check}\n${large.checkReads.join("\n")}`,
+    ).toBeLessThanOrEqual(small.check + 5);
     expect(large.exportDocx).toBeLessThanOrEqual(small.exportDocx + 5);
     expect(large.aiList).toBeLessThanOrEqual(small.aiList + 5);
 

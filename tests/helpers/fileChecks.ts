@@ -34,19 +34,27 @@ export async function connectToFileCheck(
   const first = await core.readCheckDoc(item);
   if (!first || first.of.kind !== "file") throw new Error(`The file ${documentId} has no check.`);
   const { contentHash: hash } = first.of;
-  const doc = new Y.Doc();
-  Y.applyUpdate(doc, first.state);
+  const load = (state: Uint8Array) => {
+    const fresh = new Y.Doc();
+    Y.applyUpdate(fresh, state);
+    return fresh;
+  };
+  let doc = load(first.state);
   const read = async () => {
     const now = await core.readCheckDoc({ ...item, contentHash: hash });
-    if (now) Y.applyUpdate(doc, now.state);
+    if (now) doc = load(now.state);
   };
   checked.set(first.targetId, { documentId, contentHash: hash });
   core.on("checkDoc.changed", (changed) => {
     if (changed.targetId === first.targetId) void read();
   });
   return {
-    doc,
-    blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
+    get doc() {
+      return doc;
+    },
+    get blocks() {
+      return doc.getXmlFragment(MIND_CONTENT_FIELD);
+    },
     settled: read,
     targetId: first.targetId,
     documentId,
