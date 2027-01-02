@@ -321,7 +321,10 @@ async function runFullMainPath(options: {
     // Open the first wrong sentence (wrong figure against the Excel workbook).
     await wrongMarks.first().scrollIntoViewIfNeeded();
     await pointAndClick(window, wrongMarks.first());
-    const acceptBtn = window.getByRole("button", { name: say(language, "claim.acceptChange") });
+    const acceptBtn = window.getByRole("button", {
+      name: say(language, "claim.acceptChange"),
+      exact: true,
+    });
     await expect(acceptBtn).toBeVisible({ timeout: 15_000 });
     await recorder.snap(
       window,
@@ -443,10 +446,9 @@ async function runFullMainPath(options: {
       await pointAndClick(window, checkBtn);
       const checkAgainInCard = window.getByRole("button", {
         name: say(language, "checkButton.checkAgain"),
+        exact: true,
       });
-      if (await checkAgainInCard.isVisible().catch(() => false)) {
-        await pointAndClick(window, checkAgainInCard);
-      }
+      await checkAgainInCard.click({ timeout: 2_000 }).catch(() => undefined);
       await expect(window.getByRole("button", { name: needsRecheckLabel })).toHaveCount(0, {
         timeout: 45_000,
       });
@@ -499,11 +501,17 @@ async function runFullMainPath(options: {
     expect(exportedBytes.subarray(0, 2).toString("ascii")).toBe("PK");
 
     // Also look at All view and Home before closing so coordinator sees Home & All after the flow.
-    await pointAndClick(window, window.getByRole("button", { name: say(language, "sidebar.all") }));
+    await pointAndClick(
+      window,
+      window.getByRole("button", { name: say(language, "sidebar.all"), exact: true }),
+    );
     await window.waitForTimeout(300);
     await recorder.snap(window, "06c-all-library-view", "All view showing draft Note and sources");
 
-    await pointAndClick(window, window.getByRole("button", { name: say(language, "home.title") }));
+    await pointAndClick(
+      window,
+      window.getByRole("button", { name: say(language, "home.title"), exact: true }),
+    );
     await window.waitForTimeout(300);
     await recorder.snap(window, "06d-home-after-export", "Home view after saving Word file");
 
