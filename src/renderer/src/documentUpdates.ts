@@ -28,13 +28,19 @@ export interface DocumentChanges {
  * removed one gone. Every other Document stays the same object; with nothing
  * to change, the list is the same array.
  */
+const withoutUpdatedAt = (doc: Document) => ({ ...doc, updatedAt: "" });
+
+/**
+ * Whether two Document snapshots show the same thing in the window. `updatedAt` bumps on
+ * background work and renames without changing what any view reads (`allItems.ts`), so ignoring it
+ * prevents a redundant full-list re-render when an optimistic rename or restore lands from core.
+ */
 export const sameDocument = (a: Document, b: Document): boolean =>
   a === b ||
   (a.id === b.id &&
     a.name === b.name &&
-    a.updatedAt === b.updatedAt &&
     a.status === b.status &&
-    JSON.stringify(a) === JSON.stringify(b));
+    JSON.stringify(withoutUpdatedAt(a)) === JSON.stringify(withoutUpdatedAt(b)));
 
 export function applyDocumentChanges(
   documents: readonly Document[],

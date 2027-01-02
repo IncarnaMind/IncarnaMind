@@ -159,6 +159,13 @@ describe("applying gathered assignments to the Library", () => {
     const b = doc("b", 2);
     const list = [a, b];
     expect(applyDocumentChanges(list, new Map([["a", { ...a }]]), new Set())).toBe(list);
+    expect(
+      applyDocumentChanges(
+        list,
+        new Map([["a", { ...a, updatedAt: "2027-01-02T00:00:00.000Z" }]]),
+        new Set(),
+      ),
+    ).toBe(list);
     expect(applyAssignments(library, new Map([["a", assignment("a")]]))).toBe(library);
   });
 });
