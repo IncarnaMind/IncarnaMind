@@ -243,6 +243,51 @@ describe("Canvas localStorage in the core", () => {
     await agent.close();
     await core.close();
   });
+
+  // protects=repeated clear() or removeItem() with large keys cannot grow canvas_storage without bound; fails_when=soft-deleted rows retain unbounded key text or unbounded tombstone count
+  it("compacts large deleted keys on clear and removeItem and caps retained tombstones", async () => {
+    const { core, dataDir, agent, canvasId, clock } = await setupCanvas();
+    const host = new URL((await core.showCanvas(canvasId)).url).hostname;
+
+    for (let i = 0; i < 8; i++) {
+      clock.advance(1000);
+      const bigKey = `k${i}-${"x".repeat(250_000)}`;
+      expect(
+        core.writeCanvasStorage(host, { clear: false, changes: [[bigKey, "v"]] }),
+      ).toMatchObject({ ok: true });
+      clock.advance(1000);
+      core.writeCanvasStorage(host, {
+        clear: i % 2 === 0,
+        changes: i % 2 === 0 ? [] : [[bigKey, null]],
+      });
+    }
+
+    const stats = queryDatabase<{ rows: number; keyChars: number }>(
+      dataDir,
+      `SELECT COUNT(*) AS rows, COALESCE(SUM(length(key)), 0) AS keyChars
+       FROM canvas_storage WHERE canvas_id = ? AND deleted_at IS NOT NULL`,
+      [canvasId],
+    );
+    expect(stats[0]?.rows).toBe(8);
+    expect(stats[0]?.keyChars).toBeLessThan(1_000);
+
+    // Tombstone row count is also capped so short-key churn stays bounded.
+    const batch: [string, string][] = Array.from({ length: 520 }, (_, i) => [`k${i}`, "v"]);
+    expect(core.writeCanvasStorage(host, { clear: false, changes: batch })).toMatchObject({
+      ok: true,
+    });
+    clock.advance(1000);
+    core.writeCanvasStorage(host, { clear: true, changes: [] });
+    const capped = queryDatabase<{ rows: number }>(
+      dataDir,
+      "SELECT COUNT(*) AS rows FROM canvas_storage WHERE canvas_id = ? AND deleted_at IS NOT NULL",
+      [canvasId],
+    );
+    expect(capped[0]?.rows).toBe(500);
+
+    await agent.close();
+    await core.close();
+  });
 });
 
 describe("Canvas storage HTML shim", () => {
@@ -263,6 +308,12 @@ describe("Canvas storage HTML shim", () => {
     // Works with no <head> tag and leading BOM/comments.
     const bare = "\uFEFF<!-- note --><!doctype html><p>Hi</p>";
     expect(storageScriptOffset(bare)).toBe("\uFEFF<!-- note --><!doctype html>".length);
+
+    // Quoted `>` inside <html> or <head> attributes does not split the opening tag.
+    const quoted = '<!doctype html><html data-a="1 > 0"><head data-note="a > b"><p>Hi</p></head>';
+    expect(storageScriptOffset(quoted)).toBe(
+      '<!doctype html><html data-a="1 > 0"><head data-note="a > b">'.length,
+    );
     expect(
       withCanvasStorage(bare, [], true).startsWith("\uFEFF<!-- note --><!doctype html><script>"),
     ).toBe(true);

@@ -5,6 +5,11 @@ import {
 } from "../../shared/canvases";
 import type { Database } from "../storage";
 
+/** Tombstone keys longer than this are compacted to `\\0<id>` on soft delete to bound SQLite growth. */
+const MAX_TOMBSTONE_KEY_CHARS = 64;
+/** Cap on soft-deleted tombstone rows kept per Canvas so repeated clear/remove cycles stay bounded. */
+const MAX_TOMBSTONE_ROWS = 500;
+
 export interface CanvasStorageOptions {
   db: Database;
   now(): string;
@@ -34,6 +39,19 @@ export function createCanvasStorage(options: CanvasStorageOptions) {
       )
       .map((row) => [row.key, row.value]);
 
+  const pruneTombstones = (canvasId: string) => {
+    db.run(
+      `DELETE FROM canvas_storage
+       WHERE id IN (
+         SELECT id FROM canvas_storage
+         WHERE canvas_id = ? AND deleted_at IS NOT NULL
+         ORDER BY deleted_at DESC, id DESC
+         LIMIT -1 OFFSET ?
+       )`,
+      [canvasId, MAX_TOMBSTONE_ROWS],
+    );
+  };
+
   const apply = (canvasId: string, delta: CanvasStorageDelta): CanvasStorageOutcome =>
     db.transaction(() => {
       const current = new Map<string, string>(read(canvasId));
@@ -59,22 +77,33 @@ export function createCanvasStorage(options: CanvasStorageOptions) {
       }
 
       const at = options.now();
+      let softDeleted = false;
       if (delta.clear) {
         db.run(
-          `UPDATE canvas_storage SET value = '', deleted_at = ?, updated_at = ?
+          `UPDATE canvas_storage
+           SET key = CASE WHEN length(key) > ? THEN char(0) || id ELSE key END,
+               value = '',
+               deleted_at = ?,
+               updated_at = ?
            WHERE canvas_id = ? AND deleted_at IS NULL`,
-          [at, at, canvasId],
+          [MAX_TOMBSTONE_KEY_CHARS, at, at, canvasId],
         );
+        softDeleted = true;
       }
 
       for (const [key, value] of delta.changes) {
         if (value === null) {
           if (!delta.clear) {
             db.run(
-              `UPDATE canvas_storage SET value = '', deleted_at = ?, updated_at = ?
+              `UPDATE canvas_storage
+               SET key = CASE WHEN length(key) > ? THEN char(0) || id ELSE key END,
+                   value = '',
+                   deleted_at = ?,
+                   updated_at = ?
                WHERE canvas_id = ? AND key = ? AND deleted_at IS NULL`,
-              [at, at, canvasId, key],
+              [MAX_TOMBSTONE_KEY_CHARS, at, at, canvasId, key],
             );
+            softDeleted = true;
           }
           continue;
         }
@@ -88,6 +117,8 @@ export function createCanvasStorage(options: CanvasStorageOptions) {
           [options.newId(), canvasId, key, value, at, at],
         );
       }
+
+      if (softDeleted) pruneTombstones(canvasId);
 
       return { ok: true, written, removed, totalChars } as const;
     });

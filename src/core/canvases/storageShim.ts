@@ -18,8 +18,8 @@ export function escapeInlineJson(value: unknown): string {
 const WS = /^[\t\n\f\r ]+/;
 const COMMENT = /^<!--[\s\S]*?(?:-->|$)/;
 const DOCTYPE = /^<!doctype\b[^>]*>/i;
-const HTML_OPEN = /^<html(?:\s[^>]*)?>/i;
-const HEAD_OPEN = /^<head(?:\s[^>]*)?>/i;
+const HTML_OPEN = /^<html(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?>/i;
+const HEAD_OPEN = /^<head(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?>/i;
 
 function skipTrivia(html: string, from: number): number {
   let at = from;

@@ -121,6 +121,7 @@ window.addEventListener(
 let pendingStorage: CanvasStorageDelta | null = null;
 let storageTimer: ReturnType<typeof setTimeout> | null = null;
 let lastStorageSentAt = 0;
+let pageHiding = false;
 
 function flushStorage(force = false): void {
   if (storageTimer !== null) {
@@ -177,7 +178,8 @@ window.addEventListener(
       clear: read.message.clear,
       changes: read.message.changes,
     });
-    scheduleStorageFlush();
+    if (pageHiding) flushStorage(true);
+    else scheduleStorageFlush();
   },
   true,
 );
@@ -185,7 +187,22 @@ window.addEventListener(
 const flushTrusted = (event: Event) => {
   if (event.isTrusted) flushStorage(true);
 };
-window.addEventListener("pagehide", flushTrusted, true);
+window.addEventListener(
+  "pagehide",
+  (event) => {
+    if (!event.isTrusted) return;
+    pageHiding = true;
+    flushStorage(true);
+  },
+  true,
+);
+window.addEventListener(
+  "pageshow",
+  (event) => {
+    if (event.isTrusted) pageHiding = false;
+  },
+  true,
+);
 window.addEventListener("beforeunload", flushTrusted, true);
 window.addEventListener("blur", flushTrusted, true);
 document.addEventListener(

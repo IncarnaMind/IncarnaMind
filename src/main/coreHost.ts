@@ -148,6 +148,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     trusted: params.isFromOurRenderer,
     ...testCanvasMemory(),
     drawing: params.canvasDrawing,
+    closingForUpdate: params.closingForUpdate,
   });
   canvasSessionReady.resolve();
   serveDictionary(params.isFromOurRenderer);

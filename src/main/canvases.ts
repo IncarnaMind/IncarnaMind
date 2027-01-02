@@ -26,7 +26,6 @@ import type { Core, Logger } from "../core";
 import { FILES_CHANNELS } from "../shared/bridge";
 import {
   CANVAS_CHANNEL,
-  CANVAS_IN_CHANNEL,
   CANVAS_PARTITION,
   CANVAS_SCHEME,
   type CanvasDrop,
@@ -44,13 +43,12 @@ import {
   canvasResponseHeaders,
   canvasWebPreferences,
 } from "./canvasPolicy";
+import { createCanvasQuitFlush } from "./canvasQuit";
 import { createCanvasRequests } from "./canvasRequests";
 
 export { CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 
 const MEMORY_CHECK_MS = 1000;
-/** Cap on flushing open Canvases' gathered `localStorage` before quit, so a hung page never blocks exit. */
-const QUIT_FLUSH_MS = 250;
 /** Messages a Canvas may send in a second; past it, they are dropped. */
 const MESSAGES_A_SECOND = 30;
 /** A drop's reason is logged once in this long for each Canvas, with how many there were. */
@@ -95,6 +93,8 @@ export interface CanvasOptions {
   memoryLimitMb?: number;
   /** A Canvas's own page begins to draw it (./stoppingItems). */
   drawing(contents: WebContents, canvasId: string | null): void;
+  /** A quit that installs an update is never held (macOS cancels the install on a held quit). */
+  closingForUpdate?: () => boolean;
 }
 
 /** A proxy on this computer that closes each connection it takes, reading nothing from it. */
@@ -155,33 +155,13 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
   });
   app.once("will-quit", () => proxy.close());
 
-  let flushingQuit = false;
-  let flushedForQuit = false;
-  const flushBeforeQuit = async () => {
-    const live = [...guests.values()].filter((each) => !each.contents.isDestroyed());
-    await Promise.allSettled(
-      live.map((guest) => {
-        guest.contents.send(CANVAS_IN_CHANNEL, { kind: "flush" });
-        return Promise.race([
-          guest.contents.executeJavaScript("0").catch(() => undefined),
-          new Promise<void>((done) => setTimeout(done, QUIT_FLUSH_MS)),
-        ]);
-      }),
-    );
-  };
+  const holdQuit = createCanvasQuitFlush(
+    () => [...guests.values()].map((each) => each.contents),
+    () => app.quit(),
+    options.closingForUpdate,
+  );
   app.on("before-quit", (event) => {
-    if (event.defaultPrevented || flushedForQuit || guests.size === 0) return;
-    event.preventDefault();
-    if (flushingQuit) return;
-    flushingQuit = true;
-    void flushBeforeQuit().finally(() => {
-      flushingQuit = false;
-      flushedForQuit = true;
-      setTimeout(() => {
-        flushedForQuit = false;
-      }, 2_000).unref?.();
-      setTimeout(() => app.quit(), 0);
-    });
+    holdQuit(event);
   });
 
   const tell = (contents: WebContents, news: CanvasFrameNews) => {
@@ -339,12 +319,18 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
     }
     if (read.message.kind === "storage") {
       const delta = { clear: read.message.clear, changes: read.message.changes };
-      const outcome = core.writeCanvasStorage(host, delta);
-      if (outcome?.ok) {
-        guest.storageWrites += 1;
-        guest.storageChars = outcome.totalChars;
-      } else if (outcome) {
-        log.warn("canvas.storageQuota", { chars: canvasStorageDeltaChars(delta) });
+      try {
+        const outcome = core.writeCanvasStorage(host, delta);
+        if (outcome?.ok) {
+          guest.storageWrites += 1;
+          guest.storageChars = outcome.totalChars;
+        } else if (outcome) {
+          log.warn("canvas.storageQuota", { chars: canvasStorageDeltaChars(delta) });
+        }
+      } catch (error) {
+        log.error("canvas.storageWriteFailed", {
+          message: error instanceof Error ? error.name : "unknown",
+        });
       }
       return;
     }

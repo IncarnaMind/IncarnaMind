@@ -88,7 +88,7 @@ test("real AI-made Canvas pages work: pomodoro counts, ledger form saves across 
         .poll(() => inCanvas(app, pomodoroUrl, "document.getElementById('timer')?.textContent"), {
           timeout: 5_000,
         })
-        .not.toBe("25:00");
+        .toMatch(/^24:5\d$/);
 
       // 2. Ledger (form submit + localStorage): add two records, close the tab at once, reopen and see both.
       const ledgerPublished = await callTool<PublishedCanvasResult>(agent, "publish_canvas", {

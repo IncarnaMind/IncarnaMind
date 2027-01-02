@@ -31,7 +31,20 @@ export function createCanvasLoadProbe(options: CanvasProbeOptions): CanvasLoadPr
 
   return {
     async probe(url: string): Promise<string[]> {
-      await sessionReady;
+      const deadline = Date.now() + PROBE_TIMEOUT_MS;
+      let readyTimer: ReturnType<typeof setTimeout> | undefined;
+      const ready = await Promise.race([
+        sessionReady.then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>((resolve) => {
+          readyTimer = setTimeout(() => resolve(false), PROBE_TIMEOUT_MS);
+        }),
+      ]);
+      clearTimeout(readyTimer);
+      const remainingMs = deadline - Date.now();
+      if (!ready || remainingMs <= 0) return [];
       const errors: string[] = [];
       const window = new BaseWindow({ show: false, width: 900, height: 800 });
       const view = new WebContentsView({
@@ -73,7 +86,7 @@ export function createCanvasLoadProbe(options: CanvasProbeOptions): CanvasLoadPr
             settled = true;
             resolve();
           };
-          hardTimer = setTimeout(done, PROBE_TIMEOUT_MS);
+          hardTimer = setTimeout(done, remainingMs);
           memTimer = setInterval(() => {
             if (contents.isDestroyed()) return;
             const pid = contents.getOSProcessId();
