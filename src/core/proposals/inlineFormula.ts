@@ -109,9 +109,9 @@ export function createPlainBuffer<L extends PlainLook>(
 }
 
 /**
- * Splits a single new text token along stored formatting-run boundaries when `oldTokens` broke
- * that same word across runs (e.g. plain "$" before highlighted "48.2"), keeping uniformly
- * formatted tokens whole so unchanged words preserve both formatting and AI marks.
+ * Splits a single new `$`-amount token along stored formatting-run boundaries when `oldTokens`
+ * broke that same amount across runs (e.g. plain "$" before highlighted "48.2"), keeping
+ * uniformly formatted amounts whole so unchanged amounts preserve both formatting and AI marks.
  */
 export function alignRunBoundaries<
   O extends { key: string; text?: string; node?: unknown },
@@ -121,6 +121,7 @@ export function alignRunBoundaries<
   written: readonly N[],
   tokenize: (text: string) => readonly string[],
 ): N[] {
+  if (!oldTokens.some((token) => token.text?.includes("$"))) return [...written];
   const groups: { key: string; pieces: readonly O[] }[] = [];
   let hasSplit = false;
   for (let i = 0; i < oldTokens.length; ) {
@@ -149,6 +150,7 @@ export function alignRunBoundaries<
       const oldFrom = starts.get(pos);
       const oldTo = ends.get(wordEnd);
       if (
+        word.includes("$") &&
         oldFrom !== undefined &&
         oldTo !== undefined &&
         oldFrom >= emitted &&

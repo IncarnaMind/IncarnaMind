@@ -6,7 +6,6 @@ import {
   type ProposalAttribute,
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
-import { restorePendingGenerated, snapshotPendingGenerated } from "./proposalRollbackText";
 import { gridOf, holdsContent } from "./proposals";
 import { layoutGrid } from "./tableRows";
 import { type ColumnStepPlan, finishColumnUndo, recordColumnStep } from "./tableUndoColumn";
@@ -248,7 +247,6 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
     if (!previous && shouldRestoreProposal(stack.at(-1), manager)) {
       manager.ignoreRemoteMapChanges = true;
     }
-    const pendingGenerated = isUndo ? snapshotPendingGenerated(stack.at(-1), manager.doc) : null;
     const prevOppositeTop = isUndo ? manager.redoStack.at(-1) : manager.undoStack.at(-1);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
@@ -293,9 +291,6 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
         touched,
       );
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
-      if (pendingGenerated && pendingGenerated.size > 0) {
-        restorePendingGenerated(manager.doc, pendingGenerated);
-      }
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };

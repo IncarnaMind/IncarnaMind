@@ -20,7 +20,6 @@ import {
   COMPARISON_TABLE_NODE,
   editActions,
   FOOTNOTE_NODE,
-  GENERATED_MARK,
   MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_REVISIONS_FIELD,
   MIND_SETTINGS_FIELD,
@@ -692,11 +691,6 @@ export function removedFromNote(part: Y.XmlElement | Y.XmlText): boolean {
  * y-prosemirror issue 160), so a paragraph an Undo brought back with three would come back
  * without them (#3958).
  */
-const hasGeneratedRun = (text: Y.XmlText): boolean =>
-  (text.toDelta() as { attributes?: Record<string, unknown> }[]).some(
-    (run) => run.attributes?.[GENERATED_MARK] != null,
-  );
-
 function joinTexts(element: Y.XmlElement): void {
   if (removedFromNote(element)) return;
   const children = element.toArray();
@@ -707,10 +701,6 @@ function joinTexts(element: Y.XmlElement): void {
     if (text.length === 0) {
       element.delete(index, 1);
     } else if (before.length === 0) {
-      element.delete(index - 1, 1);
-      children[index - 1] = text;
-    } else if (hasGeneratedRun(text) && !hasGeneratedRun(before)) {
-      text.applyDelta(before.toDelta());
       element.delete(index - 1, 1);
       children[index - 1] = text;
     } else {
