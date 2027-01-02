@@ -97,7 +97,11 @@ for (const { language, ...words } of CASES) {
       const button = window.getByTestId("file-check").getByTestId("note-check");
       await expect(button).toHaveAttribute("data-state", "check", { timeout: 30_000 });
       await pointAndClick(window, button);
-      await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+      await expect(button).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+      await expect(button).toContainText(
+        translate(language, "health.state.notFound", { count: "2" }),
+      );
+      await expect(button).not.toContainText(translate(language, "health.state.checked.noTime"));
       const card = window.getByTestId("file-check-card");
       await expect(card).toBeVisible();
       const row = card.getByTestId("file-unread-places");
