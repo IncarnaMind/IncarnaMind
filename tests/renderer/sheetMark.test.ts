@@ -116,10 +116,16 @@ describe("how far a sheet scrolls across to cited columns", () => {
     expect(scrollAcross({ left: 100, right: 750 }, 0, 700, 104)).toBe(50);
   });
 
-  test("the right end, where a row's figure is, and the mark's room, when the cells are wider than the view", () => {
-    // A wide label column and its figure: the figure, then the mark, at the view's right edge.
+  test("when a row overhangs the view by less than its first cell, scrolls only to its right end without the mark's room; wider rows keep #2388", () => {
+    // Overhangs by 75px with a 200px first column: keeps the first column in view (no mark gutter).
+    expect(scrollAcross({ left: 0, right: 545, firstWidth: 200 }, 0, 470, 48)).toBe(75);
+    // Operations row 2 in split view (~560px body, 230px column A, 590px A:D, 176px mark gutter).
+    expect(scrollAcross({ left: 0, right: 590, firstWidth: 230 }, 0, 560, 176)).toBe(30);
+    // Wide 15-column trial balance: overhangs by 850px >= 200px first column -> right end + mark.
+    expect(scrollAcross({ left: 0, right: 1550, firstWidth: 200 }, 0, 700, 104)).toBe(954);
+    // Without firstWidth (or when first column is narrower than overhang), keeps right end + mark.
+    expect(scrollAcross({ left: 0, right: 545, firstWidth: 60 }, 0, 470, 48)).toBe(123);
     expect(scrollAcross({ left: 0, right: 545 }, 0, 470, 48)).toBe(123);
-    expect(scrollAcross({ left: 0, right: 1550 }, 0, 700, 104)).toBe(954);
   });
 
   test("frozen columns stay in view and leave less room", () => {

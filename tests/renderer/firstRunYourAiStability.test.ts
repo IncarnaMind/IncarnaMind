@@ -278,6 +278,30 @@ describe.each(["en", "zh-CN"] as const)("Your AI first-run panel stability (%s)"
     expect(byTestId("setup-app-tick")).not.toBeNull();
   });
 
+  // protects=ConnectSpacer holds Connect's room only while loading, and drops once zero apps are found so Set up later sits flush at the right edge; fails_when=ConnectSpacer stays rendered after loading finishes with no found apps
+  test("Set up later stands at the right edge when no apps are found, keeping ConnectSpacer only while loading", async () => {
+    const clientsDeferred = Promise.withResolvers<AgentClient[]>();
+    pendingClients = clientsDeferred.promise;
+    servedClients = [];
+    setLanguage(language);
+    const { place } = makePlace(1);
+
+    await act(async () => {
+      root?.render(createElement(YourAiStep, { place }));
+    });
+    const foot = byTestId("setup-foot");
+    expect(foot?.querySelector(".invisible")).not.toBeNull();
+    expect(byTestId("setup-skip")?.className).not.toContain("-mr-2.5");
+
+    await act(async () => {
+      clientsDeferred.resolve([]);
+      await Promise.resolve();
+    });
+    expect(byTestId("setup-connect")).toBeNull();
+    expect(foot?.querySelector(".invisible")).toBeNull();
+    expect(byTestId("setup-skip")?.className).toContain("-mr-2.5");
+  });
+
   // protects=the Meetings first-run step keeps one SetupPanel and its foot buttons mounted while transcription services load (#4316); fails_when=loading to ready rebuilds SetupPanel or detaches foot buttons
   test("Meetings step keeps one SetupPanel and foot buttons while transcription services load", async () => {
     const servicesDeferred = Promise.withResolvers<{

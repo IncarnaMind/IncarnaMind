@@ -11,15 +11,19 @@ function docHasText(node: ProseMirrorNode): boolean {
   return false;
 }
 
+/** Set on a ProseMirror transaction that settles a check result so the badge recounts in the same step. */
+export const COUNT_HEALTH_NOW = "countHealthNow";
+
 /**
  * Whether a ProseMirror transaction should recount Note health at once instead of waiting for
- * typing to pause: an applied AI edit, a remote Yjs sync, or the first text landing in a Note that
- * had none (#822).
+ * typing to pause: a check decision, an applied AI edit, a remote Yjs sync, or the first text
+ * landing in a Note that had none (#822).
  */
 export function shouldCountHealthNow(
   transaction: Transaction,
   { running, changed }: { running: boolean; changed: boolean },
 ): boolean {
+  if (transaction.getMeta(COUNT_HEALTH_NOW) === true) return true;
   if (running) return false;
   if (transaction.getMeta(appliedLineKey) !== undefined) return true;
   if (!changed || !transaction.docChanged) return false;

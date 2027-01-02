@@ -644,11 +644,9 @@ test("W2a & W3a: Home empty/full with Coming Up + Sidebar 40 Folders, 60 Convers
     await window.getByTestId("sidebar-home").click();
     await expect(window.getByTestId("home")).toBeVisible();
 
-    const folderCards = window.locator(
-      '[data-testid="home-folder-card"], [data-testid="folder-card"]',
-    );
-    await expect(folderCards.first()).toBeVisible();
-    await folderCards.first().click();
+    const sidebarFolders = window.getByTestId("sidebar-folder-open");
+    await expect(sidebarFolders.first()).toBeVisible();
+    await sidebarFolders.first().click();
     await expect(window.getByTestId("all-page")).toBeVisible();
     await window.getByTestId("sidebar-home").click();
 

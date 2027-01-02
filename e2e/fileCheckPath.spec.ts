@@ -262,8 +262,14 @@ test("the draft just added is Home's next step, and opens over Home", async () =
     await expect(line).toHaveText(translate("en", "home.welcome"));
     await added(window, files("Harbour facts.md", "Ramps.md", "Harbour report.docx"));
     await expect(line).not.toContainText(translate("en", "home.welcome"));
-    const next = window.getByTestId("home-next-step");
-    await expect(next).toHaveText(translate("en", "home.next.check", { mind: "Harbour report" }));
+    const addedRow = window.getByTestId("home-just-added");
+    await expect(addedRow.getByTestId("home-just-added-count")).toHaveText(
+      translate("en", "undo.documentsAdded", { count: "3" }),
+    );
+    await expect(addedRow.getByTestId("home-just-added-check")).toHaveText(
+      translate("en", "undo.checkAdded", { name: "Harbour report" }),
+    );
+    await expect(window.getByTestId("home-next-step")).toHaveCount(0);
 
     await pointAndClick(window, window.getByTestId("check-added-document"));
     const button = window.getByTestId("file-check").getByTestId("note-check");
@@ -272,6 +278,7 @@ test("the draft just added is Home's next step, and opens over Home", async () =
 
     await window.keyboard.press("Escape");
     await window.getByTestId("sidebar-home").click();
+    const next = window.getByTestId("home-next-step");
     await expect(next).toHaveAttribute("data-step", "look");
     await expect(next).toHaveText(
       translate("en", "home.next.look", { mind: "Harbour report", count: "2" }),
@@ -298,13 +305,15 @@ test("files added after a draft with nothing to check against are offered for it
     const line = window.getByTestId("undo-line").getByTestId("check-added-document");
     await expect(line).toHaveText(check);
     await window.getByTestId("sidebar-home").click();
-    const next = window.getByTestId("home-next-step");
-    await expect(next).toHaveText(check);
-    await pointAndClick(window, next);
+    const addedCheck = window.getByTestId("home-just-added").getByTestId("home-just-added-check");
+    await expect(addedCheck).toHaveText(check);
+    await expect(window.getByTestId("home-next-step")).toHaveCount(0);
+    await pointAndClick(window, addedCheck);
     const button = window.getByTestId("file-check").getByTestId("note-check");
     await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
     await window.keyboard.press("Escape");
     await window.getByTestId("sidebar-home").click();
+    const next = window.getByTestId("home-next-step");
     await expect(next).toHaveText(
       translate("en", "home.next.look", { mind: "Harbour report", count: "2" }),
     );

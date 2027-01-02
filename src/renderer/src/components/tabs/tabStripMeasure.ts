@@ -70,7 +70,7 @@ function measureStripTabs(list: HTMLElement, tabs: readonly HTMLElement[]) {
 }
 
 /** The steps a strip short of room takes, in order, each leaving the ones before it on (styles.css). */
-const STEPS = ["checkUnheld", "versionAway", "tight", "checkCompact"] as const;
+const STEPS = ["checkUnheld", "exportIcon", "versionAway", "tight", "checkCompact"] as const;
 
 /** Measures and applies the full strip fit (its steps, squeezed, cut) and returns a cacheable snapshot. */
 export function fitStripLayout(
@@ -128,6 +128,7 @@ export function fitStripLayout(
   const takes = (step: (typeof STEPS)[number]) => {
     if (step === "checkUnheld")
       return Boolean(controls?.querySelector(".note-check[data-held]:not([data-running])"));
+    if (step === "exportIcon") return Boolean(band.querySelector('[data-testid="export-mind"]'));
     return step !== "checkCompact" || Boolean(check);
   };
   let short = cramped();

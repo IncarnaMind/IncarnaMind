@@ -118,7 +118,7 @@ export function FileAskAll({
               data-testid="file-check-edit-as-note"
               disabled={editAsNote.working}
               className={buttonStyle("secondary", "sm")}
-              onClick={editAsNote.run}
+              onClick={() => editAsNote.run()}
             >
               {t("checks.file.editAsNote")}
             </button>

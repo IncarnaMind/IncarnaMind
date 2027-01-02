@@ -46,9 +46,10 @@ import { installProgram, programAt } from "./program";
  * with no card first; while it runs, how far it has got, with Stop; then "2 need a look" in the
  * warning colour, which opens the card of results, or "Checked", quietly. Where the User's own AI
  * has just written into the Note, the same Check stands on the line above the input, beside Undo.
- * When the row runs out of room Version leaves it first, then Export; only then does Check give up
- * its word, keeping its mark and number, and it never goes into the ⋯ menu. A check that can't run
- * yet says why from the same button, with the way to fix it. The own-AI stand-in
+ * When the row runs out of room Export gives up its word first, then Version leaves, then Export
+ * leaves for ⋯; only then does Check give up its word, keeping its mark and number, and it never
+ * goes into the ⋯ menu. A check that can't run yet says why from the same button, with the way to
+ * fix it. The own-AI stand-in
  * (e2e/stress/noteOwnAiDriver.mjs) finds a sentence supported when it shares three words with a line
  * of a Document, and otherwise unsupported. Set INCARNAMIND_SCREENSHOTS to a folder to also save
  * full-window captures, light and dark; Run named specs keeps them with its results.
@@ -309,8 +310,8 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  // protects=#3794: in a row short of room the other controls give way first, Export losing its word before Check loses its, and the Check never leaves the row for the ⋯ menu; fails_when=Check loses its word while Export keeps its, Check is clipped or covered, or it can only be reached from ⋯
-  test(`a row short of room takes Export's word first, at 900 wide, then Check keeps its mark and number in a narrow group, never in the ⋯ (${language})`, async () => {
+  // protects=#3794: at 900 wide a full strip keeps the front tab at or above its least width with both Export and Check worded; in a narrow group Export loses its word before Check loses its, and Check never leaves the row for the ⋯ menu; fails_when=the front tab is cut below its least width, Check loses its word while Export keeps its, Check is clipped or covered, or it can only be reached from ⋯
+  test(`at 900 wide a full strip keeps Export and Check worded, and in a narrow group Export gives way before Check keeps its mark and number, never in the ⋯ (${language})`, async () => {
     test.setTimeout(300_000);
     const { app, window } = await launchWithTides(language);
     try {
@@ -320,14 +321,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await noteOf(window, UNSUPPORTED);
       const button = noteCheck(window);
       const exportWord = frontStrip(window).locator('[data-testid="export-mind"] > span');
+      const frontTab = frontStrip(window).locator('[role="tab"][aria-selected="true"]');
       await expect(button).toHaveAttribute("data-state", "check");
-      // Export's word goes; Check keeps its word and number, whole and in the row.
-      await expect(exportWord).toBeHidden();
+      // With room above the front tab's least width, both Export and Check keep their words.
+      await expect(exportWord).toBeVisible();
       await expect(button.locator(".note-check-words")).toHaveText(words.check);
       await expect.poll(() => wordDrawn(button)).toBe(true);
       expect(await hittable(button)).toBe(true);
-      // Version gives way before Export, which stays in the row at the narrowest window (#4163).
       expect(await hittable(frontStrip(window).getByTestId("export-mind"))).toBe(true);
+      expect((await frontTab.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(132);
       await shot(window, `tight-full-strip-${language}-900`);
 
       // A comment on the Note puts a control in its row that never leaves it; its author is named

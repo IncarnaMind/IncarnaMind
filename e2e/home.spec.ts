@@ -7,7 +7,7 @@ import { formatLongDay } from "../src/shared/dates";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import type { TestHooks } from "../src/shared/testHooks";
-import { allItem, openAll } from "./all";
+import { allItem, openAll, openFolderInAll, sidebarFolder } from "./all";
 import {
   acceptPlainTextKeys,
   capture,
@@ -273,9 +273,8 @@ for (const [language, width] of [
       await field.press("Enter");
       await expect(window.getByTestId("all-folder-line")).toContainText("Finance");
       await goHome(window);
-      await expect(
-        window.getByTestId("home-folder-card").filter({ hasText: "Finance" }),
-      ).toBeVisible();
+      await expect(sidebarFolder(window, "Finance")).toBeVisible();
+      await expect(window.getByTestId("home-folders")).toHaveCount(0);
       await expectHomeInFront(window);
 
       await window.getByTestId("home-greeting").click();
@@ -378,7 +377,7 @@ for (const [language, width] of [
   ["en", 1440],
   ["zh-CN", 900],
 ] as const) {
-  test(`Recent lists the User's Minds newest first, six and then See all, kept with the scroll when Home comes back; each Folder is a card in the sidebar's order; rows and cards open by mouse and keyboard, rename with F2 and have the shared menu (${language}, ${width}px)`, async () => {
+  test(`Recent lists the User's Minds newest first, six and then See all, kept with the scroll when Home comes back; rows open by mouse and keyboard, rename with F2 and have the shared menu (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     await writeFile(join(sources, "Budget.txt"), "Budget for the harbour project.\n");
     let { app, window } = await launchApp(dataDir);
@@ -469,64 +468,7 @@ for (const [language, width] of [
       await expect(menu.getByTestId("mind.open")).toBeFocused();
       await window.keyboard.press("Escape");
       await expect(pilots.getByTestId("home-recent-open")).toBeFocused();
-
-      const card = window.getByTestId("home-folder-card").filter({ hasText: "Finance" });
-      await expect(card.getByTestId("home-folder-counts")).toHaveText(
-        `${t("home.minds.one")} · ${t("library.count.one")}`,
-      );
-      await expect(card.getByTestId("home-folder-item")).toHaveCount(2);
-      await expect(card.getByTestId("home-folder-active")).toHaveText(
-        t("home.active", { time: t("date.justNow") }),
-      );
-      const newFolder = window.getByTestId("home-new-folder");
-      await expect(newFolder).toHaveText(t("menu.newFolder"));
-      const cardBox = await card.boundingBox();
-      const newBox = await newFolder.boundingBox();
-      expect(newBox?.y ?? 0).toBeCloseTo(cardBox?.y ?? 0, 0);
-      expect(newBox?.x ?? 0).toBeGreaterThan((cardBox?.x ?? 0) + (cardBox?.width ?? 0));
-      await screenshot(window, `home-folders-${language}-${width}`);
-
-      await card.getByTestId("home-folder-open").click();
-      await expect(window.getByTestId("all-folder-line")).toBeVisible();
-      await goHome(window);
-      await card.getByTestId("home-folder-open").focus();
-      await window.keyboard.press("Enter");
-      await expect(window.getByTestId("all-folder-line")).toBeVisible();
-      await goHome(window);
-
-      await card.getByTestId("home-folder-open").focus();
-      await window.keyboard.press("F2");
-      const folderName = window.getByTestId("home-folder-card").getByRole("textbox");
-      await expect(folderName).toBeFocused();
-      await folderName.fill("Accounts");
-      await folderName.press("Enter");
-      const renamed = window.getByTestId("home-folder-card").filter({ hasText: "Accounts" });
-      await expect(renamed).toHaveCount(1);
-      await renamed.click({ button: "right", position: { x: 40, y: 90 } });
-      await expect(renamed.getByTestId("folder-actions")).toBeVisible();
-      await window.keyboard.press("Escape");
-      await expect(renamed.getByTestId("folder-actions")).toBeHidden();
-
-      await newFolder.click();
-      const field = window.getByTestId("all-folder-line").locator("input");
-      await expect(field).toBeFocused();
-      await field.fill("Research");
-      await field.press("Enter");
-      await expect(window.getByTestId("all-folder-line")).toContainText("Research");
-      await goHome(window);
-      await expect(
-        window.getByTestId("home-folder-card").filter({ hasText: "Research" }),
-      ).toBeVisible();
-      // Home lists the Folders in the order All's Filter and sort does.
-      const homeOrder = await window.getByTestId("home-folder-open").allTextContents();
-      expect(homeOrder).toHaveLength(2);
-      await openAll(window);
-      await window.getByTestId("all-filter-button").click();
-      await expect(window.getByTestId("all-filter-folder")).toHaveText([
-        ...homeOrder,
-        t("library.unsorted"),
-      ]);
-      await window.keyboard.press("Escape");
+      await expect(window.getByTestId("home-folders")).toHaveCount(0);
     } finally {
       await app.close();
     }
@@ -544,7 +486,7 @@ for (const [language, width] of [
   ["zh-CN", 1440],
   ["zh-CN", 900],
 ] as const) {
-  test(`Recent rows and Folder cards select as the sidebar's rows do: ⌘-click, Shift-click, ⌘A and Esc, the count in the menu, and a middle click opening a tab behind Home (${language}, ${width}px)`, async () => {
+  test(`Recent rows select as lists do: ⌘-click, Shift-click, ⌘A and Esc, the count in the menu, and a middle click opening a tab behind Home (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     let { app, window } = await launchApp(dataDir);
     await makeFolder(window, "Finance");
@@ -557,8 +499,6 @@ for (const [language, width] of [
       await setLanguage(window, language);
       await expectHomeInFront(window);
       const selected = window.locator('[data-surface="home"] [aria-selected="true"]');
-      const card = (name: string) =>
-        window.getByTestId("home-folder-card").filter({ hasText: name });
 
       await recentRow(window, "Moorings")
         .getByTestId("home-recent-open")
@@ -580,22 +520,6 @@ for (const [language, width] of [
       );
       await window.keyboard.press("Escape");
       await expect(rowMenu).toBeHidden();
-
-      await card("Research")
-        .getByTestId("home-folder-open")
-        .click({ modifiers: ["ControlOrMeta"] });
-      await expect(selected).toHaveCount(3);
-      await card("Research").click({ button: "right", position: { x: 40, y: 90 } });
-      const cardMenu = card("Research").getByTestId("folder-actions");
-      await expect(cardMenu.getByTestId("selection.delete")).toContainText(
-        t("selection.delete", { count: 3 }),
-      );
-      await window.keyboard.press("Escape");
-      await card("Research")
-        .getByTestId("home-folder-open")
-        .click({ modifiers: ["ControlOrMeta"] });
-      await expect(card("Research")).toHaveAttribute("aria-selected", "false");
-      await expect(selected).toHaveCount(2);
       await window.keyboard.press("Escape");
       await expect(selected).toHaveCount(0);
 
@@ -615,9 +539,6 @@ for (const [language, width] of [
       await recentRow(window, "Tides").getByTestId("home-recent-open").focus();
       await window.keyboard.press("ControlOrMeta+a");
       await expect(selected).toHaveCount(3);
-      await expect(
-        window.locator('[data-testid="home-folder-card"][aria-selected="true"]'),
-      ).toHaveCount(0);
 
       await window.keyboard.press("Escape");
       await expect(selected).toHaveCount(0);
@@ -634,18 +555,9 @@ for (const [language, width] of [
         (await menuIds(recentRow(window, "Moorings").getByTestId("mind-actions"))).slice(0, 2),
       ).toEqual(["mind.open", "mind.openTab"]);
       await window.keyboard.press("Escape");
-      await card("Finance").click({ button: "right", position: { x: 40, y: 90 } });
-      expect((await menuIds(card("Finance").getByTestId("folder-actions"))).slice(0, 2)).toEqual([
-        "folder.open",
-        "folder.newMind",
-      ]);
-      await window.keyboard.press("Escape");
 
       await recentRow(window, "Tides").getByTestId("home-recent-open").click({ button: "middle" });
       await expect(window.getByTestId("mind-tab").filter({ hasText: "Tides" })).toHaveCount(1);
-      await expectHomeInFront(window);
-      await card("Finance").getByTestId("home-folder-open").click({ button: "middle" });
-      await expect(window.getByTestId("library-tab")).toHaveCount(1);
       await expectHomeInFront(window);
       await screenshot(window, `home-selection-${language}-${width}`);
     } finally {
@@ -909,8 +821,8 @@ test("connecting a hosted AI later from Settings › AI enables Home's input and
   }
 });
 
-// protects=Home Folder cards show sub-Folders with their path ("Thesis › Chapter 2") and parent cards count what is in their sub-Folders (#1930); fails_when=a sub-Folder shows only its own name or a parent card ignores items in its sub-Folders
-test("sub-Folder cards on Home show their path and parent cards count their sub-Folders", async () => {
+// protects=a parent Folder in All includes every Note and Document inside its sub-Folders while a sub-Folder shows only its own (#1930); fails_when=a parent Folder ignores items in its sub-Folders or a sub-Folder shows its parent's items
+test("a parent Folder in All includes its sub-Folders' Notes and Documents", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
@@ -931,15 +843,14 @@ test("sub-Folder cards on Home show their path and parent cards count their sub-
       const { documents } = await core.addDocuments([path]);
       if (documents[0]) await core.assignDocumentGroup(documents[0].id, chapter.id);
     }, doc);
-    await goHome(window);
-    const parent = window
-      .getByTestId("home-folder-card")
-      .filter({ has: window.getByTestId("home-folder-open").filter({ hasText: /^Thesis$/ }) });
-    const child = window.getByTestId("home-folder-card").filter({ hasText: "Thesis › Chapter 2" });
-    await expect(parent).toBeVisible();
-    await expect(child).toBeVisible();
-    await expect(parent.getByTestId("home-folder-counts")).toHaveText("2 notes · 1 Document");
-    await expect(child.getByTestId("home-folder-counts")).toHaveText("1 note · 1 Document");
+    await openFolderInAll(window, "Thesis");
+    await expect(allItem(window, "Outline")).toBeVisible();
+    await expect(allItem(window, "Draft")).toBeVisible();
+    await expect(allItem(window, "Chapter2")).toBeVisible();
+    await openFolderInAll(window, "Chapter 2");
+    await expect(allItem(window, "Draft")).toBeVisible();
+    await expect(allItem(window, "Chapter2")).toBeVisible();
+    await expect(allItem(window, "Outline")).toHaveCount(0);
   } finally {
     await app.close();
   }

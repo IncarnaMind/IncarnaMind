@@ -96,6 +96,7 @@ vi.mock("../../src/renderer/src/store", () => ({
         reportError: vi.fn(),
         openDocument: vi.fn(),
       }),
+      subscribe: () => () => undefined,
     },
   ),
 }));

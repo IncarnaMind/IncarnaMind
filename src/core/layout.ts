@@ -24,7 +24,19 @@ import {
   readPx,
   readSavedAssistant,
 } from "./layoutAssistant";
-import { isId, parseWhere, parseWindowId, readLooked, requireId } from "./layoutInput";
+import {
+  focusedGroup,
+  insert,
+  isId,
+  parseWhere,
+  parseWindowId,
+  readLooked,
+  replaceTabInLayout,
+  requireGroup,
+  requireId,
+  requireTab,
+  takeOut,
+} from "./layoutInput";
 import { pruneTabs } from "./layoutPrune";
 import { unsavedReason } from "./unsavedChanges";
 
@@ -439,47 +451,6 @@ function emptyLayout(newId: () => string): Layout {
   };
 }
 
-const focusedGroup = (layout: Layout): LayoutGroup =>
-  (layout.groups.find((group) => group.id === layout.focusedGroupId) ??
-    layout.groups[0]) as LayoutGroup;
-
-function requireGroup(layout: Layout, groupId: string): LayoutGroup {
-  const group = layout.groups.find((each) => each.id === groupId);
-  if (!group) throw new InvalidInputError("This window has no such group.");
-  return group;
-}
-
-function requireTab(layout: Layout, tabId: string): { group: LayoutGroup; tab: LayoutTab } {
-  for (const group of layout.groups) {
-    const tab = group.tabs.find((each) => each.id === tabId);
-    if (tab) return { group, tab };
-  }
-  throw new InvalidInputError("This window has no such tab.");
-}
-
-/**
- * Puts a tab in a group at `index`, or after the shown tab. Among the pinned
- * tabs it is pinned; after them it isn't.
- */
-function insert(group: LayoutGroup, tab: LayoutTab, index?: number): void {
-  const pinned = group.tabs.filter((each) => each.pinned).length;
-  const active = group.tabs.findIndex((each) => each.id === group.activeTabId);
-  const wanted = index ?? Math.max(active === -1 ? group.tabs.length : active + 1, pinned);
-  const at = Math.max(0, Math.min(wanted, group.tabs.length));
-  tab.pinned = at < pinned || (tab.pinned && at === pinned);
-  group.tabs.splice(at, 0, tab);
-}
-
-/** Takes a tab out of its group; the tab after it (or else before it) is shown if it was. */
-function takeOut(group: LayoutGroup, tab: LayoutTab): number {
-  const index = group.tabs.indexOf(tab);
-  group.tabs.splice(index, 1);
-  if (group.activeTabId === tab.id) {
-    group.activeTabId = group.tabs[Math.min(index, group.tabs.length - 1)]?.id ?? null;
-  }
-  return index;
-}
-
 /** A new, empty group at `at`, taking half of `beside`'s width. */
 function addGroup(layout: Layout, at: number, beside: LayoutGroup, newId: () => string) {
   const group: LayoutGroup = { id: newId(), tabs: [], activeTabId: null, width: beside.width / 2 };
@@ -582,6 +553,7 @@ function open(
   change: Extract<LayoutChange, { type: "open" }>,
   newId: () => string,
   openedBehind: OpenedBehind | null,
+  onClosed?: (place: TabPlace) => void,
 ): OpenedBehind | null {
   const { item, place } = change;
   const where = change.where ?? { in: "place" };
@@ -599,6 +571,22 @@ function open(
     update(tab);
     if (!behind) show(layout, group, tab, focus);
   };
+  if (where.in === "replace") {
+    const hit = replaceTabInLayout(
+      layout,
+      where.tabId,
+      item,
+      place,
+      findOpenTab(layout, item),
+      newId,
+    );
+    if (hit) {
+      if (hit.replaced) onClosed?.(hit.replaced);
+      if (hit.existed) reveal(hit.group, hit.tab);
+      else if (!behind) show(layout, hit.group, hit.tab, focus);
+      return null;
+    }
+  }
 
   const from =
     where.in === "side" && where.from !== undefined
@@ -701,11 +689,15 @@ class WindowState {
 
   private openedBehind: OpenedBehind | null = null;
 
+  private rememberClosed(place: TabPlace): void {
+    this.closed.push(place);
+    if (this.closed.length > MAX_CLOSED) this.closed.shift();
+  }
+
   private close(group: LayoutGroup, tab: LayoutTab): void {
     const groupIndex = this.layout.groups.indexOf(group);
     const index = takeOut(group, tab);
-    this.closed.push({ tab, groupId: group.id, groupIndex, index });
-    if (this.closed.length > MAX_CLOSED) this.closed.shift();
+    this.rememberClosed({ tab, groupId: group.id, groupIndex, index });
   }
 
   /** Closes tabs right to left, so ⇧⌘T brings them back where they were. */
@@ -721,7 +713,8 @@ class WindowState {
       case "open":
         // One already open, opened behind again, leaves the run of tabs opened behind as it was.
         this.openedBehind =
-          open(layout, change, newId, openedBehind) ?? (change.behind ? openedBehind : null);
+          open(layout, change, newId, openedBehind, (place) => this.rememberClosed(place)) ??
+          (change.behind ? openedBehind : null);
         break;
       case "show": {
         const { group, tab } = requireTab(layout, change.tabId);

@@ -21,6 +21,7 @@ import {
 import { type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { addMarkAllowed } from "./editor/figurePlaces";
+import { COUNT_HEALTH_NOW } from "./editor/noteHealthTiming";
 import { asWritten } from "./editor/saidWords";
 import { useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
@@ -113,6 +114,7 @@ export function acceptChange(
     if (checked && inSentence) addMarkAllowed(tr, edit.from, end, checked);
     if (generated) addMarkAllowed(tr, edit.from, end, generated.create());
   }
+  tr.setMeta(COUNT_HEALTH_NOW, true);
   core
     .saveCheckpoint(mindId, "accept")
     .catch((error: unknown) => useNotices.getState().showError(error));

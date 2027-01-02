@@ -188,7 +188,7 @@ for (const [language, width] of [
   ["zh-CN", 1600],
   ["zh-CN", 900],
 ] as const) {
-  test(`Home's Recent rows drag onto Home's Folder cards: one dropped on a card moves there, with the same label, lit card and one ⌘Z (${language}, ${width}px)`, async () => {
+  test(`Home's Recent rows drag onto a sidebar Folder row: one dropped on it moves there, with the same label, lit row and one ⌘Z (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     let { app, window } = await launchApp(dataDir);
     await (await coreOf(window)).evaluate(async (core: CoreBridge) => {
@@ -203,16 +203,12 @@ for (const [language, width] of [
       await setLanguage(window, language);
       await expect(window.getByTestId("home")).toBeVisible();
       const row = window.getByTestId("home-recent-row").filter({ hasText: "Plan" });
-      const card = window.getByTestId("home-folder-card").filter({ hasText: "Finance" });
+      const folder = window.getByTestId("sidebar-folder").filter({ hasText: "Finance" });
       const label = window.getByTestId("drop-label");
       await expect(row).toBeVisible();
-      await expect(card).toBeVisible();
-      // Home's input and its buttons stand above Recent (#3791): in a short window the User scrolls
-      // the card into view first, the row still in view above it.
-      await card.scrollIntoViewIfNeeded();
-      await expect(row).toBeInViewport({ ratio: 1 });
-      await dragOnto(window, row.getByTestId("home-recent-open"), card, async () => {
-        await expect(card).toHaveAttribute("data-drop-target", "true");
+      await expect(folder).toBeVisible();
+      await dragOnto(window, row.getByTestId("home-recent-open"), folder, async () => {
+        await expect(folder).toHaveAttribute("data-drop-target", "true");
         await expect(label).toHaveText(t("drop.moveTo", { folder: "Finance" }));
         await expect(row).toHaveAttribute("data-dragging", "true");
         await screenshot(window, `drag-home-row-${language}-${width}`);

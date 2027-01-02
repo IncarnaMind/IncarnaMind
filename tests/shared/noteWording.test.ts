@@ -349,11 +349,11 @@ describe("the Meeting's Note", () => {
 
 describe("the rules the finished wording keeps", () => {
   test("a count says notes, and 篇 in Chinese; a label takes no measure word", () => {
-    expect(en["home.minds"]).toBe("{count} notes");
-    expect(en["home.minds.one"]).toBe("1 note");
+    expect(en["info.citedIn.notes.other"]).toBe("{count} notes");
+    expect(en["info.citedIn.notes.one"]).toBe("1 note");
     expect(en["commands.found.mind"]).toBe("Found {count} notes");
-    expect(zhCN["home.minds"]).toBe("{count} 篇笔记");
-    expect(zhCN["home.minds.one"]).toBe("1 篇笔记");
+    expect(zhCN["info.citedIn.notes.other"]).toBe("{count} 篇笔记");
+    expect(zhCN["info.citedIn.notes.one"]).toBe("1 篇笔记");
     expect(zhCN["mind.count"]).toBe("笔记（{count}）");
   });
 
