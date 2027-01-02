@@ -7,10 +7,12 @@ import {
   useState,
 } from "react";
 import type { LayoutTab, Meeting, TabItem } from "../../../../core/api";
+import { useAllView } from "../../allView";
 import { useCanvases } from "../../canvases";
 import { shortcutLabel } from "../../commands/keymap";
 import { withKeys } from "../../editor/withShortcut";
 import { useT } from "../../i18n";
+import { folderName } from "../../linkedFolders";
 import { isLive, isWaitingForPermission, useMeetingOf, useMeetingTime } from "../../meetings";
 import { clockTime } from "../../meetingTime";
 import { useMindStatus } from "../../mindStatus";
@@ -40,7 +42,22 @@ export function useTabTitle(item: TabItem): string {
   const t = useT();
   // A Canvas's title is the Canvases' list's, apart from the app's store.
   useCanvases((state) => (item.kind === "canvas" ? state.canvases : null));
-  return useAppStore((state) => tabTitle(state, item, t));
+  const folderId = useAllView((state) =>
+    item.kind === "library" && state.folderIds.size === 1
+      ? ([...state.folderIds][0] ?? null)
+      : null,
+  );
+  return useAppStore((state) => {
+    if (folderId) {
+      const group = state.library?.groups.find((each) => each.id === folderId);
+      if (group) return group.name;
+      const linked = state.linkedFolders.find((each) => each.id === folderId);
+      if (linked) return folderName(linked.path);
+      const diskFolder = state.folders.find((each) => each.id === folderId);
+      if (diskFolder) return diskFolder.name;
+    }
+    return tabTitle(state, item, t);
+  });
 }
 
 /**

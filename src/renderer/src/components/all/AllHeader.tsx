@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ALL_FILTERS, type AllFilter, type AllKind } from "../../allItems";
 import type { FilterFolder } from "../../allPlaces";
 import { useAllView } from "../../allView";
@@ -132,7 +132,9 @@ export function AllHeader({
   folders,
   hasUnfiled,
   kinds,
+  place,
 }: {
+  place: ReactNode;
   folders: readonly FilterFolder[];
   hasUnfiled: boolean;
   kinds: readonly AllKind[];
@@ -143,13 +145,15 @@ export function AllHeader({
   const setShown = useAllView((state) => state.setShown);
   const nextShown = shown === "grid" ? "list" : "grid";
   return (
-    <header className="shrink-0 px-8 pt-7 @max-[640px]/all:px-4">
-      <h1
-        data-testid="all-heading"
-        className="mb-2.5 font-sans text-heading font-semibold text-ink"
-      >
-        {t("all.title")}
-      </h1>
+    <header className="mx-auto w-full max-w-[1184px] shrink-0 px-8 pt-7 @max-[640px]/all:px-4">
+      {place ?? (
+        <h1
+          data-testid="all-heading"
+          className="mb-2.5 font-sans text-heading font-semibold text-ink"
+        >
+          {t("all.title")}
+        </h1>
+      )}
       <div className="flex flex-wrap items-center gap-x-4 border-b border-rule">
         <div role="tablist" aria-label={t("all.filters")} className="flex flex-wrap gap-x-4">
           {ALL_FILTERS.map((each) => (

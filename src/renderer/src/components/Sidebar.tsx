@@ -75,12 +75,9 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
       <ActionProblemLine place="sidebar" className="mx-2 px-2 pb-1.5 text-small leading-4" />
       <UndoLine />
       <CopiedLine />
-      <footer
-        data-testid="sidebar-footer"
-        // Its rule is inset 8px each side, like the header's.
-        className="relative flex shrink-0 flex-col p-2 before:absolute before:inset-x-2 before:top-0 before:h-px before:bg-rule before:content-['']"
-      >
+      <footer data-testid="sidebar-footer" className="flex shrink-0 flex-col p-2 pt-0">
         <SidebarStatus problemsOnly={firstOpen} />
+        <div className="mb-2 h-px bg-rule" />
         <div className={rowClass(false)}>
           <button type="button" onClick={onOpenSettings} className={rowButtonClass}>
             <SettingsLineIcon className={rowIconClass} />

@@ -8,6 +8,7 @@ import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
   checkCard,
+  coreOf,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -255,7 +256,6 @@ for (const language of ["en", "zh-CN"] as const) {
 
     const metaInk = await tokenColor(window, "--color-ink-meta");
     const clock = await clockOf(window);
-    const accent = await tokenColor(window, "--color-accent");
     const sentences = [
       words.supported,
       words.unsupported,
@@ -304,9 +304,9 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(around.encloses, "it encloses the sentence").toBe(true);
       expect(around.boxes, "a box on each line").toBe(around.lines);
       if (at === 0) expect(around.lines).toBeGreaterThanOrEqual(3);
-      await expect(outlined.first()).toHaveCSS("border-top-style", "solid");
-      await expect(outlined.first()).toHaveCSS("border-top-width", "2px");
-      await expect(outlined.first()).toHaveCSS("border-top-color", accent);
+      await expect(outlined.first()).toHaveAttribute("data-check", kind);
+      await expect(outlined.first()).toHaveCSS("border-top-width", "0px");
+      await expect(outlined.first()).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(mark).toHaveAttribute("data-open", "true");
       const cardBox = await box(card);
       expect(cardBox.x).toBeGreaterThanOrEqual(0);
@@ -315,12 +315,62 @@ for (const language of ["en", "zh-CN"] as const) {
         900,
       );
       await screenshot(window, `card-${kind}-${language}-900`);
+      if (kind === "contradicted") {
+        await test.info().attach(`note-claim-card-${language}.png`, {
+          body: await window.screenshot(),
+          contentType: "image/png",
+        });
+      }
 
       await window.keyboard.press("Escape");
       await expect(card).toHaveCount(0);
       await expect(outlined).toHaveCount(0);
       await expect(mark).not.toHaveAttribute("data-open", "true");
     }
+
+    // Quiet marks: ≠ and ! have no box/outline at rest, 13px glyphs with distinct shapes in light
+    // and dark themes (distinguishable without colour), full press area, and plain wash when open.
+    for (const theme of ["light", "dark"] as const) {
+      await (await coreOf(window)).evaluate(
+        (core, appearance) => core.updateSettings({ device: { appearance } }),
+        theme,
+      );
+      if (theme === "dark") {
+        await expect(window.locator("html")).toHaveAttribute("data-theme", "dark");
+      } else {
+        await expect(window.locator("html")).not.toHaveAttribute("data-theme", "dark");
+      }
+      const contradicted = marks.nth(2);
+      const unsupported = marks.nth(1);
+      const shapeOf = (locator: Locator) =>
+        locator.locator("svg").evaluate((svg) => ({
+          width: Math.round(svg.getBoundingClientRect().width),
+          height: Math.round(svg.getBoundingClientRect().height),
+          paths: [...svg.querySelectorAll("path, circle, line, rect")].map((el) => el.outerHTML),
+        }));
+      const [cShape, uShape, cBox, uBox] = await Promise.all([
+        shapeOf(contradicted),
+        shapeOf(unsupported),
+        box(contradicted),
+        box(unsupported),
+      ]);
+      expect(cShape.width).toBe(13);
+      expect(uShape.width).toBe(13);
+      expect(cShape.paths).not.toEqual(uShape.paths);
+      expect(cBox.width).toBeGreaterThanOrEqual(20);
+      expect(uBox.width).toBeGreaterThanOrEqual(20);
+      await expect(contradicted).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(unsupported).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(contradicted).toHaveCSS("border-top-width", "0px");
+      await expect(unsupported).toHaveCSS("border-top-width", "0px");
+      await test.info().attach(`note-checked-${theme}-${language}.png`, {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
+    }
+    await (await coreOf(window)).evaluate((core) =>
+      core.updateSettings({ device: { appearance: "light" } }),
+    );
 
     await markShownFor(window, marks.nth(5));
     await pointAndClick(window, marks.nth(5));

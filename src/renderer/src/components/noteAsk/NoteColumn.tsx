@@ -77,7 +77,7 @@ import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
-import { turnAgentName } from "./turnAgent";
+import { showTurnNoteLabel, turnAgentName } from "./turnAgent";
 import { ConversationReplyContext, useConversationReplyContext } from "./useMountedTurns";
 
 type Translate = ReturnType<typeof useT>;
@@ -381,7 +381,7 @@ export function NoteConversationBody({
               editor={editor}
               inPanel={className === "note-ask-panel-body"}
               turn={turn}
-              showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
+              showNoteLabel={showTurnNoteLabel(displayedTurns, index, mindId)}
               trail={trails[turn.id]}
               liveAsk={working && ask?.turnId === turn.id ? ask : null}
               agent={turnAgentName(turn, agent)}

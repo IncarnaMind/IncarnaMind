@@ -1,0 +1,99 @@
+const pageFrame = "mx-auto h-full overflow-hidden rounded-t-[3px] border border-b-0 border-rule";
+
+const sameTitle = (line: string, name: string): boolean =>
+  line.trim().toLowerCase() === name.trim().toLowerCase();
+
+/** A drawn first page of a PDF Document, kept paper-white in light and dark themes. */
+export function PdfPagePicture({ src }: { src: string }) {
+  return (
+    <div data-testid="all-pdf-picture" className={`${pageFrame} w-[78%] bg-white`}>
+      <img src={src} alt="" className="block w-full" draggable={false} />
+    </div>
+  );
+}
+
+/** A small slide showing a deck's first line. */
+export function MiniSlide({ text, name }: { text: string; name: string }) {
+  const first = text.split("\n").find((line) => line.trim() !== "");
+  return (
+    <div
+      data-testid="all-slide-preview"
+      className={`${pageFrame} flex w-[88%] items-center justify-center bg-sheet px-4 text-center text-[13px] leading-[18px] font-semibold text-ink`}
+    >
+      <span className="line-clamp-3">{first || name}</span>
+    </div>
+  );
+}
+
+/** A small page with the item's first lines, its first short line as a heading (never repeating name). */
+export function MiniPage({ text, name }: { text: string; name: string }) {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const first = lines[0];
+  const repeatsName = first !== undefined && sameTitle(first, name);
+  const headed = first !== undefined && first.length <= 90 && lines.length > 1;
+  const body = headed || repeatsName ? lines.slice(1) : lines;
+  return (
+    <div
+      data-testid="all-page-preview"
+      className={`${pageFrame} w-[78%] bg-sheet px-4 pt-3.5 text-[9px] leading-[14px] text-ink-secondary`}
+    >
+      {headed && !repeatsName && (
+        <b className="mb-1 line-clamp-2 text-[11px] leading-[15px] font-semibold text-ink">
+          {first}
+        </b>
+      )}
+      {body.map((line, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: preview lines never reorder.
+        <p key={index} className="mb-1">
+          {line}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+const MAX_SHEET_COLUMNS = 4;
+const MAX_SHEET_ROWS = 12;
+
+/** Parses tab- or pipe-separated sheet text into at most four columns so words stay legible. */
+export function sheetPreviewRows(text: string): { rows: string[][]; columns: number } {
+  const rows = text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(0, MAX_SHEET_ROWS)
+    .map((line) => line.split(/\t| \| /).slice(0, MAX_SHEET_COLUMNS));
+  const columns = Math.min(MAX_SHEET_COLUMNS, Math.max(2, ...rows.map((row) => row.length)));
+  return { rows, columns };
+}
+
+/** A small sheet grid showing a workbook or CSV's first rows in their own columns (up to four). */
+export function MiniSheet({ text }: { text: string }) {
+  const { rows, columns } = sheetPreviewRows(text);
+  return (
+    <div
+      data-testid="all-sheet-preview"
+      data-columns={columns}
+      className={`${pageFrame} w-[88%] bg-sheet text-[9px] leading-[15px] text-ink-secondary`}
+    >
+      {rows.map((row, r) => (
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: preview rows never reorder.
+          key={r}
+          data-sheet-row={r}
+          className={`grid border-b border-rule ${r === 0 ? "font-semibold text-ink" : ""}`}
+          style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+        >
+          {Array.from({ length: columns }, (_, c) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: preview cells never reorder.
+            <span key={c} data-sheet-cell={c} className="truncate border-r border-rule px-1.5">
+              {row[c] ?? "\u00a0"}
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

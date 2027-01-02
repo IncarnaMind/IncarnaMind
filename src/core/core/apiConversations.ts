@@ -3,7 +3,7 @@ import { mindName } from "../../shared/naming";
 import type { Mind, MindContentSnapshot } from "../api";
 import { closestMatches } from "../closestMatches";
 import { InvalidInputError, NotFoundError } from "../errors";
-import { lineUnderName } from "../mindIndex";
+import { linesUnderName, lineUnderName } from "../mindIndex";
 import { parseReference } from "../references";
 import { parseSearchScope } from "../scope";
 import type { Stage36 } from "./setupFinalWiring";
@@ -24,6 +24,7 @@ export function apiConversations(
   | "searchNoteConversations"
   | "searchMinds"
   | "listMindSnippets"
+  | "readMindPreviews"
   | "readMindContents"
   | "upgradeKeywordIndex"
   | "fillTextFingerprints"
@@ -93,6 +94,31 @@ export function apiConversations(
       return minds.list().flatMap((mind) => {
         const text = lineUnderName(leading.get(mind.id) ?? [], mindName(mind));
         return text ? [{ mindId: mind.id, text }] : [];
+      });
+    },
+    readMindPreviews: async (mindIds) => {
+      if (!Array.isArray(mindIds)) {
+        throw new InvalidInputError("A list of Note ids must be an array.");
+      }
+      const unique: string[] = [];
+      const seen = new Set<string>();
+      for (const mindId of mindIds) {
+        if (typeof mindId !== "string") {
+          throw new InvalidInputError("A Note id must be text.");
+        }
+        if (!seen.has(mindId)) {
+          seen.add(mindId);
+          unique.push(mindId);
+        }
+      }
+      const leading = mindIndex.leadingLinesFor(unique);
+      const byId = new Map(minds.list().map((mind) => [mind.id, mind]));
+      return unique.flatMap((mindId) => {
+        const mind = byId.get(mindId);
+        if (!mind) return [];
+        const lines = linesUnderName(leading.get(mindId) ?? [], mindName(mind));
+        const text = lines.map((each) => each.text).join("\n");
+        return text ? [{ mindId, text }] : [];
       });
     },
     readMindContents: async (mindIds) => {

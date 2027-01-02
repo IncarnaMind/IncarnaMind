@@ -12,10 +12,11 @@ import { AllRow, listColumnsClass, SEGMENT_SEP } from "./AllRow";
 import { checkWords, placeSegments } from "./itemWords";
 import { useAllCheckStates } from "./useAllCheckStates";
 import { useAllKeys } from "./useAllKeys";
+import { useMindPreviews } from "./useMindPreviews";
 
-const CARD_HEIGHT = 160;
-const GRID_GAP = 14;
-const GRID = { minWidth: 200, gap: GRID_GAP } as const;
+const CARD_HEIGHT = 224;
+const GRID_GAP = 18;
+const GRID = { minWidth: 248, gap: GRID_GAP } as const;
 const ROW_HEIGHT = 40;
 const LIST_HEAD = 32;
 const SETTLE_MS = 150;
@@ -105,6 +106,7 @@ export function AllItems({
   const drawn = shown.slice(view.from * columns, view.to * columns);
   const checkStates = useAllCheckStates(drawn);
   const noteStates = useMindNoteStates(useSettledMinds(drawn));
+  const mindPreviews = useMindPreviews(drawn, grid);
   // Decided from the whole list so scrolling never shifts Name or Folder (#4226).
   const anyCheckMark = useMemo(
     () =>
@@ -142,7 +144,11 @@ export function AllItems({
       check: checkWords(shownItem, checkStates.get(item.key), t),
       at: openedOrChanged(shownItem, opened),
       now,
-      snippet: item.ref.kind === "mind" ? snippets.get(item.ref.id) : undefined,
+      snippet:
+        item.ref.kind === "mind"
+          ? (mindPreviews.get(item.ref.id) ?? snippets.get(item.ref.id))
+          : undefined,
+      scroller,
     };
   };
 
@@ -188,7 +194,7 @@ export function AllItems({
         <div role="grid" aria-multiselectable="true" aria-label={t("all.title")}>
           <div
             aria-hidden="true"
-            className={`sticky -top-4 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${columnsClass}`}
+            className={`sticky top-0 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${columnsClass}`}
           >
             <span />
             <span>{t("all.column.name")}</span>

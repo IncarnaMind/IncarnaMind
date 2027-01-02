@@ -434,6 +434,11 @@ export interface LibraryCoreApi {
    */
   listMindSnippets(): Promise<MindSnippet[]>;
   /**
+   * All's grid cards: the first several lines of text of just the named Minds on screen, read on
+   * demand so starting with thousands of Notes stays as fast as Home's single line.
+   */
+  readMindPreviews(mindIds: readonly string[]): Promise<MindSnippet[]>;
+  /**
    * Home's Recent: each named Mind's whole Yjs document as stored, the one reader of
    * its health there. Reads only: nothing is settled, compacted or written, and a Mind that
    * isn't there or is deleted is left out.
@@ -662,6 +667,7 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   searchNoteConversations: true,
   searchMinds: true,
   listMindSnippets: true,
+  readMindPreviews: true,
   readMindContents: true,
   searchDocumentText: true,
   searchClosest: true,
