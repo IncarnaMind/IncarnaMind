@@ -84,6 +84,8 @@ export const messages = {
   "agents.propose.firstWaiting": "首批段落已在等待确认。请等用户处理后再建议添加。",
   "agents.propose.formula":
     "{name} 中有引用位于两个美元符号之间，会被当作公式：把它写在美元符号之外。",
+  "agents.propose.handle":
+    "{name} 中的 {handle} 对应不到本次调用保留的引用或脚注，或者出现了两次：每个 [kept:n] 和 [note:n] 只保留一次，不需要时直接省去即可。",
   "agents.propose.heldMostText":
     "它在笔记里等用户确认：这会改写用户自己写的大部分内容，由用户选择应用或放弃。",
   "agents.propose.heldMostTextWithEarlier":
@@ -236,6 +238,7 @@ export const messages = {
     "{handle} 属于它所在的那一句话。请把它留在那句话的文字里，再重新发送修改。",
   "agents.propose.stayedInPlace.one": "仍留在笔记中（{items}）：只有用户才能删除。",
   "agents.propose.stayedInPlace.other": "仍留在笔记中（{items}）：只有用户才能删除。",
+  "agents.propose.formattingStayed": "原有的格式保持不变，因为改写文字中没有包含格式标记。",
   "agents.propose.unplaced":
     "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [:…] 或 [cite:…]。",
   "agents.propose.unreadName":

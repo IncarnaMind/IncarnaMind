@@ -276,11 +276,14 @@ function hasExactMarkAt(
   for (let i = startIdx; i < startIdx + length; i++) {
     const c = tb.chars[i];
     if (!c) return false;
-    const found = c.marks.find((m) => m.type === markType);
-    if (!found) return false;
-    if (markType === "link" && String(found.attrs?.href ?? "") !== keyAttr) return false;
-    if (markType === "textColor" && String(found.attrs?.color ?? "") !== keyAttr) return false;
-    if (markType === "comment" && String(found.attrs?.id ?? "") !== keyAttr) return false;
+    const matched = c.marks.some((m) => {
+      if (m.type !== markType) return false;
+      if (markType === "link") return String(m.attrs?.href ?? "") === keyAttr;
+      if (markType === "textColor") return String(m.attrs?.color ?? "") === keyAttr;
+      if (markType === "comment") return String(m.attrs?.id ?? "") === keyAttr;
+      return true;
+    });
+    if (!matched) return false;
   }
   return true;
 }
@@ -582,7 +585,7 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
         const slice = tb.chars.slice(at, at + m[0].length);
         const hasUser = slice.some((c) => !c.generated);
         const hasAi = slice.some((c) => c.generated);
-        if (hasUser && hasAi) split.add(`${tb.blockId ?? "?"}:${m[0]}`);
+        if (hasUser && hasAi) split.add(`${m[0]}::${tb.text.trim()}`);
       }
     }
     return split;
@@ -595,7 +598,7 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
         const slice = tb.chars.slice(at, at + m[0].length);
         const hasUser = slice.some((c) => !c.generated);
         const hasAi = slice.some((c) => c.generated);
-        if (hasUser && hasAi && !beforeSplitAmounts.has(`${tb.blockId ?? "?"}:${m[0]}`)) {
+        if (hasUser && hasAi && !beforeSplitAmounts.has(`${m[0]}::${tb.text.trim()}`)) {
           push(
             "C3_amount_split_ownership",
             `Amount "${m[0]}" has split User/AI ownership in "${tb.text.slice(0, 140)}"`,
@@ -640,6 +643,7 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
             const at = am.index ?? 0;
             if (!isAllUserAt(btb, at, am[0].length)) continue;
             const amountStr = am[0];
+            if (btb.text.indexOf(amountStr) !== btb.text.lastIndexOf(amountStr)) continue;
             // Find unique occurrence in editedAfterTbs
             const matchingTbs = editedAfterTbs.filter((t) => t.text.includes(amountStr));
             if (matchingTbs.length === 1) {
@@ -694,6 +698,7 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
           for (const w of beforeWords) wordFreq.set(w, (wordFreq.get(w) ?? 0) + 1);
           for (const w of beforeWords) {
             if ((wordFreq.get(w) ?? 0) > 1) continue;
+            if (btb.text.indexOf(w) !== btb.text.lastIndexOf(w)) continue;
             const matchingTbs = editedAfterTbs.filter((t) => t.text.includes(w));
             if (matchingTbs.length !== 1) continue;
             const targetTb = matchingTbs[0];

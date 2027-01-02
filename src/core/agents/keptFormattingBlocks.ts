@@ -20,13 +20,13 @@ import {
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
 } from "../api";
+import { alignRunBoundaries } from "../proposals/inlineFormula";
 import {
   carryKeptFormattingInTokens,
   EMPHASIS_MARKS,
   type FormattingNewToken,
   type FormattingOldToken,
   type GroupSlot,
-  hasEmphasis,
   isWordText,
   matchWordSlots,
   resolveGroupMatches,
@@ -76,19 +76,34 @@ export function carryKeptFormattingInBlocks(
   const perBlock: GroupSlot[][] = textblocks.map(() => []);
   for (let b = 0; b < textblocks.length; b++) {
     const slots = perBlock[b] ?? [];
+    const rawPieces: { key: string; text?: string; marks?: Attributes; origNode?: NodeJSON }[] = [];
     for (const child of textblocks[b]?.content ?? []) {
       if (child.type === "text" && child.text) {
         const attrs = formattingOf(child.marks) ?? {};
         for (const word of wordsOf(child.text, splitWords)) {
-          const slotIndex = slots.length;
-          const key = plainSpaces(word);
-          slots.push({ key, text: word, isWord: isWordText(word), keptUser: false });
-          flat.push({ block: b, slotIndex, key, text: word, marks: attrs });
+          rawPieces.push({
+            key: plainSpaces(word).replaceAll("\u2060", ""),
+            text: word,
+            marks: attrs,
+          });
         }
       } else {
-        const slotIndex = slots.length;
+        rawPieces.push({ key: `\u0000node:${child.type}`, origNode: child });
+      }
+    }
+    for (const piece of alignRunBoundaries(available, rawPieces, splitWords)) {
+      const slotIndex = slots.length;
+      if (piece.origNode) {
         slots.push({ isWord: false, keptUser: false });
-        flat.push({ block: b, slotIndex, key: `\u0000node:${child.type}`, origNode: child });
+        flat.push({ block: b, slotIndex, key: piece.key, origNode: piece.origNode });
+      } else {
+        slots.push({
+          key: piece.key,
+          text: piece.text,
+          isWord: isWordText(piece.text),
+          keptUser: false,
+        });
+        flat.push({ block: b, slotIndex, key: piece.key, text: piece.text, marks: piece.marks });
       }
     }
   }
@@ -190,26 +205,6 @@ export function collapsedMarksOf(
     if (keyedMarkOf(key) === CLAIM_CHECK_MARK) out[key] = value;
   }
   return out;
-}
-
-/** Clears emphasis when `aligned` has identical words to `oldTokens` and no emphasis of its own. */
-export function clearEmphasisOnly<
-  T extends { key: string; look?: { bold?: true; italic?: true; strike?: true }; node?: unknown },
->(
-  oldTokens: readonly { key: string; attributes?: Attributes; keep?: true; inlineShown?: string }[],
-  aligned: readonly T[],
-  allow: boolean,
-): T[] | null {
-  if (!allow) return null;
-  const visibleOld = oldTokens.filter((t) => !(t.keep && t.inlineShown === undefined));
-  if (aligned.length !== visibleOld.length) return null;
-  if (!aligned.every((t, i) => t.key === visibleOld[i]?.key)) return null;
-  if (!visibleOld.some((t) => hasEmphasis(t.attributes))) return null;
-  return aligned.map((t, i) =>
-    t.node || (visibleOld[i]?.attributes && INLINE_CODE_MARK in visibleOld[i].attributes)
-      ? t
-      : { ...t, look: {} },
-  );
 }
 
 /** Carries kept formatting onto unchanged words inside a hunk and from removed sibling paragraphs. */

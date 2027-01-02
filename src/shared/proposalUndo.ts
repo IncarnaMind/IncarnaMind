@@ -7,6 +7,7 @@ import {
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
 import { gridOf, holdsContent } from "./proposals";
+import { type ClockSpan, createPendingGeneratedGuard } from "./proposalUndoMarks";
 import { layoutGrid } from "./tableRows";
 import { type ColumnStepPlan, finishColumnUndo, recordColumnStep } from "./tableUndoColumn";
 import { emptyCellOf, insertCellAtCol, isCellInsert, xmlChildren } from "./tableUndoColumnPlan";
@@ -238,6 +239,7 @@ function separateConflictingProposalMarks(
 export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   const undo = manager.undo.bind(manager);
   const redo = manager.redo.bind(manager);
+  const generatedGuard = createPendingGeneratedGuard(manager);
   const run = (
     stack: readonly StackItem[],
     isUndo: boolean,
@@ -250,10 +252,12 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
     const prevOppositeTop = isUndo ? manager.redoStack.at(-1) : manager.undoStack.at(-1);
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
+    const lostGenerated = new Map<Y.XmlText, ClockSpan[]>();
     const columnPlans = new Map<Y.XmlElement, ColumnStepPlan>();
     const onAfter = (tr: Y.Transaction) => {
       if (tr.origin === manager) {
         recordColumnStep(tr, manager.currStackItem ?? undefined, columnPlans);
+        generatedGuard.recordLost(tr, lostGenerated);
       }
       for (const target of tr.changed.keys()) {
         if (target instanceof Y.XmlText) {
@@ -292,11 +296,13 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       );
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
+      generatedGuard.restoreLost(isUndo, applied, prevOppositeTop, lostGenerated);
     }
   };
   const stopTracking = trackRelocatedRows(manager);
   const destroy = manager.destroy.bind(manager);
   manager.destroy = () => {
+    generatedGuard.stop();
     stopTracking();
     destroy();
   };

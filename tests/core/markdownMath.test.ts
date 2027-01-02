@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
+import { inlineFormulaClose } from "../../src/core/proposals/inlineFormula";
 
 /** A line a model may write that starts with an escaped bracket and never closes it. */
 const UNCLOSED_EN = String.raw`\[note:1] is higher than the shelf below.`;
@@ -162,5 +163,50 @@ describe("display mathematics in Markdown", () => {
     expect(markdownToBlocks("$$\nx^2\n+ y^2\n$$")).toEqual([
       { type: "blockMath", attrs: { latex: "x^2\n+ y^2" } },
     ]);
+  });
+
+  test("inline $...$ formula in a paragraph holding dollar amounts is still read as a formula", () => {
+    const zh = markdownToBlocks("费用$48.2且公式$E = mc^2$。");
+    expect(zh).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "费用$48.2且公式" },
+          { type: "inlineMath", attrs: { latex: "E = mc^2" } },
+          { type: "text", text: "。" },
+        ],
+      },
+    ]);
+    const paren = markdownToBlocks("Cost $48.2 ($r = 0.115$).");
+    expect(paren).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Cost $48.2 (" },
+          { type: "inlineMath", attrs: { latex: "r = 0.115" } },
+          { type: "text", text: ")." },
+        ],
+      },
+    ]);
+
+    const en = "Revenue is $48.2 million and $E = mc^2$ holds.";
+    const formulaStart = en.indexOf("$E") + 1;
+    expect(inlineFormulaClose(en, en.indexOf("$48") + 1, new Set(), true)).toBe(-1);
+    expect(inlineFormulaClose(en, formulaStart, new Set(), true)).toBe(en.lastIndexOf("$"));
+
+    // Plain "$" text stays plain even with ownDollars=true
+    for (const plain of [
+      "It costs 5$/h and 10$/h in busy ports.",
+      "I paid 5$, she paid 10$, ok",
+      "Set $HOME/$USER first",
+      "=SUM($A$1:$B$2) is slow",
+      "花了5$和10$左右，很贵",
+    ]) {
+      for (let i = 0; i < plain.length; i++) {
+        if (plain[i] === "$") {
+          expect(inlineFormulaClose(plain, i + 1, new Set(), true), plain).toBe(-1);
+        }
+      }
+    }
   });
 });

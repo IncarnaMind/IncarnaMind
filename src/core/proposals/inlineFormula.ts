@@ -27,6 +27,37 @@ export function selectionFormulas(
   return { formulas, ownDollars };
 }
 
+const MATH_OPERATOR = /[\\^_=<>±×÷≤≥≠≈{}]/;
+
+/**
+ * Finds the closing `$` for an inline formula starting at `at`, without validating KaTeX or
+ * rejecting citation markers inside it (used by `markersRead` so wrapping a marker in `$…$` is
+ * caught and refused).
+ */
+export function formulaSpanClose(
+  text: string,
+  at: number,
+  formulas: ReadonlySet<string>,
+  ownDollars = false,
+): number {
+  const nl = text.indexOf("\n", at);
+  const exactClose = formulas.size > 0 ? text.indexOf("$", at) : -1;
+  if (
+    exactClose > at &&
+    (nl === -1 || exactClose < nl) &&
+    formulas.has(text.slice(at, exactClose))
+  ) {
+    return exactClose;
+  }
+  const next = text[at];
+  if (next === undefined || /\s/.test(next)) return -1;
+  if (ownDollars && /[\p{L}\p{N}]/u.test(text[at - 2] ?? "")) return -1;
+  const found = closingDollar(text, at);
+  if (found <= at || (nl !== -1 && found >= nl)) return -1;
+  if (ownDollars && !MATH_OPERATOR.test(text.slice(at, found))) return -1;
+  return found;
+}
+
 /**
  * Finds the closing `$` for an inline formula starting at `at` in a rewritten paragraph.
  * Matches an existing formula in `formulas` verbatim first; otherwise accepts any single-line
@@ -38,22 +69,12 @@ export function inlineFormulaClose(
   formulas: ReadonlySet<string>,
   ownDollars = false,
 ): number {
-  const nl = paragraph.indexOf("\n", at);
-  const exactClose = formulas.size > 0 ? paragraph.indexOf("$", at) : -1;
-  if (
-    exactClose > at &&
-    (nl === -1 || exactClose < nl) &&
-    formulas.has(paragraph.slice(at, exactClose))
-  ) {
-    return exactClose;
-  }
-  if (ownDollars) return -1;
-  const next = paragraph[at];
-  if (next === undefined || /\s/.test(next)) return -1;
-  const found = closingDollar(paragraph, at);
-  if (found <= at || (nl !== -1 && found >= nl)) return -1;
-  if (/\[(?:\^|=)?\d+\]/.test(paragraph.slice(at, found))) return -1;
-  return latexToMathMl(paragraph.slice(at, found), false) !== null ? found : -1;
+  const found = formulaSpanClose(paragraph, at, formulas, ownDollars);
+  if (found <= at) return -1;
+  const body = paragraph.slice(at, found);
+  if (formulas.has(body)) return found;
+  if (/\[(?:\^|=)?\d+\]/.test(body)) return -1;
+  return latexToMathMl(body, false) !== null ? found : -1;
 }
 
 export interface PlainLook {
@@ -109,9 +130,9 @@ export function createPlainBuffer<L extends PlainLook>(
 }
 
 /**
- * Splits a single new `$`-amount token along stored formatting-run boundaries when `oldTokens`
- * broke that same amount across runs (e.g. plain "$" before highlighted "48.2"), keeping
- * uniformly formatted amounts whole so unchanged amounts preserve both formatting and AI marks.
+ * Splits a single new word token along stored formatting-run boundaries when `oldTokens` broke
+ * that same word across runs (e.g. half-bold `re**view**`, `**预**算`, or plain "$" before
+ * highlighted "48.2"), keeping uniformly formatted words whole.
  */
 export function alignRunBoundaries<
   O extends { key: string; text?: string; node?: unknown },
@@ -121,7 +142,6 @@ export function alignRunBoundaries<
   written: readonly N[],
   tokenize: (text: string) => readonly string[],
 ): N[] {
-  if (!oldTokens.some((token) => token.text?.includes("$"))) return [...written];
   const groups: { key: string; pieces: readonly O[] }[] = [];
   let hasSplit = false;
   for (let i = 0; i < oldTokens.length; ) {
@@ -150,7 +170,6 @@ export function alignRunBoundaries<
       const oldFrom = starts.get(pos);
       const oldTo = ends.get(wordEnd);
       if (
-        word.includes("$") &&
         oldFrom !== undefined &&
         oldTo !== undefined &&
         oldFrom >= emitted &&

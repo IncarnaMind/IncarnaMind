@@ -6,6 +6,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { PAGE_BREAK_NODE, WORD_ATOM_NODE } from "../api";
 
 export const PAGE_BREAK_STAYED = "\u0000pageBreak";
+export const FORMATTING_STAYED = "\u0000formatting";
 
 const stripJoiner = (text: string) => text.replaceAll("[\u2060", "[");
 
@@ -68,18 +69,29 @@ export function formatStayedInPlace(
   t: (key: MessageKey, params?: MessageParams) => string,
 ): string | undefined {
   if (!rawStayed || rawStayed.length === 0) return undefined;
+  const formattingStayed = rawStayed.includes(FORMATTING_STAYED);
   const items = [
     ...new Set(
-      rawStayed.map((raw) =>
-        raw === PAGE_BREAK_STAYED
-          ? t("wordAtom.kind.pageBreak")
-          : clipFn(raw.replace(/\s+/g, " ").trim(), 80),
-      ),
+      rawStayed
+        .filter((raw) => raw !== FORMATTING_STAYED)
+        .map((raw) =>
+          raw === PAGE_BREAK_STAYED
+            ? t("wordAtom.kind.pageBreak")
+            : clipFn(raw.replace(/\s+/g, " ").trim(), 80),
+        ),
     ),
   ];
-  if (items.length === 0) return undefined;
-  return t(
-    items.length === 1 ? "agents.propose.stayedInPlace.one" : "agents.propose.stayedInPlace.other",
-    { items: items.join(t("agents.propose.namesJoin")) },
-  );
+  const parts: string[] = [];
+  if (items.length > 0) {
+    parts.push(
+      t(
+        items.length === 1
+          ? "agents.propose.stayedInPlace.one"
+          : "agents.propose.stayedInPlace.other",
+        { items: items.join(t("agents.propose.namesJoin")) },
+      ),
+    );
+  }
+  if (formattingStayed) parts.push(t("agents.propose.formattingStayed"));
+  return parts.length > 0 ? parts.join(" ") : undefined;
 }

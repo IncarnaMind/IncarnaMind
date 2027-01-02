@@ -13,7 +13,8 @@ import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPict
 import { readImage } from "../mindText";
 import { alignRunBoundaries } from "../proposals/inlineFormula";
 import { diffWithHeldPairs, type HeldPair, resolveInlineMatches } from "./heldInlineDiff";
-import { clearEmphasisOnly, keptHunkSplitPoint } from "./keptFormattingBlocks";
+import { clearEmphasisOnly } from "./inlineEmphasis";
+import { keptHunkSplitPoint } from "./keptFormattingBlocks";
 import { holdPictures } from "./pictures";
 
 export { diffWithHeldPairs, type HeldPair };

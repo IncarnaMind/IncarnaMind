@@ -1,0 +1,134 @@
+import { INLINE_CODE_MARK } from "../../shared/aiText";
+import { emphasisOf, type Look, withoutEmphasisEscapes } from "../answers/markdown";
+import { readRemovals } from "../edits/prompt";
+import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
+import { formulaSpanClose } from "../proposals/inlineFormula";
+import { hasEmphasis } from "./keptFormatting";
+
+const INLINE_PICTURE_RE = new RegExp(
+  String.raw`!\[[^\]\n]*\]\((?:${PICTURE_IN_NOTE}|${LEGACY_PICTURE_IN_NOTE})\)`,
+  "g",
+);
+
+/**
+ * Parses inline emphasis while shielding echoed inline pictures (`![alt](picture-in-note)`) and
+ * other inline node labels so `emphasisOf` parses `**bold**` around them instead of returning null.
+ */
+export function emphasisOfWithInline(
+  source: string,
+  inlineShowns?: readonly string[],
+): { plain: string; looks: Look[] } | null {
+  const masked: string[] = [];
+  let text = source.replace(INLINE_PICTURE_RE, (whole) => {
+    const id = masked.length;
+    masked.push(whole);
+    return `\uE010${id}\uE011`;
+  });
+  if (inlineShowns?.length) {
+    const extras = [...new Set(inlineShowns)].sort((a, b) => b.length - a.length);
+    for (const needle of extras) {
+      if (needle === "" || !text.includes(needle)) continue;
+      let at = text.indexOf(needle);
+      while (at >= 0) {
+        const id = masked.length;
+        masked.push(needle);
+        const token = `\uE010${id}\uE011`;
+        text = `${text.slice(0, at)}${token}${text.slice(at + needle.length)}`;
+        at = text.indexOf(needle, at + token.length);
+      }
+    }
+  }
+  if (masked.length === 0) return emphasisOf(source);
+  const parsed = emphasisOf(text);
+  if (!parsed) return null;
+  let plain = "";
+  const looks: Look[] = [];
+  const tokenRe = /\uE010(\d+)\uE011/g;
+  let cursor = 0;
+  for (let m = tokenRe.exec(parsed.plain); m !== null; m = tokenRe.exec(parsed.plain)) {
+    plain += parsed.plain.slice(cursor, m.index);
+    for (let i = cursor; i < m.index; i++) looks.push(parsed.looks[i] ?? {});
+    const orig = masked[Number(m[1])] ?? "";
+    plain += orig;
+    for (let i = 0; i < orig.length; i++) looks.push({});
+    cursor = m.index + m[0].length;
+  }
+  plain += parsed.plain.slice(cursor);
+  for (let i = cursor; i < parsed.plain.length; i++) looks.push(parsed.looks[i] ?? {});
+  return { plain, looks };
+}
+
+const stripJoinerKey = (key: string) => key.replaceAll("\u2060", "");
+
+/** Clears emphasis when `aligned` has identical words to `oldTokens` and no emphasis of its own. */
+export function clearEmphasisOnly<
+  T extends { key: string; look?: { bold?: true; italic?: true; strike?: true }; node?: unknown },
+>(
+  oldTokens: readonly {
+    key: string;
+    attributes?: Record<string, unknown>;
+    keep?: true;
+    inlineShown?: string;
+  }[],
+  aligned: readonly T[],
+  allow: boolean,
+): T[] | null {
+  if (!allow) return null;
+  const visibleOld = oldTokens.filter((t) => !(t.keep && t.inlineShown === undefined));
+  if (!visibleOld.some((t) => hasEmphasis(t.attributes))) return null;
+  const oldMeaningful = visibleOld.filter((t) => stripJoinerKey(t.key) !== "");
+  const alignedMap = new Map<number, (typeof visibleOld)[number]>();
+  let oldIdx = 0;
+  for (let i = 0; i < aligned.length; i++) {
+    const key = stripJoinerKey(aligned[i]?.key ?? "");
+    if (key === "") continue;
+    const oldTok = oldMeaningful[oldIdx++];
+    if (!oldTok || stripJoinerKey(oldTok.key) !== key) return null;
+    alignedMap.set(i, oldTok);
+  }
+  if (oldIdx !== oldMeaningful.length) return null;
+  return aligned.map((t, i) =>
+    t.node ||
+    (alignedMap.get(i)?.attributes && INLINE_CODE_MARK in (alignedMap.get(i)?.attributes ?? {}))
+      ? t
+      : { ...t, look: {} },
+  );
+}
+
+const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]|\$|\n/g;
+
+/**
+ * The markers a rewrite reads as, as Edit with AI's reading finds them in each paragraph and
+ * each line's plain words: what would become a Citation or footnote, or read as a figure.
+ */
+export function markersRead(
+  text: string,
+  formulas: ReadonlySet<string> = new Set(),
+  ownDollars = false,
+): string[] {
+  const said = readRemovals(text, true).text;
+  const found = (part: string) => {
+    const plain = emphasisOfWithInline(part)?.plain ?? withoutEmphasisEscapes(part);
+    const regex = new RegExp(MARKER.source, "g");
+    const out: string[] = [];
+    for (let match = regex.exec(plain); match !== null; match = regex.exec(plain)) {
+      if (match[0] === "$") {
+        const at = match.index + 1;
+        const close = formulaSpanClose(plain, at, formulas, ownDollars);
+        if (close > at) regex.lastIndex = close + 1;
+        continue;
+      }
+      if (match[1] !== undefined) out.push(`[^${match[1]}]`);
+      else if (match[2] !== undefined) out.push(`[${match[2]}]`);
+      else if (match[3] !== undefined) out.push(`[=${match[3]}]`);
+    }
+    return out;
+  };
+  const byParagraph = said.split(/\n[ \t]*\n+/).flatMap(found);
+  const byLine = said.split("\n").flatMap(found);
+  return byParagraph.length >= byLine.length ? byParagraph : byLine;
+}
+
+/** The same markers, each as often. */
+export const sameMarkers = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && [...a].sort().join() === [...b].sort().join();

@@ -397,7 +397,7 @@ describe("Point 4 (Faults 5 & 4): bold removal and half-word bold ownership", ()
         attrs: { id: "p-unbold" },
         content: [
           { type: "text", text: "Keep notes for " },
-          { type: "text", text: "audit", marks: [{ type: "bold" }] },
+          { type: "text", text: "ledger", marks: [{ type: "bold" }] },
           { type: "text", text: " at $48.2 [1]." },
         ],
       },
@@ -416,11 +416,11 @@ describe("Point 4 (Faults 5 & 4): bold removal and half-word bold ownership", ()
     try {
       const r1 = await env.read();
       const res1 = await env.propose(String(r1.structuredContent?.version ?? ""), [
-        { paragraph: "¶1", text: "Keep notes for audit at $48.2 [1]." },
+        { paragraph: "¶1", text: "Keep notes for ledger at $48.2 [1]." },
       ]);
       expect(res1.isError).not.toBe(true);
       expect(res1.structuredContent?.status).toBe("applied");
-      expect(marksOn(env.editor, "audit")).not.toContain("bold");
+      expect(marksOn(env.editor, "ledger")).not.toContain("bold");
 
       const r2 = await env.read();
       const res2 = await env.propose(String(r2.structuredContent?.version ?? ""), [
@@ -430,6 +430,15 @@ describe("Point 4 (Faults 5 & 4): bold removal and half-word bold ownership", ()
       expect(res2.structuredContent?.status).toBe("applied");
       expect(marksOn(env.editor, "audit")).not.toContain("bold");
       expect(marksOn(env.editor, "budget")).toContain("bold");
+
+      // Ambiguous case: rewriting other words while dropping the only **stars** keeps bold and reports stayed
+      const r3 = await env.read();
+      const res3 = await env.propose(String(r3.structuredContent?.version ?? ""), [
+        { paragraph: "¶2", text: "Verify audit and budget before Tuesday." },
+      ]);
+      expect(res3.isError).not.toBe(true);
+      expect(marksOn(env.editor, "budget")).toContain("bold");
+      expect(String(res3.structuredContent?.stayed ?? "")).not.toBe("");
     } finally {
       await env.close();
     }
@@ -483,6 +492,34 @@ describe("Point 5 (Fault 8): dropped User sentence reported even when CJK chars 
       expect(res.isError).not.toBe(true);
       expect(res.structuredContent?.status).toBe("applied");
       expect(String(res.structuredContent?.removed ?? "")).not.toBe("");
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("dropping a Chinese sentence whose characters appear across other remaining sentences still sets result.removed", async () => {
+    const env = await openTestNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-zh-4" },
+        content: [
+          {
+            type: "text",
+            text: "当前进展为11.5%并由许宁跟进“净三十天”。当前进度为11.5%并由陈雪跟进“二期方案”。当前进度为2.6 亿元并由许宁跟进“二期方案”。许宁提出“净三十天”以控制成本在2.6 亿元以内。",
+          },
+        ],
+      },
+    ]);
+    try {
+      const r = await env.read();
+      const res = await env.propose(String(r.structuredContent?.version ?? ""), [
+        {
+          paragraph: "¶1",
+          text: "当前进展为11.5%并由许宁跟进“净三十天”。当前进度为2.6 亿元并由许宁跟进“二期方案”。许宁提出“净三十天”以控制成本在2.6 亿元以内。",
+        },
+      ]);
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent?.removed ?? "")).toContain("陈雪");
     } finally {
       await env.close();
     }

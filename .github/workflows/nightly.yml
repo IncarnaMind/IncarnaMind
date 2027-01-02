@@ -710,7 +710,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: |
-          COUNT="${INPUT_COUNT:-100}"
+          COUNT="${INPUT_COUNT:-250}"
           if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
             echo "Invalid count: $COUNT" >&2
             exit 1

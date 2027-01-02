@@ -31,6 +31,7 @@ import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../shared/aiText";
 import { citationsBeforeTheStop, citedAttributesCover } from "../../shared/citationStop";
 import { LIST_ITEMS } from "../../shared/emptiedLists";
+import { withoutInertBrackets } from "../../shared/inertBrackets";
 import {
   hasTablePipe,
   looksLikeTable,
@@ -49,6 +50,7 @@ import {
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
+import { emphasisOfWithInline } from "../agents/inlineEmphasis";
 import {
   alignBlockInline,
   alignTableInline,
@@ -57,16 +59,15 @@ import {
   prepareRewriteTokens,
   splitHunksAroundKept,
 } from "../agents/inlineKeep";
-import { keepsLaterOf } from "../agents/keptFormatting";
+import { hasEmphasis, keepsLaterOf } from "../agents/keptFormatting";
 import {
   carryHunkFormatting,
   collapsedMarksOf,
   type RewriteFormatOptions,
 } from "../agents/keptFormattingBlocks";
-import { collectOmittedKept, unplacedKeptTokens } from "../agents/stayedInPlace";
+import { collectOmittedKept, FORMATTING_STAYED, unplacedKeptTokens } from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
-  emphasisOf,
   escapeEmphasis,
   escapeRemovedMark,
   type Look,
@@ -201,6 +202,8 @@ interface InlineNode {
   source?: Y.XmlElement;
   /** For a Citation the new text cites again: the id of the selection's Citation it is (#1933). */
   cites?: string;
+  /** Keeps the source node's exact `id` when moving from a paragraph removed in the same call. */
+  preserveId?: true;
 }
 
 /** The part of one paragraph or heading the selection covers. */
@@ -243,6 +246,9 @@ export interface Selection {
    * `figures`): marker "[=n]" is `figures[n - 1]`. Otherwise a figure reads as nothing.
    */
   figures: Y.XmlElement[];
+  /** 1-based marker indices moved from paragraphs removed in the same call (keep original ids). */
+  movedCitations?: ReadonlySet<number>;
+  movedFootnotes?: ReadonlySet<number>;
   /** Markers for material withheld from a model and the labels shown for it. */
   withheld?: { marker: string; label: string }[];
   /** Inline sources to check again if a Folder's wall changes before the request. */
@@ -354,7 +360,7 @@ const hasProposal = (attributes: Attributes | undefined) =>
  * after a character no text holds (`n`: a Citation's or footnote's marker).
  */
 const keyOf = {
-  text: plainSpaces,
+  text: (word: string) => plainSpaces(withoutInertBrackets(word)),
   citation: (n: number) => `\u0000c${n}`,
   footnote: (n: number) => `\u0000f${n}`,
   figure: (n: number) => `\u0000g${n}`,
@@ -1321,23 +1327,29 @@ function newParagraphs(
     const was = selection.citations[n - 1];
     const now = fresh.get(n) ?? was;
     if (!now) return null;
+    const key = `${keyOf.citation(n)}${fresh.has(n) ? "*" : ""}`;
+    if (selection.movedCitations?.has(n)) {
+      return { key, node: { name: CITATION_NODE, attributes: now, preserveId: true } };
+    }
     const { [BLOCK_ID_ATTRIBUTE]: _, ...attributes } = now;
     const cites = was?.[BLOCK_ID_ATTRIBUTE];
     return {
-      key: `${keyOf.citation(n)}${fresh.has(n) ? "*" : ""}`,
-      node: {
-        name: CITATION_NODE,
-        attributes,
-        ...(typeof cites === "string" && { cites }),
-      },
+      key,
+      node: { name: CITATION_NODE, attributes, ...(typeof cites === "string" && { cites }) },
     };
   };
   const footnoteNode = (n: number): NewToken | null => {
     const source = selection.footnotes[n - 1];
     if (!source) return null;
+    const preserve = selection.movedFootnotes?.has(n) ? { preserveId: true as const } : {};
     return {
       key: keyOf.footnote(n),
-      node: { name: FOOTNOTE_NODE, attributes: source.getAttributes() as Attributes, source },
+      node: {
+        name: FOOTNOTE_NODE,
+        attributes: source.getAttributes() as Attributes,
+        source,
+        ...preserve,
+      },
     };
   };
   const figureNode = (n: number): NewToken | null => {
@@ -1358,9 +1370,12 @@ function newParagraphs(
     "g",
   );
   let marksLeft = selection.marks;
+  const inlineShowns = selection.segments.flatMap((seg) =>
+    seg.tokens.flatMap((t) => (t.inlineShown ? [t.inlineShown] : [])),
+  );
   const tokensOf = (written: string, notes: Notes, droppedRepeats: Attributes[]): NewToken[] => {
     const tokens: NewToken[] = [];
-    const emphasis = emphasisOf(written);
+    const emphasis = emphasisOfWithInline(written, inlineShowns);
     const paragraph = emphasis?.plain ?? withoutEmphasisEscapes(written);
     // A paragraph with none of its own leaves the words it adds with the marks they sit beside.
     const looks = emphasis?.looks.some((look) => look.bold || look.italic || look.strike)
@@ -1747,7 +1762,7 @@ function elementOf(node: InlineNode, newId: () => string): Y.XmlElement {
   if (node.source) {
     const copy = node.source.clone();
     copy.removeAttribute(PROPOSAL_ATTRIBUTE);
-    copy.setAttribute(BLOCK_ID_ATTRIBUTE, newId());
+    if (!node.preserveId) copy.setAttribute(BLOCK_ID_ATTRIBUTE, newId());
     return copy;
   }
   const element = createElement({
@@ -2155,6 +2170,9 @@ function writeHunks(
   if (stayed) {
     const kept = new Set(tokens.filter((t) => t.node).map((t) => t.key));
     collectOmittedKept(segment.tokens, kept, stayed);
+    if (!looked && segment.tokens.some((t) => hasEmphasis(t.attributes))) {
+      stayed.push(FORMATTING_STAYED);
+    }
   }
   const steps = diffWithHeldPairs(
     segment.tokens.map((token) =>

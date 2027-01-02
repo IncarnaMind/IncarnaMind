@@ -580,7 +580,7 @@ function closingBackticks(source: string, from: number, length: number): number 
  * words (such as "$5 and x$") as a formula.
  */
 const CURRENCY_PROSE =
-  /^\d[\d,.]*(?:[kmbKMB]|\/[A-Za-z]+)?\s+(?:to|or|and|for|per|each|versus|vs)\b/i;
+  /^\d[\d,.]*(?:[kmbKMB]|\/[A-Za-z]+)?(?:\s+(?:to|or|and|for|per|each|versus|vs)\b|.*(?:[\u4e00-\u9fff]|\(\s*$))/i;
 
 export function closingDollar(source: string, from: number): number {
   for (let index = from; index < source.length; index++) {

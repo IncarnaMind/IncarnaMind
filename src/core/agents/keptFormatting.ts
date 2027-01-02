@@ -17,7 +17,8 @@ import {
   SUBSCRIPT_MARK,
   SUPERSCRIPT_MARK,
 } from "../api";
-import { diffSteps, type KeepsLater, REWRITTEN_SHARE } from "../proposals/diff";
+import { diffSteps, type KeepsLater, REWRITTEN_SHARE, splitWords } from "../proposals/diff";
+import { alignRunBoundaries } from "../proposals/inlineFormula";
 import { cutAtRaised, isRaised } from "../raisedDigits";
 
 type Attributes = Record<string, unknown>;
@@ -42,6 +43,7 @@ export const EMPHASIS_MARKS: ReadonlySet<string> = new Set(["bold", "italic", "s
 export const BLOCK_SEP = "\u0000\u0001sep";
 const WORD_RE = /[\p{L}\p{N}]/u;
 const SPACE_RE = /^\s+$/;
+const cleanKey = (key: string) => key.replaceAll("\u2060", "");
 
 export const hasEmphasis = (attributes: Attributes | undefined): boolean =>
   Boolean(attributes && Object.keys(attributes).some((key) => EMPHASIS_MARKS.has(key)));
@@ -128,8 +130,8 @@ export function matchWordSlots(
   }
   if (newWords.length === 0) return;
   const steps = diffSteps(
-    oldWords.map((w) => w.token.key),
-    newWords.map((w) => w.key),
+    oldWords.map((w) => cleanKey(w.token.key)),
+    newWords.map((w) => cleanKey(w.key)),
     undefined,
     keepsLaterOf(oldWords.map((w) => w.token)),
   );
@@ -173,6 +175,7 @@ function nonWordCarriedMarks(
   prev: GroupSlot | undefined,
   next: GroupSlot | undefined,
   attachedToNext = false,
+  matchedOwn = false,
 ): Attributes {
   const space = SPACE_RE.test(text);
   const out: Attributes = {};
@@ -182,8 +185,14 @@ function nonWordCarriedMarks(
       prev?.wordMarks !== undefined && key in prev.wordMarks && sameVal(prev.wordMarks[key], value);
     const inNext =
       next?.wordMarks !== undefined && key in next.wordMarks && sameVal(next.wordMarks[key], value);
-    if (space ? inPrev && inNext : attachedToNext ? inNext : inPrev || (!prev && inNext))
-      out[key] = value;
+    const keep = space
+      ? inPrev && inNext
+      : matchedOwn
+        ? inPrev || inNext
+        : attachedToNext
+          ? inNext
+          : inPrev || (!prev && inNext);
+    if (keep) out[key] = value;
   }
   return out;
 }
@@ -228,14 +237,24 @@ export function resolveGroupMatches(
       next?.matchedIndex !== undefined && next.matchedIndex > 0
         ? available[next.matchedIndex - 1]
         : undefined;
-    const attachedAfter = Boolean(adjAfter && !adjAfter.node && adjAfter.key === slot.key);
+    const attachedAfter = Boolean(
+      adjAfter && !adjAfter.node && cleanKey(adjAfter.key) === cleanKey(slot.key ?? ""),
+    );
     const attachedBefore =
-      !attachedAfter && Boolean(adjBefore && !adjBefore.node && adjBefore.key === slot.key);
+      !attachedAfter &&
+      Boolean(adjBefore && !adjBefore.node && cleanKey(adjBefore.key) === cleanKey(slot.key ?? ""));
     const oldToken = attachedAfter ? adjAfter : attachedBefore ? adjBefore : undefined;
     const base = oldToken
       ? keptBaseMarks(oldToken.attributes, keepEmphasis, slot.text, keepChecks)
       : { ...(prev?.wordMarks ?? {}), ...(next?.wordMarks ?? {}) };
-    const marks = nonWordCarriedMarks(base, slot.text, prev, next, attachedBefore);
+    const marks = nonWordCarriedMarks(
+      base,
+      slot.text,
+      prev,
+      next,
+      attachedBefore,
+      Boolean(oldToken),
+    );
     const userOwned =
       !rewritten &&
       !(oldToken && GENERATED_MARK in base) &&
@@ -249,24 +268,6 @@ export function resolveGroupMatches(
     }
   }
   return result;
-}
-
-/** Reserves `oldTokens` matched by `newTokens` in `used` so sibling additions cannot reuse them. */
-export function reserveMatchedOldTokens(
-  oldTokens: readonly FormattingOldToken[],
-  newTokens: readonly { key: string; text?: string; node?: unknown }[],
-  used: Set<FormattingOldToken>,
-): void {
-  const available = oldTokens.filter((t) => !used.has(t));
-  if (available.length === 0 || newTokens.length === 0) return;
-  const slots: GroupSlot[] = newTokens.map((t) => ({
-    key: t.key,
-    text: t.text,
-    isWord: !t.node && isWordText(t.text),
-    keptUser: false,
-  }));
-  matchWordSlots(available, [slots]);
-  for (const slot of slots) if (slot.matched) used.add(slot.matched);
 }
 
 /**
@@ -283,7 +284,13 @@ export function carryKeptFormattingInTokens<T extends FormattingNewToken>(
   if (available.length === 0 || groups.every((group) => group.length === 0)) {
     return groups.map((group) => [...group]);
   }
-  const cloned = groups.map((group) => group.map((token) => ({ ...token })));
+  const cloned = groups.map((group) =>
+    alignRunBoundaries(
+      available,
+      group.map((token) => ({ ...token })),
+      splitWords,
+    ),
+  );
   const perGroup: GroupSlot[][] = cloned.map((group) =>
     group.map((t) => ({
       key: t.key,

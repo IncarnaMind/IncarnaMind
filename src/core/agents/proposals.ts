@@ -64,12 +64,7 @@ import { citationElementId } from "../../shared/signOffs";
 import { enclosingTable, tableOf } from "../../shared/tableRows";
 import { type ChangedParagraph, sentenceWords, uncitedSpans } from "../../shared/uncitedSentences";
 import { createElement, nodeOf } from "../answers/blocks";
-import {
-  closingDollar,
-  emphasisOf,
-  markdownToBlocks,
-  withoutEmphasisEscapes,
-} from "../answers/markdown";
+import { markdownToBlocks } from "../answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
@@ -96,7 +91,6 @@ import {
   escapeOpening,
   paragraphName,
   readName,
-  readRemovals,
   unescapeNames,
   unescapeOpening,
 } from "../edits/prompt";
@@ -112,7 +106,6 @@ import {
   CITING,
   type CitingNodes,
   citationKey,
-  citingKey,
   holdsOnlyPlaced,
   tally,
   tallyCiting,
@@ -141,6 +134,7 @@ import {
   type WithheldFigure,
   wrongFigureShown,
 } from "./figureHandles";
+import { markersRead, sameMarkers } from "./inlineEmphasis";
 import { hasExtraInlineVisual } from "./inlineKeep";
 import { createFormatTracker, holdsOtherBlocksFor, insertAroundKept } from "./keptBlockMatch";
 import type { FormattingOldToken } from "./keptFormatting";
@@ -153,6 +147,19 @@ import {
   saidOf,
 } from "./leftOutNote";
 import * as meetingUsers from "./meetingNotesGuard";
+import {
+  attachRemovedPool,
+  claimCitedFromRemovedPool,
+  claimNewBlockHandle,
+  createRewritePoolTracker,
+  type KeptHandleKind,
+  markOwnRewriteHandles,
+  noteRemovedKeeps,
+  type RemovedKeepsEntry,
+  tallyBack,
+  tallyKept,
+} from "./movedKeeps";
+import { type RemovedListItem, removedListItemOf, restoreMovedLists } from "./movedLists";
 import { rowsShown } from "./movedNames";
 import {
   addingProposal,
@@ -373,64 +380,6 @@ const inertBeforeNumbers = (text: string) => text.replace(/\[(?=\\*[\^=]?\\*\d)/
 
 /** A typed "<removed>" kept as words, unless the agent already wrote it escaped as it was shown. */
 const keepRemovedTag = (text: string) => text.replace(/(?<!\\)<(?=\/?removed[\s/>])/gi, "\\<");
-
-/**
- * How Edit with AI's reading finds a marker in a paragraph's plain words (../proposals/write),
- * and a calculated figure's ("[=1]", ADR-0021), which a later reading could take for one.
- */
-const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]|\$|\n/g;
-
-/**
- * The markers a rewrite reads as, as Edit with AI's reading finds them in each paragraph and
- * each line's plain words: what would become a Citation or footnote, or read as a figure.
- */
-function markersRead(
-  text: string,
-  formulas: ReadonlySet<string> = new Set(),
-  ownDollars = false,
-): string[] {
-  const said = readRemovals(text, true).text;
-  const found = (part: string) => {
-    const plain = emphasisOf(part)?.plain ?? withoutEmphasisEscapes(part);
-    const regex = new RegExp(MARKER.source, "g");
-    const out: string[] = [];
-    for (let match = regex.exec(plain); match !== null; match = regex.exec(plain)) {
-      if (match[0] === "$") {
-        const at = match.index + 1;
-        const nl = plain.indexOf("\n", at);
-        const exactClose = formulas.size > 0 ? plain.indexOf("$", at) : -1;
-        if (
-          exactClose > at &&
-          (nl === -1 || exactClose < nl) &&
-          formulas.has(plain.slice(at, exactClose))
-        ) {
-          regex.lastIndex = exactClose + 1;
-          continue;
-        }
-        if (ownDollars) continue;
-        const next = plain[at];
-        if (next !== undefined && !/\s/.test(next)) {
-          const mathClose = closingDollar(plain, at);
-          if (mathClose >= 0 && (nl === -1 || mathClose < nl)) {
-            regex.lastIndex = mathClose + 1;
-          }
-        }
-        continue;
-      }
-      if (match[1] !== undefined) out.push(`[^${match[1]}]`);
-      else if (match[2] !== undefined) out.push(`[${match[2]}]`);
-      else if (match[3] !== undefined) out.push(`[=${match[3]}]`);
-    }
-    return out;
-  };
-  const byParagraph = said.split(/\n[ \t]*\n+/).flatMap(found);
-  const byLine = said.split("\n").flatMap(found);
-  return byParagraph.length >= byLine.length ? byParagraph : byLine;
-}
-
-/** The same markers, each as often. */
-const sameMarkers = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
 /** Where a token stands in new paragraphs while they are parsed: characters no parsing makes or takes. */
 const HELD_TOKEN = /\uE000(\d{1,4})\uE001/g;
@@ -1467,6 +1416,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableRowTwice"
       | "agents.propose.tableGone"
       | "agents.propose.figureHandle"
+      | "agents.propose.handle"
       | "agents.propose.figureWords"
       | "agents.propose.figureShown"
       | "agents.propose.keptMoved"
@@ -1518,12 +1468,13 @@ function rewriteText(
   selection: Selection,
   name: string,
   options: ProposeOptions,
-): { text: string; fresh: Map<number, Attributes>; kept: string[] } {
+  removedPool?: readonly RemovedKeepsEntry[],
+): { text: string; fresh: Map<number, Attributes>; kept: string[]; selection: Selection } {
   const attempt = (guard: (text: string) => string) => {
     const fresh = new Map<number, Attributes>();
     const placed: string[] = [];
     const used = new Set<string>();
-    let next = selection.citations.length;
+    const pool = createRewritePoolTracker(selection, removedPool);
     const once = (marker: string): string | null => {
       if (used.has(marker)) return null;
       used.add(marker);
@@ -1537,44 +1488,51 @@ function rewriteText(
         : -1;
       const kept = own >= 0 ? once(`[${own + 1}]`) : null;
       if (kept) return kept;
+      const movedCited = cited ? pool.claimCited((each) => sameCitation(each, cited.minted)) : null;
+      if (movedCited) return once(movedCited) ?? movedCited;
       if (!cited?.citable) return inertBrackets(options.notFound);
-      next += 1;
+      const next = pool.nextCitationIndex();
       fresh.set(next, cited.attributes);
       placed.push(`[${next}]`);
       return `[${next}]`;
     };
-    const plain = (piece: string) => {
-      const cleaned = keepRemovedTag(unescapeHandles(unescapeNames(piece)));
-      return shownWithUserName(cleaned, options.userName ?? null, false, {
-        ...options.userNameOptions,
-        format: "emphasis",
-      });
-    };
+    const plain = (piece: string) =>
+      shownWithUserName(
+        keepRemovedTag(unescapeHandles(unescapeNames(piece))),
+        options.userName ?? null,
+        false,
+        { ...options.userNameOptions, format: "emphasis" },
+      );
     const words = (part: string, guardWords: (piece: string) => string) => {
       let out = "";
       let at = 0;
       for (const match of part.matchAll(HANDLE)) {
         out += guardWords(plain(part.slice(at, match.index)));
+        const kind = (match[1] ?? "kept") as KeptHandleKind;
         const n = Number(match[2]);
         const own =
-          match[1] === "note"
+          kind === "note"
             ? selection.footnotes[n - 1] && once(`[^${n}]`)
-            : match[1] === "figure"
-              ? (selection.figures[n - 1] && once(`[=${n}]`)) || refuseFigure(name, match[0])
+            : kind === "figure"
+              ? selection.figures[n - 1] && once(`[=${n}]`)
               : selection.citations[n - 1] && once(`[${n}]`);
-        out += own || inertBrackets(match[0]);
+        const claimed =
+          own ||
+          pool.claimHandle(kind, n, part.slice(Math.max(0, match.index - 80), match.index + 80));
+        const resolved = own ? own : claimed ? once(claimed) : null;
+        if (!resolved) refuseKeptHandle(name, match[0], false);
+        out += resolved;
         at = match.index + match[0].length;
       }
       return out + guardWords(plain(part.slice(at)));
     };
-    // A table's cells name their sources in brackets ("[Tides, p. 3]"): there, every "[" is words.
     const text = withoutName(written)
       .split("\n")
       .map((line) =>
         withTokens(line, (part) => words(part, hasTablePipe(line) ? inertBrackets : guard), marker),
       )
       .join("\n");
-    return { text, fresh, placed, kept: [...used] };
+    return { text, fresh, placed, kept: [...used], pool };
   };
   const sentHandles = [...written.matchAll(HANDLE)].map((match) =>
     handleKey(match[1] ?? "", Number(match[2])),
@@ -1598,7 +1556,12 @@ function rewriteText(
   if (!rewrite.placed.every((marker) => read.includes(marker))) {
     throw new ChangeRefused("agents.propose.formula", name);
   }
-  return { text: rewrite.text, fresh: rewrite.fresh, kept: rewrite.kept };
+  return {
+    text: rewrite.text,
+    fresh: rewrite.fresh,
+    kept: rewrite.kept,
+    selection: rewrite.pool.commit(),
+  };
 }
 
 /** `text` with each token as `marker` gives it and the words between as `words` gives them. */
@@ -1641,34 +1604,21 @@ export function newBlocks(
     footnote?: Y.XmlElement;
     figure?: Y.XmlElement;
     inline?: NodeJSON;
+    moved?: boolean;
     back: boolean;
   }[] = [];
-  const keep = (handle: string): string | null => {
-    const read = /^\[(note|kept|figure):(\d+)(?: [^\]\n]*)?\]$/.exec(handle);
-    if (!keeps || !read) return null;
-    const key = handleKey(read[1] ?? "", Number(read[2]));
-    if (keeps.named.has(key)) return null;
-    const n = Number(read[2]) - 1;
-    const own =
-      read[1] === "note"
-        ? { footnote: keeps.selection.footnotes[n] }
-        : read[1] === "figure"
-          ? { figure: keeps.selection.figures[n] }
-          : { citation: keeps.selection.citations[n] };
-    if (!(own.footnote ?? own.citation ?? own.figure)) return null;
-    keeps.named.add(key);
-    handles.push({ ...own, back: false });
+  const keep = (handle: string, context = ""): string | null => {
+    const claimed = claimNewBlockHandle(keeps, handle, context);
+    if (!claimed) return null;
+    handles.push({ ...claimed, back: false });
     return heldKept(handles.length - 1);
   };
-  // A figure's handle that keeps none would be its figure as words, which no one calculated.
-  const unkept = (handle: string) =>
-    keeps?.strict
-      ? refuseHandle(name, handle)
-      : handle.startsWith("[figure:")
-        ? refuseFigure(name, handle)
-        : handle;
+  const unkept = (handle: string) => refuseKeptHandle(name, handle, keeps?.strict === true);
   const holdHandles = (part: string): string =>
-    part.replace(HANDLE, (handle) => keep(handle) ?? unkept(handle));
+    part.replace(HANDLE, (handle, _kind, _num, offset: number) => {
+      const context = part.slice(Math.max(0, offset - 80), offset + 80);
+      return keep(handle, context) ?? unkept(handle);
+    });
   const tokens: { token: string; attributes: Attributes | null; held: number; back: number }[] = [];
   const held = new Map<string, number>();
   const hold = (token: string): string => {
@@ -1679,6 +1629,14 @@ export function newBlocks(
       : -1;
     const kept = own >= 0 ? keep(`[kept:${own + 1}]`) : null;
     if (kept) return kept;
+    const movedCited =
+      checked && keeps?.removedPool
+        ? claimCitedFromRemovedPool(keeps.removedPool, (each) => sameCitation(each, checked.minted))
+        : null;
+    if (movedCited) {
+      handles.push({ citation: movedCited, moved: true, back: false });
+      return heldKept(handles.length - 1);
+    }
     const index = held.get(token) ?? tokens.length;
     if (index === tokens.length) {
       const checked = options.cited(token);
@@ -1778,7 +1736,7 @@ export function newBlocks(
       : node
         ? withoutProposal(nodeOf(node))
         : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
-    const restored = keeps?.copies ? withIdsOf(put, keeps.copies) : put;
+    const restored = keeps?.copies && !each.moved ? withIdsOf(put, keeps.copies) : put;
     if (restored.type === CITATION_NODE) keptCitations.add(restored);
     return { before, put: restored };
   });
@@ -2143,31 +2101,8 @@ interface Keeps {
   extraFormatTokens?: readonly FormattingOldToken[];
   /** Shared set tracking consumed source tokens across all edits in one call. */
   usedOldTokens?: Set<FormattingOldToken>;
-}
-
-/** Puts what a change keeps by handle into `placed`. */
-function tallyBack(placed: CitingNodes, kept: Kept, request: string, by = 1): void {
-  for (const footnote of kept.footnotes) {
-    tally(placed, citingKey(footnote), by);
-    tallyCiting(placed, footnote, request, by);
-  }
-  for (const citation of kept.citations) tally(placed, citationKey(citation), by);
-  for (const figure of kept.figures) tally(placed, citingKey(figure), by);
-}
-
-/**
- * Takes the citing nodes of what a change rewrites, a paragraph or the words chosen in one, out of
- * `placed`, and what it keeps back in.
- */
-function tallyKept(
-  placed: CitingNodes,
-  rewritten: Y.XmlElement | Kept,
-  request: string,
-  kept: Kept,
-): void {
-  if (rewritten instanceof Y.XmlElement) tallyCiting(placed, rewritten, request, -1);
-  else tallyBack(placed, rewritten, request, -1);
-  tallyBack(placed, kept, request);
+  /** Keeps from paragraphs removed elsewhere in this call, for section moves. */
+  removedPool?: readonly RemovedKeepsEntry[];
 }
 
 /** What `takeOver` found in the tables a call takes over. */
@@ -2429,7 +2364,21 @@ function writeChanges(
   // handle, as its rewrite may (#3747): a model asked for a paragraph as a title and a list writes
   // the title in its place, or takes the paragraph out, and adds the list after it.
   const keepsAt = new Map<number, Keeps>();
+  const removedPool: RemovedKeepsEntry[] = [];
   const formats = createFormatTracker();
+  const removedLists: RemovedListItem[] = [];
+  const usedMovedLists = new Set<RemovedListItem>();
+  const pendingRewrites: {
+    at: number;
+    element: Y.XmlElement;
+    part: ChosenPart;
+    selection: Selection;
+    keeps: Keeps;
+    name: string;
+    text: string;
+    inAnyTable: boolean;
+    remove: boolean;
+  }[] = [];
   for (const change of changes) {
     if (change.kind === "add") {
       if (change.after !== null) elementAt(change.after);
@@ -2449,7 +2398,11 @@ function writeChanges(
     }
     if (paragraph.visual || paragraph.whole || paragraph.table) {
       const keeps = paragraph.table ? keepsOfTable(element) : undefined;
-      if (keeps) keepsAt.set(change.at, keeps);
+      if (keeps) {
+        keepsAt.set(change.at, keeps);
+        if (change.kind === "remove")
+          noteRemovedKeeps(removedPool, change.at, keeps.selection, keeps.named, paragraph.text);
+      }
       const nextKeeps = paragraph.table
         ? formats.withTableTokens(
             change.at,
@@ -2502,7 +2455,12 @@ function writeChanges(
     if (!read.ok) throw new HeldParagraph(paragraph, read.reason === "busy" ? "busy" : "waiting");
     const keeps: Keeps = { selection: read.selection, named: new Set() };
     keepsAt.set(change.at, keeps);
-    if (change.kind === "remove") formats.noteRemoved(change.at, read.selection.segments);
+    if (change.kind === "remove") {
+      formats.noteRemoved(change.at, read.selection.segments);
+      const listItem = removedListItemOf(element, read.selection.plain);
+      if (listItem) removedLists.push(listItem);
+      noteRemovedKeeps(removedPool, change.at, keeps.selection, keeps.named, read.selection.plain);
+    }
     const box =
       change.kind === "rewrite" && part === "whole" && boxedItem(element, paragraph, change);
     if (box) {
@@ -2522,26 +2480,35 @@ function writeChanges(
       replaces.push({ at: change.at, element, name: paragraph.name, text: change.text, keeps });
       continue;
     }
-    const written =
-      change.kind === "remove"
-        ? { text: "", fresh: new Map<number, Attributes>(), kept: [] }
-        : rewriteText(
-            inAnyTable ? unescapeTableCell(change.text) : change.text,
-            read.selection,
-            paragraph.name,
-            options,
-          );
-    for (const marker of written.kept) {
-      keeps.named.add(
-        handleKey(marker.startsWith("[^") ? "note" : "kept", Number(/\d+/.exec(marker)?.[0])),
-      );
-    }
-    rewrites.push({
+    pendingRewrites.push({
       at: change.at,
       element,
       part,
       selection: read.selection,
+      keeps,
       name: paragraph.name,
+      text: change.kind === "remove" ? "" : change.text,
+      inAnyTable,
+      remove: change.kind === "remove",
+    });
+  }
+  removedPool.sort((a, b) => a.at - b.at);
+  for (const pending of pendingRewrites) {
+    const written = pending.remove
+      ? { text: "", fresh: new Map<number, Attributes>(), kept: [], selection: pending.selection }
+      : rewriteText(
+          pending.inAnyTable ? unescapeTableCell(pending.text) : pending.text,
+          pending.selection,
+          pending.name,
+          options,
+          removedPool,
+        );
+    markOwnRewriteHandles(written.kept, pending.selection, pending.keeps.named);
+    rewrites.push({
+      at: pending.at,
+      element: pending.element,
+      part: pending.part,
+      name: pending.name,
       ...written,
     });
   }
@@ -2625,17 +2592,18 @@ function writeChanges(
       name,
       options,
       tableAbove(above instanceof Y.XmlElement ? above : null),
-      formats.forReplace(keeps, at),
+      attachRemovedPool(formats.forReplace(keeps, at), removedPool),
     );
     const [left] = made.refused;
     if (left) throw new ChangeRefused("agents.propose.visualKept", name, left);
+    const builtNodes = restoreMovedLists(made.nodes, [text], removedLists, usedMovedLists);
     citedAnew.push(...made.cited);
-    if (keeps && insertAroundKept(blocks, element, made.nodes, (s) => proposedBlocks(s, options)))
+    if (keeps && insertAroundKept(blocks, element, builtNodes, (s) => proposedBlocks(s, options)))
       continue;
     if (keeps) tallyKept(placed, element, options.request, made.kept);
     else tallyCiting(placed, element, options.request, -1);
     if (made.stayed.length > 0) stayed.push(...made.stayed);
-    replaceWhole(element, made.nodes);
+    replaceWhole(element, builtNodes);
   }
   for (const { target, nodes } of rebuiltFrom(boxed, (name) => {
     throw new ChangeRefused("agents.propose.checklist", name);
@@ -2742,22 +2710,28 @@ function writeChanges(
       throw new ChangeRefused("agents.propose.table", name);
     }
     // What is added first after a table's paragraph follows the table: a chart there draws it.
-    const nodes = texts.flatMap((text, index) => {
+    const emptyKeeps = (): Keeps => ({
+      selection: { citations: [], footnotes: [], figures: [] },
+      named: new Set<string>(),
+    });
+    const rawNodes = texts.flatMap((text, index) => {
       const made = newBlocks(
         text,
         name,
         options,
         index === 0 ? tableAbove(anchor?.element ?? null) : null,
-        formats.forAddition(keeps, after, options.newId, () => ({
-          selection: { citations: [], footnotes: [], figures: [] },
-          named: new Set<string>(),
-        })),
+        attachRemovedPool(
+          formats.forAddition(keeps, after, options.newId, emptyKeeps),
+          removedPool,
+          emptyKeeps,
+        ),
       );
       citedAnew.push(...made.cited);
       tallyBack(placed, made.kept, options.request);
       leftOut.push(...made.refused);
       return made.nodes;
     });
+    const nodes = restoreMovedLists(rawNodes, texts, removedLists, usedMovedLists);
     // A tab is decided with the first Block it holds: an empty one would wait unseen.
     if (!options.checkpoint && !options.allowEmptyTab && emptyTab(nodes)) {
       throw new ChangeRefused("agents.propose.emptyTab", name);
@@ -2853,6 +2827,12 @@ function refuseFigureShown(
 
 function refuseFigure(name: string, handle: string): never {
   throw new ChangeRefused("agents.propose.figureHandle", name, null, { handle });
+}
+
+function refuseKeptHandle(name: string, handle: string, table: boolean): never {
+  if (handle.startsWith("[figure:")) refuseFigure(name, handle);
+  if (table) refuseHandle(name, handle);
+  throw new ChangeRefused("agents.propose.handle", name, null, { handle });
 }
 
 function refuseFigureAsWords(
