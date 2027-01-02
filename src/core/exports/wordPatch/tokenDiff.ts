@@ -26,14 +26,26 @@ export function tokenWords(tokens: readonly Token[]): { key: string; length: num
   return words;
 }
 
+interface WordDiffCost {
+  wordInserts: number;
+  total: number;
+}
+
+const costBetter = (a: WordDiffCost, b: WordDiffCost): boolean =>
+  a.wordInserts < b.wordInserts || (a.wordInserts === b.wordInserts && a.total < b.total);
+
 /** Word-level edit-distance scorer against `now` for `resolvedAway`. */
-function wordDiffCostAgainst(now: readonly Token[]): (leftTokens: readonly Token[]) => number {
+function wordDiffCostAgainst(
+  now: readonly Token[],
+): (leftTokens: readonly Token[]) => WordDiffCost {
   const right = tokenWords(now);
   const rightKeys = right.map((word) => word.key);
+  const isWord = right.map((word) => /[\p{L}\p{N}]/u.test(word.key));
   return (leftTokens) => {
     const left = tokenWords(leftTokens);
     let x = 0;
     let y = 0;
+    let wordInserts = 0;
     let total = 0;
     for (const step of diffSteps(
       left.map((word) => word.key),
@@ -45,10 +57,13 @@ function wordDiffCostAgainst(now: readonly Token[]): (leftTokens: readonly Token
       } else if (step === "delete") {
         total += (left[x++] as { length: number }).length;
       } else {
-        total += (right[y++] as { length: number }).length;
+        const len = (right[y] as { length: number }).length;
+        if (isWord[y]) wordInserts += len;
+        total += len;
+        y++;
       }
     }
-    return total;
+    return { wordInserts, total };
   };
 }
 
@@ -111,14 +126,14 @@ export function resolvedAway(
       return cost();
     };
     const allAccepted = all(true);
-    if (all(false) > allAccepted) all(true);
+    if (!costBetter(all(false), allAccepted)) all(true);
     // Each change weighed on its own costs two comparisons of the paragraph: only for a few.
     if (ids.size <= GREEDY_CHANGES) {
       for (const id of ids) {
         const was = acceptedIds.get(id) ?? true;
         const before = cost();
         acceptedIds.set(id, !was);
-        if (cost() >= before) acceptedIds.set(id, was);
+        if (!costBetter(cost(), before)) acceptedIds.set(id, was);
       }
     }
   }

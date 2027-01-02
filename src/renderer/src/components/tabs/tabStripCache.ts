@@ -117,6 +117,7 @@ export function tryCachedStripFit(
     cache.stepped ||
     cache.squeezed ||
     checkMode !== "rest" ||
+    cache.checkMode !== "rest" ||
     cache.reservedRoom < SHOWN_LEAST_PX + END_GAP + leadNow
   ) {
     return null;

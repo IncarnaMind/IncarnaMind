@@ -1045,4 +1045,130 @@ describe("row mark preservation across inner change decisions, cuts, and joined 
     expect(runCase("Cable 450", "Cable ", ["450%", "450"])).toEqual([null, null]);
     expect(runCase("Cable 450", "Cable ", ["450/2", "450"])).toEqual([null, null]);
   });
+
+  test("rejecting and trimming a nested deletion in a waiting inserted row keeps <w:trPr><w:ins/> intact", async () => {
+    const WANG = 'w:author="王丽" w:date="2026-10-02T09:00:00Z"';
+    const body = tbl(2, [
+      `<w:tr>${cell(paragraph(run("展望")))}${cell(paragraph(run("33,090")))}</w:tr>`,
+      `<w:tr><w:trPr><w:ins w:id="105" ${WANG}/></w:trPr>${cell(
+        paragraph(tracked("ins", 104, "王丽", "货运收入")),
+      )}${cell(
+        paragraph(
+          tracked("ins", 101, "王丽", "73,907 32,522 ") +
+            tracked("del", 102, "陈伟", "北码头收入 37,434 ") +
+            tracked("ins", 103, "王丽", "95,473"),
+        ),
+      )}</w:tr>`,
+      `<w:tr>${cell(paragraph(run("汇总")))}${cell(paragraph(run("86,014")))}</w:tr>`,
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      const pending = pendingProposals(client.blocks);
+      expect(pending).toHaveLength(2);
+      const inner = pending.find((ref) => {
+        const req = proposalRequestOf(client.doc, ref.id);
+        return req !== null && "author" in req && req.author === "陈伟";
+      });
+      expect(inner).toBeDefined();
+
+      const text = allTexts(client.blocks).find((each) => each.toString().includes("95,473"));
+      expect(text).toBeDefined();
+      const prefix = "73,907 32,522 ";
+      client.doc.transact(() => text?.delete(0, prefix.length), "editor");
+      await client.settled();
+
+      await resolveChanges(client, "reject", (id) => id === inner?.id);
+      const afterReject = text?.toString() ?? "";
+      const cutAt = afterReject.indexOf("37,434");
+      expect(cutAt).toBeGreaterThanOrEqual(0);
+      client.doc.transact(() => text?.delete(cutAt, "37,434".length), "editor");
+      await client.settled();
+
+      for (const trackChanges of [false, true]) {
+        const { data } = await core.exportMind(mindId, {
+          format: "docx",
+          ...(trackChanges && { trackChanges: true }),
+        });
+        const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+        const row = descendants(parseXml(xml), "w:tr").find((each) =>
+          xml.slice(each.start ?? 0, each.end ?? 0).includes("95,473"),
+        );
+        expect(row).toBeDefined();
+        const rowXml = xml.slice(row?.start ?? 0, row?.end ?? 0);
+        expect(rowXml).toContain('<w:ins w:id="105"');
+        expect(
+          acceptedParagraphs(xml).some((p) => p.includes("北码头收入") && p.includes("95,473")),
+        ).toBe(true);
+        expect(
+          rejectedParagraphs(xml).some((p) => p.includes("北码头收入") || p.includes("95,473")),
+        ).toBe(false);
+      }
+    } finally {
+      core.close();
+    }
+  });
+
+  test("accepting a deletion and typing a short sentence ending with the same period drops the deleted text", async () => {
+    const body = paragraph(
+      run("Note: ") + tracked("del", 10, "Dana Kim", "Long deleted sentence."),
+    );
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      await resolveChanges(client, "accept");
+      const text = allTexts(client.blocks)[0];
+      expect(text).toBeDefined();
+      client.doc.transact(() => text?.insert(text.length, "Short."), "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(xml).not.toContain("Long deleted sentence");
+      expect(acceptedParagraphs(xml)).toEqual(["Note: Short."]);
+      expect(rejectedParagraphs(xml)).toEqual(["Note: "]);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("untouched cell at the intersection of a Word-tracked row and column keeps its revision ids verbatim", async () => {
+    const ROBIN = 'w:author="Robin Vale" w:date="2026-10-02T09:00:00Z"';
+    const insPara = (pId: number, tId: number, val: string) =>
+      `<w:p><w:pPr><w:rPr><w:ins w:id="${pId}" ${ROBIN}/></w:rPr></w:pPr><w:ins w:id="${tId}" ${ROBIN}><w:r><w:t xml:space="preserve">${val}</w:t></w:r></w:ins></w:p>`;
+    const body = tbl(3, [
+      `<w:tr>${cell(paragraph(run("Cost")))}${cell(paragraph(run("65,114")))}${cell(insPara(7, 6, "Notes"), `<w:cellIns w:id="5" ${ROBIN}/>`)}</w:tr>`,
+      `<w:tr>${cell(paragraph(run("Port")))}${cell(paragraph(run("11,238")))}${cell(insPara(15, 14, "65,851"), `<w:cellIns w:id="13" ${ROBIN}/>`)}</w:tr>`,
+      `<w:tr><w:trPr><w:ins w:id="24" ${ROBIN}/></w:trPr>${cell(insPara(18, 17, "East"))}${cell(insPara(20, 19, "79,417"))}${cell(insPara(23, 22, "27,008"), `<w:cellIns w:id="21" ${ROBIN}/>`)}</w:tr>`,
+    ]);
+    const { core, mindId, client } = await openWordBody(body);
+    try {
+      const target = allTexts(client.blocks).find((each) => each.toString() === "65,114");
+      expect(target).toBeDefined();
+      client.doc.transact(() => {
+        target?.delete(0, target.length);
+        target?.insert(0, "66,000");
+      }, "editor");
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx" });
+      const xml = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+      expect(xml).toContain(`<w:cellIns w:id="21" ${ROBIN}/>`);
+      expect(xml).toContain(insPara(23, 22, "27,008"));
+
+      // Rejecting the inserted column still drops the intersection cell cleanly.
+      const colProp = pendingProposals(client.blocks).find(
+        (ref) => ref.id.includes("cellIns") || ref.id !== pendingProposals(client.blocks)[0]?.id,
+      );
+      expect(colProp).toBeDefined();
+      await resolveChanges(client, "reject", (id) => id === colProp?.id);
+      const { data: afterReject } = await core.exportMind(mindId, { format: "docx" });
+      const afterXml = unzip(afterReject).get("word/document.xml")?.toString("utf8") ?? "";
+      const widths = descendants(parseXml(afterXml), "w:tr").map(
+        (tr) => descendants(tr, "w:tc").length,
+      );
+      expect(widths).toEqual([2, 2, 2]);
+      expect(afterXml).not.toContain("27,008");
+    } finally {
+      core.close();
+    }
+  });
 });
