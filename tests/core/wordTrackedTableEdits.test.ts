@@ -249,8 +249,120 @@ describe("Word tracked-table edits (seeds 18001139, 18001374, 18000773)", () => 
     }
   });
 
-  test("regression seeds 18000773, 18001139, and 18001374 pass end-to-end", async () => {
-    for (const seed of [18000773, 18001139, 18001374]) {
+  test("editing a paragraph imported from a vMerge continuation cell moves it into the visible restart cell in Note order (seed 16352325)", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    try {
+      await core.updateSettings({ user: { authorName: "Robin Vale", language: "zh-CN" } });
+      const original = wordFile({
+        body: tblXml(3, [
+          `<w:tr>${cellXml(paragraph(run("收入")), '<w:gridSpan w:val="2"/>')}${cellXml(paragraph(run("88,594")))}</w:tr>`,
+          `<w:tr>${cellXml(paragraph(run("货运收入")), '<w:vMerge w:val="restart"/>')}${cellXml(paragraph(run("港口人工成本")))}${cellXml(paragraph(run("34,681")))}</w:tr>`,
+          `<w:tr>${cellXml(paragraph(tracked("ins", 103, "王丽", "北码头收入")), "<w:vMerge/>")}${cellXml(paragraph(run("冬季基金")))}${cellXml(paragraph(run("71,085")))}</w:tr>`,
+        ]),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, original, {
+        name: "VMergeEdited.docx",
+        origin: "own",
+      });
+
+      // Untouched export keeps every part byte-for-byte identical (including the continuation cell).
+      const untouched = await core.exportMind(mindId, { format: "docx" });
+      const origParts = unzip(original);
+      const outParts = unzip(untouched.data);
+      expect(outParts.size).toBe(origParts.size);
+      for (const [name, bytes] of origParts)
+        expect(outParts.get(name)?.equals(bytes), name).toBe(true);
+
+      // Accept 王丽's text in the merged cell, add a column, and replace it with a figure (28,102).
+      editMind(client, (blocks) => {
+        const rows = blocks[0]?.content ?? [];
+        const mergedCell = rows[1]?.content?.[0];
+        const secondPara = mergedCell?.content?.[1];
+        if (secondPara) {
+          secondPara.content = [{ type: "text", text: "港口人工成本降至28,102万元。" }];
+        }
+        rows[0]?.content?.push(newCell("Notes"));
+        rows[1]?.content?.push(newCell("55,437"));
+        rows[2]?.content?.push(newCell("18,854"));
+        return blocks;
+      });
+      await client.settled();
+
+      for (const [label, opts] of EXPORT_MODES) {
+        const { data } = await core.exportMind(mindId, opts);
+        const parts = unzip(data);
+        expect(packageFaults(parts), label).toEqual([]);
+        const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+        const accepted = acceptedParagraphs(xml);
+        const at28 = accepted.findIndex((p) => p.includes("28,102"));
+        const at34 = accepted.findIndex((p) => p.includes("34,681"));
+        const at55 = accepted.findIndex((p) => p.includes("55,437"));
+        expect(at28, label).toBeGreaterThan(-1);
+        expect(at28, label).toBeLessThan(at34);
+        expect(at34, label).toBeLessThan(at55);
+        // The continuation <w:vMerge/> cell is empty rather than holding hidden edited text.
+        expect(xml, label).not.toMatch(/<w:vMerge\/>.*?<\/w:tcPr>[^<]*<w:p>[^<]*28,102/s);
+      }
+    } finally {
+      core.close();
+    }
+  });
+
+  test("deleting a table or row with trackChanges never wraps another reviewer's already-deleted row or cell under the User's name (seed 16351472)", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    try {
+      await core.updateSettings({ user: { authorName: "Robin Vale", language: "en" } });
+      const DANA = 'w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"';
+      const original = wordFile({
+        body: tblXml(3, [
+          `<w:tr>${cellXml(paragraph(run("Costs")))}${cellXml(paragraph(run("83,948")))}${cellXml(paragraph(run("43,471")), `<w:cellDel w:id="108" ${LUIS}/>`)}</w:tr>`,
+          `<w:tr><w:trPr><w:del w:id="107" ${DANA}/></w:trPr>${cellXml(paragraph(run("The north quay")))}${cellXml(paragraph(run("64,871")))}${cellXml(paragraph(run("56,383")), `<w:cellDel w:id="109" ${LUIS}/>`)}</w:tr>`,
+        ]),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, original, {
+        name: "DeletedTableWithTrackedRow.docx",
+        origin: "own",
+      });
+
+      // Robin Vale deletes the whole table.
+      editMind(client, () => []);
+      await client.settled();
+
+      const { data } = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+      const parts = unzip(data);
+      expect(packageFaults(parts)).toEqual([]);
+      const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+      // Row 1's live cells are deleted under Robin Vale; Luis's cellDel cell and Dana's deleted row are not.
+      expect(xml).toMatch(/<w:del\b[^>]*w:author="Robin Vale"[^>]*>(?:(?!<\/w:del>).)*?83,948/s);
+      expect(xml).not.toMatch(
+        /<w:del\b[^>]*w:author="Robin Vale"[^>]*>(?:(?!<\/w:del>).)*?The north quay/s,
+      );
+      expect(xml).not.toMatch(
+        /<w:del\b[^>]*w:author="Robin Vale"[^>]*>(?:(?!<\/w:del>).)*?64,871/s,
+      );
+      expect(xml).not.toMatch(
+        /<w:del\b[^>]*w:author="Robin Vale"[^>]*>(?:(?!<\/w:del>).)*?43,471/s,
+      );
+      expect(xml).toContain('w:author="Dana Kim"');
+      expect(xml).toContain('w:author="Luis Ortega"');
+      expect(acceptedParagraphs(xml).filter(Boolean)).toEqual([]);
+      expect(rejectedParagraphs(xml).filter(Boolean)).toEqual([
+        "Costs",
+        "83,948",
+        "43,471",
+        "The north quay",
+        "64,871",
+        "56,383",
+      ]);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("regression seeds 18000773, 18001139, 18001374, 16352325, and 16351472 pass end-to-end", async () => {
+    for (const seed of [18000773, 18001139, 18001374, 16352325, 16351472]) {
       const { steps, faults } = await walkWordFile(seed);
       expect(faults, `seed ${seed}: ${steps.join(" > ")}`).toEqual([]);
     }

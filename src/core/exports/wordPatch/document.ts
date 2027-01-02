@@ -58,7 +58,7 @@ import type { Authorship, Piece } from "../passages";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
-import { placeAfter, withoutEmptyControls } from "./controls";
+import { createExtraMover, placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
@@ -672,6 +672,7 @@ export class DocumentPatch {
     let anchor = spec.contentStart;
     /** The counterpart written last: whether it is a table, and its place among the base's if it stayed. */
     let previous: { table: boolean; index: number | null } | null = null;
+    const extra = createExtraMover(this.text, scope, this.parents);
     spec.current.forEach((counterpart, index) => {
       const keptHere = matched[index] !== -1 && kept.has(matched[index] as number);
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
@@ -683,19 +684,17 @@ export class DocumentPatch {
         previous?.table === true &&
         !(keptHere && previous.index !== null && previous.index === (matched[index] as number) - 1);
       if (keptHere && based) {
-        if (apart)
-          splices.push({
-            from: startOf(based.element),
-            to: startOf(based.element),
-            text: "<w:p/>",
-          });
-        splices.push(
-          ...this.rewriteInPlace(counterpart, based, () =>
-            this.referenceAround(spec.current, index),
-          ),
+        const own = this.rewriteInPlace(counterpart, based, () =>
+          this.referenceAround(spec.current, index),
         );
-        if (inElement(based.element)) anchor = placeAfter(based.element, element, this.parents);
+        if (inElement(based.element)) {
+          const at = startOf(based.element);
+          if (apart) splices.push({ from: at, to: at, text: "<w:p/>" });
+          splices.push(...own);
+          anchor = placeAfter(based.element, element, this.parents);
+        } else extra.push(based.element, based.counterpart.key, own, apart, anchor, splices);
       } else {
+        extra.flush(anchor, splices);
         const xml = this.counterpartXml(counterpart, scope, () =>
           this.referenceAround(spec.current, index),
         );
@@ -715,7 +714,8 @@ export class DocumentPatch {
       const stillLast =
         lastBased !== undefined &&
         last?.key === baseKeys.at(-1) &&
-        keptKeys.has(lastBased.counterpart.key ?? "");
+        keptKeys.has(lastBased.counterpart.key ?? "") &&
+        !extra.movedOut.has(lastBased.counterpart.key ?? "");
       if (endsInTable && !stillLast) {
         splices.push({ from: anchor, to: anchor, text: "<w:p/>" });
       }
@@ -725,7 +725,10 @@ export class DocumentPatch {
       const counterparts = baseKeys.filter(
         (key) => this.parents.get((this.based.get(key) as Based).element) === cell,
       );
-      if (counterparts.length > 0 && counterparts.every((key) => !keptKeys.has(key))) {
+      if (
+        counterparts.length > 0 &&
+        counterparts.every((key) => !keptKeys.has(key) || extra.movedOut.has(key))
+      ) {
         splices.push(appendInside(this.text, cell, "<w:p/>"));
       }
     }

@@ -10,6 +10,7 @@ import { agentsAdapter, connectLegacyAgent } from "../helpers/agents";
 import { checkGenerate, checkReply } from "../helpers/checks";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { heldClock } from "../helpers/heldClock";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { scriptedModel } from "../helpers/models";
@@ -115,12 +116,7 @@ describe("sleep and clock safeguards in core", () => {
   test("built-in claim check does not time out while the computer sleeps past claimTimeLimitMs", async () => {
     let release = () => {};
     let markEntered = () => {};
-    const entered = new Promise<void>((resolve) => {
-      markEntered = resolve;
-    });
-    const hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    let hold = Promise.resolve();
     const claim = "Revenue was £400 million in 2026.";
     const plans = { [claim]: { verdict: "supported" as const, quote: claim } };
     const model = scriptedModel(
@@ -136,26 +132,44 @@ describe("sleep and clock safeguards in core", () => {
     );
     const dataDir = await createTempDataFolder();
     const sources = await createTempDataFolder();
+    const clock = heldClock();
     const core = startCore(dataDir, {
       createChatModel: () => model,
+      paceTimers: clock.timers,
       contradictionWatch: { delayMs: 60_000, claimTimeLimitMs: 300 },
     });
+    const runPausedCheck = () => {
+      const entered = new Promise<void>((resolve) => {
+        markEntered = resolve;
+      });
+      hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { entered, pending: core.checkClaim({ claim }) };
+    };
     try {
       await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
       await addAndProcess(core, [
         await writeSourceFile(sources, "Facts.md", "Revenue was £400 million in 2026.\n"),
       ]);
 
-      const pending = core.checkClaim({ claim: "Revenue was £400 million in 2026." });
-      await entered;
+      // Drive the check's timer on heldClock so a slow runner cannot exhaust 300ms before sleep.
+      const sleeping = runPausedCheck();
+      await sleeping.entered;
       core.systemSleeping();
-      // Sleep longer than the 300ms limit!
-      await new Promise((r) => setTimeout(r, 360));
+      clock.advance(1_000);
+      await Promise.resolve();
       core.systemAwake();
       release();
+      expect((await sleeping.pending).verdict).toBe("supported");
 
-      const result = await pending;
-      expect(result.verdict).toBe("supported");
+      // Without sleep, the same 1,000ms advance past 300ms still times out.
+      const awake = runPausedCheck();
+      await awake.entered;
+      clock.advance(1_000);
+      const awakeResult = await awake.pending;
+      release();
+      expect(awakeResult).toMatchObject({ verdict: "not-checked", reason: "timed-out" });
     } finally {
       await core.close();
     }
