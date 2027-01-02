@@ -141,7 +141,7 @@ for (const language of LANGUAGES) {
     // Open a second tab in Window 1 (another Note) then switch back to Note A
     await newMind(w1);
     const noteTab2Id = (await frontMind(w1).getAttribute("data-mind-id")) ?? "";
-    await pointAndClick(w1, w1.locator(`[data-testid="tab-item"]`).first());
+    await pointAndClick(w1, w1.locator('[role="tab"]').first());
     const editor1 = frontMind(w1).locator(".ProseMirror");
     await expect(editor1).toBeVisible();
     await expect(editor1).toContainText("Paragraph 45:");
@@ -226,7 +226,7 @@ for (const language of LANGUAGES) {
           sidebarWidthAfter = await win
             .getByTestId("sidebar")
             .evaluate((el) => Math.round(el.getBoundingClientRect().width));
-          tabCountAfter = await win.locator('[data-testid="tab-item"]').count();
+          tabCountAfter = await win.locator('[role="tab"]').count();
           await win.waitForTimeout(500);
           scrollAfter = await win.evaluate(() => {
             const pm = document.querySelector(".ProseMirror");
@@ -472,6 +472,20 @@ for (const language of LANGUAGES) {
           .catch(() => "");
         observations.checkButtonAfterRestart = checkBtnText;
 
+        // Check whether update-card is held back while the resumed meeting fill is still running!
+        const card2 = run2.window.getByTestId("update-card");
+        await run2.window.waitForTimeout(400);
+        observations.cardVisibleDuringResumedFill = await card2.isVisible();
+        // Stop any resumed meeting fill so the update card can show for the AI-turn test!
+        for (const m of meetingsAfter) {
+          if (m.fill?.state === "filling" || m.fill?.state === "waiting") {
+            await run2.window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              await core.stopMeetingFill(id);
+            }, m.id);
+          }
+        }
+
         // Now test AI answering in a Note's conversation AND ask card waiting!
         await writeFile(join(bin, "mode.step"), "0");
         await writeFile(join(bin, "mode"), "queue-turn");
@@ -489,7 +503,6 @@ for (const language of LANGUAGES) {
           [ALL_SHARED_ID],
         );
 
-        const card2 = run2.window.getByTestId("update-card");
         await expect(card2).toBeVisible({ timeout: 20_000 });
 
         await newMind(run2.window);
@@ -568,11 +581,11 @@ for (const language of LANGUAGES) {
         await run2.app.close().catch(() => undefined);
       }
 
-      console.log(`[AUDIT-B ${language}] OBSERVATIONS:`, JSON.stringify(observations, null, 2));
       expect(observations.bigFileAndLinkedFolderReadyAfterRestart).toBe(true);
       expect(observations.leftoverPartials).toEqual([]);
       expect(observations.dismissedCardStayedHidden).toBe(true);
     } finally {
+      console.log(`[AUDIT-B ${language}] OBSERVATIONS:`, JSON.stringify(observations, null, 2));
       server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
     }
@@ -658,11 +671,14 @@ releaseDate: "2027-01-01T00:00:00.000Z"
   try {
     const result = await launched.app.evaluate(
       async ({ app }, { port: srvPort, rootDir }) => {
-        const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
-        const { join: pjoin } = await import("node:path");
-        const { randomUUID } = await import("node:crypto");
-        const { createRequire } = await import("node:module");
-        const req = createRequire(pjoin(process.cwd(), "package.json"));
+        const mod = process.getBuiltinModule("node:module") as typeof import("node:module");
+        const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
+        const path = process.getBuiltinModule("node:path") as typeof import("node:path");
+        const crypto = process.getBuiltinModule("node:crypto") as typeof import("node:crypto");
+        const { mkdirSync, writeFileSync, existsSync } = fs;
+        const pjoin = path.join;
+        const { randomUUID } = crypto;
+        const req = mod.createRequire(pjoin(process.cwd(), "package.json"));
         const { ElectronHttpExecutor } = req("electron-updater/out/electronHttpExecutor");
         const { NsisUpdater } = req("electron-updater/out/NsisUpdater");
 
