@@ -134,6 +134,8 @@ export function ReadOnlyVersionView({
           canvasId={content.canvasId}
           version={content.version}
           groupId={place?.groupId}
+          tabId={place?.tabId}
+          trackDrawn
           hideHeader
           testId="version-canvas-readonly"
         />

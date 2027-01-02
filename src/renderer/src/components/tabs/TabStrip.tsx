@@ -28,6 +28,7 @@ import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
 import { SidebarToggle } from "../SidebarToggle";
 import { useVersionView } from "../versions/useVersions";
 import { VersionChip } from "../versions/VersionChip";
+import { CanvasExportMenu } from "./CanvasExportMenu";
 import { ExportMenu } from "./ExportMenu";
 import { placeNoteControls, useNoteControls } from "./noteControls";
 import { ShowAllTabs } from "./ShowAllTabs";
@@ -176,9 +177,12 @@ export function TabStrip({
       {shown?.item.kind === "mind" && (
         <VersionChip tabId={shown.id} target={{ kind: "mind", id: shown.item.mindId }} />
       )}
-      {/* A viewer pane has no Export; Export is the Note's (#2868). */}
+      {/* A viewer pane has no Export; Export is the Note's (#2868) or Canvas's. */}
       {shown?.item.kind === "mind" && !viewingOldVersion && (
         <ExportMenu mindId={shown.item.mindId} groupId={group.id} />
+      )}
+      {shown?.item.kind === "canvas" && (
+        <CanvasExportMenu canvasId={shown.item.canvasId} tabId={shown.id} groupId={group.id} />
       )}
       {/* A Note shown has one ⋯, its own once loaded; until then the strip's ⋯ keeps the group reachable (#2868, #3766, #3815). */}
       {shown?.item.kind === "mind" && <span ref={more} className="contents" />}

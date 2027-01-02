@@ -115,20 +115,23 @@ const openedAs = () =>
   );
 
 describe("a Canvas's menu", () => {
-  test("is Open and Open in new tab, then Delete last after a rule: no Rename and no Move to…", () => {
+  test("is Open and Open in new tab, Export…, then Delete last after a rule: no Rename and no Move to…", () => {
     expect(idsIn(menus.buildMenu("canvas", onCanvas))).toEqual([
       "canvas.open",
       "canvas.openTab",
+      "—",
+      "canvas.exportMenu",
       "—",
       "canvas.delete",
     ]);
   });
 
-  test("on its tab is the tab's own items, then Delete, and none of a Note's", async () => {
+  test("on its tab is Export…, the tab's own items, then Delete, and none of a Note's", async () => {
     const { useAppStore } = await import("../../src/renderer/src/store");
     useAppStore.setState({ layout: CANVAS_TAB });
     try {
       const ids = idsIn(menus.buildMenu("tab", onTab));
+      expect(ids).toContain("canvas.exportMenu");
       expect(ids.at(-2)).toBe("—");
       expect(ids.at(-1)).toBe("canvas.delete");
       expect(ids).toContain("tab.close");

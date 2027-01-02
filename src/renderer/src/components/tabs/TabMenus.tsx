@@ -92,6 +92,11 @@ export function GroupMenuItems({
     activeTab?.item.kind === "canvas" ||
     activeTab?.item.kind === "document";
   const items: (Item | false)[] = [
+    activeTab?.item.kind === "canvas" && {
+      id: "export",
+      command: "canvas.exportMenu",
+      label: t("export.menu"),
+    },
     hasVersions && { id: "versions", command: "versions.open", label: t("versions.command") },
     {
       id: "split",

@@ -43,6 +43,8 @@ You can also start from IncarnaMind. On the card of a sentence that needs a look
 
 **What it makes opens.** A Note your agent writes, the Note a file it hands over lives in, and a Canvas it publishes open in a tab in IncarnaMind: behind the one you are in while you are working in IncarnaMind, and in front when you are in another app, so it is what you see when you come back. When you asked that agent from IncarnaMind and it read your request in that connection, it opens in front and IncarnaMind comes to the front with it; an agent you work with on its own never takes the front by itself. To get back to it later, ask your agent to open it again: it shows the Note, file or Canvas in IncarnaMind, in front, as it shows a Citation.
 
+**Getting a page out.** Any Canvas (including an older version you are viewing) can be exported from the Export button in its tab strip, from **Export…** in its menu or ⌘K, or with ⌘⇧E, into your Output location. **Web page** saves one self-contained `.html` file with its pictures, styles, scripts and fonts inlined, its Citations linked to a **Sources** list at the end, the same no-network policy, and nothing you entered into the page. **PDF** prints what the page shows now, backgrounds and print styles included; **Picture** saves the whole page at 2× as a `.png` (cut at 16,384 px for very tall pages), including what you entered.
+
 <a id="checking-files"></a>
 ## Which programs check files
 

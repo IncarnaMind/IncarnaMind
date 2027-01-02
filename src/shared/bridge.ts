@@ -1,5 +1,5 @@
 /** Names shared by the main process and the preload script for the typed core bridge. */
-import type { AudioSource, CoreApiMethod, UnsavedAtEnd } from "../core/api";
+import type { AudioSource, CoreApiMethod, SavedCanvasExport, UnsavedAtEnd } from "../core/api";
 import type { CanvasAsk, CanvasFrameNews } from "./canvases";
 import type { MenuCommandId } from "./commands";
 import type { DrawnItem } from "./drawnItem";
@@ -241,6 +241,10 @@ export interface FilesBridge {
    * (`onCanvasFrame`), or to bring a sentence into view a moment (#4170). False when it isn't shown.
    */
   askCanvas(host: string, ask: CanvasAsk): Promise<boolean>;
+  /** Prints the live Canvas showing at `host` to a PDF and saves it in the Output location. */
+  exportCanvasPdf(host: string): Promise<SavedCanvasExport>;
+  /** Captures the whole live Canvas showing at `host` at 2x as a PNG in the Output location. */
+  exportCanvasPicture(host: string): Promise<SavedCanvasExport>;
   /** Whether no other app holds these keys as its global shortcut, as far as the system says. */
   globalKeysFree(keys: string): Promise<boolean>;
   /**
@@ -382,6 +386,10 @@ export const FILES_CHANNELS = {
   canvasFrame: "app:canvasFrame",
   /** From the page: what it asks of a Canvas it shows (`CanvasAsk`). */
   askCanvas: "app:askCanvas",
+  /** From the page: print a live Canvas showing to PDF in the Output location. */
+  exportCanvasPdf: "files:exportCanvasPdf",
+  /** From the page: capture a live Canvas showing as a 2x full-page PNG in the Output location. */
+  exportCanvasPicture: "files:exportCanvasPicture",
   globalKeysFree: "app:globalKeysFree",
   /** From the page: the keys the window binds itself (`windowKeys`). */
   windowKeys: "app:windowKeys",

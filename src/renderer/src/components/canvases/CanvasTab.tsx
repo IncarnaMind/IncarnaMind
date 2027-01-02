@@ -1,8 +1,9 @@
-import { useCanvases } from "../../canvases";
+import { useCanvases, useDrawnCanvasHost } from "../../canvases";
 import { useTabPlace } from "../tabs/tabItems";
 import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
 import { useVersionView } from "../versions/useVersions";
 import { CanvasCheckHeader } from "./CanvasCheckHeader";
+import { CanvasExportResultLine } from "./CanvasExportResultLine";
 import { CanvasSandbox } from "./CanvasSandbox";
 
 /**
@@ -14,6 +15,7 @@ export function CanvasTab({ canvasId }: { canvasId: string }) {
   const canvas = useCanvases(
     (state) => state.canvases.find((each) => each.id === canvasId) ?? null,
   );
+  const liveHost = useDrawnCanvasHost(canvasId, tabId);
   const viewing = useVersionView((state) => (tabId ? (state.byTab[tabId] ?? null) : null));
   const viewingThis =
     tabId !== undefined &&
@@ -23,11 +25,11 @@ export function CanvasTab({ canvasId }: { canvasId: string }) {
 
   if (viewingThis && viewing && tabId && canvas) {
     return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-sheet">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-sheet">
         <CanvasCheckHeader
           canvas={canvas}
           version={viewing.version.number ?? canvas.version}
-          host={null}
+          host={liveHost}
           tabId={tabId}
         />
         <ReadOnlyVersionView
@@ -39,18 +41,22 @@ export function CanvasTab({ canvasId }: { canvasId: string }) {
           onToggleCompare={() => useVersionView.getState().toggleCompare(tabId)}
           onBack={() => useVersionView.getState().close(tabId)}
         />
+        <CanvasExportResultLine canvasId={canvasId} />
       </div>
     );
   }
 
   return (
-    <CanvasSandbox
-      canvasId={canvasId}
-      groupId={place?.groupId}
-      tabId={tabId}
-      bottomPaddingClass=""
-      trackDrawn
-      checks
-    />
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-sheet">
+      <CanvasSandbox
+        canvasId={canvasId}
+        groupId={place?.groupId}
+        tabId={tabId}
+        bottomPaddingClass=""
+        trackDrawn
+        checks
+      />
+      <CanvasExportResultLine canvasId={canvasId} />
+    </div>
   );
 }

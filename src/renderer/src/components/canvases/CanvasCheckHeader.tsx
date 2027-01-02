@@ -16,7 +16,7 @@ import { VersionChip } from "../versions/VersionChip";
 const READ_MS = 5000;
 
 /** The text a Canvas shown in this window shows now; null when it doesn't answer. */
-function readCanvasPage(host: string): Promise<CanvasPageText | null> {
+export function readCanvasPage(host: string): Promise<CanvasPageText | null> {
   return new Promise((resolve) => {
     const done = (page: CanvasPageText | null) => {
       clearTimeout(timer);

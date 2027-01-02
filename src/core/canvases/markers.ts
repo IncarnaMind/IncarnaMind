@@ -10,7 +10,7 @@
 import { parseHTML } from "linkedom";
 import { shownWithUserName, type UserNameOptions } from "../meetings/userName";
 
-const TOKEN = /\[cite:([a-z0-9]{1,32})\]/g;
+export const TOKEN = /\[cite:([a-z0-9]{1,32})\]/g;
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 
@@ -31,7 +31,7 @@ const NOT_TEXT = new Set([
 ]);
 
 /** The text nodes of the page's markup that hold a token, in order. */
-function textWithTokens(root: Node): Text[] {
+export function textWithTokens(root: Node): Text[] {
   const found: Text[] = [];
   const walk = (node: Node) => {
     if (node.nodeType === TEXT_NODE) {
@@ -45,7 +45,8 @@ function textWithTokens(root: Node): Text[] {
   return found;
 }
 
-const tokensIn = (text: string) => [...text.matchAll(TOKEN)].flatMap((match) => match[1] ?? []);
+export const tokensIn = (text: string) =>
+  [...text.matchAll(TOKEN)].flatMap((match) => match[1] ?? []);
 
 /** The tokens the page's markup cites in its text, each once, in the order they first appear. */
 export function citedTokens(html: string): string[] {
@@ -64,7 +65,7 @@ export function tokensOutsideText(html: string): string[] {
  * How a marker is drawn: small, in the page's own font and colour, so it reads in the page's light
  * or dark.
  */
-const MARKER_STYLE = [
+export const MARKER_STYLE = [
   "font: inherit",
   "font-size: 0.75em",
   "line-height: 1",
@@ -76,7 +77,7 @@ const MARKER_STYLE = [
   "text-underline-offset: 2px",
 ].join("; ");
 
-const MISSING_STYLE = [
+export const MISSING_STYLE = [
   "font: inherit",
   "font-size: 0.75em",
   "line-height: 1",

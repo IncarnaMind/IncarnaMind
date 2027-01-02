@@ -27,7 +27,7 @@ import type {
   HandedFileOfMind,
   KeptDeckStates,
 } from "./canvases";
-import type { SavedFile } from "./exports";
+import type { SavedCanvasExport, SavedFile } from "./exports";
 import type {
   NoteHeldEditInput,
   NoteMode,
@@ -343,6 +343,12 @@ export interface AgentsCoreApi {
    * every window. NotFoundError for one deleted or unknown.
    */
   deleteCanvas(canvasId: string): Promise<void>;
+  /**
+   * Exports a Canvas version (its newest without `version`) as one self-contained `.html` file in
+   * the Output location, with companion files inlined, Citations linked to a Sources list, and no
+   * network policy.
+   */
+  saveCanvasHtmlExport(canvasId: string, version?: number): Promise<SavedCanvasExport>;
   /** The requests made of the User's own AI about this Note, the newest first (#3419). */
   listAgentRequests(mindId: string): Promise<AgentRequest[]>;
   /** Everything the User's AI made or changed locally: one item per Note, Canvas, Word file or handed file, with versions. */
@@ -415,6 +421,7 @@ export const agentsCoreApiMethods: Record<keyof AgentsCoreApi, true> = {
   restoreCanvasVersion: true,
   canvasCitation: true,
   deleteCanvas: true,
+  saveCanvasHtmlExport: true,
   listAgentRequests: true,
   listAiOutputs: true,
   readAiOutputNoteSnapshot: true,

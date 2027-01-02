@@ -52,6 +52,7 @@ export type MenuCommandId = keyof typeof MENU_COMMANDS;
 export const KEYS_FROM_CANVASES = {
   "palette.open": "CmdOrCtrl+K",
   "composer.focus": "CmdOrCtrl+J",
+  "canvas.exportMenu": "CmdOrCtrl+Shift+E",
   "tab.next": "Ctrl+Tab",
   "tab.previous": "Ctrl+Shift+Tab",
   // ⌃1–⌃8 a tab of the focused group by its place, ⌃9 its last; Alt on Windows and Linux.

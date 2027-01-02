@@ -446,6 +446,28 @@ export function createCanvases(options: CanvasesOptions) {
       return frame && get(frame.canvasId) ? frame.canvasId : null;
     },
 
+    /** The Canvas and version a showing draws, while live; null for an unknown or deleted one. */
+    showingFrame(host: string): { canvasId: string; version: number } | null {
+      const frame = frames.get(host);
+      return frame && get(frame.canvasId)
+        ? { canvasId: frame.canvasId, version: frame.number }
+        : null;
+    },
+
+    /** Whether the Canvas currently holds any user-entered `localStorage` data. */
+    hasStorage(canvasId: string): boolean {
+      return (
+        db.get("SELECT 1 FROM canvas_storage WHERE canvas_id = ? AND deleted_at IS NULL LIMIT 1", [
+          canvasId,
+        ]) !== undefined
+      );
+    },
+
+    /** Reads a kept Canvas file by hash for standalone HTML export. */
+    readFile(hash: string): Promise<Uint8Array | null> {
+      return keeper().read(hash);
+    },
+
     /**
      * What a showing's address answers for `path`: its version's HTML at "/", with its Citations'
      * markers written in, and each of its files at "/" and its name; null for anything else, and

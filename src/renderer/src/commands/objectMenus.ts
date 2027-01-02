@@ -72,7 +72,7 @@ registerMenu("document", [
   "document.delete",
 ]);
 
-registerMenu("canvas", ["canvas.open", "canvas.openTab", "canvas.delete"]);
+registerMenu("canvas", ["canvas.open", "canvas.openTab", "canvas.exportMenu", "canvas.delete"]);
 
 registerMenu("annotation", [
   "annotation.editNote",
@@ -134,6 +134,7 @@ registerMenu(
     "mind.check",
     "mind.tieOut",
     "mind.exportMenu",
+    "canvas.exportMenu",
     "meeting.saveTemplate",
     "mind.moveTo",
   ],

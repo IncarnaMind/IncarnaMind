@@ -125,7 +125,7 @@ const SECTIONS: readonly SectionSpec[] = [
       { kind: "command", id: "table.columnRight" },
       { kind: "command", id: "table.menu" },
       { kind: "command", id: "pageBreak.insert" },
-      { kind: "command", id: "mind.export" },
+      { kind: "command", id: "mind.export", duplicates: ["canvas.exportMenu"] },
       { kind: "command", id: "mind.exportChangeChoices" },
       { kind: "command", id: "mind.print" },
     ],

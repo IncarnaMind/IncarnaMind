@@ -6,6 +6,7 @@ import type { AppEnd, unexpectedEnds } from "./appEnd";
 import { followAppearance } from "./appearance";
 import { serveBackground } from "./backgroundHost";
 import { serveCanvasAsks } from "./canvasAsks";
+import { serveCanvasExports } from "./canvasExport";
 import { allowCanvases, type CanvasOptions, serveCanvases } from "./canvases";
 import { startMainCore, testCanvasMemory } from "./coreHostSetup";
 import { runReadyUpdates } from "./coreHostUpdates";
@@ -152,6 +153,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
   canvasSessionReady.resolve();
   serveDictionary(params.isFromOurRenderer);
   serveCanvasAsks(core, { log: logger, trusted: params.isFromOurRenderer });
+  serveCanvasExports(core, { log: logger, trusted: params.isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);
 
   const attachWindow = (window: BrowserWindow) => {

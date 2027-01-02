@@ -1,5 +1,6 @@
 import { canvasHostOf } from "../../shared/canvases";
 import { recheckCitation } from "../answers/citations";
+import { createCanvasExports } from "../canvases/export";
 import { protectionOf } from "../decks/protection";
 import { openPackage } from "../documents/formats/zip";
 import { NotFoundError } from "../errors";
@@ -26,7 +27,10 @@ export function apiDecksCanvases(
   | "restoreCanvasVersion"
   | "canvasCitation"
   | "deleteCanvas"
+  | "saveCanvasHtmlExport"
   | "canvasShowing"
+  | "canvasShowingFrame"
+  | "saveCanvasExportFile"
   | "serveCanvas"
   | "writeCanvasStorage"
   | "listAgentRequests"
@@ -44,11 +48,30 @@ export function apiDecksCanvases(
     documents,
     filesClosing,
     handedFiles,
+    library,
+    outputs,
     readDeck,
     removeCanvas,
+    settings,
     versions,
+    walledDocument,
+    walledFolderId,
+    walledFolderName,
     writingDeck,
   } = ctx;
+  const canvasExports = createCanvasExports({
+    canvases,
+    outputs,
+    language: () => settings.get().language,
+    documents: () => documents.names(),
+    walledFolderId,
+    walledDocument,
+    walledFolderName,
+    hasWallOutsideFolder: (folderId) => {
+      const ownWall = walledFolderId(folderId);
+      return library.folders().some((folder) => folder.keepInside && folder.id !== ownWall);
+    },
+  });
   return {
     ...versions.deckApi,
     closingFiles: () => filesClosing.closingFiles(),
@@ -138,7 +161,15 @@ export function apiDecksCanvases(
       };
     },
     deleteCanvas: async (canvasId) => removeCanvas(canvasId),
+    saveCanvasHtmlExport: (canvasId, version) =>
+      canvasExports.saveHtml(
+        typeof canvasId === "string" ? canvasId : "",
+        Number.isInteger(version) ? version : undefined,
+      ),
     canvasShowing: (host) => canvases.showing(host),
+    canvasShowingFrame: (host) => canvases.showingFrame(host),
+    saveCanvasExportFile: (canvasId, format, data, options) =>
+      canvasExports.saveFile(canvasId, format, data, options),
     serveCanvas: (host, path) => canvases.served(host, path),
     writeCanvasStorage: (host, delta) => canvases.writeStorage(host, delta),
     listAgentRequests: async (mindId) =>

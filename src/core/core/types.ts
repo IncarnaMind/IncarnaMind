@@ -7,6 +7,7 @@ import type {
   CoreEventSource,
   DeckEdit,
   DeckUnwritable,
+  SavedCanvasExport,
   UnsavedAtEnd,
   Unsubscribe,
 } from "../api";
@@ -46,6 +47,15 @@ export interface Core extends CoreApi, CoreEventSource {
    * minted for none. For the host's guards on the Canvas's session, so not on the bridge.
    */
   canvasShowing(host: string): string | null;
+  /** The Canvas and version a showing's host draws, while live; null otherwise. Host-only. */
+  canvasShowingFrame(host: string): { canvasId: string; version: number } | null;
+  /** Saves PDF or PNG bytes captured from a live Canvas showing in the Output location. Host-only. */
+  saveCanvasExportFile(
+    canvasId: string,
+    format: "pdf" | "png",
+    data: Uint8Array,
+    options?: { version?: number; clipped?: boolean },
+  ): Promise<SavedCanvasExport>;
   /**
    * What a showing's address answers at `path` (#3406): its version's HTML at "/", and its files
    * by name; null for anything else. For the host's scheme handler, so not on the bridge.

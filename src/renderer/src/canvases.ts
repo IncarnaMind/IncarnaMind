@@ -4,6 +4,7 @@
  */
 import { create } from "zustand";
 import type { Canvas } from "../../core/api";
+import { canvasHostOf } from "../../shared/canvases";
 import { core } from "./core";
 import { onReadAgain, reapplyPendingOverlays } from "./mutate";
 
@@ -35,13 +36,91 @@ core.on("canvases.changed", (canvases) => {
   reapplyPendingOverlays("canvases");
 });
 
-/** Where each Canvas shown in this window is drawn now, by its id: for what asks about it. */
-const drawnAt = new Map<string, string>();
+export interface DrawnCanvasEntry {
+  canvasId: string;
+  version: number;
+  frameUrl: string;
+  host: string;
+  tabId?: string;
+}
+
+const useDrawnCanvases = create<{ entries: readonly DrawnCanvasEntry[] }>()(() => ({
+  entries: [],
+}));
+
+const hostWaiters = new Set<() => void>();
 
 /** Says where a Canvas is drawn, until the returned function says it no longer is. */
-export function drawnCanvas(canvasId: string, frameUrl: string): () => void {
-  drawnAt.set(canvasId, frameUrl);
-  return () => {
-    if (drawnAt.get(canvasId) === frameUrl) drawnAt.delete(canvasId);
+export function drawnCanvas(
+  canvasId: string,
+  frameUrl: string,
+  options?: { version?: number; tabId?: string },
+): () => void {
+  const host = canvasHostOf(frameUrl);
+  if (!host) return () => undefined;
+  const entry: DrawnCanvasEntry = {
+    canvasId,
+    version: options?.version ?? canvasOf(canvasId)?.version ?? 1,
+    frameUrl,
+    host,
+    ...(options?.tabId !== undefined && { tabId: options.tabId }),
   };
+  useDrawnCanvases.setState((state) => ({
+    entries: [...state.entries.filter((each) => each.frameUrl !== frameUrl), entry],
+  }));
+  for (const notify of hostWaiters) notify();
+  return () => {
+    useDrawnCanvases.setState((state) => ({
+      entries: state.entries.filter((each) => each.frameUrl !== frameUrl),
+    }));
+  };
+}
+
+/** The live showing for `canvasId` (preferring `tabId` when given); null while none is drawn. */
+export function drawnCanvasHost(
+  canvasId: string,
+  tabId?: string,
+): { host: string; version: number } | null {
+  const { entries } = useDrawnCanvases.getState();
+  const byTab =
+    tabId !== undefined
+      ? entries.find((each) => each.tabId === tabId && each.canvasId === canvasId)
+      : undefined;
+  const found = byTab ?? entries.find((each) => each.canvasId === canvasId);
+  return found ? { host: found.host, version: found.version } : null;
+}
+
+/** Reactive live host for a Canvas (preferring `tabId` when given). */
+export function useDrawnCanvasHost(canvasId: string, tabId?: string): string | null {
+  return useDrawnCanvases((state) => {
+    const byTab =
+      tabId !== undefined
+        ? state.entries.find((each) => each.tabId === tabId && each.canvasId === canvasId)
+        : undefined;
+    return (byTab ?? state.entries.find((each) => each.canvasId === canvasId))?.host ?? null;
+  });
+}
+
+/** Waits until a live showing for `canvasId` mounts, or resolves null after `timeoutMs`. */
+export function waitForCanvasHost(
+  canvasId: string,
+  tabId?: string,
+  timeoutMs = 15_000,
+): Promise<{ host: string; version: number } | null> {
+  const immediate = drawnCanvasHost(canvasId, tabId);
+  if (immediate) return Promise.resolve(immediate);
+  return new Promise((resolve) => {
+    const done = (found: { host: string; version: number } | null) => {
+      clearTimeout(timer);
+      hostWaiters.delete(check);
+      resolve(found);
+    };
+    const check = () => {
+      const found = drawnCanvasHost(canvasId, tabId);
+      if (found) done(found);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    hostWaiters.add(check);
+    check();
+  });
 }

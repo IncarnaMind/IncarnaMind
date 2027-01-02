@@ -1,33 +1,12 @@
 import { join } from "node:path";
 import { app, type WebPreferences } from "electron";
-import { CANVAS_PARTITION, CANVAS_SCHEME } from "../shared/canvases";
+import { CANVAS_PARTITION } from "../shared/canvases";
+import { canvasPolicy } from "../shared/canvasPolicy";
+
+export { canvasPolicy };
 
 /** A page using more than this is stopped: far past what a report or a dashboard needs. */
 export const CANVAS_MEMORY_LIMIT_MB = 1024;
-
-/** Content Security Policy shared by every shown Canvas and unseen Canvas probe. */
-export const canvasPolicy = (host: string): string => {
-  const own = `${CANVAS_SCHEME}://${host}`;
-  return [
-    // Scripts, forms (stopped from leaving by form-action 'none'), and new windows so their
-    // addresses reach the handler that refuses them.
-    "sandbox allow-scripts allow-forms allow-popups",
-    "default-src 'none'",
-    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${own}`,
-    `style-src 'unsafe-inline' ${own}`,
-    `img-src ${own} data: blob:`,
-    `font-src ${own} data:`,
-    `media-src ${own} data: blob:`,
-    "connect-src 'none'",
-    "frame-src 'none'",
-    "child-src 'none'",
-    "worker-src 'none'",
-    "object-src 'none'",
-    "manifest-src 'none'",
-    "form-action 'none'",
-    "base-uri 'none'",
-  ].join("; ");
-};
 
 const FEATURES_OFF = [
   "camera",

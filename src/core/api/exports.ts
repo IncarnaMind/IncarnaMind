@@ -435,6 +435,19 @@ export type SavedExport =
   /** The Output location is inside a Linked folder the User said IncarnaMind may not add files to. */
   | { status: "not-allowed"; linkedFolderId: string; linkedFolderPath: string };
 
+/** What saving a Canvas export did (HTML, PDF or PNG). */
+export type SavedCanvasExport =
+  | {
+      status: "saved";
+      file: SavedFile;
+      unnamedSources?: UnnamedSources;
+      /** HTML export omitted user-entered data held in the Canvas's storage. */
+      enteredDataOmitted?: true;
+      /** Picture export was cut at Chromium's 16,384 px single-image limit. */
+      clipped?: true;
+    }
+  | Exclude<SavedExport, { status: "saved" }>;
+
 /**
  * What `saveCheckRecord` did. Saved: `file` is the PDF, or the CSV when the PDF could not be made;
  * `withCsv` says the CSV is beside it; each file that failed is in `failures`, and the other was kept.

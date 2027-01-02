@@ -66,9 +66,16 @@ export function CanvasSandbox({
   }, [canvasId, version, shownVersion, report]);
 
   const frameUrl = frame?.url ?? null;
+  const frameVersion = frame?.version;
   useEffect(
-    () => (trackDrawn && frameUrl ? drawnCanvas(canvasId, frameUrl) : undefined),
-    [trackDrawn, canvasId, frameUrl],
+    () =>
+      trackDrawn && frameUrl
+        ? drawnCanvas(canvasId, frameUrl, {
+            ...(frameVersion !== undefined && { version: frameVersion }),
+            ...(tabId !== undefined && { tabId }),
+          })
+        : undefined,
+    [trackDrawn, canvasId, frameUrl, frameVersion, tabId],
   );
 
   const host = frameUrl ? canvasHostOf(frameUrl) : null;

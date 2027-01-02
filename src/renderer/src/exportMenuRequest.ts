@@ -31,3 +31,26 @@ export function takeExportMenuRequest(mindId: string, groupId?: string): boolean
   useExportMenuRequests.setState({ request: null });
   return Date.now() - request.at < FRESH_MS;
 }
+
+interface CanvasRequest {
+  canvasId: string;
+  groupId?: string;
+  at: number;
+}
+
+export const useCanvasExportMenuRequests = create<{ request: CanvasRequest | null }>()(() => ({
+  request: null,
+}));
+
+export const requestCanvasExportMenu = (canvasId: string, groupId?: string) =>
+  useCanvasExportMenuRequests.setState({
+    request: { canvasId, ...(groupId !== undefined && { groupId }), at: Date.now() },
+  });
+
+export function takeCanvasExportMenuRequest(canvasId: string, groupId?: string): boolean {
+  const { request } = useCanvasExportMenuRequests.getState();
+  if (!request || request.canvasId !== canvasId) return false;
+  if (request.groupId !== undefined && request.groupId !== groupId) return false;
+  useCanvasExportMenuRequests.setState({ request: null });
+  return Date.now() - request.at < FRESH_MS;
+}

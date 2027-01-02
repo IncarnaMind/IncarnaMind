@@ -179,7 +179,14 @@ export function useKeymap(): void {
       const textsOwn =
         typesText(focus) &&
         (id === "edit.selectAll" || commands.get(id)?.shortcut?.outsideText === true);
-      if (textsOwn || !dialogHolds(id)) commands.run(id, contextAt(focus)).catch(report);
+      const ctx = contextAt(focus);
+      const primary = commands.get(id);
+      const fallback = id === "mind.export" ? commands.get("canvas.exportMenu") : undefined;
+      const target =
+        fallback && (!primary || !offered(primary, ctx)) && offered(fallback, ctx)
+          ? fallback.id
+          : id;
+      if (textsOwn || !dialogHolds(target)) commands.run(target, ctx).catch(report);
     });
     return () => {
       window.removeEventListener("keydown", onKey);
