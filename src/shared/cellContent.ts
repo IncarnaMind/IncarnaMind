@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import {
   GENERATED_MARK,
+  KEPT_USER_MARK,
   PROPOSAL_ATTRIBUTE,
   type ProposalAttribute,
   WORD_CHANGE_ID,
@@ -132,7 +133,10 @@ const Y_CELL_READING: CellNodeReading<YNode> = {
       if (typeof run.insert === "string") {
         runs.push({
           text: run.insert,
-          generated: Boolean(run.attributes && GENERATED_MARK in run.attributes),
+          generated: Boolean(
+            run.attributes &&
+              (GENERATED_MARK in run.attributes || KEPT_USER_MARK in run.attributes),
+          ),
         });
       }
     }
@@ -150,7 +154,11 @@ const JSON_CELL_READING: CellNodeReading<JsonCellNode> = {
       ? [
           {
             text: node.text ?? "",
-            generated: Boolean(node.marks?.some((mark) => mark.type === GENERATED_MARK)),
+            generated: Boolean(
+              node.marks?.some(
+                (mark) => mark.type === GENERATED_MARK || mark.type === KEPT_USER_MARK,
+              ),
+            ),
           },
         ]
       : null,

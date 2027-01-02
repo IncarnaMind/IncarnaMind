@@ -115,6 +115,7 @@ import {
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
+  KEPT_USER_MARK,
   MISSING_NUMBER_NODE,
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
@@ -1354,7 +1355,8 @@ function readInline(
         if (insertion !== undefined && added !== "waiting" && added !== "applied") {
           continue;
         }
-        if (options.omitGenerated && GENERATED_MARK in attributes) continue;
+        if (options.omitGenerated && (GENERATED_MARK in attributes || KEPT_USER_MARK in attributes))
+          continue;
         if (typeof run.insert === "string" && run.insert !== "") {
           const removed = changeReading(removal, options.review);
           if (removed === "applied") continue;

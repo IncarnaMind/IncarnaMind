@@ -38,7 +38,7 @@ import {
   type TableAlign,
   tableStart,
 } from "../../shared/markdownTables";
-import { hasMarkIn, keyedFormats, keyedMarkOf, markKeyOf } from "../../shared/markKeys";
+import { hasMarkIn, keyedFormats, markKeyOf } from "../../shared/markKeys";
 import { MISSING_NUMBER_WORDS } from "../../shared/missingNumbers";
 import { citesSource, linkSources, type NamedSource } from "../../shared/namedSources";
 import { plainSpaces } from "../../shared/plainSpaces";
@@ -57,6 +57,12 @@ import {
   prepareRewriteTokens,
   splitHunksAroundKept,
 } from "../agents/inlineKeep";
+import { keepsLaterOf } from "../agents/keptFormatting";
+import {
+  carryHunkFormatting,
+  collapsedMarksOf,
+  type RewriteFormatOptions,
+} from "../agents/keptFormattingBlocks";
 import { collectOmittedKept, unplacedKeptTokens } from "../agents/stayedInPlace";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
@@ -72,11 +78,8 @@ import {
   CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
-  CLAIM_CHECK_MARK,
-  COMMENT_MARK,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
-  GENERATED_MARK,
   type LeftOutPart,
   MIND_CONTENT_FIELD,
   MISSING_NUMBER_NODE,
@@ -86,8 +89,6 @@ import {
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
   type ProposalRef,
-  SUBSCRIPT_MARK,
-  SUPERSCRIPT_MARK,
   type TextPlace,
   WORD_ATOM_NODE,
 } from "../api";
@@ -123,14 +124,23 @@ import {
   diffSteps,
   hunksOf,
   JOINED_CHARS,
-  type KeepsLater,
   REWRITTEN_SHARE,
   type Step,
   splitWords,
   wordsOf,
 } from "./diff";
 import { createPlainBuffer, inlineFormulaClose, selectionFormulas } from "./inlineFormula";
-import { keptComments, withoutProposals } from "./newWordMarks";
+import {
+  asAiText,
+  besideMarks,
+  keptComments,
+  marksFrom,
+  sameMarks,
+  withLook,
+  withoutCheck,
+  withoutProposalAttribute,
+} from "./newWordMarks";
+import { runOneForOne } from "./oneForOne";
 import {
   CITING,
   type CitingNodes,
@@ -873,6 +883,8 @@ interface NewToken {
   marks?: Attributes;
   /** The bold, italic and strikethrough the model wrote around the words. */
   look?: Look;
+  /** True when carried unchanged from the replaced text (keeps its User/AI ownership). */
+  kept?: true;
   node?: InlineNode;
 }
 
@@ -1642,38 +1654,6 @@ export interface Written {
 const refOf = ({ id, request, target }: ProposalRef): ProposalRef =>
   target === undefined ? { id, request } : { id, request, target };
 
-/** The marks of words a Proposal adds: always marked as AI text (`GENERATED_MARK`). */
-const asAiText = (marks: Attributes): Attributes => ({ ...marks, [GENERATED_MARK]: {} });
-
-/** The marks words take from `token` beside them: raised for its own digits, never for new words. */
-function marksFrom(token: OldToken | undefined): Attributes {
-  const marks = withoutProposals(token?.attributes);
-  if (!isRaised(token?.text)) return marks;
-  const { [SUPERSCRIPT_MARK]: _up, [SUBSCRIPT_MARK]: _down, ...plain } = marks;
-  return plain;
-}
-
-/** The marks of the text next to where words are added: no link or code, and no check or comment at its edge. */
-function besideMarks(segment: Segment, at: number): Attributes {
-  const before = [...segment.tokens]
-    .reverse()
-    .find((token) => token.text !== undefined && token.to <= at);
-  const after = segment.tokens.find((token) => token.text !== undefined && token.from >= at);
-  const { link: _link, code: _code, ...raw } = marksFrom(before ?? after);
-  return Object.fromEntries(
-    Object.entries(raw).filter(([key]) => {
-      const kind = keyedMarkOf(key);
-      if (kind !== CLAIM_CHECK_MARK && kind !== COMMENT_MARK) return true;
-      return Boolean(
-        before?.attributes &&
-          key in before.attributes &&
-          after?.attributes &&
-          key in after.attributes,
-      );
-    }),
-  );
-}
-
 /** Marks `from`..`to` of a Block's text as removed by the Proposal. */
 function markRemoved(element: Y.XmlElement, from: number, to: number, ref: ProposalRef): void {
   for (const child of layout(element)) {
@@ -1818,29 +1798,6 @@ function nodeElement(node: InlineNode, ref: ProposalRef, newId: () => string): Y
   return element;
 }
 
-function withoutProposalAttribute(attributes: Attributes): Attributes {
-  const { [PROPOSAL_ATTRIBUTE]: _proposal, ...rest } = attributes;
-  return rest;
-}
-
-const sameMarks = (a: Attributes, b: Attributes) => JSON.stringify(a) === JSON.stringify(b);
-
-const LOOK_MARKS = ["bold", "italic", "strike"] as const;
-
-/**
- * Words as the model wrote them: bold, italic and strikethrough exactly as it gave them, whatever
- * the words they replace had; but code, which holds no other look, stays as it is (#2362).
- */
-function withLook(marks: Attributes, look: Look): Attributes {
-  if (INLINE_CODE_MARK in marks) return marks;
-  const own = { ...marks };
-  for (const name of LOOK_MARKS) {
-    if (look[name]) own[name] = {};
-    else delete own[name];
-  }
-  return own;
-}
-
 /**
  * Adds the new tokens at `at` in a Block's text, as the Proposal's words:
  * with their own marks (an Answer's), or else with `marks`.
@@ -1888,11 +1845,6 @@ function insertTokens(
   flush();
 }
 
-const withoutCheck = (marks: Attributes): Attributes =>
-  Object.fromEntries(
-    Object.entries(marks).filter(([key]) => keyedMarkOf(key) !== CLAIM_CHECK_MARK),
-  );
-
 /** A new paragraph or heading holding these tokens, with these attributes. */
 function textBlockOf(
   tokens: readonly NewToken[],
@@ -1921,7 +1873,9 @@ function textBlockOf(
       );
       continue;
     }
-    const marks = asAiText(token.marks ?? {});
+    const marks = asAiText(
+      token.look ? withLook(token.marks ?? {}, token.look) : (token.marks ?? {}),
+    );
     const last = runs.at(-1);
     if (last && sameMarks(last.attributes ?? {}, marks)) last.insert += token.text ?? "";
     else runs.push({ insert: token.text ?? "", attributes: marks });
@@ -2119,18 +2073,16 @@ function markerOf(token: { key: string }): string | null {
 }
 
 /** A run of kept tokens between two changes that joins them: only spaces and a few signs or letters. */
-function joinsAcross(tokens: readonly OldToken[]) {
-  return (from: number, to: number) => {
-    const kept = tokens.slice(from, to);
-    if (kept.some((token) => token.node)) return false;
-    return (
-      kept
-        .map((token) => token.text ?? "")
-        .join("")
-        .replace(/\s+/g, "").length <= JOINED_CHARS
-    );
-  };
-}
+const joinsAcross = (tokens: readonly OldToken[]) => (from: number, to: number) => {
+  const kept = tokens.slice(from, to);
+  return (
+    !kept.some((token) => token.node) &&
+    kept
+      .map((token) => token.text ?? "")
+      .join("")
+      .replace(/\s+/g, "").length <= JOINED_CHARS
+  );
+};
 
 /** What a Proposal that removes these tokens records as the text it changes. */
 const targetOf = (tokens: readonly OldToken[]) => tokens.map((token) => token.target).join("");
@@ -2191,8 +2143,15 @@ function writeHunks(
   newId: () => string,
   notes: CitationNotes,
   stayed?: string[],
+  allowEmphasisRemoval = true,
+  format?: RewriteFormatOptions,
 ): void {
-  const { tokens, looked, heldPairs } = prepareRewriteTokens(segment.tokens, written, wordsIn);
+  const { tokens, looked, heldPairs } = prepareRewriteTokens(
+    segment.tokens,
+    written,
+    wordsIn,
+    allowEmphasisRemoval,
+  );
   if (stayed) {
     const kept = new Set(tokens.filter((t) => t.node).map((t) => t.key));
     collectOmittedKept(segment.tokens, kept, stayed);
@@ -2208,11 +2167,11 @@ function writeHunks(
     keepsLaterOf(segment.tokens),
   );
   let hunks = hunksOf(steps, joinsAcross(segment.tokens));
-  if (
+  const collapsed =
     segment.whole &&
     hunks.length > 0 &&
-    (segment.kind.startsWith("heading:") || rewritten(steps, segment.tokens))
-  ) {
+    (segment.kind.startsWith("heading:") || rewritten(steps, segment.tokens));
+  if (collapsed) {
     hunks = [{ oldFrom: 0, oldTo: segment.tokens.length, newFrom: 0, newTo: tokens.length }];
   }
   hunks = splitHunksAroundKept(hunks, segment.tokens, tokens);
@@ -2221,10 +2180,20 @@ function writeHunks(
     const hunk = hunks[at] as (typeof hunks)[number];
     const ref = refs[at] as ProposalRef;
     const removed = segment.tokens.slice(hunk.oldFrom, hunk.oldTo);
-    const added = tokens.slice(hunk.newFrom, hunk.newTo);
+    const added = carryHunkFormatting(
+      removed,
+      tokens.slice(hunk.newFrom, hunk.newTo),
+      !looked,
+      format?.extraOldTokens,
+      format?.usedOldTokens,
+    );
     const end = removed.at(-1)?.to ?? segment.tokens[hunk.oldFrom]?.from ?? segment.end;
     const firstWords = removed.find((token) => token.text !== undefined);
-    const marks = firstWords ? marksFrom(firstWords) : besideMarks(segment, end);
+    const marks = collapsed
+      ? collapsedMarksOf(removed, added)
+      : firstWords
+        ? marksFrom(firstWords)
+        : besideMarks(segment, end);
     insertTokens(segment.element, end, ...keptComments(removed, added, marks), ref, newId);
     if (removed.length > 0) markRemoved(segment.element, removed[0]?.from ?? end, end, ref);
     for (const token of removed) noteCitation(notes.removed, token);
@@ -2232,22 +2201,6 @@ function writeHunks(
     notes.characters.removed += lengthOf(removed);
     notes.characters.added += lengthOf(added);
   }
-}
-
-/**
- * Spaces alike in their marks keep the place they always had. Otherwise a space with the marks of
- * the removed word beside it is inside the span being cut, and goes with it; when both are, or
- * neither, the plainer stays. No old token holds a Proposal's marks (`tokensIn`).
- */
-function keepsLaterOf(old: readonly OldToken[]): KeepsLater {
-  const marks = (at: number) => old[at]?.attributes ?? {};
-  const count = (at: number) => Object.keys(marks(at)).length;
-  return (early, late) => {
-    if (sameMarks(marks(early), marks(late))) return false;
-    const earlyCut = sameMarks(marks(early), marks(early + 1));
-    const lateCut = sameMarks(marks(late), marks(late - 1));
-    return earlyCut === lateCut ? count(early) > count(late) : earlyCut;
-  };
 }
 
 /** A Proposal maker: each new Proposal of `request`, recording the text it changes, in order. */
@@ -2655,12 +2608,14 @@ export function proposeRewrite(
     named = false,
     removesOnly = false,
     oneForOne = false,
-  }: { named?: boolean; removesOnly?: boolean; oneForOne?: boolean } = {},
+    ...format
+  }: { named?: boolean; removesOnly?: boolean; oneForOne?: boolean } & RewriteFormatOptions = {},
 ): Written {
   const rewrite = createRewriteStream(selection, request, newId, () => fresh, {
     named,
     removesOnly,
     oneForOne,
+    ...format,
   });
   rewrite.write(text, true);
   rewrite.finish();
@@ -2742,6 +2697,9 @@ export function createRewriteStream(
     removesOnly = false,
     addsNothing = false,
     oneForOne = false,
+    extraOldTokens,
+    orderedOldTokens,
+    usedOldTokens,
   }: {
     leftOut?: "keep" | "remove";
     named?: boolean;
@@ -2756,7 +2714,7 @@ export function createRewriteStream(
      * item, where `counterpart` would take it out and add the new one after it.
      */
     oneForOne?: boolean;
-  } = {},
+  } & RewriteFormatOptions = {},
 ) {
   const { proposals, next } = proposalsOf(request, newId);
   const notes = notesOf();
@@ -3021,6 +2979,12 @@ export function createRewriteStream(
   /** The selection's paragraphs the text wrote over or moved, each with its new words as a quote is compared. */
   const writtenOver = new Map<Segment, Reading>();
 
+  const writeSegment = (segment: Segment, tokens: readonly NewToken[]) =>
+    writeHunks(segment, tokens, next, newId, notes, stayed, !addsNothing, {
+      extraOldTokens,
+      usedOldTokens,
+    });
+
   const pairWith = (paragraph: NewParagraph, index: number) => {
     const segment = segments[index];
     if (!segment || droppedTypedTag) return;
@@ -3037,7 +3001,7 @@ export function createRewriteStream(
     notes.characters.written += lengthOf(paragraph.tokens);
     removeUpTo(index, true);
     writtenOver.set(segment, newCharsOf(paragraph.tokens));
-    writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
+    writeSegment(segment, paragraph.tokens);
     place = { element: segment.element, kind: segment.kind, side: "after" };
     at = index + 1;
     pairedSoFar++;
@@ -3055,7 +3019,7 @@ export function createRewriteStream(
   const stayed: string[] = [];
   const placedInTable = new Set<string>();
 
-  const addNew = (paragraph: NewParagraph) => {
+  const addNew = (paragraph: NewParagraph, alignInline = true) => {
     if (setAside(paragraph)) return;
     if (!place) return;
     placedAny = true;
@@ -3066,7 +3030,7 @@ export function createRewriteStream(
     notes.characters.written += lengthOf(paragraph.tokens);
     if (paragraph.table) {
       const table =
-        oneForOne && at === 0 && segments[0]
+        alignInline && oneForOne && at === 0 && segments[0]
           ? alignTableInline(segments[0].tokens, paragraph.table, wordsIn, placedInTable)
           : paragraph.table;
       place = {
@@ -3078,7 +3042,7 @@ export function createRewriteStream(
     }
     const kind = paragraph.kind ?? kindByLikeness(segments, paragraph);
     const tokens =
-      oneForOne && at === 0 && segments[0]
+      alignInline && oneForOne && at === 0 && segments[0]
         ? alignBlockInline(segments[0].tokens, paragraph.tokens, wordsIn, placedInTable)
         : paragraph.tokens;
     const added = addBlock(place, kind, tokens, next(""), newId);
@@ -3336,7 +3300,7 @@ export function createRewriteStream(
       addNotes(notesWritten, paragraph.notes);
       notes.characters.written += lengthOf(paragraph.tokens);
       const before = proposals.length;
-      writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
+      writeSegment(segment, paragraph.tokens);
       // Named with its words as they were, it is left as it is, and a quote may still take it out.
       if (proposals.length === before) unchangedNamed.add(segment);
       else writtenOver.set(segment, newCharsOf(paragraph.tokens));
@@ -3638,9 +3602,28 @@ export function createRewriteStream(
           return;
         }
         if (oneForOne) {
+          const segment = segments[0];
+          if (
+            done &&
+            taken === 0 &&
+            segment &&
+            runOneForOne({
+              segment,
+              paragraphs,
+              orderedOldTokens,
+              used: usedOldTokens,
+              setPlaceBefore: () => {
+                place = { element: segment.element, kind: segment.kind, side: "before" };
+              },
+              pairWith: (p) => pairWith(p, 0),
+              addNew: (p, align) => addNew(p, align),
+            })
+          ) {
+            taken = paragraphs.length;
+            return;
+          }
           for (; taken < finished; taken++) {
             const paragraph = paragraphs[taken];
-            const segment = segments[0];
             if (!paragraph) continue;
             if (!segment || paragraph.table) {
               addNew(paragraph);
@@ -3693,7 +3676,7 @@ export function createRewriteStream(
           }
           addNotes(notesWritten, paragraph.notes);
           notes.characters.written += lengthOf(paragraph.tokens);
-          writeHunks(segment, paragraph.tokens, next, newId, notes, stayed);
+          writeSegment(segment, paragraph.tokens);
           place = { element: segment.element, kind: segment.kind, side: "after" };
           at += 1;
         }

@@ -62,6 +62,8 @@ export const messages = {
     "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
   "agents.propose.doneApplied":
     "修改已写入笔记。如果没有其他要求，用一句话说明写了或改了什么以及位置，并写出笔记标题或称“这篇笔记”。",
+  "agents.propose.doneUnchanged":
+    "笔记内容未发生变化：发送的文字与笔记现有内容一致。请不要告知用户已作修改。",
   "agents.propose.doneWaiting":
     "修改已在笔记中等待用户确认。如果没有其他要求，用一句话说明写了或改了什么以及位置，写出笔记标题或称“这篇笔记”，并说明正在等待确认。",
   "agents.propose.elsewhere.agent":
@@ -225,6 +227,7 @@ export const messages = {
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",
   "agents.propose.typedTag":
     "{name} 的文字漏掉了用户在这一段输入的 <removed> 标记，会删掉用户的文字，因此没有写入任何修改。请按原样保留每个标记。",
+  "agents.propose.unchanged": "笔记内容未发生变化：发送的文字与笔记现有内容一致。",
   "agents.propose.unchecked":
     "笔记中有 {count} 句现在没有核对结果：结束前用 check_mind_yourself 核对，它只给出这些句子。",
   "agents.propose.unchecked.one":

@@ -1,5 +1,50 @@
-import { mergeReadKnown, type ToldVersionsState } from "../namedNotePlaces";
+import {
+  type ChangeEnd,
+  mergeReadKnown,
+  resolveChangeEnd,
+  type ToldVersionsState,
+} from "../namedNotePlaces";
 import type { NamedNote, Settled } from "../proposals";
+
+export function toldWriteUpdate(params: {
+  unchanged: boolean;
+  applied: boolean;
+  request: string;
+  now: NamedNote;
+  adds: ChangeEnd | null;
+  known: ReadonlySet<number>;
+  movedFrom: number | null;
+  rawVersion: string;
+  neutralSettled: string;
+}) {
+  if (params.unchanged) {
+    return {
+      act: "given" as const,
+      readNumbers: null,
+      known: params.known,
+      movedFrom: params.movedFrom,
+    };
+  }
+  if (params.applied) {
+    return {
+      act: "applied" as const,
+      endedAt: params.adds ? resolveChangeEnd(params.adds, params.now) : null,
+      known: params.known,
+      movedFrom: params.movedFrom,
+      rawVersion: params.rawVersion,
+      neutralSettled: params.neutralSettled,
+    };
+  }
+  return {
+    act: "waiting" as const,
+    waitingRequest: params.request,
+    waitingEnd: params.adds,
+    known: params.known,
+    movedFrom: params.movedFrom,
+    rawVersion: params.rawVersion,
+    neutralSettled: params.neutralSettled,
+  };
+}
 
 interface GivenVersionRecord {
   hadEntry: boolean;

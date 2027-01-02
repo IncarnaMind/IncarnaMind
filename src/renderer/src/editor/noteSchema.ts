@@ -13,6 +13,7 @@ import {
   COMPARISON_TABLE_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
+  KEPT_USER_MARK,
   NOTE_BLOCK_TYPES,
   NOTE_TAB_NODE,
   QUESTION_BLOCK,
@@ -26,7 +27,7 @@ import {
 } from "../../../core/api";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
 import { translate } from "../../../shared/i18n";
-import { Generated } from "./aiText";
+import { Generated, KeptUser } from "./aiText";
 import { AnalysisTableGuard } from "./analysisTableCommands";
 import { AnalysisTableBinding, AnalysisTableMarker } from "./analysisTableSchema";
 import { CalculatedFigure, FigureTableRoles } from "./calculatedFigureSchema";
@@ -244,7 +245,7 @@ export function noteExtensions({
   const onClick = onEditMath && ((_node: unknown, pos: number) => onEditMath(pos));
   const CodeBlock = LazyCodeBlock.extend({
     // No formatting in code, but code the AI wrote is AI text all the same.
-    marks: GENERATED_MARK,
+    marks: `${GENERATED_MARK} ${KEPT_USER_MARK}`,
     ...(codeBlockView && { addNodeView: () => codeBlockView }),
   });
 
@@ -325,6 +326,7 @@ export function noteExtensions({
     ProposalDelete,
     ProposalAttributes,
     Generated,
+    KeptUser,
     ClaimCheck,
     // The anchor of a comment on the text (#328), stored only in the Mind.
     Comment,

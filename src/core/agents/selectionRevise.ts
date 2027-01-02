@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { keyedMarkOf } from "../../shared/markKeys";
+import { hasProposalWordMark } from "../../shared/proposalRollbackText";
 import {
   NODE_CHARACTER,
   outOfDateProposals,
@@ -11,7 +12,6 @@ import {
 } from "../../shared/proposals";
 import {
   BLOCK_ID_ATTRIBUTE,
-  GENERATED_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -210,7 +210,7 @@ function inlineTypedProposalIds(
             candidateIds.has(ref.id),
           );
           const insIds = new Set(ins.map((ref) => ref.id));
-          if (run.attributes?.[GENERATED_MARK] == null) {
+          if (!hasProposalWordMark(run.attributes)) {
             for (const ref of ins) typed.add(ref.id);
           }
           const isPlain =

@@ -21,25 +21,17 @@ const formatProposePlaced = (
   t: Translate,
 ): string | undefined => {
   if (written.placedAtEndFromRead) {
-    if (applied) {
-      return written.beforeLastParagraph !== null
-        ? t("agents.propose.placedAtEnd", { last: written.beforeLastParagraph })
-        : t("agents.propose.placedAtEnd.empty");
-    }
-    return written.beforeLastParagraph !== null
-      ? t("agents.propose.placedAtEndWaiting", { last: written.beforeLastParagraph })
-      : t("agents.propose.placedAtEndWaiting.empty");
+    const last = written.beforeLastParagraph;
+    const key = applied ? "agents.propose.placedAtEnd" : "agents.propose.placedAtEndWaiting";
+    return last !== null ? t(key, { last }) : t(`${key}.empty`);
   }
   if (written.placedAfterAccepted === null) return undefined;
-  const top = written.placedAfterAccepted === "top";
-  if (applied) {
-    return top
-      ? t("agents.propose.placedAfterAccepted.top")
-      : t("agents.propose.placedAfterAccepted", { after: written.placedAfterAccepted });
-  }
-  return top
-    ? t("agents.propose.placedAfterAcceptedWaiting.top")
-    : t("agents.propose.placedAfterAcceptedWaiting", { after: written.placedAfterAccepted });
+  const key = applied
+    ? "agents.propose.placedAfterAccepted"
+    : "agents.propose.placedAfterAcceptedWaiting";
+  return written.placedAfterAccepted === "top"
+    ? t(`${key}.top`)
+    : t(key, { after: written.placedAfterAccepted });
 };
 
 export const proposeDoneField = (
@@ -92,6 +84,7 @@ export function buildProposeResultBody(params: {
     placedAfterAccepted: string | null;
     elsewhere: ChangedElsewhere;
     stayed?: readonly string[];
+    unchanged?: true;
     now: { version: string; paragraphs: readonly { blockId: string; name: string }[] };
     uncited: readonly { blockId: string; sentence: string }[];
   };
@@ -104,12 +97,14 @@ export function buildProposeResultBody(params: {
   ) => AgentProposed;
 }): AgentProposed {
   const { written, applied, t } = params;
+  const unchanged = written.unchanged === true;
   const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
-  const wroteNames = params.wroteText
-    ? applied
-      ? params.wroteText
-      : t("agents.propose.wroteWaiting", { names: params.wroteText })
-    : undefined;
+  const wroteNames =
+    !unchanged && params.wroteText
+      ? applied
+        ? params.wroteText
+        : t("agents.propose.wroteWaiting", { names: params.wroteText })
+      : undefined;
   const placed = formatProposePlaced(written, applied, t);
   const droppedRemoved = applied ? formatDroppedSentences(params.dropped, t) : undefined;
   const removed = [params.removed, params.removedShown, droppedRemoved].filter(Boolean).join(" ");
@@ -138,18 +133,24 @@ export function buildProposeResultBody(params: {
     (told, refused) => ({
       ...(removed !== "" && { removed }),
       mindId: params.mindId,
-      status: applied ? ("applied" as const) : ("waiting" as const),
-      waiting: applied ? 0 : written.waiting + written.earlier,
-      ...formatProposeWhy(
-        params.held,
-        written.holds,
-        written.earlier,
-        params.hasFront,
-        params.askedHere,
-        params.revisesSelection,
-        params.dropped,
-        t,
-      ),
+      status: unchanged
+        ? ("unchanged" as const)
+        : applied
+          ? ("applied" as const)
+          : ("waiting" as const),
+      waiting: unchanged || applied ? 0 : written.waiting + written.earlier,
+      ...(unchanged
+        ? { why: t("agents.propose.unchanged") }
+        : formatProposeWhy(
+            params.held,
+            written.holds,
+            written.earlier,
+            params.hasFront,
+            params.askedHere,
+            params.revisesSelection,
+            params.dropped,
+            t,
+          )),
       waitingInNote: written.waitingInNote,
       version: written.now.version,
       lastParagraph,
@@ -171,7 +172,13 @@ export function buildProposeResultBody(params: {
         params.omitUncited ? 0 : written.uncited.length,
         params.hasNeedsLookCitation,
         params.unreadDocuments,
-        t(applied ? "agents.propose.doneApplied" : "agents.propose.doneWaiting"),
+        t(
+          unchanged
+            ? "agents.propose.doneUnchanged"
+            : applied
+              ? "agents.propose.doneApplied"
+              : "agents.propose.doneWaiting",
+        ),
         applied && droppedRemoved !== undefined,
       ),
     }),

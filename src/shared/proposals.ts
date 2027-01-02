@@ -47,6 +47,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollback";
+import { clearKeptUser } from "./proposalRollbackText";
 import {
   type ColumnPlace,
   cellsInColumnsOf,
@@ -580,7 +581,18 @@ function resolveExactly(
       if (attribute && wanted(attribute)) {
         const keep = (attribute.kind === "insert") === (outcome === "accept");
         const written = keep && attribute.kind === "insert" && !footnote;
-        note(attribute, written ? textLength(child) : 0, own);
+        let clearedKept = 0;
+        if (keep) {
+          child.removeAttribute(PROPOSAL_ATTRIBUTE);
+          if (attribute.kind === "insert") {
+            clearedKept = clearKeptUser(
+              child,
+              (inner) =>
+                readProposalAttribute(inner.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert",
+            );
+          }
+        }
+        note(attribute, written ? Math.max(0, textLength(child) - clearedKept) : 0, own);
         rejected(attribute.request, top);
         if (!keep) {
           const keepGoing = removeRejectedElement({
@@ -604,8 +616,6 @@ function resolveExactly(
             addOnly,
           });
           if (!keepGoing) continue;
-        } else {
-          child.removeAttribute(PROPOSAL_ATTRIBUTE);
         }
       }
       if (child.nodeName === "table") refitRows(child, fitted(child), outcome);
