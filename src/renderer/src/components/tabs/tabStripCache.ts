@@ -102,8 +102,8 @@ export function tryCachedStripFit(
   if (
     checkMode === cache.checkMode &&
     shown === cache.shown &&
-    bring === cache.shown &&
-    Math.abs(was - cache.scrollLeft) < 0.5
+    Math.abs(was - cache.scrollLeft) < 0.5 &&
+    (bring < 0 || (bring >= cache.first && bring <= cache.last))
   ) {
     return {
       hiding: cache.hiding,

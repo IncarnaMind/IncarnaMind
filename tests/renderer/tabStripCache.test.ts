@@ -120,4 +120,24 @@ describe("tryCachedStripFit", () => {
       ),
     ).toBeNull();
   });
+
+  test("misses when asked to reveal the shown tab after it was scrolled out of view", () => {
+    const { band, list, controls, tabs } = makeStripDom({ checkMode: "rest" });
+    const cache = makeCache({
+      checkMode: "rest",
+      stepped: true,
+      shown: 2,
+      first: 0,
+      last: 0,
+      scrollLeft: 0,
+      hiding: 2,
+      measured: [
+        { left: 0, right: 160, name: { left: 10, right: 140 } },
+        { left: 160, right: 320, name: { left: 170, right: 300 } },
+        { left: 320, right: 480, name: { left: 330, right: 460 } },
+      ],
+    });
+    const threeTabs = [...tabs, ...tabs, ...tabs];
+    expect(tryCachedStripFit(cache, list, band, controls, threeTabs, 2, 0, 0, 2)).toBeNull();
+  });
 });
