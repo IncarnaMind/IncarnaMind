@@ -32,6 +32,8 @@ import { docxOf } from "./office";
 import { buildPdf } from "./pdf";
 import { gradientPng } from "./png";
 
+/** Real time: a busy machine needs over 300 ms to reach the model call and answer after waking. */
+const CLAIM_TIME_LIMIT_MS = 1_500;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -200,7 +202,7 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
     createChatModel: () => chatModel,
     textRecognizer: createFakeTextRecognizer({ script: { pages: { 1: { lines: [ocrPhrase] } } } }),
     textRecognitionModelSource: NO_MODEL_FILES,
-    contradictionWatch: { delayMs: 60_000, claimTimeLimitMs: 300 },
+    contradictionWatch: { delayMs: 60_000, claimTimeLimitMs: CLAIM_TIME_LIMIT_MS },
     agents: { ...(await agentsAdapter(dataDir)), openLink: async () => {} },
   };
 
@@ -475,7 +477,7 @@ export async function runSleepAndClockSeed(seed: number): Promise<WalkReport> {
       scenarios.push("builtin-check-sleep-and-offline");
     }
     core.systemSleeping();
-    await new Promise((r) => setTimeout(r, 360)); // longer than 300ms claimTimeLimitMs!
+    await new Promise((r) => setTimeout(r, CLAIM_TIME_LIMIT_MS + 60));
     clock.advance(sleepMs);
     perfOffset += sleepMs;
     core.systemAwake();

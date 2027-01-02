@@ -1195,6 +1195,9 @@ describe("the Skill that installs with an agent's connection", () => {
     expect(SERVER_INSTRUCTIONS).toMatch(
       /not chat or your own file.*artifact from Documents: `publish_canvas`/,
     );
+    expect(SERVER_INSTRUCTIONS).toMatch(
+      /deck, Excel or PDF from Documents\? Finish with `hand_over_file`, unasked/,
+    );
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeGreaterThan(-1);
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeLessThan(
       SERVER_INSTRUCTIONS.indexOf("`read_request`"),

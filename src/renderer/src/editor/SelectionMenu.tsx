@@ -173,6 +173,7 @@ function openedAt<Anchor extends Element | VirtualElement>(
 
 /** Shown over selected text, not over code or a selected Block, nor while a mouse button or an input method is working on the selection. */
 function showsOver(editor: Editor, pressed: boolean): boolean {
+  if (editor.isDestroyed) return false;
   const { selection, doc } = editor.state;
   if (pressed || editor.view.composing || !editor.isEditable) return false;
   if (menuClosedOver(editor)) return false;

@@ -49,6 +49,7 @@ import {
 } from "./formatSchema";
 import { LazyCodeBlock } from "./lazyCodeBlock";
 import { LosslessJoin } from "./losslessJoin";
+import { MacShiftDelete } from "./macShiftDelete";
 import { MailQuoteAttribute } from "./mailQuoteSchema";
 import { BlockMath, InlineMath } from "./mathNodes";
 import { MissingNumber } from "./missingNumberSchema";
@@ -59,6 +60,7 @@ import { PageBreak } from "./pageBreakSchema";
 import { Picture } from "./pictureSchema";
 import { ProposalAttributes, ProposalDelete, ProposalInsert } from "./proposalSchema";
 import { Answer, MindDocument, Question, QuestionContextFlag } from "./questionSchema";
+import { SafeBrowserDelete } from "./safeBrowserDelete";
 import { SelectContentBlock } from "./selectContentBlock";
 import { TableOfContents } from "./tableOfContents";
 import {
@@ -292,6 +294,8 @@ export function noteExtensions({
     AnalysisTableGuard,
     SelectContentBlock,
     LosslessJoin,
+    MacShiftDelete,
+    SafeBrowserDelete,
     Footnote.configure({ view: footnoteView ?? null }),
     DocumentChip.configure({ view: documentChipView ?? null }),
     Chart.configure({ view: chartView ?? null }),
