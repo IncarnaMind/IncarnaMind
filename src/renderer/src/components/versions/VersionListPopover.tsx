@@ -121,7 +121,7 @@ export function VersionListPopover({
     if (
       (active === document.body || active === document.documentElement) &&
       firstRow.current &&
-      panel.current?.closest(":popover-open")
+      panel.current?.isConnected
     ) {
       firstRow.current.focus({ preventScroll: true });
     }

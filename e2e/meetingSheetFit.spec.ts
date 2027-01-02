@@ -512,8 +512,11 @@ test("waiting changes bar stays clear above paused, recording, and writing meeti
         [1280, 800, 4, false],
         [640, 460, 4, false],
       ] as const) {
+        await bw.evaluate((win) => win.webContents.setZoomLevel(0));
         await setWindowSize(app, window, width, height);
-        await bw.evaluate((win, level) => win.webContents.setZoomLevel(level), zoom);
+        if (zoom !== 0) {
+          await bw.evaluate((win, level) => win.webContents.setZoomLevel(level), zoom);
+        }
         await motionSettled(window);
         if (mustShowBar) await expect(footBar).toBeVisible();
         const barVisible = await footBar.isVisible();
