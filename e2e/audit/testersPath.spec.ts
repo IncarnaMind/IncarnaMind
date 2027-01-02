@@ -342,19 +342,12 @@ async function runFullMainPath(options: {
       "Workbook opened beside the Note at the quoted figure",
     );
 
-    // Come back to the Note by closing the source tab (visible Close tab button or clicking Note tab).
-    const workbookTab = window.getByRole("tab", { name: new RegExp(fixtures.xlsxName) });
-    if ((await workbookTab.count()) > 0) {
-      const closeWorkbook = workbookTab.first().getByRole("button").first();
-      if ((await closeWorkbook.count()) > 0 && (await closeWorkbook.isVisible())) {
-        await pointAndClick(window, closeWorkbook);
-      } else {
-        await pointAndClick(
-          window,
-          window.getByRole("tab", { name: new RegExp(fixtures.draftName) }).first(),
-        );
-      }
-    }
+    // Come back to the Note by clicking the visible Close (×) button on the workbook tab.
+    const closeWorkbook = window
+      .getByRole("button", { name: say(language, "tabs.close", { title: fixtures.xlsxName }) })
+      .first();
+    await expect(closeWorkbook).toBeVisible({ timeout: 10_000 });
+    await pointAndClick(window, closeWorkbook);
     await window.waitForTimeout(300);
     await recorder.snap(window, "04d-back-from-source", "Returned to the Note from source");
 
@@ -391,12 +384,11 @@ async function runFullMainPath(options: {
           "05b-source-pdf-opened",
           "PDF opened at Page 2 beside the Note for wrong date",
         );
-        const pdfTab = window.getByRole("tab", { name: new RegExp(fixtures.pdfName) });
-        if ((await pdfTab.count()) > 0) {
-          const closePdf = pdfTab.first().getByRole("button").first();
-          if ((await closePdf.count()) > 0 && (await closePdf.isVisible())) {
-            await pointAndClick(window, closePdf);
-          }
+        const closePdf = window
+          .getByRole("button", { name: say(language, "tabs.close", { title: fixtures.pdfName }) })
+          .first();
+        if (await closePdf.isVisible().catch(() => false)) {
+          await pointAndClick(window, closePdf);
         }
         break;
       }
@@ -515,8 +507,8 @@ async function runFullMainPath(options: {
     await window.waitForTimeout(300);
     await recorder.snap(window, "06d-home-after-export", "Home view after saving Word file");
 
-    // Return to the Note tab before closing so Step 7 tests reopening where the user left off.
-    const noteTab = window.getByRole("tab", { name: new RegExp(fixtures.draftName) }).first();
+    // Return to the editable Note tab (note: the read-only Word file tab also has the same name, first in the strip!).
+    const noteTab = window.getByRole("tab", { name: new RegExp(fixtures.draftName) }).last();
     if (await noteTab.isVisible().catch(() => false)) {
       await pointAndClick(window, noteTab);
       await window.waitForTimeout(300);
