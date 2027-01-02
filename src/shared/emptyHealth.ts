@@ -4,6 +4,7 @@ export const emptyHealth = (): NoteHealth => ({
   found: [],
   notFound: [],
   lookClaims: [],
+  notFoundClaims: [],
   lookNotFound: [],
   unsupported: [],
   contradicted: [],

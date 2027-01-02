@@ -1,5 +1,5 @@
 import { EditorContent } from "@tiptap/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import type { SourcesTold } from "../../../core/api";
 import { useReadAgentsToAsk } from "../askYourAi";
 import { ToldSources } from "../components/ToldSources";
@@ -43,8 +43,12 @@ export function FileAskAll({
   const { editor, doc, targetId } = useCheckEditor(file, place, true);
   const mindId = targetId ?? file.checkDoc.targetId;
   useReadAgentsToAsk(mindId);
+  const skipIds = useMemo(() => {
+    const ids = file.marks.filter((mark) => mark.notFoundApart).map((mark) => mark.checkId);
+    return ids.length > 0 ? new Set(ids) : undefined;
+  }, [file.marks]);
   // A file's claim cards are read only, so even one sentence is asked about from here.
-  const ask = useAskAll(editor, mindId, false, 1);
+  const ask = useAskAll(editor, mindId, false, 1, skipIds);
   const isPdf = useAppStore(
     (state) =>
       item.kind === "file" &&
@@ -92,6 +96,7 @@ export function FileAskAll({
               ofFile={item.kind === "file"}
               primary={!copyLeads && leads}
               neutralCount={neutralCount}
+              skipIds={skipIds}
               onAsked={onAsked}
             />
           )}

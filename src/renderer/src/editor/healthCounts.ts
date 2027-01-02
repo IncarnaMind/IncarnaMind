@@ -42,6 +42,7 @@ import { leavesCheckShort } from "../../../shared/unreadKinds";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
 import { changeOf } from "../../../shared/wordChanges";
+import { isNotFoundCell, separateWorkbookNotFound } from "../../../shared/workbookNotFound";
 import {
   importedSheetPages,
   isOnlyWorkedOutRow,
@@ -116,6 +117,8 @@ export interface SentenceInput {
   verification?: Verification | null;
   /** A verified workbook's cells when no full `Verification` is supplied (unit tests). */
   workbook?: WorkbookCheck | null;
+  /** True for a workbook or CSV file so mostly-uncovered Not-found cells count apart. */
+  tabular?: boolean;
   /** Whether heading blocks count as sentences, as a file's check reads them (#3412, #4374). */
   headings?: boolean;
   /** The User asked for the mail thread below their draft to be checked too (`mailThreadChecked`). */
@@ -555,6 +558,7 @@ function eachSentence(
 
 export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHealth {
   const health = emptyHealth();
+  const notFoundAt: number[] = [];
   let substantive = Boolean(
     input.wasChecked ||
       input.verification ||
@@ -569,18 +573,15 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
     (place) => {
       if (isClaim(place.text) || place.hasFigures || place.citations.length || place.claim)
         substantive = true;
-      countSentence(
-        health,
-        {
-          ...place,
-          citations: place.citations.map((citation) => ({
-            ...citation,
-            check: input.citationCheck(citation.attributes, citation.pos),
-          })),
-        },
-        input.unexamined,
-        input.unchecked,
-      );
+      const counted = {
+        ...place,
+        citations: place.citations.map((citation) => ({
+          ...citation,
+          check: input.citationCheck(citation.attributes, citation.pos),
+        })),
+      };
+      countSentence(health, counted, input.unexamined, input.unchecked);
+      if (isNotFoundCell(counted)) notFoundAt.push(place.from);
     },
     (table, pos) => {
       const shown = input.tableShown?.(table);
@@ -596,6 +597,11 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
     quiet.blankAnswers = blankAnswersOf(doc);
     return quiet;
   }
+  separateWorkbookNotFound(
+    health,
+    notFoundAt,
+    Boolean(input.verification?.workbook || input.workbook || input.tabular),
+  );
   health.lookClaims.sort((a, b) => a - b);
   health.unreadPlaces = unreadPlacesOf(doc);
   health.blankAnswers = blankAnswersOf(doc);

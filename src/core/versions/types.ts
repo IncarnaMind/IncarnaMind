@@ -49,6 +49,7 @@ export type VersionCheckState =
   | { status: "unchecked" }
   | { status: "partly" }
   | { status: "checked" }
+  | { status: "notFound"; count: number }
   | { status: "issues"; count: number };
 
 /** One version of any item (Note, Canvas, deck, handed file, Word file, Document, web page). */

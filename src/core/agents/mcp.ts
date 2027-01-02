@@ -156,6 +156,12 @@ const checkCounts = z
       .optional()
       .describe("Supported by a Passage, with no Citation yet; omitted when 0."),
     needLook: z.number().optional().describe("Need a look; omitted when 0."),
+    notFound: z
+      .number()
+      .optional()
+      .describe(
+        "Cells not found in the Documents, in a mostly uncovered workbook or CSV; omitted when 0.",
+      ),
     notChecked: z.number().optional().describe("Not checked yet; omitted when 0."),
     ownViews: z.number().optional().describe("Writer's own views; omitted when 0."),
     worksOut: z.number().optional().describe("Figures that add up; omitted when 0."),
@@ -1132,6 +1138,12 @@ export function createAgentServer(
     why: z.string().nullable(),
     supported: z.number(),
     needLook: z.number(),
+    notFound: z
+      .number()
+      .optional()
+      .describe(
+        "Cells not found in the Documents, in a mostly uncovered workbook or CSV; omitted when 0.",
+      ),
     claims: z.array(
       z.object({
         where: z.string().nullable(),

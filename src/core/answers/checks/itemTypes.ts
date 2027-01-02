@@ -201,6 +201,8 @@ export interface CheckItemState {
   total: number;
   /** The sentences a check found that need a look. */
   look: number;
+  /** In an uncovered workbook or CSV, cells counted apart as not found in Documents. */
+  notFound?: number;
   /** The newest result's time, ISO 8601 UTC. */
   checkedAt: string | null;
   /** Checked in part: sentences still wait for a check that reads them all (#4995). */

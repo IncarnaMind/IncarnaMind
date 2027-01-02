@@ -82,6 +82,8 @@ export interface AgentCheckCounts {
   supported?: number;
   /** Need a look: unsupported, contradicted, or a quote not found; omitted when 0. */
   needLook?: number;
+  /** In an uncovered workbook or CSV, cells not found in the Documents checked against; omitted when 0. */
+  notFound?: number;
   /** Weren't checked: no verdict, or one on Documents this agent can't read; omitted when 0. */
   notChecked?: number;
   /** Supported by a Passage, with no Citation yet: the page's "can be cited"; omitted when 0. */

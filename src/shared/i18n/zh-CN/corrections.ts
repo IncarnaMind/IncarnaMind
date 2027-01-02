@@ -1,6 +1,8 @@
 import type { messages as english } from "../en/corrections";
 
 export const messages = {
+  "corrections.cellsNotFound": "有 {count} 个单元格在所核对的文档中未找到。",
+  "corrections.cellsNotFound.one": "有 1 个单元格在所核对的文档中未找到。",
   "corrections.copied": "复制的更正{tells}",
   "corrections.copy": "复制更正",
   "corrections.notFound": "未在核对的文档中找到",

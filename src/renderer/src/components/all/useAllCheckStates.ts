@@ -21,6 +21,7 @@ const sameState = (a: CheckItemState | undefined, b: CheckItemState): boolean =>
   a.done === b.done &&
   a.total === b.total &&
   a.look === b.look &&
+  a.notFound === b.notFound &&
   a.partly === b.partly &&
   a.outdated === b.outdated &&
   a.targetId === b.targetId;
