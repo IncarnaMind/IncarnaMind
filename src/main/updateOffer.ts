@@ -37,12 +37,7 @@ export function createUpdateOffers(core: BusySource, send: (offer: UpdateOffer |
 
   core.on("meetings.changed", (meetings) => {
     meetingBusy = meetings.some(
-      (meeting) =>
-        meeting.status === "recording" ||
-        meeting.fill?.state === "filling" ||
-        (meeting.fill?.state === "waiting" &&
-          meeting.transcript?.state !== "failed" &&
-          meeting.transcript?.state !== "empty"),
+      (meeting) => meeting.status === "recording" || meeting.fill?.state === "filling",
     );
     tell();
   });

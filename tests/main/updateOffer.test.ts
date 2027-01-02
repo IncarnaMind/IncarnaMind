@@ -99,27 +99,15 @@ test("while a Meeting's notes are being written the card waits, and comes back w
   const { card, sent, meetings } = offers();
   card.set(READY);
   expect(sent).toEqual([READY]);
-  meetings({ status: "stopped", fill: { state: "waiting" } });
-  expect(sent).toEqual([READY, null]);
-  meetings({ status: "stopped", fill: { state: "filling" } });
-  expect(sent).toEqual([READY, null]);
-  meetings({ status: "stopped", fill: { state: "filled" } });
-  expect(sent).toEqual([READY, null, READY]);
-});
-
-test("a failed transcription lets the card return, and retrying it hides the card again until done", () => {
-  const { card, sent, meetings } = offers();
-  card.set(READY);
+  // Waiting on a finishing or failed transcript does not hide the card: a restart keeps the
+  // recording and finishes the transcript on the next start (e2e/meetingWrongTurns.spec.ts).
   meetings({ status: "stopped", fill: { state: "waiting" }, transcript: { state: "finishing" } });
-  expect(sent).toEqual([READY, null]);
   meetings({ status: "stopped", fill: { state: "waiting" }, transcript: { state: "failed" } });
-  expect(sent).toEqual([READY, null, READY]);
-  meetings({ status: "stopped", fill: { state: "waiting" }, transcript: { state: "finishing" } });
-  expect(sent).toEqual([READY, null, READY, null]);
+  expect(sent).toEqual([READY]);
   meetings({ status: "stopped", fill: { state: "filling" }, transcript: { state: "saved" } });
-  expect(sent).toEqual([READY, null, READY, null]);
+  expect(sent).toEqual([READY, null]);
   meetings({ status: "stopped", fill: { state: "filled" }, transcript: { state: "saved" } });
-  expect(sent).toEqual([READY, null, READY, null, READY]);
+  expect(sent).toEqual([READY, null, READY]);
 });
 
 test("while a built-in Check or an own-AI Check runs the card waits, and comes back when every one ends", () => {
