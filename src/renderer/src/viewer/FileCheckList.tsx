@@ -84,11 +84,11 @@ export function FileCheckList({
   };
   const [notFoundOpen, setNotFoundOpen] = useState(false);
   const [notFoundLimit, setNotFoundLimit] = useState(PAGE_SIZE);
-  const notFoundMarks = file.marks.filter((each) => each.notFoundApart === true);
+  const notFoundMarks = file.marks.filter((each) => each.notFoundApart === true || each.state === "contradicted");
   const shown = file.marks
     .filter(
       (each) =>
-        each.notFoundApart !== true &&
+        each.notFoundApart !== true && each.state !== "contradicted" &&
         ((everyResult && !marksBesideText(kind)) || countsAsLook(each)),
     )
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
