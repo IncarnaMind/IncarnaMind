@@ -1074,7 +1074,7 @@ export function createAgentServer(
     {
       title: "Publish a Canvas",
       description:
-        "Keep a web page, web app or tool, chart or artifact the User asks for, on any subject: one offline HTML page, published as a Canvas (inline styles/scripts; pictures in files or SVG/data: URL). alert, confirm, prompt and downloads do nothing in it: build such steps into the page.",
+        "Keep a web page, web app or tool, chart or artifact the User asks for, on any subject: one offline HTML page, published as a Canvas (inline styles/scripts; pictures in files or SVG/data: URL). alert, confirm, prompt and downloads do nothing in it: build such steps into the page. localStorage works and is kept with the Canvas on this computer.",
       inputSchema: z.object({
         title: z.string(),
         html: z.string(),
