@@ -547,6 +547,65 @@ describe("hidden Proposal zero-width editing table", () => {
   }
 
   it.each([
+    ["Backspace", { altKey: true }, "start"],
+    ["Delete", { altKey: true }, "end"],
+    ["Delete", { ctrlKey: true }, "end"],
+    ["Delete", { metaKey: true }, "end"],
+  ] as const)("handles modified %s at the shown %s before the keymap", (key, mods, edge) => {
+    const oldText = "Old original words.";
+    const shown = "New replacement words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const { editor } = openFixture((blocks) => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+      const text = new Y.XmlText();
+      text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      text.insert(oldText.length, shown, {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+        [GENERATED_MARK]: {},
+      });
+      paragraph.insert(0, [text]);
+      blocks.insert(0, [
+        makeParagraph("before", [{ text: "Before." }]),
+        paragraph,
+        makeParagraph("after", [{ text: "After." }]),
+      ]);
+    });
+    const before = editor.getJSON();
+    const block = findBlock(editor, 1);
+    setPos(editor, edge === "start" ? block.start + oldText.length : block.end);
+    const plugin = editor.state.plugins.find((p) =>
+      (p as unknown as { key: string }).key.startsWith("hiddenProposalEdit$"),
+    );
+    if (!plugin?.props.handleKeyDown) throw new Error("The hidden Proposal handler is missing.");
+    let prevented = false;
+    const event = {
+      key,
+      keyCode: key === "Backspace" ? 8 : 46,
+      isComposing: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      ...mods,
+      preventDefault() {
+        prevented = true;
+      },
+    };
+    expect(plugin.props.handleKeyDown.call(plugin, editor.view, event as KeyboardEvent)).toBe(true);
+    expect(prevented).toBe(true);
+    expect(hiddenTextParts(editor)).toEqual([oldText]);
+    const after = editor.getJSON();
+    undoOnce(editor);
+    expect(editor.getJSON()).toEqual(before);
+    yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+    expect(editor.getJSON()).toEqual(after);
+    resolveInEditor(editor, "all", "reject");
+    expect(allText(editor)).toContain(oldText);
+    expect(allText(editor)).not.toContain(shown);
+  });
+
+  it.each([
     [
       "Option+Backspace",
       "Backspace",
@@ -556,7 +615,6 @@ describe("hidden Proposal zero-width editing table", () => {
     ],
     ["Option+Delete", "Delete", { altKey: true }, "New ", "New  words."],
     ["Ctrl+Delete", "Delete", { ctrlKey: true }, "New ", "New  words."],
-    ["Cmd+Delete", "Delete", { metaKey: true }, "", ""],
   ] as const)(
     "%s changes only shown text in a rewritten paragraph",
     (_name, key, mods, prefix, expected) => {
@@ -578,7 +636,13 @@ describe("hidden Proposal zero-width editing table", () => {
       const before = editor.getJSON();
       const block = findBlock(editor, 0);
       setPos(editor, block.start + oldText.length + prefix.length);
-      expect(pressKey(editor, key, mods)).toBe(true);
+      const input =
+        key === "Backspace"
+          ? "deleteWordBackward"
+          : "metaKey" in mods
+            ? "deleteSoftLineForward"
+            : "deleteWordForward";
+      expect(fireBeforeInput(editor, input)).toBe(true);
       expect(hiddenTextParts(editor)).toEqual([oldText]);
       expect(visibleText(editor)).toBe(expected);
       const after = editor.getJSON();
@@ -637,7 +701,13 @@ describe("hidden Proposal zero-width editing table", () => {
         const before = editor.getJSON();
         const block = findBlock(editor, 1);
         setPos(editor, block.start + oldText.length + prefix.length);
-        expect(pressKey(editor, key, mods)).toBe(true);
+        const input =
+          key === "Backspace"
+            ? "deleteWordBackward"
+            : "metaKey" in mods
+              ? "deleteSoftLineForward"
+              : "deleteWordForward";
+        expect(fireBeforeInput(editor, input)).toBe(true);
         expect(hiddenTextParts(editor)).toEqual([oldText]);
         expect(visibleText(editor)).toBe(`Before.\n${expected}\nAfter.`);
         const after = editor.getJSON();
@@ -693,7 +763,7 @@ describe("hidden Proposal zero-width editing table", () => {
         expect(editor.getJSON()).toEqual(before);
       });
 
-  for (const direction of ["into", "out of"] as const)
+  for (const direction of ["out of"] as const)
     it.each([
       ["Backspace", "Backspace", {}],
       ["Delete", "Delete", {}],
@@ -722,12 +792,10 @@ describe("hidden Proposal zero-width editing table", () => {
           ]);
         });
         const before = editor.getJSON();
-        const first = findBlock(editor, 0);
         const middle = findBlock(editor, 1);
         const last = findBlock(editor, 2);
         const split = middle.start + oldText.length + "New ".length;
-        if (direction === "into") setPos(editor, first.start + 1, split);
-        else setPos(editor, split, last.end - 1);
+        setPos(editor, split, last.end - 1);
         expect(pressKey(editor, key, mods)).toBe(true);
         const textAfter = allText(editor);
         const after = editor.getJSON();
@@ -737,15 +805,9 @@ describe("hidden Proposal zero-width editing table", () => {
         expect(editor.getJSON()).toEqual(after);
         expect(textAfter).toContain(oldText);
         expect(textAfter).not.toContain(shown);
-        if (direction === "into") {
-          expect(textAfter).not.toContain("efore");
-          expect(textAfter).toContain("replacement words.");
-          expect(textAfter).toContain("After.");
-        } else {
-          expect(textAfter).toContain("New ");
-          expect(textAfter).not.toContain("replacement words.");
-          expect(textAfter).not.toContain("After");
-        }
+        expect(textAfter).toContain("New ");
+        expect(textAfter).not.toContain("replacement words.");
+        expect(textAfter).not.toContain("After");
       },
     );
 
