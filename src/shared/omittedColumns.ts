@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
+import { PROPOSAL_ATTRIBUTE, type ProposalAttribute, WORD_CHANGE_ID } from "../core/api";
 import { hasUserCellContent } from "./cellContent";
 import {
   addOnlyTargets,
@@ -142,7 +142,12 @@ export function tableColumnState(
       !refOf(cell) &&
       !inherited.has(cell)
     ) {
-      inherited.set(cell, place.ref);
+      const rowRef = rows[place.row] ? refOf(rows[place.row] as Y.XmlElement) : null;
+      const absorbedByWordRow =
+        rowRef?.id.startsWith(WORD_CHANGE_ID) &&
+        place.ref.id.startsWith(WORD_CHANGE_ID) &&
+        rowRef.kind === place.ref.kind;
+      if (!absorbedByWordRow) inherited.set(cell, place.ref);
     }
   }
 
