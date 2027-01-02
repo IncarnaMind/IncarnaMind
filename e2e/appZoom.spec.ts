@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { createDataFolder, dismissChatSetup, launchApp, removeDataFolder } from "./app";
 
@@ -23,11 +22,6 @@ test("the app stops at level four and brings a larger saved zoom back when the w
       .poll(() => browserWindow.evaluate((win) => win.webContents.getZoomLevel()))
       .toBe(4);
     await expect.poll(() => window.evaluate(() => innerWidth)).toBeLessThan(620);
-    await window.waitForTimeout(500);
-    const picture = await browserWindow.evaluate(async (win) => [
-      ...(await win.webContents.capturePage()).toPNG(),
-    ]);
-    await writeFile(test.info().outputPath("zoom-limited.png"), Buffer.from(picture));
     await browserWindow.evaluate((win) => win.webContents.setZoomLevel(8));
     await window.reload();
     await expect
