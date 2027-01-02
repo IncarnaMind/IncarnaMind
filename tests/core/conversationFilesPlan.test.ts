@@ -31,7 +31,6 @@ import {
   withheldConversationToolLine,
 } from "../../src/core/agents/conversationFilesPrompt";
 import { SERVER_INSTRUCTIONS } from "../../src/core/agents/mcp";
-import { LANGUAGE_NAMES } from "../../src/core/language";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import {
   MANIFEST_FILE,
@@ -333,8 +332,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
 
   it("carries no withheld Tool names, source handles, or skill pointer in instructions/prompts and reduces byte sizes", () => {
     const withheldNames = [...CONVERSATION_FILES_OMITTED_TOOLS];
-    const enAfter = conversationFilesInstructionsOf(LANGUAGE_NAMES.en);
-    const zhAfter = conversationFilesInstructionsOf(LANGUAGE_NAMES["zh-CN"]);
+    const enAfter = conversationFilesInstructionsOf();
 
     const promptEnAfter = conversationFilesPromptOf(
       "Q3 Summary",
@@ -343,7 +341,6 @@ describe("conversationFilesPlan & store (#4392)", () => {
       "",
       "",
       null,
-      LANGUAGE_NAMES.en,
       false,
       true,
       false,
@@ -357,7 +354,6 @@ describe("conversationFilesPlan & store (#4392)", () => {
       "",
       "",
       null,
-      LANGUAGE_NAMES["zh-CN"],
       false,
       true,
       false,
@@ -365,13 +361,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
       null,
     );
 
-    const texts = [
-      enAfter,
-      zhAfter,
-      conversationFilesServerInstructions(),
-      promptEnAfter,
-      promptZhAfter,
-    ];
+    const texts = [enAfter, conversationFilesServerInstructions(), promptEnAfter, promptZhAfter];
     for (const text of texts) {
       for (const tool of withheldNames) {
         expect(text, `must not mention withheld tool ${tool}`).not.toMatch(
@@ -383,10 +373,13 @@ describe("conversationFilesPlan & store (#4392)", () => {
       expect(text).not.toMatch(/SKILL\.md|installed skill/i);
     }
 
-    expect(enAfter).toBe(zhAfter);
     expect(enAfter).toContain("library/INDEX.txt");
     expect(promptEnAfter).toBe(
-      "In their note “Q3 Summary” (mindId: mind-1), the User's request: Summarize the folder.\nThis note is empty (no version needed).",
+      [
+        "In their note “Q3 Summary” (mindId: mind-1), the User's request: Summarize the folder.",
+        "This note is empty (no version needed).",
+        "Reply in the language their request is written in. Name a place in the note by its heading or first words, never by a ¶ or paragraph number or a version: they don't see those.",
+      ].join("\n"),
     );
     expect(withheldConversationToolLine("search")).toContain("library/INDEX.txt");
     expect(withheldConversationToolLine("propose_changes")).toBeNull();
@@ -396,8 +389,8 @@ describe("conversationFilesPlan & store (#4392)", () => {
 
     const bytes = (s: string) => Buffer.byteLength(s, "utf8");
     expect(bytes(conversationFilesServerInstructions())).toBeLessThan(bytes(SERVER_INSTRUCTIONS));
-    expect(bytes(`${enAfter}\n${promptEnAfter}`)).toBeLessThan(1_300);
-    expect(bytes(`${zhAfter}\n${promptZhAfter}`)).toBeLessThan(1_300);
+    expect(bytes(`${enAfter}\n${promptEnAfter}`)).toBeLessThan(1_477);
+    expect(bytes(`${enAfter}\n${promptZhAfter}`)).toBeLessThan(1_444);
   });
 
   it("prevents folder/file clashes, NFC/NFD Unicode clashes, and resolves absolute paths under roots (Items 3 & 4)", async () => {

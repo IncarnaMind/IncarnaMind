@@ -120,8 +120,16 @@ import {
   unescapeMarkers,
   WRAPPERS,
 } from "./blockKinds";
-import { diffSteps, hunksOf, JOINED_CHARS, REWRITTEN_SHARE, type Step, splitWords } from "./diff";
-import { inlineFormulaClose, selectionFormulas } from "./inlineFormula";
+import {
+  diffSteps,
+  hunksOf,
+  JOINED_CHARS,
+  REWRITTEN_SHARE,
+  type Step,
+  splitWords,
+  wordsOf,
+} from "./diff";
+import { createPlainBuffer, inlineFormulaClose, selectionFormulas } from "./inlineFormula";
 import {
   asAiText,
   besideMarks,
@@ -1358,48 +1366,46 @@ function newParagraphs(
     const looks = emphasis?.looks.some((look) => look.bold || look.italic || look.strike)
       ? emphasis.looks
       : null;
-    const words = (part: string, from: number) => {
-      let offset = from;
-      for (const word of wordsIn(part)) {
-        tokens.push({
-          key: keyOf.text(word),
-          text: word,
-          ...(looks && { look: looks[offset] ?? {} }),
-        });
-        offset += word.length;
-      }
-    };
+    const buffer = createPlainBuffer(paragraph, looks, wordsIn, (word, look) => {
+      tokens.push({ key: keyOf.text(word), text: word, ...(look && { look }) });
+    });
     markers.lastIndex = 0;
     let at = 0;
     for (let match = markers.exec(paragraph); match !== null; match = markers.exec(paragraph)) {
-      words(paragraph.slice(at, match.index), at);
-      at = match.index + match[0].length;
       const [, footnote, citation, missing, figure] = match;
+      const after = match.index + match[0].length;
+      const close =
+        match[0] === "$" ? inlineFormulaClose(paragraph, after, formulas, ownDollars) : -1;
+      // Non-node markers ("$" with no formula, missing-number words with no marks left) stay in
+      // their word so "$48.2" matches the Note's own token.
+      if ((match[0] === "$" && close <= after) || (missing !== undefined && marksLeft === 0)) {
+        continue;
+      }
+      buffer.append(at, match.index);
+      at = after;
       if (match[0] === "$") {
-        const close = inlineFormulaClose(paragraph, at, formulas, ownDollars);
-        if (close > at) {
-          const formula = paragraph.slice(at, close);
-          tokens.push({
-            key: keyOf.math(formula),
-            node: { name: MATH, attributes: { latex: formula } },
-          });
-          at = close + 1;
-          markers.lastIndex = at;
-        } else {
-          words("$", match.index);
-        }
+        buffer.flush();
+        const formula = paragraph.slice(at, close);
+        tokens.push({
+          key: keyOf.math(formula),
+          node: { name: MATH, attributes: { latex: formula } },
+        });
+        at = close + 1;
+        markers.lastIndex = at;
       } else if (match[0] === "\n") {
+        buffer.flush();
         tokens.push({ key: keyOf.break(), node: { name: BREAK, attributes: {} } });
-      } else if (missing !== undefined && marksLeft > 0) {
+      } else if (missing !== undefined) {
+        buffer.flush();
         marksLeft--;
         tokens.push({ key: keyOf.missing(), node: { name: MISSING_NUMBER_NODE, attributes: {} } });
-      } else if (missing !== undefined) {
-        words(match[0], match.index);
       } else if (footnote !== undefined || citation !== undefined) {
         const n = Number(footnote ?? citation);
         const node = footnote !== undefined ? footnoteNode(n) : citationNode(n);
-        if (node) tokens.push(node);
-        else {
+        if (node) {
+          buffer.flush();
+          tokens.push(node);
+        } else {
           notes.unmatchedMarkers++;
           // Spaces left where an unknown marker was are one.
           if (/\s$/.test(paragraph.slice(0, match.index)) && /^\s/.test(paragraph.slice(at))) {
@@ -1409,13 +1415,16 @@ function newParagraphs(
         }
       } else if (figure !== undefined) {
         const node = figureNode(Number(figure));
-        if (node) tokens.push(node);
-        else notes.unmatchedMarkers++;
-      } else {
-        words(match[0], match.index);
+        if (node) {
+          buffer.flush();
+          tokens.push(node);
+        } else {
+          notes.unmatchedMarkers++;
+        }
       }
     }
-    words(paragraph.slice(at), at);
+    buffer.append(at, paragraph.length);
+    buffer.flush();
     return alreadyAfterStop
       ? placeTokensBeforeTheStop(tokens, selection, alreadyAfterStop, droppedRepeats)
       : tokens;
@@ -2203,34 +2212,6 @@ function proposalsOf(request: string, newId: () => string) {
     return ref;
   };
   return { proposals, next };
-}
-
-const HAN = /^\p{Script=Han}+$/u;
-
-/**
- * The words of a run, for telling how alike two runs are: no spaces or
- * punctuation, any case. Chinese runs count by pairs of characters, as any two
- * Chinese paragraphs share many single ones.
- */
-function wordsOf(tokens: readonly { key: string; text?: string }[]): string[] {
-  const words: string[] = [];
-  let run: string[] = [];
-  const endRun = () => {
-    if (run.length === 1) words.push(run[0] ?? "");
-    for (let index = 1; index < run.length; index++) words.push(`${run[index - 1]}${run[index]}`);
-    run = [];
-  };
-  for (const token of tokens) {
-    if (token.text !== undefined && HAN.test(token.text)) {
-      run.push(...token.text);
-      continue;
-    }
-    endRun();
-    if (token.text === undefined) words.push(token.key.replace(/\*$/, ""));
-    else if (/[\p{L}\p{N}]/u.test(token.text)) words.push(token.text.toLowerCase());
-  }
-  endRun();
-  return words;
 }
 
 /** The share of `old`'s words that `next` has: 1 when `next` says all of it, in whatever shape. */

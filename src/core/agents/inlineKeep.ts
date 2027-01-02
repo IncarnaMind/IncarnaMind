@@ -11,6 +11,7 @@ import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
 import { agentImageMarkdown } from "../exports/markdown";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { readImage } from "../mindText";
+import { alignRunBoundaries } from "../proposals/inlineFormula";
 import { diffWithHeldPairs, type HeldPair, resolveInlineMatches } from "./heldInlineDiff";
 import { clearEmphasisOnly, keptHunkSplitPoint } from "./keptFormattingBlocks";
 import { holdPictures } from "./pictures";
@@ -19,6 +20,7 @@ export { diffWithHeldPairs, type HeldPair };
 
 export interface InlineOldToken {
   key: string;
+  text?: string;
   inlineShown?: string;
   keep?: true;
   anchor?: true;
@@ -244,7 +246,8 @@ export function prepareRewriteTokens<T extends InlineNewToken>(
   tokenize: (text: string) => string[],
   allowEmphasisRemoval = true,
 ): { tokens: T[]; looked: boolean; heldPairs: HeldPair[] } {
-  const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, written, tokenize);
+  const reconciled = alignRunBoundaries(oldTokens, written, tokenize);
+  const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, reconciled, tokenize);
   const looked = aligned.some((token) => token.look);
   if (!looked) {
     const cleared = clearEmphasisOnly(oldTokens, aligned, allowEmphasisRemoval);
@@ -298,8 +301,7 @@ export function splitHunksAroundKept(
       }
     }
     for (let k = hunk.oldFrom; k < hunk.oldTo; k++) {
-      const token = oldTokens[k];
-      if (!token?.keep) continue;
+      if (!oldTokens[k]?.keep) continue;
       const cut =
         k > hunk.oldFrom ? keptHunkSplitPoint(oldTokens, newTokens, hunk, k) : hunk.newFrom;
       if (k > hunk.oldFrom)
@@ -327,9 +329,7 @@ export function alignBlockInline<T extends InlineNewToken>(
   const available = oldTokens.filter((token) => !placed.has(token.key));
   const aligned = alignInlineNodes(available, tokens, tokenize);
   for (const token of aligned) {
-    if (token.node && oldTokens.some((each) => each.key === token.key)) {
-      placed.add(token.key);
-    }
+    if (token.node && oldTokens.some((each) => each.key === token.key)) placed.add(token.key);
   }
   return aligned;
 }

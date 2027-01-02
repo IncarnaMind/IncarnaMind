@@ -14,7 +14,7 @@ import { Fragment, Slice } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -369,12 +369,17 @@ describe("hidden Proposal zero-width editing table", () => {
       rejected: "First line.Old original words.\nLast line.",
     },
     {
-      name: "rewritten(en, collapsed): Ctrl+H at visual start joins with previous paragraph",
+      name: "rewritten(en, collapsed): Ctrl+H at visual start joins with previous paragraph on macOS",
       build: buildRewrittenEn,
       act: (ed) => {
         const p2 = findBlock(ed, 1);
         setPos(ed, p2.start + "Old original words.".length);
-        pressKey(ed, "h", { ctrlKey: true });
+        vi.stubGlobal("navigator", { platform: "MacIntel" });
+        try {
+          pressKey(ed, "h", { ctrlKey: true });
+        } finally {
+          vi.unstubAllGlobals();
+        }
       },
       visible: "First line.Old original words.New replacement words.\nLast line.",
       accepted: "First line.New replacement words.\nLast line.",
@@ -743,9 +748,226 @@ describe("hidden Proposal zero-width editing table", () => {
         visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), true),
       ).toBe(1);
       expect(
-        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), false),
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), true),
       ).toBe(-1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), false),
+      ).toBeNull();
     }
+  });
+
+  it("leaves Ctrl+H untouched on non-macOS systems beside a rewritten paragraph", () => {
+    const { editor } = openFixture(buildRewrittenEn);
+    const p2 = findBlock(editor, 1);
+    setPos(editor, p2.start + "Old original words.".length);
+    const before = editor.getJSON();
+    vi.stubGlobal("navigator", { platform: "Win32" });
+    try {
+      expect(pressKey(editor, "h", { ctrlKey: true })).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(editor.getJSON()).toEqual(before);
+  });
+
+  it("skips a hidden deleted picture right before a rewritten paragraph and joins the nearest shown paragraph", () => {
+    const oldHeading = "Old section";
+    const newHeading = "New section";
+    const oldBody = "Old body.";
+    const newBody = "New body.";
+    const { editor } = openFixture((blocks) => {
+      const heading = makeHeading("h1", 2, [
+        { text: oldHeading, kind: "delete", id: "chg-h" },
+        { text: newHeading, kind: "insert", id: "chg-h" },
+      ]);
+      const hiddenPicture = new Y.XmlElement("picture");
+      hiddenPicture.setAttribute(BLOCK_ID_ATTRIBUTE, "hidden-pic");
+      hiddenPicture.setAttribute("src", "data:image/png;base64,AA==");
+      hiddenPicture.setAttribute("alt", "Hidden picture");
+      setProposal(
+        hiddenPicture,
+        blockProposal({ id: "chg-pic", request: REQ }, "delete", NODE_CHARACTER),
+      );
+      const rewritten = makeParagraph("rw-after-pic", [
+        { text: oldBody, kind: "delete", id: "chg-p" },
+        { text: newBody, kind: "insert", id: "chg-p" },
+      ]);
+      blocks.insert(0, [heading, hiddenPicture, rewritten]);
+    });
+    const before = editor.getJSON();
+    const block = findBlock(editor, 1);
+    setPos(editor, block.start + oldBody.length);
+    expect(pressKey(editor, "Backspace")).toBe(true);
+    expect(allText(editor)).toBe(`${oldHeading}${newHeading}${oldBody}${newBody}`);
+    expect(JSON.stringify(editor.getJSON())).toContain('"id":"hidden-pic"');
+    undoOnce(editor);
+    expect(editor.getJSON()).toEqual(before);
+  });
+
+  describe("code Block join preservation across hidden Blocks and beside plain paragraphs", () => {
+    const makeCodeBlock = (id: string, text: string) => {
+      const code = new Y.XmlElement("codeBlock");
+      code.setAttribute(BLOCK_ID_ATTRIBUTE, id);
+      const t = new Y.XmlText();
+      t.insert(0, text);
+      code.insert(0, [t]);
+      return code;
+    };
+
+    const makeHiddenPicture = () => {
+      const pic = new Y.XmlElement("picture");
+      pic.setAttribute(BLOCK_ID_ATTRIBUTE, "hidden-pic");
+      pic.setAttribute("src", "data:image/png;base64,AA==");
+      pic.setAttribute("alt", "Hidden picture");
+      setProposal(pic, blockProposal({ id: "chg-pic", request: REQ }, "delete", NODE_CHARACTER));
+      return pic;
+    };
+
+    const makeHiddenRemovedParagraph = () => {
+      const removed = makeParagraph("hidden-removed", [{ text: "Removed paragraph." }]);
+      setProposal(
+        removed,
+        blockProposal({ id: "chg-rem", request: REQ }, "delete", "Removed paragraph."),
+      );
+      return removed;
+    };
+
+    const makeFoldedSectionHeading = () =>
+      makeHeading("h-sec", 2, [
+        { text: "Old heading", kind: "delete", id: "chg-h" },
+        { text: "New heading", kind: "insert", id: "chg-h" },
+      ]);
+
+    for (const between of ["picture", "paragraph"] as const) {
+      for (const action of ["Backspace", "Delete"] as const) {
+        it(`keeps boundary when code Block is target and rewritten paragraph is source across a hidden ${between} (${action})`, () => {
+          const build = (blocks: Y.XmlFragment) => {
+            const rewritten = makeParagraph("rw", [
+              { text: "OLD", kind: "delete", id: "chg-rw" },
+              { text: "NEW", kind: "insert", id: "chg-rw" },
+            ]);
+            blocks.insert(0, [
+              makeFoldedSectionHeading(),
+              makeCodeBlock("code-1", "code"),
+              between === "picture" ? makeHiddenPicture() : makeHiddenRemovedParagraph(),
+              rewritten,
+            ]);
+          };
+          const { editor } = openFixture(build);
+          const before = editor.getJSON();
+          const beforeText = allText(editor);
+          const code = findBlock(editor, 1);
+          const rw = findBlock(editor, between === "picture" ? 2 : 3);
+          if (action === "Backspace") setPos(editor, rw.start + "OLD".length);
+          else setPos(editor, code.end);
+
+          expect(pressKey(editor, action)).toBe(true);
+          expect(allText(editor)).toBe(beforeText);
+          expect(editor.getJSON()).toEqual(before);
+          expect(proposalsIn(editor.state.doc).some((p) => p.id === "chg-rw")).toBe(true);
+
+          // Accept and Refuse both still work cleanly.
+          resolveInEditor(editor, "all", "accept");
+          expect(allText(editor)).toBe("New heading\ncode\nNEW");
+          undoOnce(editor);
+          expect(editor.getJSON()).toEqual(before);
+          resolveInEditor(editor, "all", "reject");
+          expect(allText(editor)).toBe(
+            between === "picture"
+              ? "Old heading\ncode\nOLD"
+              : "Old heading\ncode\nRemoved paragraph.\nOLD",
+          );
+          undoOnce(editor);
+          expect(editor.getJSON()).toEqual(before);
+        });
+
+        it(`joins code Block as source into rewritten paragraph across a hidden ${between} while preserving marks (${action})`, () => {
+          const build = (blocks: Y.XmlFragment) => {
+            const rewritten = makeParagraph("rw", [
+              { text: "OLD", kind: "delete", id: "chg-rw" },
+              { text: "NEW", kind: "insert", id: "chg-rw" },
+            ]);
+            blocks.insert(0, [
+              makeFoldedSectionHeading(),
+              rewritten,
+              between === "picture" ? makeHiddenPicture() : makeHiddenRemovedParagraph(),
+              makeCodeBlock("code-1", "code"),
+            ]);
+          };
+          const { editor } = openFixture(build);
+          const before = editor.getJSON();
+          const rw = findBlock(editor, 1);
+          const code = findBlock(editor, between === "picture" ? 2 : 3);
+          if (action === "Delete") setPos(editor, rw.end);
+          else setPos(editor, code.start);
+
+          expect(pressKey(editor, action)).toBe(true);
+          expect(allText(editor)).toBe(
+            between === "picture"
+              ? "Old headingNew heading\nOLDNEWcode"
+              : "Old headingNew heading\nOLDNEWcode\nRemoved paragraph.",
+          );
+          expect(proposalsIn(editor.state.doc).some((p) => p.id === "chg-rw")).toBe(true);
+          const afterJoin = editor.getJSON();
+
+          // One Undo restores the code Block and everything else.
+          undoOnce(editor);
+          expect(editor.getJSON()).toEqual(before);
+
+          // Re-run and verify Accept & Refuse both keep the joined "code" and resolve OLD/NEW.
+          const { editor: edAccept } = openFixture(build);
+          const rwA = findBlock(edAccept, 1);
+          const codeA = findBlock(edAccept, between === "picture" ? 2 : 3);
+          setPos(edAccept, action === "Delete" ? rwA.end : codeA.start);
+          pressKey(edAccept, action);
+          expect(edAccept.getJSON()).toEqual(afterJoin);
+          resolveInEditor(edAccept, "all", "accept");
+          expect(allText(edAccept)).toBe("New heading\nNEWcode");
+
+          const { editor: edReject } = openFixture(build);
+          const rwR = findBlock(edReject, 1);
+          const codeR = findBlock(edReject, between === "picture" ? 2 : 3);
+          setPos(edReject, action === "Delete" ? rwR.end : codeR.start);
+          pressKey(edReject, action);
+          resolveInEditor(edReject, "all", "reject");
+          expect(allText(edReject)).toBe(
+            between === "picture"
+              ? "Old heading\nOLDcode"
+              : "Old heading\nOLDcode\nRemoved paragraph.",
+          );
+        });
+      }
+    }
+
+    it("still lets a plain paragraph with no waiting change join a code Block beside it", () => {
+      const { editor } = openFixture((blocks) => {
+        blocks.insert(0, [
+          makeCodeBlock("code-1", "code"),
+          makeParagraph("plain-after", [{ text: "plain" }]),
+        ]);
+      });
+      const plain = findBlock(editor, 1);
+      setPos(editor, plain.start);
+      // Plain paragraph right after codeBlock joins into codeBlock just as on main.
+      expect(pressKey(editor, "Backspace")).toBe(true);
+      expect(allText(editor)).toBe("codeplain");
+      // Across a hidden picture, a plain paragraph with no waiting change still joins into codeBlock.
+      const { editor: across } = openFixture((blocks) => {
+        blocks.insert(0, [
+          makeFoldedSectionHeading(),
+          makeCodeBlock("code-1", "code"),
+          makeHiddenPicture(),
+          makeParagraph("plain-after", [{ text: "plain" }]),
+        ]);
+      });
+      const before = across.getJSON();
+      const plainAcross = findBlock(across, 2);
+      setPos(across, plainAcross.start);
+      expect(pressKey(across, "Backspace")).toBe(true);
+      expect(allText(across)).toBe("Old headingNew heading\ncodeplain");
+      undoOnce(across);
+      expect(across.getJSON()).toEqual(before);
+    });
   });
 
   const checkMappedBoundary = (
@@ -787,7 +1009,14 @@ describe("hidden Proposal zero-width editing table", () => {
     expect(
       applyTargetRangeDelete(editor.view, hiddenProposalRanges(editor.state), target, dir, unit),
     ).toBe(true);
-    expect(allText(editor)).toContain(oldText);
+    const middleText = oldSide === "before" ? `${oldText}${shown}` : `${shown}${oldText}`;
+    const expectedAll =
+      unit === "line"
+        ? `Before.\n${middleText}\nAfter.`
+        : edge === "start"
+          ? `Before.${middleText}\nAfter.`
+          : `Before.\n${middleText}After.`;
+    expect(allText(editor)).toBe(expectedAll);
     expect(proposalsIn(editor.state.doc).some((proposal) => proposal.id === ref.id)).toBe(true);
     const after = editor.getJSON();
     undoOnce(editor);

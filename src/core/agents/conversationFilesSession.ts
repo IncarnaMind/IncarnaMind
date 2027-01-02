@@ -252,7 +252,6 @@ export function withExamplesLine(
 export function createTurnFilesSession(
   ctx: {
     conversationFiles?: ConversationFilesTurnHooks;
-    language?: () => string | null;
     log: Logger;
   },
   conversationId: string,
@@ -270,7 +269,7 @@ export function createTurnFilesSession(
     null;
   let ended = false;
   return {
-    instructions: () => conversationInstructions(ctx.language?.() ?? null, filesHooks, opts),
+    instructions: () => conversationInstructions(filesHooks, opts),
     opts: () => opts,
     documentsReadable: () => docsReadable,
     end: () => {

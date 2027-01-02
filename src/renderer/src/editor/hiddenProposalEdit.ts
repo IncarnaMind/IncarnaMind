@@ -8,7 +8,6 @@ import {
   type EditorState,
   Plugin,
   PluginKey,
-  Selection,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
@@ -22,6 +21,7 @@ import {
   pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
 import { applyTargetRangeDelete, visibleDeleteKeyDir } from "./hiddenProposalBeforeInput";
+import { clampHiddenSelection } from "./hiddenProposalClamp";
 import { moveVisibleSelection } from "./hiddenProposalDrag";
 import {
   type DeleteUnit,
@@ -103,49 +103,6 @@ function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange
   return false;
 }
 
-function clampHiddenSelection(
-  before: EditorState,
-  state: EditorState,
-  hidden: readonly HiddenProposalRange[],
-): Transaction | null {
-  const { selection, doc } = state;
-  if (!(selection instanceof TextSelection) || !selection.empty) return null;
-  const movingLeft = before.selection.empty && before.selection.from > selection.from;
-  const inlineHit = hidden.find((h) => {
-    if (h.kind !== "inline") return false;
-    if (selection.from > h.from && selection.from < h.to) return true;
-    if (selection.from !== h.from) return false;
-    const cur = textblockAt(doc, h.from);
-    return cur !== null && h.from === cur.start;
-  });
-  if (inlineHit) {
-    if (movingLeft) {
-      const cur = textblockAt(doc, inlineHit.from);
-      if (cur && inlineHit.from === cur.start) {
-        const prev = Selection.findFrom(doc.resolve(cur.pos), -1, true);
-        if (prev) return state.tr.setSelection(prev).setMeta("addToHistory", false);
-      } else {
-        return state.tr
-          .setSelection(TextSelection.create(doc, inlineHit.from))
-          .setMeta("addToHistory", false);
-      }
-    }
-    return state.tr
-      .setSelection(TextSelection.create(doc, inlineHit.to))
-      .setMeta("addToHistory", false);
-  }
-  const blockHit = hidden.find(
-    (h) => h.kind === "block" && selection.from >= h.from && selection.from <= h.to,
-  );
-  if (!blockHit) return null;
-  const next = movingLeft
-    ? (Selection.findFrom(doc.resolve(blockHit.from), -1, true) ??
-      Selection.findFrom(doc.resolve(blockHit.to), 1, true))
-    : (Selection.findFrom(doc.resolve(blockHit.to), 1, true) ??
-      Selection.findFrom(doc.resolve(blockHit.from), -1, true));
-  return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
-}
-
 /**
  * Runs after `CopyCitations` (priority 102) and before `NoteClipboard` (priority 1) so Cut puts
  * the exact same serialized HTML, formatting, Citations, and plain text on the clipboard as Copy,
@@ -207,9 +164,11 @@ export function hiddenProposalEditPlugin(
       const hidden = getHidden(state);
       return hidden.length === 0 || !touchesHiddenStep(tr, hidden);
     },
-    appendTransaction(_trs, before, state) {
+    appendTransaction(trs, before, state) {
       const hidden = getHidden(state);
-      return hidden.length > 0 ? clampHiddenSelection(before, state, hidden) : null;
+      if (hidden.length === 0) return null;
+      const isUndoRedo = trs.some((tr) => tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation === true);
+      return clampHiddenSelection(before, state, hidden, isUndoRedo);
     },
     props: {
       handleDrop(view, event, slice, moved) {

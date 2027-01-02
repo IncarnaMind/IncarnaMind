@@ -1,7 +1,7 @@
 import type * as Y from "yjs";
 import type { NoteReviseProposal } from "../../api";
 import type { SelectedInBlock } from "../askedChecks";
-import { type DroppedOutsideSelection, droppedOutsideSelection } from "../droppedOutsideSelection";
+import { type DroppedSentences, droppedSentences } from "../droppedSentences";
 import type { AskedChange, Say } from "../noteWritePlace";
 import { invalidNoteWrite, refusedChangeProblem } from "../noteWriteRefusal";
 import {
@@ -56,7 +56,7 @@ export function resolveWriteScope(
 ): {
   askedHere: boolean;
   revisesSelection: boolean;
-  droppedOutside: DroppedOutsideSelection | null;
+  dropped: DroppedSentences | null;
   writeNote: NamedNote;
   writePlaced: readonly NamedChange[];
   writeOwn: OwnProposals | undefined;
@@ -70,9 +70,13 @@ export function resolveWriteScope(
     reviseTarget === null &&
     sel === null &&
     askedChangeApplies(front, placed, note, blocks, requestOwn);
-  const droppedOutside =
-    mode === "standard" && reviseTarget === null && sel === null && !askedHere && front !== null
-      ? droppedOutsideSelection(placed, note, front.selection)
+  const dropped =
+    reviseTarget === null && sel === null
+      ? droppedSentences(
+          placed,
+          note,
+          mode === "standard" && !askedHere && front !== null ? front.selection : undefined,
+        )
       : null;
   const overOwn =
     mode !== "standard" || askedHere || reviseTarget !== null
@@ -97,7 +101,7 @@ export function resolveWriteScope(
   return {
     askedHere,
     revisesSelection: sel !== null,
-    droppedOutside,
+    dropped,
     writeNote: sel?.note ?? note,
     writePlaced: sel?.placed ?? placed,
     writeOwn,
@@ -127,7 +131,7 @@ export function writeStandard<T>(
         const { note, placed } = place(blocks);
         return (
           targetedSelectionEntries(blocks, selection, note, placed).size > 0 ||
-          droppedOutsideSelection(placed, note, selection) !== null
+          droppedSentences(placed, note, selection)?.kind === "selection"
         );
       }));
   return undoable

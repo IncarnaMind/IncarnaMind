@@ -119,6 +119,21 @@ test("whether two texts are in different languages, a short one told by its scri
     ["The Shenzhen office of 华为 moved in May.", "The office is moved to the port.", false],
     ["Die Kosten der Lieferung sind nicht für das Jahr.", "The cost of the delivery is $4.", true],
     ["集团收入为12.4亿美元。", "1,240", false],
+    [
+      "Мы используем Microsoft Teams и Google Meet. Срок истекает завтра.",
+      "Мы используем Microsoft Teams и Google Meet.",
+      false,
+    ],
+    [
+      "We use Microsoft Teams and Google Meet. The deadline is tomorrow.",
+      "Мы используем Microsoft Teams и Google Meet. Срок истекает завтра.",
+      true,
+    ],
+    [
+      "We use Microsoft Teams and Google Meet.",
+      "Мы используем Microsoft Teams и Google Meet.",
+      true,
+    ],
   ] as const)
     expect(inDifferentLanguages(one, other), `${one} / ${other}`).toBe(differ);
 });

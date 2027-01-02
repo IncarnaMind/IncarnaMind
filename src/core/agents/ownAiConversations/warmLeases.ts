@@ -118,10 +118,7 @@ export function createWarmLeases(ctx: WarmLeasesContext) {
     ) {
       return null;
     }
-    const instructions = convFiles.conversationInstructions(
-      options.language?.() ?? null,
-      options.conversationFiles,
-    );
+    const instructions = convFiles.conversationInstructions(options.conversationFiles);
     const key = warmLeaseKey(pairingId, client, conversationId, mindId);
     const existing = warmLeases.get(key);
     if (existing) {

@@ -5260,8 +5260,7 @@ export function createAgentAccess(
         const front = immediate ? null : madeFor;
         let askedHere = false;
         let revisesSelection = false;
-        let droppedOutside: ReturnType<typeof selectionWrite.resolveWriteScope>["droppedOutside"] =
-          null;
+        let dropped: ReturnType<typeof selectionWrite.resolveWriteScope>["dropped"] = null;
         const fromFixAsk =
           (activeFront?.fixAsk === true && activeFront.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
@@ -5391,7 +5390,7 @@ export function createAgentAccess(
           );
           askedHere = scope.askedHere;
           revisesSelection = scope.revisesSelection;
-          droppedOutside = scope.droppedOutside;
+          dropped = scope.dropped;
           // What the request itself applied: the run's other requests' changes, though they read as
           // in, are theirs to count and to take back (#3765).
           if (!draftLanded) {
@@ -5809,7 +5808,7 @@ export function createAgentAccess(
             hasFront: front !== null,
             askedHere,
             revisesSelection,
-            droppedOutside,
+            dropped,
             isConversation: grant?.kind === "conversation",
             removed: takenOutLine(written.takenOut, !applied, t),
             removedShown: applied && !appliedNow ? removedStillShown(written, t) : undefined,
