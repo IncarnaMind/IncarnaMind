@@ -257,6 +257,39 @@ describe("mutate", () => {
     expect(name).toBe("Updated later");
   });
 
+  test("scoped reapplyPendingOverlays skips overlays for unrelated lists", async () => {
+    const docOverlay = vi.fn();
+    const delOverlay = vi.fn();
+    const call1 = deferred<void>();
+    const call2 = deferred<void>();
+    const p1 = mutate({
+      apply: () => undefined,
+      overlay: docOverlay,
+      overlayScopes: ["documents"],
+      revert: () => undefined,
+      call: () => call1.promise,
+    });
+    const p2 = mutate({
+      apply: () => undefined,
+      overlay: delOverlay,
+      overlayScopes: ["deleted"],
+      revert: () => undefined,
+      call: () => call2.promise,
+    });
+
+    reapplyPendingOverlays("deleted");
+    expect(docOverlay).not.toHaveBeenCalled();
+    expect(delOverlay).toHaveBeenCalledTimes(1);
+
+    reapplyPendingOverlays("documents");
+    expect(docOverlay).toHaveBeenCalledTimes(1);
+    expect(delOverlay).toHaveBeenCalledTimes(1);
+
+    call1.resolve(undefined);
+    call2.resolve(undefined);
+    await Promise.all([p1, p2]);
+  });
+
   test("non-retryable InvalidInputError offers Dismiss instead of Try again", () => {
     const err = Object.assign(new Error("A Document’s name can’t be longer than 500 characters."), {
       name: "InvalidInputError",

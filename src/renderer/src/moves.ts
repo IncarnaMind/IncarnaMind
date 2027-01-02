@@ -47,7 +47,12 @@ export function movedLocally(
 ): { minds: Mind[]; library: LibrarySnapshot | null } {
   const { mindIds, documentIds } = itemsOf(items);
   const moving = new Set(mindIds);
-  const minds = state.minds.map((mind) => (moving.has(mind.id) ? { ...mind, folderId } : mind));
+  const mindsChanged =
+    moving.size > 0 &&
+    state.minds.some((mind) => moving.has(mind.id) && mind.folderId !== folderId);
+  const minds = mindsChanged
+    ? state.minds.map((mind) => (moving.has(mind.id) ? { ...mind, folderId } : mind))
+    : (state.minds as Mind[]);
   if (!state.library || documentIds.length === 0) return { minds, library: state.library };
   const current = new Map(state.library.assignments.map((each) => [each.documentId, each]));
   const changed = new Map<string, DocumentGroupAssignment>(

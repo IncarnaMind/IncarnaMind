@@ -149,6 +149,7 @@ test("2,000-Document Library mutations show within 100 ms p95 while 200 files ar
     const byAction = {
       open: [] as InputToPaint[],
       rename: [] as InputToPaint[],
+      renameLive: [] as InputToPaint[],
       move: [] as InputToPaint[],
       delete: [] as InputToPaint[],
       undo: [] as InputToPaint[],
@@ -216,6 +217,24 @@ test("2,000-Document Library mutations show within 100 ms p95 while 200 files ar
       });
     }
 
+    // Unheld renames: the core replies at once and background refreshes run beside the paint.
+    for (let turn = 0; turn < 4; turn++) {
+      const { key, row } = await documentRow(window, turn + 2);
+      const renamed = `Live ${turn + 1} ${Date.now() % 10000}`;
+      await row.locator("[data-row-main]").focus();
+      await window.keyboard.press("F2");
+      const field = window.getByTestId("all-rename");
+      await expect(field).toBeFocused();
+      await field.fill(renamed);
+      byAction.renameLive.push(
+        await measureInputToPaint(window, () => window.keyboard.press("Enter"), {
+          selector: `${rowSelector(key)} [data-testid="all-open"]`,
+          count: 1,
+          text: renamed,
+        }),
+      );
+    }
+
     const { key: delKey, row: delRow } = await documentRow(window, 1);
     const delName = (await delRow.getByTestId("all-open").textContent()) ?? "";
     await delRow.locator("[data-row-main]").focus();
@@ -263,10 +282,11 @@ test("2,000-Document Library mutations show within 100 ms p95 while 200 files ar
     );
     // A wait built into an action shows in every turn; one a busy runner adds doesn't.
     for (const [action, took] of Object.entries(byAction)) {
+      const limit = action === "renameLive" ? 75 : BUDGET_MS;
       expect(
         Math.min(...took.map((each) => each.wallMs)),
         `${action}, input to painted change by the clock, in its quickest turn`,
-      ).toBeLessThanOrEqual(BUDGET_MS);
+      ).toBeLessThanOrEqual(limit);
     }
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     await expect(window.getByTestId("action-problem")).toHaveCount(0);

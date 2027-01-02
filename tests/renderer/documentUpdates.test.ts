@@ -153,6 +153,14 @@ describe("applying gathered assignments to the Library", () => {
   test("with nothing to change, the snapshot is the same object", () => {
     expect(applyAssignments(library, new Map())).toBe(library);
   });
+
+  test("identical upserted documents and assignments keep the same references", () => {
+    const a = doc("a", 1);
+    const b = doc("b", 2);
+    const list = [a, b];
+    expect(applyDocumentChanges(list, new Map([["a", { ...a }]]), new Set())).toBe(list);
+    expect(applyAssignments(library, new Map([["a", assignment("a")]]))).toBe(library);
+  });
 });
 
 describe("gathering the core's events", () => {

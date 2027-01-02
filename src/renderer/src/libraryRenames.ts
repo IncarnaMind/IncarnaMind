@@ -7,6 +7,7 @@ import type { Document } from "../../core/api";
 import { displayName } from "../../shared/documentNames";
 import { mindName } from "../../shared/naming";
 import { core } from "./core";
+import { sameDocument } from "./documentUpdates";
 import {
   activeActionPlace,
   createMutationControl,
@@ -27,32 +28,39 @@ export interface LibraryMutationHost {
   refuseIfDeleted(folderIds: readonly string[], names: ReadonlyMap<string, string>): void;
 }
 
-const upsertDoc = (documents: Document[], item: Document) =>
-  documents.some((each) => each.id === item.id)
-    ? documents.map((each) => (each.id === item.id ? item : each))
-    : [item, ...documents];
+const upsertDoc = (documents: Document[], item: Document) => {
+  const existing = documents.find((each) => each.id === item.id);
+  if (!existing) return [item, ...documents];
+  if (sameDocument(existing, item)) return documents;
+  return documents.map((each) => (each.id === item.id ? item : each));
+};
 
 const setDocName = (host: LibraryMutationHost, id: string, name: string) =>
-  host.set((state) => ({
-    documents: state.documents.map((each) => (each.id === id ? { ...each, name } : each)),
-  }));
+  host.set((state) => {
+    if (!state.documents.some((each) => each.id === id && each.name !== name)) return state;
+    return {
+      documents: state.documents.map((each) => (each.id === id ? { ...each, name } : each)),
+    };
+  });
 
 const setMindTitle = (host: LibraryMutationHost, id: string, title: string) =>
-  host.set((state) => ({
-    minds: state.minds.map((each) => (each.id === id ? { ...each, title } : each)),
-  }));
+  host.set((state) => {
+    if (!state.minds.some((each) => each.id === id && each.title !== title)) return state;
+    return {
+      minds: state.minds.map((each) => (each.id === id ? { ...each, title } : each)),
+    };
+  });
 
 const setFolderName = (host: LibraryMutationHost, id: string, name: string) =>
-  host.set((state) =>
-    state.library
-      ? {
-          library: {
-            ...state.library,
-            groups: state.library.groups.map((each) => (each.id === id ? { ...each, name } : each)),
-          },
-        }
-      : {},
-  );
+  host.set((state) => {
+    if (!state.library?.groups.some((each) => each.id === id && each.name !== name)) return state;
+    return {
+      library: {
+        ...state.library,
+        groups: state.library.groups.map((each) => (each.id === id ? { ...each, name } : each)),
+      },
+    };
+  });
 
 /** Optimistically renames a Document; Undo/Redo apply at once too. */
 export async function optimisticRenameDocument(
@@ -75,8 +83,14 @@ export async function optimisticRenameDocument(
   const showBefore = () => setDocName(host, id, before());
   const landed = (document: Document) => {
     host.flushDocumentUpdates();
-    host.set((state) => ({ documents: upsertDoc(state.documents, document) }));
-    reapplyPendingOverlays();
+    let changed = false;
+    host.set((state) => {
+      const next = upsertDoc(state.documents, document);
+      if (next === state.documents) return state;
+      changed = true;
+      return { documents: next };
+    });
+    if (changed) reapplyPendingOverlays("documents");
   };
   const step = changeStep(control, {
     said: (t) => t("object.renamed", { name: displayName({ name: after }) }),
@@ -85,6 +99,7 @@ export async function optimisticRenameDocument(
     showAfter,
     sendBefore: async () => landed(await core.renameDocument(id, before())),
     sendAfter: async () => landed(await core.renameDocument(id, after)),
+    overlayScopes: ["documents"],
   });
 
   const result = await mutate({
@@ -95,6 +110,7 @@ export async function optimisticRenameDocument(
       useUndo.getState().push(step);
     },
     overlay: showAfter,
+    overlayScopes: ["documents"],
     revert: showBefore,
     call: () => core.renameDocument(id, name),
     problem: (error) =>
@@ -134,6 +150,7 @@ export async function optimisticRenameMind(
     showAfter,
     sendBefore: () => core.renameMind(id, before()),
     sendAfter: () => core.renameMind(id, after),
+    overlayScopes: ["minds"],
   });
 
   const result = await mutate({
@@ -144,6 +161,7 @@ export async function optimisticRenameMind(
       useUndo.getState().push(step);
     },
     overlay: showAfter,
+    overlayScopes: ["minds"],
     revert: showBefore,
     call: () => core.renameMind(id, title),
     problem: (error) => mutationProblem(place, error, () => optimisticRenameMind(host, id, title)),
@@ -186,6 +204,7 @@ export async function optimisticRenameFolder(
     showAfter,
     sendBefore: () => send(before()),
     sendAfter: () => send(trimmed),
+    overlayScopes: ["library"],
   });
 
   // Its Undo takes the new Folder away: the core has it named, or refused the name, by then.
@@ -223,6 +242,7 @@ export async function optimisticRenameFolder(
       }
     },
     overlay: showAfter,
+    overlayScopes: ["library"],
     revert: showBefore,
     call: () =>
       core.updateLibraryGroup(folderId, { name: trimmed, description: folder.description }),
