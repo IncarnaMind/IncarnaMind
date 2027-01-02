@@ -1014,21 +1014,44 @@ describe("Undo/Redo of a refused column beside an AI waiting row", () => {
           }
 
           ctx.undo.redo();
-          const expectedWidth = typeInPad ? 6 : 5;
-          expect(
-            noteTableWidths(ctx.client),
-            `protectFirst=${protectFirst} typeInPad=${typeInPad}`,
-          ).toEqual([expectedWidth, expectedWidth, expectedWidth, expectedWidth]);
-          const row3 = noteTableRows(ctx.client)[3] ?? [];
-          expect(row3.join(" ")).toContain(protectFirst ? "44 mine" : "45 mine");
-          expect(row3.join(" ")).toContain(protectFirst ? "45" : "44");
-          if (typeInPad) {
-            expect(noteTableRows(ctx.client)[0]?.join(" ")).toContain("pad-note");
-          } else {
+          const label = `protectFirst=${protectFirst} typeInPad=${typeInPad}`;
+          const expectedHead = typeInPad
+            ? ["Item", "2024", "2025", "pad-note", "C4", "C5"]
+            : ["Item", "2024", "2025", "C4", "C5"];
+          const expectedAi = typeInPad
+            ? [
+                "East",
+                "30",
+                "36",
+                "",
+                protectFirst ? "44 mine" : "44",
+                protectFirst ? "45" : "45 mine",
+              ]
+            : [
+                "East",
+                "30",
+                "36",
+                protectFirst ? "44 mine" : "44",
+                protectFirst ? "45" : "45 mine",
+              ];
+          expect(noteTableRows(ctx.client)[0], label).toEqual(expectedHead);
+          expect(noteTableRows(ctx.client)[3], label).toEqual(expectedAi);
+          expect(noteTableWidths(ctx.client), label).toEqual(
+            Array.from({ length: 4 }, () => expectedHead.length),
+          );
+
+          if (!typeInPad) {
             ctx.undo.undo();
-            expect(noteTableWidths(ctx.client)).toEqual([4, 4, 4, 4]);
+            expect(noteTableWidths(ctx.client), `${label} undo2`).toEqual([4, 4, 4, 4]);
+            expect(noteTableRows(ctx.client)[3], `${label} undo2`).toEqual([
+              "East",
+              "30",
+              "36",
+              protectFirst ? "44 mine" : "45 mine",
+            ]);
             ctx.undo.redo();
-            expect(noteTableWidths(ctx.client)).toEqual([5, 5, 5, 5]);
+            expect(noteTableRows(ctx.client)[0], `${label} redo2`).toEqual(expectedHead);
+            expect(noteTableRows(ctx.client)[3], `${label} redo2`).toEqual(expectedAi);
           }
         } finally {
           ctx.core.close();
@@ -1036,6 +1059,81 @@ describe("Undo/Redo of a refused column beside an AI waiting row", () => {
       }
     }
   }, 45_000);
+
+  test("three-column partial Undo with one retained and one deleted padding column aligns every cell on Redo", async () => {
+    const ctx = await openWordTable(wordTable(BASE_ROWS) + paragraph("After."));
+    try {
+      editMind(ctx.client, (blocks) => {
+        const tbl = blocks.find((b) => b.type === "table");
+        const vals = [
+          ["C4", "C5", "C6"],
+          ["14", "15", "16"],
+          ["24", "25", "26"],
+        ];
+        tbl?.content?.forEach((row, r) => {
+          const header = row.content?.[0]?.type === "tableHeader";
+          row.content = [
+            ...(row.content ?? []),
+            ...(vals[r] ?? []).map((v) => makeCell(v, header)),
+          ];
+        });
+        return blocks;
+      });
+      suggestTable(ctx.client, [
+        ["Item", "2024", "2025", "C4", "C5", "C6"],
+        ["North", "10", "12", "14", "15", "16"],
+        ["South", "20", "24", "24", "25", "26"],
+        ["East", "30", "36", "44", "45", "46"],
+      ]);
+      // Protect the first two new AI cells (cols 3 and 4); leave col 5 untouched AI.
+      ctx.client.doc.transact(() => {
+        const sugRow = atIndex(yRows(yTable(ctx.client)), 3, "suggested row");
+        for (const colIdx of [3, 4]) {
+          const cell = atIndex(yCells(sugRow), colIdx, `cell ${colIdx}`);
+          const para = cell.toArray()[0] as Y.XmlElement;
+          const text = para.toArray()[0] as Y.XmlText;
+          text.insert(text.length, " mine", { [GENERATED_MARK]: null });
+        }
+      }, "agent");
+
+      ctx.undo.undo();
+      expect(noteTableWidths(ctx.client)).toEqual([5, 5, 5, 5]);
+      expect(noteTableRows(ctx.client)[3]).toEqual(["East", "30", "36", "44 mine", "45 mine"]);
+
+      // Type into ONLY the first base-row padding cell (col 3); leave col 4 padding empty.
+      ctx.client.doc.transact(() => {
+        const row0 = atIndex(yRows(yTable(ctx.client)), 0, "row 0");
+        const pad = atIndex(yCells(row0), 3, "first pad");
+        const para = pad.toArray()[0] as Y.XmlElement;
+        const text = new Y.XmlText();
+        para.insert(0, [text]);
+        text.insert(0, "pad1");
+      }, "agent");
+
+      ctx.undo.redo();
+      expect(noteTableWidths(ctx.client)).toEqual([7, 7, 7, 7]);
+      expect(noteTableRows(ctx.client)[0]).toEqual([
+        "Item",
+        "2024",
+        "2025",
+        "pad1",
+        "C4",
+        "C5",
+        "C6",
+      ]);
+      expect(noteTableRows(ctx.client)[3]).toEqual([
+        "East",
+        "30",
+        "36",
+        "",
+        "44 mine",
+        "45 mine",
+        "46",
+      ]);
+    } finally {
+      ctx.core.close();
+    }
+  }, 25_000);
 
   test("Redo skipping an obsolete stack item still pads an accepted AI row", async () => {
     const ctx = await openWordTable(

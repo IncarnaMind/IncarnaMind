@@ -180,6 +180,17 @@ function applyRemovals(
   }, "agent");
 }
 
+function cellVisualCol(table: Y.XmlElement, row: Y.XmlElement, cell: Y.XmlElement): number {
+  const r = xmlChildren(table).indexOf(row);
+  if (r < 0) return -1;
+  const c = xmlChildren(row).indexOf(cell);
+  if (c < 0) return -1;
+  return layoutGrid(gridOf(table)).starts[r]?.[c] ?? -1;
+}
+
+const rebaseCol = (col: number, deleted: readonly number[]) =>
+  col - deleted.filter((d) => d < col).length;
+
 function applyRestorations(
   doc: Y.Doc,
   incoming: StackMemory | undefined,
@@ -196,18 +207,48 @@ function applyRestorations(
     byRow.set(each.row, list);
   }
   doc.transact(() => {
+    const deletedPadsByTable = new Map<Y.XmlElement, number[]>();
+    const retainedPadsByTable = new Map<Y.XmlElement, number[]>();
+    const toDeletePads: { row: Y.XmlElement; cell: Y.XmlElement }[] = [];
     for (const pad of incoming?.pads ?? []) {
       if (plans.get(pad.table)?.kind !== "restore" || !isLive(doc, pad.table)) continue;
       const live = pad.cells.filter(
         ({ row, cell }) => isLive(doc, row) && isLive(doc, cell) && cell.parent === row,
       );
-      if (live.length === 0 || live.some(({ cell }) => cellProtected(cell))) continue;
-      for (const { row, cell } of live) {
-        const idx = row.toArray().indexOf(cell);
-        if (idx >= 0) row.delete(idx, 1);
+      if (live.length === 0) continue;
+      const first = live[0] as { row: Y.XmlElement; cell: Y.XmlElement };
+      const col = cellVisualCol(pad.table, first.row, first.cell);
+      const target = live.some(({ cell }) => cellProtected(cell))
+        ? retainedPadsByTable
+        : deletedPadsByTable;
+      if (col >= 0) target.set(pad.table, [...(target.get(pad.table) ?? []), col]);
+      if (target === deletedPadsByTable) toDeletePads.push(...live);
+    }
+    for (const { row, cell } of toDeletePads) {
+      const idx = row.toArray().indexOf(cell);
+      if (idx >= 0) row.delete(idx, 1);
+    }
+    const effectiveColsOf = (table: Y.XmlElement, cols: readonly number[]) => {
+      const deleted = deletedPadsByTable.get(table) ?? [];
+      return deleted.length === 0 ? [...cols] : cols.map((c) => rebaseCol(c, deleted));
+    };
+    const retainedColsOf = (table: Y.XmlElement) => {
+      const deleted = deletedPadsByTable.get(table) ?? [];
+      return (retainedPadsByTable.get(table) ?? [])
+        .map((c) => rebaseCol(c, deleted))
+        .sort((a, b) => a - b);
+    };
+    // Insert empty counterparts for any retained base-row padding columns before restoring stashed
+    // cells so protected AI-row cells shift right to stay aligned under their restored headings.
+    for (const [table, plan] of restorePlans) {
+      const retained = retainedColsOf(table);
+      if (retained.length === 0) continue;
+      const rows = xmlChildren(table);
+      for (const row of rows) {
+        if (plan.editedRows.has(row) || !isInsertRow(row)) continue;
+        for (const col of retained) insertCellAtCol(table, row, col, () => emptyCellOf(row));
       }
     }
-    const restoredIndicesByRow = new Map<Y.XmlElement, Set<number>>();
     for (const [row, items] of byRow) {
       const table = items[0]?.table;
       const plan = table ? plans.get(table) : undefined;
@@ -220,21 +261,19 @@ function applyRestorations(
       )
         continue;
       if (plan.editedRows.has(row) || items.length > plan.cols.length) continue;
-      const ordered = [...items].sort((a, b) => a.col - b.col);
-      const restoredIndices = new Set<number>();
+      const effectiveCols = effectiveColsOf(table, plan.cols);
+      const ordered = [...items].sort((a, b) => a.colIndex - b.colIndex);
       for (const each of ordered) {
         const r = xmlChildren(table).indexOf(row);
         if (r < 0) break;
         const { widths } = layoutGrid(gridOf(table));
         if ((widths[r] ?? 0) >= Math.max(...widths)) break;
-        const col = plan.cols[each.colIndex] ?? each.col;
+        const col = effectiveCols[each.colIndex] ?? each.col;
         const created = insertCellAtCol(table, row, col, () =>
           isInsertRow(row) ? new Y.XmlElement(each.snapshot.name) : emptyCellOf(row),
         );
         if (created && isInsertRow(row)) populateXmlElement(created, each.snapshot);
-        restoredIndices.add(each.colIndex);
       }
-      restoredIndicesByRow.set(row, restoredIndices);
     }
     for (const [table, plan] of restorePlans) {
       const rows = xmlChildren(table);
@@ -244,14 +283,12 @@ function applyRestorations(
       );
       const baseWidth = baseWidths[0] ?? 0;
       if (baseWidths.length === 0 || !baseWidths.every((w) => w === baseWidth)) continue;
+      const effectiveCols = effectiveColsOf(table, plan.cols);
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r] as Y.XmlElement;
         if (plan.editedRows.has(row) || !isInsertRow(row)) continue;
-        const done = restoredIndicesByRow.get(row);
-        const missingCols = done ? plan.cols.filter((_, idx) => !done.has(idx)) : plan.cols;
-        if (missingCols.length === 0 || (widths[r] ?? 0) + missingCols.length !== baseWidth)
-          continue;
-        for (const col of missingCols) insertCellAtCol(table, row, col, () => emptyCellOf(row));
+        if ((widths[r] ?? 0) + effectiveCols.length !== baseWidth) continue;
+        for (const col of effectiveCols) insertCellAtCol(table, row, col, () => emptyCellOf(row));
       }
     }
   }, "agent");
