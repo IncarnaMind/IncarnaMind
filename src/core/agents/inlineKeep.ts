@@ -74,12 +74,14 @@ export function inlineNodeKey(
 
 /**
  * True when `text` contains a chart fence or any Markdown picture that does not match the
- * paragraph's own existing inline `"image"` nodes in order (by exact alt and source).
+ * paragraph's own existing inline `"image"` nodes. In-place rewrites require matching in order;
+ * multi-Block replacements (`allowReordered`) allow existing pictures in any order.
  */
 export function hasExtraInlineVisual(
   element: Y.XmlElement,
   text: string,
   inTable = false,
+  allowReordered = false,
 ): boolean {
   if (CHART_FENCE_LINE.test(text)) return true;
   const sent = holdPictures(text).pictures;
@@ -91,21 +93,17 @@ export function hasExtraInlineVisual(
     }
   }
   if (sent.length > existing.length) return true;
+  const matches = (candidate: string, raw: string) =>
+    candidate === raw || legacyPictureOf(candidate) === raw;
+  const remaining = allowReordered ? [...existing] : existing;
   let cursor = 0;
   for (const picture of sent) {
-    let matched = false;
-    while (cursor < existing.length) {
-      const candidate = existing[cursor];
-      cursor += 1;
-      if (
-        candidate !== undefined &&
-        (candidate === picture.raw || legacyPictureOf(candidate) === picture.raw)
-      ) {
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) return true;
+    const at = remaining.findIndex(
+      (candidate, i) => (allowReordered || i >= cursor) && matches(candidate, picture.raw),
+    );
+    if (at < 0) return true;
+    if (allowReordered) remaining.splice(at, 1);
+    else cursor = at + 1;
   }
   return false;
 }

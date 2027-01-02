@@ -2472,11 +2472,16 @@ function writeChanges(
       continue;
     }
     const inAnyTable = enclosingTable(element) !== null || enclosingComparison(element) !== null;
+    const replacesWhole =
+      change.kind === "rewrite" &&
+      !paragraph.chosen &&
+      element.parent === blocks &&
+      holdsOtherBlocks(change.text);
     // A paragraph's rewrite is its words: a picture, a chart or a tab is a Block of its own, added.
     if (
       change.kind === "rewrite" &&
       (holdsTab(change.text) ||
-        (options.visuals && hasExtraInlineVisual(element, change.text, inAnyTable)))
+        (options.visuals && hasExtraInlineVisual(element, change.text, inAnyTable, replacesWhole)))
     ) {
       throw new ChangeRefused("agents.propose.visualAdded", paragraph.name);
     }
