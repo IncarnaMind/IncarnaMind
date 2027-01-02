@@ -77,9 +77,11 @@ export function apiFilesAgents(
       heldLinked = null;
       return item;
     },
-    openDocumentFile: async (documentId) => {
-      const file = await documents.openFile(documentId);
-      return { ...file, stream: viewing.watch(file.document.id, file.stream) };
+    openDocumentFile: async (documentId, options) => {
+      const file = await documents.openFile(documentId, options);
+      return options?.preview
+        ? file
+        : { ...file, stream: viewing.watch(file.document.id, file.stream) };
     },
     openDocumentImage: (documentId, path) => documents.openImage(documentId, path),
     readCellNumber: (documentId, sheet, ref) => documents.cellNumber(documentId, sheet, ref),

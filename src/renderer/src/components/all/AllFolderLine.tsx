@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { LibraryGroup } from "../../../../core/api";
-import { useAllView } from "../../allView";
 import { useDropTarget } from "../../dragDrop";
 import { folderTarget } from "../../folderDrag";
 import { useT } from "../../i18n";
@@ -11,9 +10,10 @@ import { isMoveToKey } from "../../treeKeys";
 import { typesText } from "../../undo";
 import { useRename } from "../../useRename";
 import { InlineName } from "../InlineName";
-import { CloseLineIcon, FolderLineIcon, LockLineIcon } from "../icons";
+import { LockLineIcon } from "../icons";
 import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
 import { dropIntoClass } from "../sidebarRows";
+import { AllCrumb } from "./AllCrumb";
 import { FolderForm } from "./FolderForm";
 import { AllFolderNewNote, LinkedFolderState } from "./LinkedFolderState";
 
@@ -78,26 +78,29 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
           event.preventDefault();
           openMoveTo();
         }}
-        className={`mb-3 flex h-8 items-center gap-2 rounded-sm text-ui text-ink ${drop.over ? dropIntoClass : ""}`}
+        className={`mb-2.5 flex min-h-[30px] items-center gap-2 rounded-sm text-ui text-ink ${drop.over ? dropIntoClass : ""}`}
       >
-        <FolderLineIcon aria-hidden="true" className="shrink-0 text-ink-meta" />
+        <AllCrumb />
         {rename.renaming ? (
           <InlineName
             value={folder.name}
             label={t("folder.renameLabel", { name: folder.name })}
             testId="folder-rename-field"
+            className="min-w-0 flex-1 rounded-sm border border-accent bg-sheet px-1 font-sans text-heading font-semibold text-ink outline-none"
             {...rename.field(commit)}
           />
         ) : (
-          <button
-            type="button"
-            {...rename.nameProps}
-            data-row-main
-            data-testid="all-folder-name"
-            className="min-w-0 truncate rounded-sm text-left"
-          >
-            {name}
-          </button>
+          <h1 className="flex min-w-0 items-center">
+            <button
+              type="button"
+              {...rename.nameProps}
+              data-row-main
+              data-testid="all-folder-name"
+              className="min-w-0 truncate rounded-sm text-left font-sans text-heading font-semibold"
+            >
+              {name}
+            </button>
+          </h1>
         )}
         {linked && <LinkedFolderState linked={linked} />}
         {folder.keepInside === true && (
@@ -111,7 +114,6 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
             <LockLineIcon className="text-ink-meta" />
           </span>
         )}
-        <AllFolderNewNote scopeFolderId={folder.id} />
         <ObjectMenu
           target={object}
           label={t("folder.more", { name: folder.name })}
@@ -120,16 +122,9 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
             "folder.moveTo": openMoveTo,
           }}
         />
-        <button
-          type="button"
-          data-testid="all-folder-clear"
-          aria-label={t("all.filterSort.clear")}
-          title={t("all.filterSort.clear")}
-          onClick={() => useAllView.getState().clearFilters()}
-          className="flex size-6 items-center justify-center rounded-sm text-ink-meta hover:bg-hover hover:text-ink"
-        >
-          <CloseLineIcon />
-        </button>
+        <span className="ml-auto flex shrink-0">
+          <AllFolderNewNote scopeFolderId={folder.id} />
+        </span>
       </div>
       {editing && <FolderForm group={folder} close={() => setEditing(false)} className="mb-4" />}
     </>

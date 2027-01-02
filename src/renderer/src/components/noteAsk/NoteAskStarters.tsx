@@ -65,7 +65,7 @@ export function NoteAskStarters({
                 kind: "transcript",
                 writeNotesShown: footShown && meeting?.fill?.state === "own-ai",
               }
-            : { kind: "documents", count },
+            : { kind: "documents", count: meeting ? 0 : count },
         );
   // Gone at the press, before its request is in the list: a second press would send it again.
   const [pressed, setPressed] = useState<string | null>(null);

@@ -272,10 +272,10 @@ afterEach(async () => {
 
 describe("AllItems Check states, per-kind marks, and loose Folder cells (#4169)", () => {
   test.each([
-    ["grid", "en", "Checking 3 of 12", "Checked", "2 to look at"],
-    ["list", "en", "Checking 3 of 12", "Checked", "2 to look at"],
-    ["grid", "zh-CN", "正在核对 3/12", "已核对", "2 处需要看"],
-    ["list", "zh-CN", "正在核对 3/12", "已核对", "2 处需要看"],
+    ["grid", "en", "Checking 3 of 12", "Checked", "2 need a look"],
+    ["list", "en", "Checking 3 of 12", "Checked", "2 need a look"],
+    ["grid", "zh-CN", "正在核对 3/12", "已核对", "2 处需要留意"],
+    ["list", "zh-CN", "正在核对 3/12", "已核对", "2 处需要留意"],
   ] as const)(
     "%s (%s): never-checked has no chip; Checking, Checked, and look render with check tones and per-kind marks",
     async (mode, language, checkingText, checkedText, lookText) => {

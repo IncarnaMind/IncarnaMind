@@ -31,10 +31,12 @@ export function ClaimOutline({
   id,
   layer,
   rangeOf,
+  state,
 }: {
   editor: Editor;
   /** The open card's mark (`markKeyOf`). */
   id?: string;
+  state?: string;
   rangeOf?(): { from: number; to: number; node?: true } | null;
   /** The margin layer, whose top left corner the boxes are measured from. */
   layer: HTMLElement;
@@ -164,6 +166,7 @@ export function ClaimOutline({
       // biome-ignore lint/suspicious/noArrayIndexKey: outline lines reuse DOM nodes as a sentence shifts vertically (#3943).
       key={index}
       data-testid="claim-outline"
+      data-check={state}
       aria-hidden="true"
       className="claim-outline"
       style={{

@@ -31,8 +31,8 @@ export const messages = {
   "versions.actor.web.saved": "Saved web page",
   "versions.check.checked": "Checked",
   "versions.check.unchecked": "Not checked",
-  "versions.check.issues.one": "{count} to look at",
-  "versions.check.issues.other": "{count} to look at",
+  "versions.check.issues.one": "1 needs a look",
+  "versions.check.issues.other": "{count} need a look",
   "versions.readOnly.footer":
     "Older versions keep only their text — you can read them, not put them back.",
   "versions.bar.viewing": "Viewing {version}",

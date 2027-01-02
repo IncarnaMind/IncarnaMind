@@ -323,10 +323,12 @@ describe("The key form's Model list (#890)", () => {
       "claude-opus-4-8",
       "claude-opus-5",
       "claude-opus-5-5",
+      "claude-opus-5-6",
       "claude-sonnet-4-5-20250929",
       "claude-sonnet-4-6",
       "claude-sonnet-5",
       "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
     ]);
     const settings = await settingsMenu("anthropic", "claude-haiku-5-5");
     const names = (ids: string[]) => ids.map((id) => modelName(id, { kind: "anthropic" }));
