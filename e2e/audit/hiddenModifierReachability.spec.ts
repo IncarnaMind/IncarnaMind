@@ -31,7 +31,18 @@ test("modified Backspace beside a hidden original", async ({ browserName: _brows
           (event) => {
             const input = event as InputEvent;
             const key = event as KeyboardEvent;
-            const row = { type, key: key.key, inputType: input.inputType, prevented: false };
+            const ranges = input.getTargetRanges?.().map((range) => ({
+              from: page.editor.view.posAtDOM(range.startContainer, range.startOffset),
+              to: page.editor.view.posAtDOM(range.endContainer, range.endOffset),
+            }));
+            const row = {
+              type,
+              key: key.key,
+              inputType: input.inputType,
+              selection: page.editor.state.selection.toJSON(),
+              ranges,
+              prevented: false,
+            };
             page.deleteEvents.push(row);
             queueMicrotask(() => {
               row.prevented = event.defaultPrevented;
@@ -45,6 +56,7 @@ test("modified Backspace beside a hidden original", async ({ browserName: _brows
           page.deleteEvents.push({
             type: "transaction",
             meta: Object.keys((transaction as unknown as { meta: Record<string, unknown> }).meta),
+            steps: transaction.steps.map((step) => step.toJSON()),
           });
       });
     });
