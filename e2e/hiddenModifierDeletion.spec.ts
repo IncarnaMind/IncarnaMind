@@ -506,3 +506,74 @@ for (const language of ["en", "zh-CN"] as const)
         for (const folder of [data, home]) await removeDataFolder(folder);
       }
     });
+
+test("ordinary boundary controls on macOS", async () => {
+  test.skip(process.platform !== "darwin");
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    for (const language of ["en", "zh-CN"] as const) {
+      const { setLanguage } = await import("./app");
+      await setLanguage(window, language);
+      for (const [place, key] of [
+        ["paragraph", "Meta+Delete"],
+        ["list", "Control+d"],
+      ] as const) {
+        const words = WORDS[language];
+        const id = await seedNote(window, `Ordinary ${place}`, (_doc, blocks) => {
+          const paragraphs = [
+            plainParagraph("Before the change.", "before"),
+            plainParagraph(words.shown, "changed"),
+            plainParagraph("After the change.", "after"),
+          ];
+          blocks.push(
+            place === "list"
+              ? [
+                  mindNode(
+                    "bulletList",
+                    { id: "list" },
+                    paragraphs.map((paragraph) => mindNode("listItem", {}, [paragraph])),
+                  ),
+                ]
+              : paragraphs,
+          );
+        });
+        await openFromAllByKey(window, `mind:${id}`);
+        const editor = frontMind(window).getByTestId("mind-editor");
+        const paragraph = editor.locator('[data-id="changed"]');
+        await paragraph.scrollIntoViewIfNeeded();
+        const box = await paragraph.boundingBox();
+        if (!box) throw new Error("The ordinary paragraph is not visible.");
+        await window.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+        await expect
+          .poll(() =>
+            editor.evaluate(
+              (dom) =>
+                (dom as unknown as { editor: Editor }).editor.state.selection.$head.parentOffset,
+            ),
+          )
+          .toBe(words.shown.length);
+        await editor.evaluate((dom) => {
+          const note = (dom as unknown as { editor: Editor }).editor;
+          const plugin = note.state.plugins.find(
+            (p) => (p as unknown as { key: string }).key === "y-undo$",
+          );
+          plugin?.getState(note.state)?.undoManager.clear();
+        });
+        const before = await savedCompositionNote(window, id);
+        await window.keyboard.press(key);
+        const after = await savedCompositionNote(window, id);
+        console.log("ORDINARY_BOUNDARY", JSON.stringify({ language, place, key, before, after }));
+        for (const text of [words.shown, "Before the change.", "After the change."])
+          expect(JSON.stringify(after)).toContain(text);
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => savedCompositionNote(window, id)).toEqual(before);
+      }
+    }
+  } finally {
+    await app.close();
+    for (const folder of [data, home]) await removeDataFolder(folder);
+  }
+});
