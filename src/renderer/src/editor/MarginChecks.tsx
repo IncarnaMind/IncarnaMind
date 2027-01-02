@@ -65,7 +65,13 @@ import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import { claimAtLivePlace } from "./liveClaim";
 import type { LiveBoxRead } from "./marginHeightShift";
-import { collectClaimSpans, endsInText, readClaimLiveBox, spanEndBox } from "./marginLiveBox";
+import {
+  collectClaimSpans,
+  endsInText,
+  readClaimLiveBox,
+  spanEndBox,
+  spanInSentence,
+} from "./marginLiveBox";
 import { useMarginMarkFocus } from "./marginMarkFocus";
 import {
   endOfSentence,
@@ -883,14 +889,16 @@ export function MarginChecks({
             !duplicateIds?.has(claim.check.id)
           ) {
             const span = spansById.get(claim.check.id);
-            if (span && folded && claim.to === claim.sentence.to && endsInText(editor, claim)) {
-              coords = spanEndBox(span);
-              if (coords) measuredSpan = span;
-            } else if (span && !folded && claim.from === claim.sentence.from) {
-              const first = span.getClientRects()[0];
-              if (first && first.width > 1 && first.height > 1) {
-                coords = { top: first.top, bottom: first.bottom, at: first.left };
-                measuredSpan = span;
+            if (span && spanInSentence(editor, span, claim)) {
+              if (folded && claim.to === claim.sentence.to && endsInText(editor, claim)) {
+                coords = spanEndBox(span);
+                if (coords) measuredSpan = span;
+              } else if (!folded && claim.from === claim.sentence.from) {
+                const first = span.getClientRects()[0];
+                if (first && first.width > 1 && first.height > 1) {
+                  coords = { top: first.top, bottom: first.bottom, at: first.left };
+                  measuredSpan = span;
+                }
               }
             }
           }
