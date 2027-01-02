@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 0
 
       - name: Audit agent and MCP configurations
-        uses: vovanmix-oss/agent-config-guard@v1
+        uses: vovanmix-oss/agent-config-guard@dc0296e8ed4e97e0cf1a70acaca44105f1dd4f82 # v1
         with:
           path: '.'
           fail-on: 'error'
@@ -56,7 +56,7 @@ jobs:
 
       - name: Audit lockfile supply-chain diffs
         if: steps.base_lock.outputs.head != ''
-        uses: vovanmix-oss/lockguard-ci@v1
+        uses: vovanmix-oss/lockguard-ci@79f3653a077d6fcbfdd64715b937a10b0ef45e39 # v1
         with:
           head-lockfile: ${{ steps.base_lock.outputs.head }}
           base-lockfile: ${{ steps.base_lock.outputs.base }}
