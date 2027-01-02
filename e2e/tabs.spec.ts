@@ -669,12 +669,6 @@ test("the empty page offers the same starting buttons as Home and switches the p
     await expect(page.getByTestId("empty-page-new-menu")).toHaveClass(/\bbg-ink\b/);
     await captureSet("empty-page-docs");
 
-    // Link a folder… runs the same preview-and-link flow as Home.
-    await confirmLink(
-      await previewLink(app, window, linked, page.getByTestId("empty-page-link-folder")),
-    );
-    await expectReadyDocuments(window, 2);
-
     // New note creates a Note and focuses the editor; closing returns to the empty page.
     await page.getByTestId("empty-page-new-mind").click();
     await expect(tabsOf(window)).toHaveCount(1);
@@ -682,6 +676,12 @@ test("the empty page offers the same starting buttons as Home and switches the p
     await window.keyboard.press("ControlOrMeta+w");
     await expect(page).toBeVisible();
     await expect(window.getByTestId("new-tab")).toBeFocused();
+
+    // Link a folder… runs the same preview-and-link flow as Home (opening All for the folder).
+    await confirmLink(
+      await previewLink(app, window, linked, page.getByTestId("empty-page-link-folder")),
+    );
+    await expectReadyDocuments(window, 2);
   } finally {
     await app.close();
     await removeDataFolder(sources);

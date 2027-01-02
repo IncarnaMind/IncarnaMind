@@ -30,7 +30,6 @@ export function StartActions({
   const newMind = commands.get("mind.new");
   const newMindKeys = newMind ? menuKeysLabel(newMind) : null;
   const iconClass = place === "home" ? "@max-[540px]/home:hidden" : undefined;
-  const prefix = place === "home" ? "home" : "empty-page";
   const newVariant = primary === "new" ? "primary" : "secondary";
 
   // A double-click's second press comes while the first Note is still being made: it makes
@@ -53,7 +52,7 @@ export function StartActions({
     >
       <button
         type="button"
-        data-testid={`${prefix}-add-files`}
+        data-testid={place === "home" ? "home-add-files" : "empty-page-add-files"}
         onClick={() => void pickDocuments()}
         className={buttonStyle(primary === "add" ? "primary" : "secondary")}
       >
@@ -62,7 +61,7 @@ export function StartActions({
       </button>
       <button
         type="button"
-        data-testid={`${prefix}-link-folder`}
+        data-testid={place === "home" ? "home-link-folder" : "empty-page-link-folder"}
         onClick={() => void addLinkedFolder()}
         className={buttonStyle("secondary")}
       >
@@ -72,7 +71,7 @@ export function StartActions({
       <span className="flex">
         <button
           type="button"
-          data-testid={`${prefix}-new-mind`}
+          data-testid={place === "home" ? "home-new-mind" : "empty-page-new-mind"}
           title={withKeys(t, t("menu.newMind"), newMindKeys)}
           onClick={() => void runNewMind()}
           className={`${buttonStyle(newVariant)} rounded-r-none`}

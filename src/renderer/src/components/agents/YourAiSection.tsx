@@ -82,6 +82,7 @@ export function YourAiSection({
   // What a Disconnect left, said until the page goes.
   const [leftBehind, setLeftBehind] = useState<ReturnType<typeof leftBehindBy>>([]);
   const [addingAnother, setAddingAnother] = useState(false);
+  const [focusCustomAcp, setFocusCustomAcp] = useState(false);
 
   const connected = settings?.pairings ?? NO_PAIRINGS;
   const repair = useAgentsNeedingRepair(connected);
@@ -260,17 +261,22 @@ export function YourAiSection({
   };
 
   const hasCustomAcp = Boolean(settings.customAcpCommand?.trim());
+  const customAcpHidden = !showClient("custom-acp");
   const customAcpRow = (
     <CustomAcpProgramRow
       settings={settings}
       folders={folders}
       canKeepKey={secretState.canKeepKey}
+      hidden={customAcpHidden}
+      focusEditOnMount={hasCustomAcp && focusCustomAcp}
+      onConfigured={() => setFocusCustomAcp(true)}
+      onFocused={() => setFocusCustomAcp(false)}
       onSecretStorageError={secretState.retry}
       onSettingsChange={setSettings}
     />
   );
-  const showConfiguredCustomAcp = hasCustomAcp && showClient("custom-acp");
-  const showUnconfiguredCustomAcp = !hasCustomAcp && showClient("custom-acp");
+  const showConfiguredCustomAcp = hasCustomAcp && !customAcpHidden;
+  const showUnconfiguredCustomAcp = !hasCustomAcp && !customAcpHidden;
 
   const connectAllRow =
     !searching && foundToConnect.length >= 2 ? (
@@ -399,11 +405,19 @@ export function YourAiSection({
             />
           )}
           {(otherConnected.length > 0 ||
-            showConfiguredCustomAcp ||
+            hasCustomAcp ||
             (switchShown && connected.length > 0) ||
             !listed ||
             (installRow && !installUnderWay)) && (
-            <SettingsGroup>
+            <SettingsGroup
+              hidden={
+                otherConnected.length === 0 &&
+                !showConfiguredCustomAcp &&
+                !(switchShown && connected.length > 0) &&
+                listed &&
+                !(installRow && !installUnderWay)
+              }
+            >
               {switchShown && connected.length > 0 && (
                 <SettingsSwitchRow
                   label={t("agents.settings.switch")}
@@ -447,7 +461,7 @@ export function YourAiSection({
                   onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
                 />
               ))}
-              {showConfiguredCustomAcp && customAcpRow}
+              {hasCustomAcp && customAcpRow}
               {!installUnderWay && installRow}
               {!listed && connectAllRow}
               {!listed && (
@@ -477,13 +491,19 @@ export function YourAiSection({
             </ProblemLine>
           )}
           {listed &&
-            clients &&
-            !clientsFailed &&
-            (connectAllRow !== null || toConnect.length > 0 || showUnconfiguredCustomAcp) && (
-              <SettingsGroup data-testid="agents-list">
-                {connectAllRow}
-                {toConnect.map(clientRow)}
-                {showUnconfiguredCustomAcp && customAcpRow}
+            (clients || clientsFailed) &&
+            (connectAllRow !== null || toConnect.length > 0 || !hasCustomAcp) && (
+              <SettingsGroup
+                data-testid="agents-list"
+                hidden={
+                  connectAllRow === null &&
+                  (clientsFailed || toConnect.length === 0) &&
+                  !showUnconfiguredCustomAcp
+                }
+              >
+                {!clientsFailed && connectAllRow}
+                {!clientsFailed && toConnect.map(clientRow)}
+                {!hasCustomAcp && customAcpRow}
               </SettingsGroup>
             )}
         </div>

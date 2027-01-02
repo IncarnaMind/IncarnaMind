@@ -48,7 +48,12 @@ async function shot(window: Page, name: string, testInfo?: TestInfo): Promise<vo
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
-async function expectFullWidthPairingRow(settings: Locator, note: string): Promise<void> {
+async function expectFullWidthPairingRow(
+  settings: Locator,
+  note: string,
+  options: { hasFolders?: boolean; singleLine?: boolean; wrappedButtons?: boolean } = {},
+): Promise<void> {
+  const { hasFolders = true, singleLine = false, wrappedButtons = false } = options;
   const row = settings.getByTestId("agent-pairing").first();
   const detail = row.getByTestId("agent-pairing-detail");
   const name = row.getByTestId("agent-pairing-name");
@@ -63,7 +68,7 @@ async function expectFullWidthPairingRow(settings: Locator, note: string): Promi
   if (!rowBox || !detailBox || !nameBox) return;
   expect(detailBox.width, `${note}: detail width > half card`).toBeGreaterThan(rowBox.width * 0.6);
   const buttons = [
-    row.getByTestId("agent-folders"),
+    ...(hasFolders ? [row.getByTestId("agent-folders")] : []),
     row.getByTestId("agent-activity-toggle"),
     row.getByTestId("agent-disconnect"),
   ];
@@ -77,6 +82,14 @@ async function expectFullWidthPairingRow(settings: Locator, note: string): Promi
     expect(detailBox.y, `${note}: detail below button`).toBeGreaterThanOrEqual(
       box.y + box.height - 1,
     );
+    if (singleLine) {
+      expect(Math.abs(box.y - nameBox.y), `${note}: button on first line`).toBeLessThan(14);
+    }
+    if (wrappedButtons) {
+      expect(box.y, `${note}: button wrapped under name`).toBeGreaterThanOrEqual(
+        nameBox.y + nameBox.height - 1,
+      );
+    }
     const overlapsName =
       box.x < nameBox.x + nameBox.width - 1 &&
       box.x + box.width > nameBox.x + 1 &&
@@ -361,7 +374,6 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
 
 // protects=with Claude Code connected and no model, Your AI holds its full-width row and Connect another AI…, which unfolds the list ending with Another program… with its search focused and without Claude Code, then the jobs that run without a model and no row to set one up (#3767); while Organize is frozen its row doesn't send the User to ask the connected AI for Suggestions (#4649); at 640 × 460 and 200% zoom nothing spills or overlaps; fails_when=the list is open, the separate custom card shows, the row's text is half width, Claude Code is offered again, Another program… isn't last, the search isn't focused, a model's row or a row to set one up shows, or Organize asks the User to go to the connected AI
 test("Claude Code connected, no model: its row, Connect another AI…, then the jobs that run without a model", async () => {
-  const testInfo = test.info();
   const window = await launch();
   await connectClaudeCode(window);
   const settings = await openSettings(window, "ai");
@@ -372,47 +384,7 @@ test("Claude Code connected, no model: its row, Connect another AI…, then the 
   await expect(settings.getByTestId("agents-list")).toHaveCount(0);
   await expect(settings.getByTestId("custom-acp-row")).toHaveCount(0);
   for (const row of MODEL_ROWS) await expect(settings.getByTestId(row), row).toHaveCount(0);
-
-  for (const [language, theme] of [
-    ["en", "light"],
-    ["zh-CN", "light"],
-    ["en", "dark"],
-    ["zh-CN", "dark"],
-  ] as const) {
-    await setLanguage(window, language);
-    await setTheme(window, theme);
-    for (const [width, height] of [
-      [1440, 900],
-      [640, 460],
-    ] as const) {
-      await setWindowSize(app as ElectronApplication, window, width, height);
-      await expectFullWidthPairingRow(
-        settings,
-        `connected ${language} ${theme} ${width}x${height}`,
-      );
-      const fits = await settings
-        .getByTestId("settings-page-ai")
-        .evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
-      expect(fits, `${language} ${width}x${height}`).toBe(true);
-      await shot(window, `ai-connected-${language}-${theme}-${width}`, testInfo);
-    }
-  }
-
-  // 200% zoom in both languages: detail text stays full width with no button overlap.
-  await setTheme(window, "light");
-  await setWindowSize(app as ElectronApplication, window, 1440, 900);
-  const browserWindow = await (app as ElectronApplication).browserWindow(window);
-  try {
-    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(2));
-    for (const language of ["en", "zh-CN"] as const) {
-      await setLanguage(window, language);
-      await expectFullWidthPairingRow(settings, `connected ${language} 200%`);
-    }
-  } finally {
-    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1));
-  }
-  await setLanguage(window, "en");
-  await setWindowSize(app as ElectronApplication, window, 1440, 900);
+  await expectFullWidthPairingRow(settings, "claude-code nested row 1440", { hasFolders: false });
   await shot(window, "ai-claude-en-1440");
 
   const another = settings.getByTestId("agents-connect-another");
@@ -425,27 +397,6 @@ test("Claude Code connected, no model: its row, Connect another AI…, then the 
   await expect(list.locator("> *").last()).toHaveAttribute("data-testid", "custom-acp-row");
   await expect(another).toHaveCount(0);
   await shot(window, "ai-claude-another-en-1440");
-
-  for (const [language, theme] of [
-    ["en", "light"],
-    ["zh-CN", "light"],
-    ["en", "dark"],
-    ["zh-CN", "dark"],
-  ] as const) {
-    await setLanguage(window, language);
-    await setTheme(window, theme);
-    for (const [width, height] of [
-      [1440, 900],
-      [640, 460],
-    ] as const) {
-      await setWindowSize(app as ElectronApplication, window, width, height);
-      await list.getByTestId("custom-acp-row").scrollIntoViewIfNeeded();
-      await shot(window, `ai-unfolded-${language}-${theme}-${width}`, testInfo);
-    }
-  }
-  await setLanguage(window, "en");
-  await setTheme(window, "light");
-  await setWindowSize(app as ElectronApplication, window, 1440, 900);
 
   await settings.getByTestId("agents-list-search").fill("Claude Code");
   await expect(settings.getByTestId("agent-pairing")).toHaveAttribute("data-name", "Claude Code");
@@ -468,6 +419,9 @@ test("Claude Code connected, no model: its row, Connect another AI…, then the 
       .click();
     const narrow = await showSettingsPage(window, "ai");
     await expect(narrow.getByTestId("agent-pairing")).toBeInViewport();
+    await expectFullWidthPairingRow(narrow, `claude-code nested ${language} 900x560`, {
+      hasFolders: false,
+    });
     const fits = await narrow
       .getByTestId("settings-page-ai")
       .evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
@@ -475,6 +429,98 @@ test("Claude Code connected, no model: its row, Connect another AI…, then the 
     await shot(window, `ai-claude-${language}-900x560`);
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("settings")).toBeHidden();
+  }
+});
+
+// protects=a connected AI row keeps name and Folders…/Activity/Disconnect on one line when wide, wraps buttons under the name at 640 × 460 and 200% zoom, keeps its details full-width underneath, and folds Another program… into Connect another AI…; fails_when=details squeeze to half width, buttons overlap text, or a separate custom card shows
+test("connected AI row stays full width at 1440, 640 × 460, and 200% zoom, with one Connect another AI… door", async () => {
+  const testInfo = test.info();
+  const launched = await launchApp(dataDir);
+  app = launched.app;
+  const { window } = launched;
+  await setWindowSize(app, window, 1440, 900);
+  await dismissChatSetup(window);
+  await acceptPlainTextKeys(window);
+  await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.setAgentsEnabled(true);
+    await bridge.connectAgent({
+      name: "Cursor",
+      client: "cursor",
+      folderIds: ["all"],
+      propose: true,
+    });
+  });
+
+  const settings = await openSettings(window, "ai");
+  await expect(settings.getByTestId("agent-pairing")).toHaveAttribute("data-name", "Cursor");
+  await expect(settings.getByTestId("agents-list")).toHaveCount(0);
+  await expect(settings.getByTestId("custom-acp-row")).toHaveCount(0);
+
+  for (const [language, theme] of [
+    ["en", "light"],
+    ["zh-CN", "light"],
+    ["en", "dark"],
+    ["zh-CN", "dark"],
+  ] as const) {
+    await setLanguage(window, language);
+    await setTheme(window, theme);
+    for (const [width, height] of [
+      [1440, 900],
+      [640, 460],
+    ] as const) {
+      await setWindowSize(app, window, width, height);
+      await expectFullWidthPairingRow(settings, `cursor ${language} ${theme} ${width}x${height}`, {
+        hasFolders: true,
+        singleLine: width === 1440,
+        wrappedButtons: width === 640 && language === "en",
+      });
+      const fits = await settings
+        .getByTestId("settings-page-ai")
+        .evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
+      expect(fits, `${language} ${width}x${height}`).toBe(true);
+      await shot(window, `ai-connected-${language}-${theme}-${width}`, testInfo);
+    }
+  }
+
+  // 200% zoom in both languages: details stay full width with no overlap.
+  await setTheme(window, "light");
+  await setWindowSize(app, window, 1440, 900);
+  const browserWindow = await app.browserWindow(window);
+  try {
+    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(2));
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await expectFullWidthPairingRow(settings, `cursor ${language} 200%`, { hasFolders: true });
+    }
+  } finally {
+    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1));
+  }
+
+  await setLanguage(window, "en");
+  await setWindowSize(app, window, 1440, 900);
+  const another = settings.getByTestId("agents-connect-another");
+  await expect(another).toHaveText("Connect another AI…");
+  await another.click();
+  const list = settings.getByTestId("agents-list");
+  await expect(list.locator("> *").last()).toHaveAttribute("data-testid", "custom-acp-row");
+
+  for (const [language, theme] of [
+    ["en", "light"],
+    ["zh-CN", "light"],
+    ["en", "dark"],
+    ["zh-CN", "dark"],
+  ] as const) {
+    await setLanguage(window, language);
+    await setTheme(window, theme);
+    for (const [width, height] of [
+      [1440, 900],
+      [640, 460],
+    ] as const) {
+      await setWindowSize(app, window, width, height);
+      await list.getByTestId("custom-acp-row").scrollIntoViewIfNeeded();
+      await shot(window, `ai-unfolded-${language}-${theme}-${width}`, testInfo);
+    }
   }
 });
 
