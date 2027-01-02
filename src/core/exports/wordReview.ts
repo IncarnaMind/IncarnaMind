@@ -311,14 +311,22 @@ export function trackBlocks(xml: string, tracking: Tracking, ids: WordIds): stri
   const text = `<x>${xml}</x>`;
   const root = parseXml(text);
   const splices: Splice[] = [];
+  const hasCellDel = (tc: XmlElement) => {
+    const tcPr = elements(tc).find((node) => node.name === "w:tcPr");
+    return tcPr !== undefined && elements(tcPr).some((node) => node.name === "w:cellDel");
+  };
   const visit = (element: XmlElement) => {
     for (const each of elements(element)) {
       if (each.name === "w:p") splices.push(...paragraphSplices(text, each, tracking, ids));
       else if (each.name === "w:tr") {
         const splice = rowSplice(each, tracking, ids);
         if (splice) splices.push(splice);
+        else if (tracking.kind === "delete") continue;
         visit(each);
-      } else if (HOLDS_BLOCKS.has(each.name)) visit(each);
+      } else if (HOLDS_BLOCKS.has(each.name)) {
+        if (each.name === "w:tc" && tracking.kind === "delete" && hasCellDel(each)) continue;
+        visit(each);
+      }
     }
   };
   visit(root);

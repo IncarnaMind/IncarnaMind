@@ -203,3 +203,13 @@ export function openMenuFromRightClick(
     window.addEventListener("pointerup", () => setTimeout(open), { once: true });
   }
 }
+
+/** Whether a popover element is currently open (safe in DOM shims that lack `:popover-open`). */
+export function isPopoverOpen(element: HTMLElement | null): boolean {
+  if (!element) return false;
+  try {
+    return element.matches(":popover-open");
+  } catch {
+    return false;
+  }
+}

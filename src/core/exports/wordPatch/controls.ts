@@ -13,8 +13,12 @@ import {
   appendInside,
   applySplices,
   endOf,
+  type Namespaces,
   parentsOf,
+  rescoped,
   type Splice,
+  scopeOf,
+  sliceOf,
   startOf,
 } from "../packagePatch/text";
 import type { AtomPlan } from "./atoms";
@@ -98,6 +102,48 @@ export const holdsOnlyText = (control: XmlElement): boolean =>
   ![...walk(contentOf(control))].some(
     (each) => PICTURES.has(each.name) || each.attrs["w:id"] !== undefined,
   );
+
+/** Tracks continuation-cell elements and moves them into the visible restart cell once one changes. */
+export function createExtraMover(
+  text: string,
+  targetScope: Namespaces,
+  parents: ReadonlyMap<XmlElement, XmlElement>,
+) {
+  const pending: { element: XmlElement; key: string | null; own: Splice[]; apart: boolean }[] = [];
+  const movedOut = new Set<string>();
+  const flush = (anchor: number, splices: Splice[]) => {
+    for (const { element, key, own, apart } of pending.splice(0)) {
+      const baseStart = startOf(element);
+      const raw = sliceOf(text, element);
+      const patched =
+        own.length === 0
+          ? raw
+          : applySplices(
+              raw,
+              own.map((s) => ({ ...s, from: s.from - baseStart, to: s.to - baseStart })),
+            );
+      const xml = rescoped(patched, scopeOf(element, parents), targetScope);
+      splices.push({ from: anchor, to: anchor, text: apart ? `<w:p/>${xml}` : xml });
+      splices.push({ from: baseStart, to: endOf(element), text: "" });
+      if (key) movedOut.add(key);
+    }
+  };
+  return {
+    movedOut,
+    flush,
+    push(
+      element: XmlElement,
+      key: string | null,
+      own: Splice[],
+      apart: boolean,
+      anchor: number,
+      splices: Splice[],
+    ) {
+      pending.push({ element, key, own, apart });
+      if (own.length > 0) flush(anchor, splices);
+    },
+  };
+}
 
 /** A control moved with its line or table row is also where it was, as deleted (#5192): there without its id, which must be unique. */
 export function withoutCopiedIds(text: string): string {

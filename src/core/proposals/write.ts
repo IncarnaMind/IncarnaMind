@@ -52,6 +52,7 @@ import { citationElementId } from "../../shared/signOffs";
 import {
   alignBlockInline,
   alignTableInline,
+  diffWithHeldPairs,
   inlineNodeKey,
   prepareRewriteTokens,
   splitHunksAroundKept,
@@ -2189,22 +2190,19 @@ function writeHunks(
   notes: CitationNotes,
   stayed?: string[],
 ): void {
-  const { tokens, looked } = prepareRewriteTokens(segment.tokens, written, wordsIn);
+  const { tokens, looked, heldPairs } = prepareRewriteTokens(segment.tokens, written, wordsIn);
   if (stayed) {
-    collectOmittedKept(
-      segment.tokens,
-      new Set(tokens.filter((t) => t.node).map((t) => t.key)),
-      stayed,
-    );
+    const kept = new Set(tokens.filter((t) => t.node).map((t) => t.key));
+    collectOmittedKept(segment.tokens, kept, stayed);
   }
-  const steps = diffSteps(
+  const steps = diffWithHeldPairs(
     segment.tokens.map((token) =>
       looked ? lookedKey(token.key, token.text, lookOf(token.attributes)) : token.key,
     ),
     tokens.map((token) =>
       looked ? lookedKey(token.key, token.text, token.look ?? {}) : token.key,
     ),
-    undefined,
+    heldPairs,
     keepsLaterOf(segment.tokens),
   );
   let hunks = hunksOf(steps, joinsAcross(segment.tokens));
