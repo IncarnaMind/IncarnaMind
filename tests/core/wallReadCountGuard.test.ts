@@ -46,25 +46,48 @@ function isWallTableRead(sql: string): boolean {
 
 async function countWallReads<T>(
   fn: () => Promise<T>,
-): Promise<{ count: number; reads: string[] }> {
+): Promise<{ count: number; reads: string[]; writes: string[] }> {
   const reads: string[] = [];
+  const writes: string[] = [];
   const origGet = StatementSync.prototype.get;
   const origAll = StatementSync.prototype.all;
   const origIter = StatementSync.prototype.iterate;
+  const origRun = StatementSync.prototype.run;
+  let lastV: unknown;
+  let lastDv: unknown;
+  const stackOf = () =>
+    (new Error().stack ?? "")
+      .split("\n")
+      .slice(2, 6)
+      .map((line) => line.trim())
+      .join(" <- ");
   const check = (stmt: StatementSync) => {
     if (isWallTableRead(stmt.sourceSQL)) {
       const sql = stmt.sourceSQL.replace(/\s+/g, " ").trim().slice(0, 72);
-      const stack = (new Error().stack ?? "")
-        .split("\n")
-        .slice(2, 6)
-        .map((line) => line.trim())
-        .join(" <- ");
-      reads.push(`${sql} | ${stack}`);
+      reads.push(`${sql} | ${stackOf()}`);
     }
   };
   StatementSync.prototype.get = function (this: StatementSync, ...args: unknown[]) {
     check(this);
-    return Reflect.apply(origGet, this, args);
+    const res = Reflect.apply(origGet, this, args);
+    const sql = this.sourceSQL;
+    if (sql.includes("_search_doc_ver") && res && typeof res === "object" && "v" in res) {
+      if (res.v !== lastV) {
+        writes.push(`STAMP_V ${String(lastV)}->${String(res.v)} | ${stackOf()}`);
+        lastV = res.v;
+      }
+    } else if (
+      sql.includes("data_version") &&
+      res &&
+      typeof res === "object" &&
+      "data_version" in res
+    ) {
+      if (res.data_version !== lastDv) {
+        writes.push(`STAMP_DV ${String(lastDv)}->${String(res.data_version)} | ${stackOf()}`);
+        lastDv = res.data_version;
+      }
+    }
+    return res;
   } as typeof origGet;
   StatementSync.prototype.all = function (this: StatementSync, ...args: unknown[]) {
     check(this);
@@ -74,19 +97,33 @@ async function countWallReads<T>(
     check(this);
     return Reflect.apply(origIter, this, args);
   } as typeof origIter;
+  StatementSync.prototype.run = function (this: StatementSync, ...args: unknown[]) {
+    const sql = this.sourceSQL.replace(/\s+/g, " ").trim();
+    if (
+      !sql.includes("mind_updates") &&
+      !sql.includes("ai_timings") &&
+      !sql.includes("ai_use") &&
+      !sql.includes("retained_versions")
+    ) {
+      writes.push(`RUN ${sql.slice(0, 100)} | ${stackOf()}`);
+    }
+    return Reflect.apply(origRun, this, args);
+  } as typeof origRun;
   try {
     await fn();
-    return { count: reads.length, reads };
+    return { count: reads.length, reads, writes };
   } finally {
     StatementSync.prototype.get = origGet;
     StatementSync.prototype.all = origAll;
     StatementSync.prototype.iterate = origIter;
+    StatementSync.prototype.run = origRun;
   }
 }
 
 async function measureLibrarySize(docCount: number): Promise<{
   check: number;
   checkReads: string[];
+  checkWrites: string[];
   exportDocx: number;
   aiList: number;
 }> {
@@ -287,6 +324,7 @@ async function measureLibrarySize(docCount: number): Promise<{
     return {
       check: check.count,
       checkReads: check.reads,
+      checkWrites: check.writes,
       exportDocx: exportDocx.count,
       aiList: aiList.count,
     };
@@ -307,7 +345,7 @@ describe("wall read count does not grow with Library size", () => {
 
     expect(
       large.check,
-      `large.check=${large.check} vs small.check=${small.check}\n${large.checkReads.join("\n")}`,
+      `large.check=${large.check} vs small.check=${small.check}\nWRITES:\n${large.checkWrites.join("\n")}\nREADS:\n${large.checkReads.slice(0, 15).join("\n")}`,
     ).toBeLessThanOrEqual(small.check + 5);
     expect(large.exportDocx).toBeLessThanOrEqual(small.exportDocx + 5);
     expect(large.aiList).toBeLessThanOrEqual(small.aiList + 5);
