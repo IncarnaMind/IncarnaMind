@@ -13,6 +13,7 @@ import {
   removeDataFolder,
 } from "./app";
 import { readContent, seedKeyNote } from "./audit/editorKeyHelpers";
+import { savedCompositionNote } from "./compositionTestHelpers";
 import {
   plainParagraph,
   questionAndAnswerBlocks,
@@ -264,9 +265,56 @@ test("history keeps the caret beside the change in paragraphs, lists and tables"
         return { doc: current.getJSON(), text: current.state.selection.$head.parent.textContent };
       });
       expect(typed.text, block).toContain("x");
-      await expect.poll(() => readContent(window, id), { message: block }).toEqual(typed.doc);
+      expect(await savedCompositionNote(window, id), block).toEqual(typed.doc);
       await expect(editor.locator(".answer-folded")).toHaveCount(1);
     }
+  } finally {
+    await app.close();
+    for (const folder of [data, home]) await removeDataFolder(folder);
+  }
+});
+
+test("Undo of an edit inside a folded answer leaves the caret in visible text", async () => {
+  const data = await createDataFolder();
+  const home = await realpath(await createDataFolder());
+  const { app, window } = await launchApp(data, { home });
+  try {
+    await dismissChatSetup(window);
+    const id = await seedNote(window, "Folded history", (_doc, blocks) => {
+      const [question, answer] = questionAndAnswerBlocks("A folded answer?", [
+        plainParagraph("Answer text.", "answer-text"),
+      ]);
+      blocks.push([plainParagraph("Before."), question, answer, plainParagraph("After.", "after")]);
+    });
+    await openFromAllByKey(window, `mind:${id}`);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await editor.locator('[data-id="answer-text"]').click();
+    await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
+    await window.keyboard.type("q");
+    await window.waitForTimeout(600);
+    await editor.getByTestId("question-fold").click();
+    await expect(editor.locator(".answer-folded")).toHaveCount(1);
+    await editor.locator('[data-id="after"]').click();
+    await window.keyboard.press("ControlOrMeta+z");
+    await window.waitForTimeout(300);
+    const at = await editor.evaluate((dom) => {
+      const current = (dom as unknown as { editor: Editor }).editor;
+      const $head = current.state.selection.$head;
+      return Array.from({ length: $head.depth + 1 }, (_, depth) => $head.node(depth).type.name);
+    });
+    expect(at).not.toContain("answer");
+    await window.keyboard.type("x");
+    await expect(editor.locator(".answer-folded")).toHaveCount(1);
+    await savedCompositionNote(window, id);
+    const answerText = await editor.evaluate((dom) => {
+      const current = (dom as unknown as { editor: Editor }).editor;
+      let text = "";
+      current.state.doc.descendants((node) => {
+        if (node.type.name === "answer") text = node.textContent;
+      });
+      return text;
+    });
+    expect(answerText).toBe("Answer text.");
   } finally {
     await app.close();
     for (const folder of [data, home]) await removeDataFolder(folder);

@@ -1,6 +1,8 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import type { Node, ResolvedPos } from "@tiptap/pm/model";
+import { type EditorState, Plugin, PluginKey, Selection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, QUESTION_BLOCK } from "../../../core/api";
 
 type Folded = ReadonlySet<string>;
@@ -13,6 +15,32 @@ const questionFoldKey = new PluginKey<Folded>("questionFold");
  * finds them as they were.
  */
 const foldedByMind = new Map<string, Folded>();
+
+function foldedAnswerDepth(pos: ResolvedPos, folded: Folded): number | null {
+  for (let depth = pos.depth; depth > 0; depth--) {
+    const node = pos.node(depth);
+    if (node.type.name === ANSWER_BLOCK && folded.has(node.attrs.questionId)) return depth;
+  }
+  return null;
+}
+
+function visibleTextFrom(
+  doc: Node,
+  at: number,
+  direction: -1 | 1,
+  folded: Folded,
+): Selection | null {
+  let pos = at;
+  for (;;) {
+    const selection = Selection.findFrom(doc.resolve(pos), direction, true);
+    if (!selection) return null;
+    const depth = foldedAnswerDepth(selection.$head, folded);
+    if (depth === null) return selection;
+    const next = direction < 0 ? selection.$head.before(depth) : selection.$head.after(depth);
+    if (next === pos) return null;
+    pos = next;
+  }
+}
 
 /**
  * Folding a Question hides its Answer (DESIGN.md, Question). The Question gets
@@ -33,6 +61,39 @@ export function questionFoldPlugin(mindId: string): Plugin<Folded> {
         foldedByMind.set(mindId, next);
         return next;
       },
+    },
+    appendTransaction(transactions, _before, state) {
+      if (!transactions.some((tr) => tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation)) return null;
+      const folded = questionFoldKey.getState(state);
+      if (!folded?.size) return null;
+      let head = state.selection.$head;
+      let depth = foldedAnswerDepth(head, folded);
+      if (depth === null && !state.selection.empty) {
+        head = state.selection.$anchor;
+        depth = foldedAnswerDepth(head, folded);
+        if (depth === null) {
+          state.doc.nodesBetween(state.selection.from, state.selection.to, (node, pos) => {
+            if (depth !== null) return false;
+            if (node.type.name === ANSWER_BLOCK && folded.has(node.attrs.questionId)) {
+              head = state.doc.resolve(pos + 1);
+              depth = foldedAnswerDepth(head, folded);
+              return false;
+            }
+            return true;
+          });
+        }
+      }
+      if (depth === null) return null;
+      const before = visibleTextFrom(state.doc, head.before(depth), -1, folded);
+      const after = visibleTextFrom(state.doc, head.after(depth), 1, folded);
+      const nearest = !before
+        ? after
+        : !after
+          ? before
+          : head.pos - before.head <= after.head - head.pos
+            ? before
+            : after;
+      return nearest ? state.tr.setSelection(nearest).setMeta("addToHistory", false) : null;
     },
     props: {
       decorations(state) {
