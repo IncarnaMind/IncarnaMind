@@ -2270,7 +2270,6 @@ export function ClaimCard({
   // The card's Find sources and its ⋯'s Find sources… were one action: it is once, the ⋯'s.
   const cardMenu = (
     <CardMenu
-      key={check.id}
       id={check.id}
       actions={menuActions}
       about={about}

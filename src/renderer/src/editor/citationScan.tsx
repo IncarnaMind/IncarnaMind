@@ -19,9 +19,13 @@ import { lineBox, type PageBox } from "../viewer/scannedText";
 /** What the core says of the Citation's quote: null until it answers, or when it isn't a scan's. */
 export function useScannedQuote(attributes: CitationAttributes): ScannedQuote | null {
   const { documentId, contentHash, pageFrom, pageTo, quote } = attributes;
-  const [scanned, setScanned] = useState<ScannedQuote | null>(null);
+  const key =
+    documentId && quote
+      ? `${documentId}\0${contentHash ?? ""}\0${pageFrom ?? ""}\0${pageTo ?? ""}\0${quote}`
+      : null;
+  const [scanned, setScanned] = useState<{ key: string; value: ScannedQuote | null } | null>(null);
   useEffect(() => {
-    if (!documentId || !quote) return;
+    if (!key || !documentId || !quote) return;
     let current = true;
     core
       .readScannedQuote({
@@ -33,7 +37,7 @@ export function useScannedQuote(attributes: CitationAttributes): ScannedQuote | 
       })
       .then(
         (answer) => {
-          if (current) setScanned(answer);
+          if (current) setScanned({ key, value: answer });
         },
         // A card that can't say it was a scan is the card as it always was.
         (error: unknown) => logCaught(error),
@@ -41,8 +45,8 @@ export function useScannedQuote(attributes: CitationAttributes): ScannedQuote | 
     return () => {
       current = false;
     };
-  }, [documentId, contentHash, pageFrom, pageTo, quote]);
-  return scanned;
+  }, [key, documentId, contentHash, pageFrom, pageTo, quote]);
+  return scanned !== null && scanned.key === key ? scanned.value : null;
 }
 
 /**

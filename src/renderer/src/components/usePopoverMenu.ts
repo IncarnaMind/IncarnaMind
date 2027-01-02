@@ -349,9 +349,10 @@ export function usePopoverMenu({
     open,
     show,
     close: (options?: { instant?: boolean }) => {
+      if (!menu.current?.matches(":popover-open")) return;
       if (options?.instant) skipExit.current = true;
       closingByCode.current = true;
-      menu.current?.hidePopover();
+      menu.current.hidePopover();
     },
     buttonProps: {
       ref: button,
@@ -450,8 +451,9 @@ export function useSubmenu() {
     if (focus) focusFirst(submenu, true);
   };
   const hide = (options?: { instant?: boolean }) => {
+    if (!menu.current?.matches(":popover-open")) return;
     if (options?.instant) skipExit.current = true;
-    if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
+    menu.current.hidePopover();
   };
 
   const placeBeside = () => placeSubmenu(item.current, menu.current);
@@ -477,6 +479,7 @@ export function useSubmenu() {
   return {
     open,
     close: (options?: { instant?: boolean }) => {
+      if (!menu.current?.matches(":popover-open")) return;
       closingByCode.current = true;
       hide(options);
     },
