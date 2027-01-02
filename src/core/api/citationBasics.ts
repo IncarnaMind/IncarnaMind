@@ -249,9 +249,6 @@ export interface CitePassageInput {
   text: string;
 }
 
-/** At most this many `AskedQuote`s go with a Question: each brings the Passages of its pages. */
-export const MOST_ASKED_QUOTES = 10;
-
 /** A sheet range's cells as its chip and its table show them: its header row first, when the sheet has one. */
 export interface AskedTable {
   header: string[] | null;

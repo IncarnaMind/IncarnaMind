@@ -10,7 +10,6 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type Core, DATABASE_FILE, type Logger } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import * as readCoverage from "../../src/core/agents/readCoverage";
-import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import {
   type AgentLaunch,
   ALL_SHARED_ID,
@@ -33,6 +32,7 @@ import { checkingModel } from "../helpers/checks";
 import { filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime, type FakeAnswer } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { encryptedOfficeFile, xlsxOf } from "../helpers/office";
 import { plainDeck } from "../helpers/pptx";

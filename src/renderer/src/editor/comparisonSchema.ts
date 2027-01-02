@@ -34,7 +34,7 @@ function dataAttribute(name: string, json = false) {
 
 /**
  * A comparison table (#98): a top-level Block of rows, one per Document, whose
- * cells are the Answers to its Questions (`ComparisonTableAttributes`). Its
+ * cells are the Answers to its Questions. Its
  * cells are written by the core, never typed in.
  */
 export const ComparisonTable = Node.create<ComparisonViews>({

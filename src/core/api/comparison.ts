@@ -181,20 +181,6 @@ export interface ComparisonQuestion {
   hidden?: boolean;
 }
 
-/** Attributes of a comparison table's Block, as stored in the Mind's Yjs document. */
-export interface ComparisonTableAttributes {
-  id: string | null;
-  /** Its own name, kept with the Mind and naming the Excel file and sheet; absent: "Comparison table". */
-  title?: string | null;
-  /** Its columns, in order. */
-  questions: ComparisonQuestion[];
-  /** The model its cells are written with; both null: the default model. */
-  providerId: string | null;
-  modelId: string | null;
-  /** What else the User asked the table to show, for every cell; null for nothing. */
-  instruction: string | null;
-}
-
 /**
  * Where a cell is: waiting for its turn, being written, written (its content
  * is its Answer), or without an Answer (`problem` says why). A cell left

@@ -56,9 +56,3 @@ export function checkKey(catalogId: string, key: string): KeyCheck {
   }
   return { ok: true };
 }
-
-/**
- * The one service a key's form names, for a provider's form to move to (it sends nothing until
- * the User does); null for a form several services share.
- */
-export const serviceOfKey = (key: string): string | null => serviceNamedBy(cleanApiKey(key));

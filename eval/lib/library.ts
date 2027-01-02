@@ -20,7 +20,6 @@ import {
   type DocumentStatus,
   type Embedder,
   type EmbeddingModelStatus,
-  type Executor,
   type Keychain,
   type OllamaModels,
   type RerankSettings,
@@ -105,8 +104,6 @@ export interface LibraryOptions {
   agents?: CoreAdapters["agents"];
   /** The host sandbox for evaluation of Analysis Answers; absent: no Analysis Tool. */
   analysisRuntime?: CoreAdapters["analysisRuntime"];
-  /** The OS sandbox's Executor. */
-  executor?: Executor;
   /** Facts laid over the catalog's, as a run that measures a Tool the catalog doesn't offer yet. */
   modelFacts?: CoreAdapters["modelFacts"];
   /** Where a decision host is reached instead of its own address: a server on this computer, for a run that costs nothing. */
@@ -314,7 +311,6 @@ export async function openLibrary(options: LibraryOptions): Promise<Library> {
     ...(options.ollamaModels && { ollamaModels: options.ollamaModels }),
     ...(options.agents && { agents: options.agents }),
     ...(options.analysisRuntime && { analysisRuntime: options.analysisRuntime }),
-    ...(options.executor && { executor: options.executor }),
     ...(options.modelFacts && { modelFacts: options.modelFacts }),
     ...(options.decisionOrigins && { decisionOrigins: options.decisionOrigins }),
     // A run measures the AI model's check alone, as its baselines did, unless it sets a decision

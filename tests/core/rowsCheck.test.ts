@@ -5,12 +5,12 @@
  */
 import { expect, test } from "vitest";
 import type { ClaimCheckResult } from "../../src/core";
-import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { isCheckRun } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime, type FakeAnswer } from "../helpers/fakeAnalysis";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 
 const ORDERS = "Region,Month,Amount\nNorth,2026-01,120\nNorth,2026-02,150\nSouth,2026-01,80";

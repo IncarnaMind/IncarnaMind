@@ -17,7 +17,7 @@ import { createDeckProposalStore } from "../../src/core/decks/proposalStore";
 import { createDeckProposals } from "../../src/core/decks/proposals";
 import { readDeckStructure } from "../../src/core/decks/readDeck";
 import { openPackage } from "../../src/core/documents/formats/zip";
-import { chartAgreement, chartSeries } from "../../src/core/exports/pptxPatch/charts";
+import { chartSeries } from "../../src/core/exports/pptxPatch/charts";
 import { Deck } from "../../src/core/exports/pptxPatch/deck";
 import { CITATION_TAG_NAME } from "../../src/core/exports/pptxPatch/deckChanges";
 import { readShapeTags, setShapeTags } from "../../src/core/exports/pptxPatch/shapes";
@@ -28,6 +28,7 @@ import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess } from "../helpers/documents";
 import { handOver, started, structured } from "../helpers/handedFiles";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../helpers/pptx";
+import { chartAgreement } from "../helpers/pptxChartAgreement";
 import { buildZip } from "../helpers/zip";
 
 const HEAD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`;

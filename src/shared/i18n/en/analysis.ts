@@ -14,8 +14,6 @@ export const messages = {
   "analysis.call.timedOut": "The analysis took longer than {seconds} s and was stopped",
   "analysis.crashed": "The analysis stopped unexpectedly. Run it again.",
   "analysis.python.failure.load": "it doesn’t run on this computer",
-  "analysis.table.more": "{count} more rows are in the Analysis.",
-  "analysis.table.more.one": "1 more row is in the Analysis.",
   "analysis.unavailable.busy":
     "Analysis couldn’t run: Python was busy with other analyses. Try again in a moment.",
   "analysis.unavailable.missing":

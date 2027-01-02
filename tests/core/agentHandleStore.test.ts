@@ -12,7 +12,6 @@ import {
   MAX_ENTRIES_PER_PAIRING,
 } from "../../src/core/agents/passageCites";
 import { passageCheckSeed, SHORT_CITE_BIGRAMS } from "../../src/core/agents/shortCiteHandles";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { everySentence } from "../../src/core/answers/checks/sentences";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -31,6 +30,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";

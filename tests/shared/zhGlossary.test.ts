@@ -28,8 +28,6 @@ describe("Chinese strings keep to the glossary", () => {
       "health.state.notChecked",
       "health.state.needsCheck.one",
       "health.state.needsCheck",
-      "health.state.needsCheck.short.one",
-      "health.state.needsCheck.short",
       "checks.row.notChecked.one",
       "checks.row.notChecked",
       "claim.state.not-checked",

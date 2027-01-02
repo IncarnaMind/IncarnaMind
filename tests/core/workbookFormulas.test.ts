@@ -8,7 +8,6 @@ import {
   recalculate,
   WorkbookEngine,
 } from "../../src/core/workbooks/recalculate";
-import { traceChain, whatIf } from "../../src/core/workbooks/trace";
 import {
   dcfWorkbook,
   iterativeWorkbook,
@@ -18,6 +17,7 @@ import {
 } from "../helpers/financeWorkbooks";
 import { libreOfficeFixture } from "../helpers/workbookFixtures";
 import { brokenRow, withoutResults, withParts } from "../helpers/workbookParts";
+import { traceChain, whatIf } from "../helpers/workbookTrace";
 
 async function modelOf(
   book: WorkbookBuilder | Uint8Array,
