@@ -11,8 +11,10 @@ import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
 import { agentImageMarkdown } from "../exports/markdown";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { readImage } from "../mindText";
-import { diffSteps } from "../proposals/diff";
+import { diffWithHeldPairs, type HeldPair, resolveInlineMatches } from "./heldInlineDiff";
 import { holdPictures } from "./pictures";
+
+export { diffWithHeldPairs, type HeldPair };
 
 export interface InlineOldToken {
   key: string;
@@ -110,16 +112,14 @@ export function hasExtraInlineVisual(
 
 const stripJoiner = (text: string) => text.replaceAll("[\u2060", "[");
 
-/**
- * Aligns echoed chip and picture text in `written` back to the paragraph's existing inline
- * `OldToken`s, matching duplicates in order and leaving newly typed names as plain text.
- */
-export function alignInlineNodes<T extends InlineNewToken>(
+function alignInlineNodesWithHeld<T extends InlineNewToken>(
   oldTokens: readonly InlineOldToken[],
   written: readonly T[],
   tokenize: (text: string) => string[],
-): T[] {
-  if (!oldTokens.some((token) => token.inlineShown !== undefined)) return [...written];
+): { tokens: T[]; heldPairs: HeldPair[] } {
+  if (!oldTokens.some((token) => token.inlineShown !== undefined)) {
+    return { tokens: [...written], heldPairs: [] };
+  }
 
   const wordsOf = (raw: string): string[] => {
     const lines = raw.split(/\r?\n/);
@@ -147,9 +147,11 @@ export function alignInlineNodes<T extends InlineNewToken>(
   };
 
   const oldKeys: string[] = [];
+  const oldIsInline: boolean[] = [];
   for (const token of oldTokens) {
     if (token.inlineShown === undefined) {
       oldKeys.push(token.key);
+      oldIsInline.push(false);
       continue;
     }
     const words = wordsOf(token.inlineShown);
@@ -161,8 +163,9 @@ export function alignInlineNodes<T extends InlineNewToken>(
     const legacy = legacyPictureOf(token.inlineShown);
     if (legacy !== null) addPattern(legacy, canon);
     oldKeys.push(words.length > 0 ? canon : token.key);
+    oldIsInline.push(words.length > 0);
   }
-  if (patterns.length === 0) return [...written];
+  if (patterns.length === 0) return { tokens: [...written], heldPairs: [] };
   patterns.sort((a, b) => b.words.length - a.words.length);
 
   const newKeys = written.map((token) =>
@@ -183,34 +186,32 @@ export function alignInlineNodes<T extends InlineNewToken>(
     }
   }
 
-  const steps = diffSteps(oldKeys, collapsedKeys);
-  const replaceAt = new Map<number, { end: number; token: T }>();
-  let oldAt = 0;
-  let newAt = 0;
-  for (const step of steps) {
-    if (step === "equal") {
-      const range = collapsedRanges[newAt];
-      const oldToken = oldTokens[oldAt];
-      if (range?.isInline && oldToken?.inlineShown !== undefined) {
-        replaceAt.set(range.start, {
-          end: range.end,
-          token: { key: oldToken.key, ...(oldToken.node && { node: oldToken.node }) } as T,
-        });
-      }
-      oldAt += 1;
-      newAt += 1;
-    } else if (step === "delete") {
-      oldAt += 1;
-    } else {
-      newAt += 1;
+  const { matches, held } = resolveInlineMatches(
+    oldKeys,
+    oldIsInline,
+    collapsedKeys,
+    collapsedRanges.map((range) => range.isInline),
+  );
+  const replaceAt = new Map<number, { end: number; oldIdx: number; token: T }>();
+  for (const pair of matches) {
+    const range = collapsedRanges[pair.newIdx];
+    const oldToken = oldTokens[pair.oldIdx];
+    if (range?.isInline && oldToken?.inlineShown !== undefined) {
+      replaceAt.set(range.start, {
+        end: range.end,
+        oldIdx: pair.oldIdx,
+        token: { key: oldToken.key, ...(oldToken.node && { node: oldToken.node }) } as T,
+      });
     }
   }
-  if (replaceAt.size === 0) return [...written];
+  if (replaceAt.size === 0) return { tokens: [...written], heldPairs: [] };
 
   const out: T[] = [];
+  const heldPairs: HeldPair[] = [];
   for (let i = 0; i < written.length; ) {
     const hit = replaceAt.get(i);
     if (hit) {
+      if (held) heldPairs.push({ oldIdx: hit.oldIdx, newIdx: out.length });
       out.push(hit.token);
       i = hit.end;
     } else {
@@ -219,7 +220,19 @@ export function alignInlineNodes<T extends InlineNewToken>(
       i += 1;
     }
   }
-  return out;
+  return { tokens: out, heldPairs };
+}
+
+/**
+ * Aligns echoed chip and picture text in `written` back to the paragraph's existing inline
+ * `OldToken`s, matching duplicates in order and leaving newly typed names as plain text.
+ */
+export function alignInlineNodes<T extends InlineNewToken>(
+  oldTokens: readonly InlineOldToken[],
+  written: readonly T[],
+  tokenize: (text: string) => string[],
+): T[] {
+  return alignInlineNodesWithHeld(oldTokens, written, tokenize).tokens;
 }
 
 /**
@@ -230,13 +243,14 @@ export function prepareRewriteTokens<T extends InlineNewToken>(
   oldTokens: readonly InlineOldToken[],
   written: readonly T[],
   tokenize: (text: string) => string[],
-): { tokens: T[]; looked: boolean } {
-  const aligned = alignInlineNodes(oldTokens, written, tokenize);
+): { tokens: T[]; looked: boolean; heldPairs: HeldPair[] } {
+  const { tokens: aligned, heldPairs } = alignInlineNodesWithHeld(oldTokens, written, tokenize);
   const looked = aligned.some((token) => token.look);
-  if (!looked) return { tokens: aligned, looked: false };
-  const steps = diffSteps(
+  if (!looked) return { tokens: aligned, looked: false, heldPairs };
+  const steps = diffWithHeldPairs(
     oldTokens.map((token) => token.key),
     aligned.map((token) => token.key),
+    heldPairs,
   );
   const kept = [...aligned];
   let from = 0;
@@ -250,7 +264,7 @@ export function prepareRewriteTokens<T extends InlineNewToken>(
     if (step !== "insert") from++;
     if (step !== "delete") to++;
   }
-  return { tokens: kept, looked: true };
+  return { tokens: kept, looked: true, heldPairs };
 }
 
 /**
