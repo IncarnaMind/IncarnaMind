@@ -1,13 +1,20 @@
 /**
  * Two-pass inline-node alignment and anchored diffing: when a plain word diff matches surrounding
  * prose instead of a moved inline piece (Word field, equation, picture, chip), pairs matching
- * inline labels in order and diffs the words before, between, and after the held pairs.
+ * inline labels in order (preferring pairs already matched by the plain diff on duplicate ties)
+ * and diffs the words before, between, and after the held pairs.
  */
 import { diffSteps, type KeepsLater, type Step } from "../proposals/diff";
 
 export interface HeldPair {
   oldIdx: number;
   newIdx: number;
+}
+
+const MAX_DP_CELLS = 10_000;
+
+function pushAll(target: Step[], source: readonly Step[]): void {
+  for (const step of source) target.push(step);
 }
 
 /**
@@ -33,7 +40,7 @@ export function diffWithHeldPairs(
       const sliceKeeps = keepsLater
         ? (early: number, late: number) => keepsLater(base + early, base + late)
         : undefined;
-      steps.push(...diffSteps(oldSlice, newSlice, undefined, sliceKeeps));
+      pushAll(steps, diffSteps(oldSlice, newSlice, undefined, sliceKeeps));
     }
     steps.push("equal");
     prevOld = pair.oldIdx + 1;
@@ -46,15 +53,93 @@ export function diffWithHeldPairs(
     const sliceKeeps = keepsLater
       ? (early: number, late: number) => keepsLater(base + early, base + late)
       : undefined;
-    steps.push(...diffSteps(tailOld, tailNew, undefined, sliceKeeps));
+    pushAll(steps, diffSteps(tailOld, tailNew, undefined, sliceKeeps));
   }
   return steps;
+}
+
+function alignInlinesPreferPlain(
+  oldInlines: readonly { idx: number; canon: string }[],
+  newInlines: readonly { idx: number; canon: string }[],
+  plainMatches: readonly HeldPair[],
+): HeldPair[] {
+  const m = oldInlines.length;
+  const n = newInlines.length;
+  if (m === 0 || n === 0) return [];
+  if (m * n > MAX_DP_CELLS) {
+    const inlineSteps = diffSteps(
+      oldInlines.map((each) => each.canon),
+      newInlines.map((each) => each.canon),
+    );
+    const out: HeldPair[] = [];
+    let oi = 0;
+    let ni = 0;
+    for (const step of inlineSteps) {
+      if (step === "equal") {
+        const o = oldInlines[oi];
+        const nw = newInlines[ni];
+        if (o && nw) out.push({ oldIdx: o.idx, newIdx: nw.idx });
+        oi += 1;
+        ni += 1;
+      } else if (step === "delete") {
+        oi += 1;
+      } else {
+        ni += 1;
+      }
+    }
+    return out;
+  }
+
+  const plainSet = new Set(plainMatches.map((pair) => `${pair.oldIdx}:${pair.newIdx}`));
+  const base = m + 1;
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+
+  for (let i = m - 1; i >= 0; i--) {
+    const o = oldInlines[i];
+    if (!o) continue;
+    for (let j = n - 1; j >= 0; j--) {
+      const nw = newInlines[j];
+      if (!nw) continue;
+      let best = Math.max(dp[(i + 1) * cols + j] ?? 0, dp[i * cols + j + 1] ?? 0);
+      if (o.canon === nw.canon) {
+        const hit = plainSet.has(`${o.idx}:${nw.idx}`) ? 1 : 0;
+        const take = (dp[(i + 1) * cols + j + 1] ?? 0) + base + hit;
+        if (take > best) best = take;
+      }
+      dp[i * cols + j] = best;
+    }
+  }
+
+  const out: HeldPair[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    const o = oldInlines[i];
+    const nw = newInlines[j];
+    if (o && nw && o.canon === nw.canon) {
+      const hit = plainSet.has(`${o.idx}:${nw.idx}`) ? 1 : 0;
+      if ((dp[i * cols + j] ?? 0) === (dp[(i + 1) * cols + j + 1] ?? 0) + base + hit) {
+        out.push({ oldIdx: o.idx, newIdx: nw.idx });
+        i += 1;
+        j += 1;
+        continue;
+      }
+    }
+    if ((dp[(i + 1) * cols + j] ?? 0) >= (dp[i * cols + j + 1] ?? 0)) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return out;
 }
 
 /**
  * Runs the plain word diff between `oldKeys` and `collapsedKeys`. Only if an old inline piece is
  * left unmatched AND the same canonical label stands unmatched in `collapsedKeys`, pairs matching
- * inline labels in order (monotonic, so swapped references hold at most one) and returns `held: true`.
+ * inline labels in order (monotonic, preferring plain-diff matches on duplicate ties) and returns
+ * `held: true`.
  */
 export function resolveInlineMatches(
   oldKeys: readonly string[],
@@ -110,25 +195,6 @@ export function resolveInlineMatches(
     if (collapsedIsInline[i] && canon !== undefined) newInlines.push({ idx: i, canon });
   }
 
-  const inlineSteps = diffSteps(
-    oldInlines.map((each) => each.canon),
-    newInlines.map((each) => each.canon),
-  );
-  const heldMatches: HeldPair[] = [];
-  let oi = 0;
-  let ni = 0;
-  for (const step of inlineSteps) {
-    if (step === "equal") {
-      const o = oldInlines[oi];
-      const n = newInlines[ni];
-      if (o && n) heldMatches.push({ oldIdx: o.idx, newIdx: n.idx });
-      oi += 1;
-      ni += 1;
-    } else if (step === "delete") {
-      oi += 1;
-    } else {
-      ni += 1;
-    }
-  }
+  const heldMatches = alignInlinesPreferPlain(oldInlines, newInlines, plainMatches);
   return { matches: heldMatches, held: heldMatches.length > 0 };
 }

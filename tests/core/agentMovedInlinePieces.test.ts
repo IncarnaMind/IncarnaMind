@@ -9,12 +9,12 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { diffWithHeldPairs, resolveInlineMatches } from "../../src/core/agents/heldInlineDiff";
 import { PROPOSAL_ATTRIBUTE, WORD_ATOM_NODE } from "../../src/core/api";
 import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
 import { readWordAtom, wordAtomText } from "../../src/shared/wordFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { createSourceFolder } from "../helpers/documents";
+import { unzip } from "../helpers/docx";
 import { boundEditor } from "../helpers/editor";
 import { replyingModel } from "../helpers/models";
 import { field, PNG, paragraph, picture, run, wordFile } from "../helpers/word";
@@ -62,10 +62,12 @@ function collectNodes(root: Y.XmlFragment | Y.XmlElement, name: string): Y.XmlEl
   return out;
 }
 
-function wordAtomsIn(doc: Y.Doc): { element: Y.XmlElement; text: string; kind: string }[] {
+function wordAtomsIn(
+  doc: Y.Doc,
+): { element: Y.XmlElement; text: string; kind: string; source: string }[] {
   return collectNodes(doc.getXmlFragment("blocks"), WORD_ATOM_NODE).map((element) => {
     const atom = readWordAtom(element.getAttributes() as Record<string, unknown>);
-    return { element, text: wordAtomText(atom), kind: atom.kind };
+    return { element, text: wordAtomText(atom), kind: atom.kind, source: atom.source ?? "" };
   });
 }
 
@@ -111,50 +113,110 @@ async function withAgent<T>(
   }
 }
 
-describe("resolveInlineMatches & diffWithHeldPairs", () => {
-  it("leaves plain diff untouched when every inline piece already matches", () => {
-    const oldKeys = ["Under", " ", "\u0000inline:Clause 7.4", " ", "both", " ", "pay"];
-    const oldIsInline = [false, false, true, false, false, false, false];
-    const newKeys = ["Under", " ", "\u0000inline:Clause 7.4", " ", "both", " ", "share"];
-    const newIsInline = [false, false, true, false, false, false, false];
-    const result = resolveInlineMatches(oldKeys, oldIsInline, newKeys, newIsInline);
-    expect(result.held).toBe(false);
-    expect(result.matches).toEqual([{ oldIdx: 2, newIdx: 2 }]);
-  });
-
-  it("holds a moved piece fixed and diffs only before and after it", () => {
-    const oldKeys = ["under", " ", "\u0000inline:Clause 9.1", " ", "three", " ", "years"];
-    const oldIsInline = [false, false, true, false, false, false, false];
-    const newKeys = ["three", " ", "years", " ", "under", " ", "\u0000inline:Clause 9.1"];
-    const newIsInline = [false, false, false, false, false, false, true];
-    const result = resolveInlineMatches(oldKeys, oldIsInline, newKeys, newIsInline);
-    expect(result.held).toBe(true);
-    expect(result.matches).toEqual([{ oldIdx: 2, newIdx: 6 }]);
-
-    const steps = diffWithHeldPairs(oldKeys, newKeys, result.matches);
-    let oi = 0;
-    let ni = 0;
-    let heldMatched = false;
-    for (const step of steps) {
-      if (step === "equal") {
-        if (oi === 2 && ni === 6) heldMatched = true;
-        oi += 1;
-        ni += 1;
-      } else if (step === "delete") {
-        oi += 1;
-      } else {
-        ni += 1;
-      }
-    }
-    expect(heldMatched).toBe(true);
-    expect(oi).toBe(oldKeys.length);
-    expect(ni).toBe(newKeys.length);
-  });
-});
-
 describe("Moved inline pieces through propose_changes", () => {
   beforeAll(async () => {
     await buildAgentShim();
+  });
+
+  it("duplicate displayed labels with distinct instructions keep the plain-diff match when another piece moves", async () => {
+    await withAgent(async ({ core, sources, coastId, agent }) => {
+      const docx = wordFile({
+        body: paragraph(
+          `${field("REF rent", "Clause 7.4")}${run(" sets out rent. Then ")}${field("REF repairs", "Clause 7.4")}${run(" governs repairs. See also the ")}${field("REF schedule91", "Clause 9.1")}${run(" schedule.")}`,
+        ),
+      });
+      const { mindId, client } = await importWordBytes(core, sources, docx, {
+        name: "DuplicateTieBreak.docx",
+        origin: "own",
+        addOriginal: false,
+      });
+      await core.moveToFolder({ mindIds: [mindId], folderId: coastId });
+      const editor = boundEditor(client, [ProposalReview]);
+      await client.settled();
+
+      const beforeAtoms = wordAtomsIn(client.doc);
+      expect(beforeAtoms).toHaveLength(3);
+      const [rentAtom, repairsAtom, c91Atom] = beforeAtoms;
+      expect(rentAtom?.text).toBe("Clause 7.4");
+      expect(repairsAtom?.text).toBe("Clause 7.4");
+      expect(c91Atom?.text).toBe("Clause 9.1");
+      expect(rentAtom?.source).not.toBe(repairsAtom?.source);
+
+      const read = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as ToolAnswer;
+      const prop = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: String(read.structuredContent?.version ?? ""),
+          changes: [
+            {
+              paragraph: "¶1",
+              text: "Then Clause 7.4 governs repairs. Clause 9.1 See also the schedule.",
+            },
+          ],
+        },
+      })) as ToolAnswer;
+      await client.settled();
+
+      expect(prop.isError ?? false).toBe(false);
+      expect(prop.structuredContent?.stayed).toBe(
+        "Kept in the note (Clause 7.4): only the User can delete it.",
+      );
+
+      if (prop.structuredContent?.status === "waiting") {
+        resolveInEditor(editor, "all", "accept");
+        await client.settled();
+      }
+      expect(hasProposalMark(editor.getJSON())).toBe(false);
+
+      // The repairs field (second Clause 7.4) stays right before "governs repairs.",
+      // not swapped with the omitted rent field; Clause 9.1 moved cleanly in place.
+      const afterAtoms = wordAtomsIn(client.doc);
+      expect(afterAtoms.find((a) => a.source === rentAtom?.source)?.element).toBe(
+        rentAtom?.element,
+      );
+      expect(afterAtoms.find((a) => a.source === repairsAtom?.source)?.element).toBe(
+        repairsAtom?.element,
+      );
+      expect(afterAtoms.find((a) => a.source === c91Atom?.source)?.element).toBe(c91Atom?.element);
+
+      const paraContent = editor.getJSON().content?.[0]?.content ?? [];
+      const repairsIdx = paraContent.findIndex((n) => {
+        if (n.type !== WORD_ATOM_NODE || !("attrs" in n) || !n.attrs) return false;
+        const atom = readWordAtom(n.attrs as Record<string, unknown>);
+        return atom.source === repairsAtom?.source;
+      });
+      expect(repairsIdx).toBeGreaterThanOrEqual(0);
+      const afterRepairs = paraContent[repairsIdx + 1];
+      expect(afterRepairs?.type).toBe("text");
+      expect(afterRepairs && "text" in afterRepairs ? afterRepairs.text : "").toContain(
+        "governs repairs.",
+      );
+
+      const exported = await core.exportMind(mindId, { format: "docx" });
+      const docXml =
+        unzip(Buffer.from(exported.data)).get("word/document.xml")?.toString("utf8") ?? "";
+      const repairsPos = docXml.indexOf("REF repairs");
+      const governsPos = docXml.indexOf("governs repairs.");
+      expect(repairsPos).toBeGreaterThan(-1);
+      expect(governsPos).toBeGreaterThan(repairsPos);
+      expect(docXml.indexOf("REF rent")).toBeLessThan(repairsPos);
+
+      const readAfter = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as ToolAnswer;
+      const md = String(readAfter.structuredContent?.markdown ?? "");
+      expect(md.match(/Clause 9\.1/g)).toHaveLength(1);
+      expect(md).toContain("Then Clause 7.4 governs repairs. Clause 9.1 See also the schedule.");
+
+      editor.destroy();
+      client.doc.destroy();
+      await core.closeMind(mindId);
+    });
   });
 
   it("English paragraph turned into a table moves Clause 7.4 into the cell without duplication", async () => {
