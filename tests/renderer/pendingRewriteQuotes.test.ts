@@ -4,8 +4,10 @@ import * as Y from "yjs";
 import { findCaretBlockId, liveCaretWords } from "../../src/core/agents/preloadNoteWindow";
 import {
   BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
   COMMENT_MARK,
   GENERATED_MARK,
+  IMAGE_NODE,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -27,6 +29,7 @@ import {
 import { caretOf, selectedForRequest } from "../../src/renderer/src/noteAskSelection";
 import { markKeyOf } from "../../src/shared/markKeys";
 import {
+  NODE_CHARACTER,
   outOfDateProposals,
   pendingProposals,
   recordedTarget,
@@ -369,5 +372,131 @@ describe("Quoting paragraphs that hold waiting rewrites", () => {
       quote: "New Heading\nNew body.",
       blockIds: ["blk-sec-h", "blk-sec-body"],
     });
+  });
+
+  it("matches caretOf, findCaretBlockId, and liveCaretWords when a Citation, line break, or picture sits inside the old words", () => {
+    type InlineKind = "citation" | "hardBreak" | "image";
+    type ContainerKind = "paragraph" | "list" | "table";
+
+    const buildInline = (
+      kind: InlineKind,
+      ref: { id: string; request: string; target: string },
+    ) => {
+      const el = new Y.XmlElement(
+        kind === "citation" ? CITATION_NODE : kind === "image" ? IMAGE_NODE : "hardBreak",
+      );
+      if (kind === "citation") {
+        el.setAttribute("documentId", "doc-1");
+        el.setAttribute("documentName", "Report.pdf");
+        el.setAttribute("quote", "Old source quote");
+      } else if (kind === "image") {
+        el.setAttribute("src", "data:image/png;base64,iVBORw0KGgo=");
+        el.setAttribute("alt", "Old chart");
+      }
+      el.setAttribute(PROPOSAL_ATTRIBUTE, { ...ref, kind: "delete" } as unknown as string);
+      return el;
+    };
+
+    const fillRewritten = (
+      p: Y.XmlElement,
+      kind: InlineKind,
+      propId: string,
+      freshText: string,
+    ) => {
+      const oldA = "Old one here. ";
+      const oldB = "Old two there.";
+      const ref = {
+        id: propId,
+        request: REQ,
+        target: recordedTarget(`${oldA}${NODE_CHARACTER}${oldB}`),
+      };
+      const tA = new Y.XmlText();
+      const mid = buildInline(kind, ref);
+      const tB = new Y.XmlText();
+      p.insert(0, [tA, mid, tB]);
+      tA.insert(0, oldA, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      tB.insert(0, oldB, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      tB.insert(tB.length, freshText, {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+        [GENERATED_MARK]: {},
+      });
+    };
+
+    const doc = new Y.Doc();
+    const cases: {
+      container: ContainerKind;
+      inline: InlineKind;
+      topId: string;
+      fresh: string;
+    }[] = [];
+
+    doc.transact(() => {
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const inlines: InlineKind[] = ["citation", "hardBreak", "image"];
+      const containers: ContainerKind[] = ["paragraph", "list", "table"];
+
+      for (const container of containers) {
+        for (const inline of inlines) {
+          const tag = `${container}-${inline}`;
+          const topId = `blk-${tag}`;
+          const fresh = `Fresh ${container} ${inline} words.`;
+          cases.push({ container, inline, topId, fresh });
+
+          if (container === "paragraph") {
+            const p = new Y.XmlElement("paragraph");
+            blocks.insert(blocks.length, [p]);
+            p.setAttribute(BLOCK_ID_ATTRIBUTE, topId);
+            fillRewritten(p, inline, `prop-${tag}`, fresh);
+          } else if (container === "list") {
+            const list = new Y.XmlElement("bulletList");
+            blocks.insert(blocks.length, [list]);
+            list.setAttribute(BLOCK_ID_ATTRIBUTE, topId);
+            const item = new Y.XmlElement("listItem");
+            list.insert(0, [item]);
+            const p = new Y.XmlElement("paragraph");
+            item.insert(0, [p]);
+            p.setAttribute(BLOCK_ID_ATTRIBUTE, `p-${tag}`);
+            fillRewritten(p, inline, `prop-${tag}`, fresh);
+          } else {
+            const table = new Y.XmlElement("table");
+            blocks.insert(blocks.length, [table]);
+            table.setAttribute(BLOCK_ID_ATTRIBUTE, topId);
+            const row = new Y.XmlElement("tableRow");
+            table.insert(0, [row]);
+            const cell = new Y.XmlElement("tableCell");
+            row.insert(0, [cell]);
+            cell.setAttribute("colspan", 1 as unknown as string);
+            cell.setAttribute("rowspan", 1 as unknown as string);
+            const p = new Y.XmlElement("paragraph");
+            cell.insert(0, [p]);
+            p.setAttribute(BLOCK_ID_ATTRIBUTE, `p-${tag}`);
+            fillRewritten(p, inline, `prop-${tag}`, fresh);
+          }
+        }
+      }
+
+      recordProposalRequest(doc, REQ, {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "p1",
+        createdAt: "2026-12-06T10:00:00.000Z",
+      });
+    }, "seed");
+
+    const editor = boundEditorTo(doc, [ProposalReview, ProposalRewrites]);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    expect(outOfDateProposals(blocks).size).toBe(0);
+
+    for (const { topId, fresh } of cases) {
+      const range = findTextRange(editor, fresh);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.from)),
+      );
+      const caret = caretOf(editor.state);
+      expect(caret).toBe(fresh);
+      expect(caret).not.toContain("Old one here.");
+      expect(findCaretBlockId(blocks, caret)).toBe(topId);
+      expect(liveCaretWords(blocks, topId, 80)).toBe(fresh);
+    }
   });
 });

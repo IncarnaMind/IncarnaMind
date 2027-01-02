@@ -189,13 +189,36 @@ describe("waitingSelectionNote", () => {
     expect(prompt).toContain(`¶2 (waiting) ${OLD_REWRITE}`);
   });
 
-  test("never leaks left-out text or Document chip names into the waiting-change line", () => {
+  test("says nothing about a left-out rewritten paragraph and never leaks Document chip names", () => {
     const doc = fixtureDoc();
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const sayEn = (
+      key: Parameters<typeof translate>[1],
+      params?: Parameters<typeof translate>[2],
+    ) => translate("en", key, params);
+    const sayZh = (
+      key: Parameters<typeof translate>[1],
+      params?: Parameters<typeof translate>[2],
+    ) => translate("zh-CN", key, params);
 
-    const leftOutLine = waitingSelectionPromptLine(blocks, ["blk-left-out"]);
-    expect(leftOutLine).not.toContain("Secret private text");
+    // Left out and rewritten alone: no old words, no claim that it is new.
+    expect(waitingSelectionPromptLine(blocks, ["blk-left-out"])).toBeNull();
+    expect(waitingSelectionAskLine(blocks, ["blk-left-out"], sayEn)).toBeNull();
+    expect(waitingSelectionAskLine(blocks, ["blk-left-out"], sayZh)).toBeNull();
 
+    // Left out and rewritten together with an ordinary paragraph: still says nothing.
+    expect(waitingSelectionPromptLine(blocks, ["blk-ordinary", "blk-left-out"])).toBeNull();
+    expect(waitingSelectionAskLine(blocks, ["blk-ordinary", "blk-left-out"], sayEn)).toBeNull();
+
+    // Left out and rewritten together with another rewritten paragraph: describes only the shared one.
+    const withShared = waitingSelectionPromptLine(blocks, ["blk-rewritten", "blk-left-out"]);
+    expect(withShared).toBe(
+      `Part of the selection is from a change still waiting for review; before it, that text read: “${OLD_REWRITE}”.`,
+    );
+    expect(withShared).not.toContain("Secret private text");
+    expect(withShared).not.toContain("new paragraph");
+
+    // Rewritten paragraph with a Document chip: never leaks the Document name.
     const chipLine = waitingSelectionPromptLine(blocks, ["blk-with-chip"]);
     expect(chipLine).not.toContain("Confidential Board Deck");
     expect(chipLine).toContain("See for numbers.");

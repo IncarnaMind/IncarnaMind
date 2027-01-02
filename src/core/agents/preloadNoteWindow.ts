@@ -1,6 +1,12 @@
 import * as Y from "yjs";
 import { hasMarkIn } from "../../shared/markKeys";
-import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock, PROPOSAL_DELETE_MARK } from "../api";
+import { readProposalAttribute, TEXT_BLOCKS } from "../../shared/proposals";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type NoteSelectionBlock,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+} from "../api";
 import { leftOut } from "../leftOut";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_CARET } from "./ownAiConversations/constants";
@@ -115,32 +121,41 @@ export function windowNamedNote(
   };
 }
 
-/** A Block's words as the page shows them (new words, not struck ones unless nothing else), matching `caretOf`. */
-function shownText(node: Y.XmlElement | Y.XmlText, includeRemoved = false): string {
+const isDeletedProposal = (element: Y.XmlElement): boolean =>
+  readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "delete";
+
+function textInBlock(node: Y.XmlElement | Y.XmlText, includeRemoved: boolean): string {
   if (node instanceof Y.XmlText) {
-    const runs = node.toDelta() as { insert?: unknown; attributes?: Record<string, unknown> }[];
-    const primary = runs
+    return (node.toDelta() as { insert?: unknown; attributes?: Record<string, unknown> }[])
       .filter((run) => includeRemoved || !hasMarkIn(PROPOSAL_DELETE_MARK, run.attributes))
       .map((run) => (typeof run.insert === "string" ? run.insert : ""))
       .join("");
-    if (primary !== "" || includeRemoved) return primary;
-    return runs.map((run) => (typeof run.insert === "string" ? run.insert : "")).join("");
   }
-  if (leftOut(node)) return "";
+  if (leftOut(node) || (!includeRemoved && isDeletedProposal(node))) return "";
   if (node.nodeName === "hardBreak") return " ";
-  const read = (withRemoved: boolean) =>
-    node
-      .toArray()
-      .map((child) =>
-        child instanceof Y.XmlText
-          ? shownText(child, withRemoved)
-          : child instanceof Y.XmlElement
-            ? ` ${shownText(child, withRemoved)}`
-            : "",
-      )
-      .join("");
-  const primary = read(includeRemoved);
-  return primary.trim() !== "" || includeRemoved ? primary : read(true);
+  return node
+    .toArray()
+    .map((child) =>
+      child instanceof Y.XmlText
+        ? textInBlock(child, includeRemoved)
+        : child instanceof Y.XmlElement
+          ? ` ${textInBlock(child, includeRemoved)}`
+          : "",
+    )
+    .join("");
+}
+
+/** A Block's words as the page shows them, matching `caretOf` (fallback only per whole text Block). */
+function shownText(node: Y.XmlElement): string {
+  if (leftOut(node)) return "";
+  if (TEXT_BLOCKS.has(node.nodeName) || node.nodeName === "codeBlock") {
+    const primary = textInBlock(node, false);
+    return primary.trim() !== "" ? primary : textInBlock(node, true);
+  }
+  return node
+    .toArray()
+    .map((child) => (child instanceof Y.XmlElement ? ` ${shownText(child)}` : ""))
+    .join("");
 }
 
 const withoutSpaces = (text: string): string => text.replace(/\s+/gu, "");

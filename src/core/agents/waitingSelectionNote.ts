@@ -106,6 +106,10 @@ function summarizeWaitingSelection(
   let ordinaryCount = 0;
 
   for (const element of elements) {
+    if (isLeftOutAnywhere(element)) {
+      ordinaryCount += 1;
+      continue;
+    }
     const wholeKind = ancestorProposalKind(element);
     if (wholeKind === "insert") {
       addedCount += 1;
@@ -119,7 +123,7 @@ function summarizeWaitingSelection(
       ordinaryCount += 1;
       continue;
     }
-    const before = isLeftOutAnywhere(element) ? "" : priorPlainText(element);
+    const before = priorPlainText(element);
     if (before === "") {
       addedCount += 1;
     } else {
