@@ -134,8 +134,6 @@ export function CommentLayer({
   const [placed, setPlaced] = useState<{ id: string; top: number }[]>([]);
   // Read each render: a text change moves a comment's words without changing the comment map.
   const places = comments.length === 0 ? EMPTY_COMMENT_PLACES : placesOf(editor);
-  const placesRef = useRef(places);
-  placesRef.current = places;
 
   // The comment being typed opens at its words, in `DraftComment`, at every width.
   const shown = comments.filter(
@@ -148,6 +146,7 @@ export function CommentLayer({
     const element = layer.current;
     const frame = element?.parentElement;
     if (!element || !frame || editor.isDestroyed) return;
+    const currentPlaces = placesOf(editor);
     const frameTop = frame.getBoundingClientRect().top;
     const cards = [...element.querySelectorAll<HTMLElement>("[data-comment-card]")];
     const next: { id: string; top: number }[] = [];
@@ -155,7 +154,7 @@ export function CommentLayer({
     for (const card of cards) {
       const id = card.dataset.commentCard;
       if (!id) continue;
-      const place = placesRef.current.get(id);
+      const place = currentPlaces.get(id);
       const coords = place ? editor.view.coordsAtPos(place.from) : null;
       const anchor = coords ? coords.top - frameTop : 0;
       const top = Math.max(anchor, bottom + 8);

@@ -16,7 +16,7 @@ import { indexedTextSql } from "./indexedText";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 import { cachedLivePassage } from "./readCache";
-import { bestPassagesCatalog } from "./searchBestPassages";
+import { bestPassagesCatalog, shouldUseBestPassagesCatalog } from "./searchBestPassages";
 import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
 import {
   CATALOG_RANK_MIN_DOCS,
@@ -208,9 +208,9 @@ export function bestPassagesOf(
   const legacy = hasLegacyOwnCached(db, knownStamp);
   const fetchLimit = most >= 2 ? Math.max(most, FIGURE_CANDIDATE_POOL) : most;
   let preloadedRaw: Map<number, RawPassageText>;
-  if (!legacy && db.eachRow) {
-    const cat = passageCatalog(db, knownStamp);
-    const fast = bestPassagesCatalog(db, match, cat, documentIds, fetchLimit);
+  const catalog = !legacy && db.eachRow ? passageCatalog(db, knownStamp) : null;
+  if (catalog && shouldUseBestPassagesCatalog(catalog, documentIds)) {
+    const fast = bestPassagesCatalog(db, match, catalog, documentIds, fetchLimit);
     for (const [docId, seqs] of fast.best) best.set(docId, seqs);
     preloadedRaw = fast.preloadedRaw;
   } else {

@@ -140,4 +140,43 @@ describe("tryCachedStripFit", () => {
     const threeTabs = [...tabs, ...tabs, ...tabs];
     expect(tryCachedStripFit(cache, list, band, controls, threeTabs, 2, 0, 0, 2)).toBeNull();
   });
+
+  test("updates cache.hiding when a cached refit changes the hidden tab count", () => {
+    const { band, list, controls, tabs } = makeStripDom({ checkMode: "rest" });
+    const fourTabs = [...tabs, ...tabs, ...tabs, ...tabs];
+    const cache = makeCache({
+      checkMode: "rest",
+      stepped: false,
+      shown: 0,
+      first: 0,
+      last: 2,
+      room: 320,
+      reservedRoom: 320,
+      scrollLeft: 0,
+      hiding: 1,
+      run: 320,
+      gap: 0,
+      measured: [
+        { left: 0, right: 110, name: { left: 8, right: 98 } },
+        { left: 110, right: 220, name: { left: 118, right: 208 } },
+        { left: 220, right: 330, name: { left: 228, right: 318 } },
+        { left: 330, right: 440, name: { left: 338, right: 428 } },
+      ],
+    });
+    const first = tryCachedStripFit(cache, list, band, controls, fourTabs, 3, 10, 0, 3);
+    expect(first).not.toBeNull();
+    expect(cache.hiding).toBe(first?.hiding);
+    const second = tryCachedStripFit(
+      cache,
+      list,
+      band,
+      controls,
+      fourTabs,
+      3,
+      10,
+      first?.restedAt ?? 0,
+      3,
+    );
+    expect(second?.hiding).toBe(first?.hiding);
+  });
 });

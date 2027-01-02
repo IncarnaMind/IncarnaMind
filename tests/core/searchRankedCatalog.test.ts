@@ -12,7 +12,10 @@ import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
 import { keywordQuery, keywordText } from "../../src/core/documents/keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "../../src/core/documents/processing";
 import { DOCUMENT_NAME_WEIGHT, rankedPage } from "../../src/core/documents/search";
-import { bestPassagesCatalog } from "../../src/core/documents/searchBestPassages";
+import {
+  bestPassagesCatalog,
+  shouldUseBestPassagesCatalog,
+} from "../../src/core/documents/searchBestPassages";
 import { documentDataStamp, passageCatalog } from "../../src/core/documents/searchCatalog";
 import {
   CATALOG_RANK_MIN_DOCS,
@@ -396,8 +399,53 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
           );
         }
       }
+      expect(shouldUseBestPassagesCatalog(cat, subset)).toBe(true);
+      const sparseHuge = {
+        ...cat,
+        totalPassages: 160_000,
+        docIndex: new Map([
+          ["a", 0],
+          ["b", 1],
+        ]),
+        minSeqOfDoc: Int32Array.from([1, 159_990]),
+        maxSeqOfDoc: Int32Array.from([10, 160_000]),
+      };
+      expect(shouldUseBestPassagesCatalog(sparseHuge, ["a", "b"])).toBe(false);
+      const denseHuge = {
+        ...cat,
+        totalPassages: 160_000,
+        docIndex: new Map([
+          ["a", 0],
+          ["b", 1],
+        ]),
+        minSeqOfDoc: Int32Array.from([100, 200]),
+        maxSeqOfDoc: Int32Array.from([150, 250]),
+      };
+      expect(shouldUseBestPassagesCatalog(denseHuge, ["a", "b"])).toBe(true);
     } finally {
       db.close();
+    }
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Passage Parity",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const searched = JSON.parse(
+        resultText(
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "quillon crane" },
+          }),
+        ),
+      ) as Searched;
+      expect(searched.passages.length).toBeGreaterThanOrEqual(4);
+      expect(searched.passages.some((p) => p.text.includes("412 tonnes"))).toBe(true);
+    } finally {
+      await agent.close();
     }
   });
 });

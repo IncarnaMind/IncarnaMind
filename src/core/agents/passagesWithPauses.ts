@@ -32,6 +32,18 @@ const isUserTyping = (now: number): boolean =>
 /** Whether the User typed in a Note within the last `TYPING_WINDOW_MS`. */
 export const isUserTypingNow = (): boolean => isUserTyping(Date.now());
 
+/** Monotonic count of cooperative pauses and turn handoffs: bumps whenever `inCheckTurn` yields. */
+export const currentTurnEpoch = (): number => turnEpoch;
+
+/** Runs `work` in a cooperative turn, calling `onYield` inside the turn if a pause occurred first. */
+export function inCheckTurnGuarded<T>(onYield: () => void, work: () => T): Promise<T> {
+  const epoch = turnEpoch;
+  return inCheckTurn(() => {
+    if (turnEpoch !== epoch) onYield();
+    return work();
+  });
+}
+
 const yieldMacrotask = (): Promise<void> =>
   typeof setImmediate === "function"
     ? new Promise<void>((resolve) => setImmediate(resolve))

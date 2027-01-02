@@ -196,13 +196,13 @@ const HYPHENATED = new Set(["table", "表", "附表"]);
 /** The most clauses of one sentence that are told. */
 export const MOST = 5;
 
-const EN_NAMED_HINT =
-  /§|\b(?:clause|section|article|chapter|annex|appendi|schedule|exhibit|table)/i;
+const EN_NAMED_HINT = /(?:§|clause|section|article|chapter|annex|appendi|schedule|exhibit|table)/i;
 
 /** The clauses of its own text a sentence names, in its order, each once: "Clauses 4 to 6" is three. */
 export function clausesNamedIn(sentence: string): NamedNumber[] {
-  if (sentence.length < 2 || !/[A-Za-z§第附表]/.test(sentence)) return [];
+  if (sentence.length < 2) return [];
   const text = plain(sentence);
+  if (!/[A-Za-z§第附表]/.test(text)) return [];
   const named = new Map<string, NamedNumber>();
   const add = (word: string, number: string, chinese: boolean) => {
     const key = `${word} ${number}`;

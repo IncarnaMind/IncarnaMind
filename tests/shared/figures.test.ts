@@ -653,6 +653,7 @@ const GOLDEN: { name: string; context: FigureContext; cases: Case[] }[] = [
       ["前三季度", []],
       ["3个月", []],
       ["30天", []],
+      ["两年", []],
       ["二〇二五年", []],
       ["2025年度", []],
       ["90年代", []],

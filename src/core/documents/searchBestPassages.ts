@@ -30,6 +30,39 @@ function insertTop(list: ScoredPassage[], item: ScoredPassage, limit: number): v
   }
 }
 
+const CATALOG_BEST_MAX_TOTAL_PASSAGES = 25_000;
+const CATALOG_BEST_MAX_SPAN = 8_000;
+const CATALOG_BEST_SPAN_PER_DOC = 1_500;
+
+/**
+ * True when a single bounded FTS5 scan over `[minSeq, maxSeq]` is cheaper than per-Document
+ * `CROSS JOIN` range scans: compact Libraries or densely clustered Document ranges. Sparse pages
+ * across huge Libraries stay on `bestPassagesSql` so intervening Passages are not scanned.
+ */
+export function shouldUseBestPassagesCatalog(
+  cat: PassageCatalog,
+  documentIds: readonly string[],
+): boolean {
+  if (documentIds.length === 0) return false;
+  if (cat.totalPassages <= CATALOG_BEST_MAX_TOTAL_PASSAGES) return true;
+  let minSeq = Number.MAX_SAFE_INTEGER;
+  let maxSeq = -1;
+  let count = 0;
+  for (const id of documentIds) {
+    const d = cat.docIndex.get(id);
+    if (d === undefined) continue;
+    const lo = cat.minSeqOfDoc[d] ?? Number.MAX_SAFE_INTEGER;
+    const hi = cat.maxSeqOfDoc[d] ?? -1;
+    if (hi < lo) continue;
+    if (lo < minSeq) minSeq = lo;
+    if (hi > maxSeq) maxSeq = hi;
+    count += 1;
+  }
+  if (count === 0 || maxSeq < minSeq) return false;
+  const span = maxSeq - minSeq + 1;
+  return span <= Math.max(CATALOG_BEST_MAX_SPAN, count * CATALOG_BEST_SPAN_PER_DOC);
+}
+
 /**
  * Finds up to `fetchLimit` best-scoring Passages per Document in `documentIds` using a single
  * bounded FTS5 scan over `passages_own_fts` filtered against `PassageCatalog`, avoiding the per-Document

@@ -445,12 +445,13 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // nothing in the Note moves; a press on the Note outside it folds it.
   const foot = useRef<HTMLDivElement>(null);
   const folded = useRef<number | null>(null);
+  const footMounted = upward || !columnOpenWindow || slot === null;
   useLayoutEffect(() => {
-    if (floating || !foot.current) return;
+    if (floating || !footMounted || !foot.current) return;
     return observeFootHeight(foot.current, (height) => {
       folded.current = height;
     });
-  }, [floating]);
+  }, [floating, footMounted]);
   const toggle = () => setColumnOpen(!open);
 
   // Grown over the Note's foot, it gives the Note's end as much more room, so the Note's last line

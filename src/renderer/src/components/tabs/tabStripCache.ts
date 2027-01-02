@@ -150,6 +150,7 @@ export function tryCachedStripFit(
   cache.scrollLeft = restedAt;
   cache.first = result.first;
   cache.last = result.last;
+  cache.hiding = hiding;
   return {
     hiding,
     restedAt,

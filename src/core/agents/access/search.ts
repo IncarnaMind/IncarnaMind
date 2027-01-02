@@ -130,16 +130,33 @@ export function createAccessSearch(
         const cited = input?.cited === true;
         // A Document's Passages come one after another in its result (`searchPage`).
         const results: { passages: AgentPassage[]; matched: number }[] = [];
+        const pruneResultsToReach = (allowed: ReadonlySet<string>): void => {
+          for (let i = results.length - 1; i >= 0; i -= 1) {
+            const entry = results[i];
+            if (!entry) continue;
+            entry.passages = entry.passages.filter((p) => allowed.has(p.documentId));
+            if (entry.passages.length === 0) results.splice(i, 1);
+          }
+        };
+        const refreshReachAfterYield = (): void => {
+          if (reachStillUnchanged()) return;
+          allOpenCount = null;
+          const nextReach = new Set(searchScopeOf(granted, input?.folderIds));
+          reach =
+            documentIds.length > 0
+              ? new Set(documentIds.filter((id) => nextReach.has(id)))
+              : nextReach;
+          pruneResultsToReach(reach);
+        };
         let previousPassage: WindowedPassage | undefined;
         let turnStarted = Date.now();
+        let yielded = false;
         for (const passage of searched.passages) {
           const nextTurn = await yieldTurnIfLong(turnStarted);
           if (nextTurn !== turnStarted) {
             turnStarted = nextTurn;
-            if (!reachStillUnchanged()) {
-              allOpenCount = null;
-              reach = new Set(searchScopeOf(granted, input?.folderIds));
-            }
+            yielded = true;
+            refreshReachAfterYield();
           }
           if (reach !== null && !reach.has(passage.documentId)) continue;
           let ownStart = 0;
@@ -165,6 +182,7 @@ export function createAccessSearch(
             results.push({ passages: [told], matched: passage.matched });
           }
         }
+        if (yielded) refreshReachAfterYield();
         const matching = new Set(
           searched.passages.filter((each) => each.matches).map((each) => each.passageId),
         );

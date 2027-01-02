@@ -1334,7 +1334,7 @@ const FROM_RUN_STARTS = new Map(
 
 /** Where dates and periods are, in positions of the prepared text. */
 function datesIn(s: string): Span[] {
-  if (s.length < 2 || !/[0-9〇零一二三四五六七八九十]/.test(s)) return [];
+  if (s.length < 2 || !/[0-9〇零一二两三四五六七八九十]/.test(s)) return [];
   const spans: Span[] = [];
   for (const pattern of DATES) {
     const sticky = FROM_RUN_STARTS.get(pattern);
