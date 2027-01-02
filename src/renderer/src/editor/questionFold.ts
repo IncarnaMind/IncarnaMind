@@ -1,6 +1,14 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { type EditorState, Plugin, PluginKey, Selection, type Transaction } from "@tiptap/pm/state";
+import {
+  type EditorState,
+  Plugin,
+  PluginKey,
+  Selection,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, QUESTION_BLOCK } from "../../../core/api";
 
 type Folded = ReadonlySet<string>;
@@ -34,60 +42,75 @@ export function questionFoldPlugin(mindId: string): Plugin<Folded> {
         return next;
       },
     },
-    appendTransaction(_trs, _before, state) {
+    appendTransaction(trs, _before, state) {
+      if (!trs.some((tr) => tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation === true)) return null;
       const folded = questionFoldKey.getState(state);
       if (!folded || folded.size === 0) return null;
       const { doc, selection } = state;
-      let hit: { pos: number; end: number } | null = null;
+      const foldedRanges: { pos: number; end: number }[] = [];
       doc.forEach((node, pos) => {
-        if (hit) return;
-        const end = pos + node.nodeSize;
-        if (
-          node.type.name === ANSWER_BLOCK &&
-          folded.has(node.attrs.questionId) &&
-          selection.from < end &&
-          selection.to > pos
-        ) {
-          hit = { pos, end };
+        if (node.type.name === ANSWER_BLOCK && folded.has(node.attrs.questionId)) {
+          foldedRanges.push({ pos, end: pos + node.nodeSize });
         }
       });
-      if (!hit) return null;
-      const { pos, end } = hit;
-      const isFoldedAnswer = (at: number) => {
-        let inside = false;
-        doc.forEach((node, nodePos) => {
-          if (
-            !inside &&
-            node.type.name === ANSWER_BLOCK &&
-            folded.has(node.attrs.questionId) &&
-            at >= nodePos &&
-            at <= nodePos + node.nodeSize
-          )
-            inside = true;
-        });
-        return inside;
-      };
+      if (foldedRanges.length === 0) return null;
+      const foldedAt = (at: number) => foldedRanges.find((r) => at > r.pos && at < r.end);
       const scan = (start: number, dir: -1 | 1): Selection | null => {
         let at = start;
         while (at >= 0 && at <= doc.content.size) {
           const found = Selection.findFrom(doc.resolve(at), dir, true);
           if (!found) return null;
-          if (!isFoldedAnswer(found.from)) return found;
-          const next = dir === -1 ? found.from - 1 : found.from + 1;
+          const inside = foldedRanges.find((r) => found.from >= r.pos && found.from <= r.end);
+          if (!inside) return found;
+          const next = dir === -1 ? inside.pos : inside.end;
           if (next === at) return null;
           at = next;
         }
         return null;
       };
-      const after = scan(end, 1);
-      const before = scan(pos, -1);
-      const next =
-        after && before
-          ? Math.abs(after.from - selection.from) <= Math.abs(selection.from - before.from)
+      const nearestShown = (at: number, hit: { pos: number; end: number }): Selection | null => {
+        const after = scan(hit.end, 1);
+        const before = scan(hit.pos, -1);
+        return after && before
+          ? Math.abs(after.from - at) <= Math.abs(at - before.from)
             ? after
             : before
           : (after ?? before);
-      return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
+      };
+      if (selection.empty) {
+        const hit = foldedAt(selection.from);
+        const next = hit ? nearestShown(selection.from, hit) : null;
+        return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
+      }
+      const wholeHit = foldedRanges.find((r) => selection.from === r.pos && selection.to === r.end);
+      if (wholeHit) {
+        const next = nearestShown(selection.from, wholeHit);
+        return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
+      }
+      const anchorHit = foldedAt(selection.anchor);
+      const headHit = foldedAt(selection.head);
+      if (!anchorHit && !headHit) return null;
+      if (anchorHit && headHit && anchorHit === headHit) {
+        const next = nearestShown(selection.head, headHit);
+        return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
+      }
+      const nextAnchor = anchorHit
+        ? (nearestShown(selection.anchor, anchorHit)?.from ?? null)
+        : selection.anchor;
+      const nextHead = headHit
+        ? (nearestShown(selection.head, headHit)?.from ?? null)
+        : selection.head;
+      if (nextAnchor === null || nextHead === null) {
+        const fallback = nextHead ?? nextAnchor;
+        return fallback !== null
+          ? state.tr
+              .setSelection(Selection.near(doc.resolve(fallback)))
+              .setMeta("addToHistory", false)
+          : null;
+      }
+      return state.tr
+        .setSelection(TextSelection.between(doc.resolve(nextAnchor), doc.resolve(nextHead)))
+        .setMeta("addToHistory", false);
     },
     props: {
       decorations(state) {

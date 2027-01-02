@@ -30,6 +30,10 @@ const YJS_AND_SELECTION = [
   ["Y", "Selection"],
   ["Y__namespace", "prosemirrorState.Selection"],
 ];
+const NODE_AND_TEXT_SELECTION = [
+  ["NodeSelection", "TextSelection"],
+  ["prosemirrorState.NodeSelection", "prosemirrorState.TextSelection"],
+];
 
 const updateYText = (diff, format) => `const updateYText = (ytext, ptexts, meta) => {
   meta.mapping.set(ytext, ptexts);
@@ -221,6 +225,28 @@ export const patchedRestoreSelection = (y, sel) => `      const isUndoRedo = Boo
         tr.setSelection(${sel}.near(tr.doc.resolve(at)));
       }
       tr = tr.setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: transaction.origin instanceof ${y}.UndoManager });
+`;
+
+/** The library's createSafeNodeSelection, in the build calling NodeSelection/TextSelection as `ns`/`ts`. */
+export const libraryCreateSafeNodeSelection = (ns, ts) => `const createSafeNodeSelection = (tr, pos) => {
+  const $pos = tr.doc.resolve(pos);
+  if ($pos.nodeAfter) {
+    return ${ns}.create(tr.doc, pos)
+  } else {
+    return ${ts}.near($pos)
+  }
+};
+`;
+
+/** Avoid creating a NodeSelection on a non-selectable node (such as text) when a selected atom is replaced. */
+export const patchedCreateSafeNodeSelection = (ns, ts) => `const createSafeNodeSelection = (tr, pos) => {
+  const $pos = tr.doc.resolve(pos);
+  if ($pos.nodeAfter && ${ns}.isSelectable($pos.nodeAfter)) {
+    return ${ns}.create(tr.doc, pos)
+  } else {
+    return ${ts}.near($pos)
+  }
+};
 `;
 
 /** The library's own recoverSelectionEndpoint, the same in both builds. */
@@ -488,6 +514,14 @@ export const replacementsOf = (parts) => [
     variants: YJS_AND_SELECTION.map(([y, sel]) => ({
       library: libraryRestoreSelection(y),
       ours: patchedRestoreSelection(y, sel),
+    })),
+  },
+  {
+    name: "createSafeNodeSelection",
+    issue: "#3115",
+    variants: NODE_AND_TEXT_SELECTION.map(([ns, ts]) => ({
+      library: libraryCreateSafeNodeSelection(ns, ts),
+      ours: patchedCreateSafeNodeSelection(ns, ts),
     })),
   },
   {

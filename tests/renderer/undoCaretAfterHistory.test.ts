@@ -1,7 +1,7 @@
 import { Editor } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { TextSelection } from "@tiptap/pm/state";
+import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { prosemirrorToYXmlFragment, ySyncPluginKey } from "@tiptap/y-tiptap";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -93,6 +93,19 @@ function findBlock(editor: Editor, id: string): { pos: number; start: number; en
     return found === null;
   });
   if (!found) throw new Error(`Missing textblock ${id}`);
+  return found;
+}
+
+function findNode(editor: Editor, id: string): { pos: number; end: number } {
+  let found: { pos: number; end: number } | null = null;
+  editor.state.doc.descendants((node, pos) => {
+    if (!found && node.attrs[BLOCK_ID_ATTRIBUTE] === id) {
+      found = { pos, end: pos + node.nodeSize };
+      return false;
+    }
+    return found === null;
+  });
+  if (!found) throw new Error(`Missing node ${id}`);
   return found;
 }
 
@@ -617,5 +630,261 @@ describe("Undo and Redo caret placement", () => {
         findBlock(editor, "ans-p").end,
       ),
     ).toBe("Answer words. Extra");
+  });
+
+  it("keeps Select all, ranges across a folded Answer, Shift+Arrow over it, selected Blocks, and copy intact", () => {
+    const { editor, undoManager } = openEditor(
+      {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            attrs: { id: "above" },
+            content: [{ type: "text", text: "Above fold." }],
+          },
+          {
+            type: QUESTION_BLOCK,
+            attrs: { id: "q-keep", prompt: "What changed?" },
+            content: [{ type: "text", text: "What changed?" }],
+          },
+          {
+            type: ANSWER_BLOCK,
+            attrs: { id: "a-keep", questionId: "q-keep" },
+            content: [
+              {
+                type: "paragraph",
+                attrs: { id: "ans-keep" },
+                content: [{ type: "text", text: "Answer words." }],
+              },
+            ],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "below" },
+            content: [{ type: "text", text: "Below fold." }],
+          },
+          {
+            type: "picture",
+            attrs: {
+              id: "pic1",
+              src: "data:image/png;base64,AA==",
+              alt: "Diagram",
+            },
+          },
+        ],
+      },
+      "mind-fold-keep",
+    );
+
+    // Baseline copy while unfolded (same as main).
+    const above = findBlock(editor, "above");
+    const below = findBlock(editor, "below");
+    const q1 = findBlock(editor, "q-keep");
+    const a1 = findNode(editor, "a-keep");
+    const pic1 = findNode(editor, "pic1");
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, above.start, below.end)),
+    );
+    const unfoldedRangeCopy = editor.state.selection
+      .content()
+      .content.textBetween(0, editor.state.selection.content().content.size, "\n");
+    editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+    const unfoldedAllCopy = editor.state.selection
+      .content()
+      .content.textBetween(0, editor.state.selection.content().content.size, "\n");
+
+    // Fold the Question.
+    toggleFold(editor, "q-keep");
+    expect(isQuestionFolded(editor.state, "q-keep")).toBe(true);
+
+    // 1. Select all keeps AllSelection and copies the same text as main.
+    editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+    expect(editor.state.selection).toBeInstanceOf(AllSelection);
+    expect(
+      editor.state.selection
+        .content()
+        .content.textBetween(0, editor.state.selection.content().content.size, "\n"),
+    ).toBe(unfoldedAllCopy);
+
+    // 2. Range selection across the folded Answer keeps its exact bounds and copies the same text.
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, above.start, below.end)),
+    );
+    expect(editor.state.selection.from).toBe(above.start);
+    expect(editor.state.selection.to).toBe(below.end);
+    expect(
+      editor.state.selection
+        .content()
+        .content.textBetween(0, editor.state.selection.content().content.size, "\n"),
+    ).toBe(unfoldedRangeCopy);
+
+    // 3. Shift+Arrow extending over the folded Answer keeps the selection.
+    editor.view.dispatch(
+      editor.state.tr.setSelection(
+        TextSelection.create(editor.state.doc, q1.start, below.start + "Below".length),
+      ),
+    );
+    expect(editor.state.selection.anchor).toBe(q1.start);
+    expect(editor.state.selection.head).toBe(below.start + "Below".length);
+
+    // 4. Selected Block: both a NodeSelection on a Block and a Q+A handle range stay intact.
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pic1.pos)),
+    );
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+    expect(editor.state.selection.from).toBe(pic1.pos);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, q1.pos + 1, a1.end - 1)),
+    );
+    expect(editor.state.selection.empty).toBe(false);
+    expect(editor.state.selection.from).toBe(q1.pos + 1);
+
+    // 5. Even on Undo/Redo, a range whose two ends are both outside the folded Answer stays intact.
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, above.start, below.end)),
+    );
+    undoManager.stopCapturing();
+    editor.view.dispatch(editor.state.tr.deleteSelection());
+    undoInNote(editor);
+    expect(isQuestionFolded(editor.state, "q-keep")).toBe(true);
+    expect(editor.state.selection.empty).toBe(false);
+    expect(editor.state.selection.from).toBe(findBlock(editor, "above").start);
+    expect(editor.state.selection.to).toBe(findBlock(editor, "below").end);
+  });
+
+  it("keeps Undo/Redo ranges crossing a hidden removed paragraph when both ends are shown, and moves only a hidden end", () => {
+    const deleteBlockAttr = blockProposal(
+      { id: "chg-del-mid", request: "req-mid" },
+      "delete",
+      "Hidden removed.",
+    );
+    const insertBlockAttr = blockProposal(
+      { id: "chg-ins-bot", request: "req-mid" },
+      "insert",
+      "Bottom line.",
+    );
+    const { editor } = openEditor({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { id: "top", level: 2 },
+          content: [
+            {
+              type: "text",
+              text: "Old heading.",
+              marks: [
+                {
+                  type: PROPOSAL_DELETE_MARK,
+                  attrs: { id: "chg-h-mid", request: "req-mid" },
+                },
+              ],
+            },
+            {
+              type: "text",
+              text: "Top heading.",
+              marks: [
+                {
+                  type: PROPOSAL_INSERT_MARK,
+                  attrs: { id: "chg-h-mid", request: "req-mid" },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "mid-hidden", [PROPOSAL_ATTRIBUTE]: deleteBlockAttr },
+          content: [{ type: "text", text: "Hidden removed." }],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "bot", [PROPOSAL_ATTRIBUTE]: insertBlockAttr },
+          content: [{ type: "text", text: "Bottom line." }],
+        },
+      ],
+    });
+    expect(hiddenProposalRanges(editor.state).some((h) => h.kind === "block")).toBe(true);
+
+    const top = findBlock(editor, "top");
+    const bot = findBlock(editor, "bot");
+    const shownTopStart = top.start + "Old heading.".length;
+    // Undo/Redo restoring a range whose two ends are both shown and that crosses mid-hidden keeps the range intact.
+    editor.view.dispatch(
+      editor.state.tr
+        .setSelection(TextSelection.create(editor.state.doc, shownTopStart + 4, bot.start + 6))
+        .setMeta(ySyncPluginKey, { isUndoRedoOperation: true }),
+    );
+    expect(editor.state.selection.empty).toBe(false);
+    expect(editor.state.selection.from).toBe(shownTopStart + 4);
+    expect(editor.state.selection.to).toBe(findBlock(editor, "bot").start + 6);
+
+    // If an Undo/Redo selection has one shown end and one end inside a hidden removed paragraph,
+    // only the hidden end moves to the nearest shown place; the shown end stays.
+    const mid = findBlock(editor, "mid-hidden");
+    editor.view.dispatch(
+      editor.state.tr
+        .setSelection(TextSelection.create(editor.state.doc, shownTopStart + 2, mid.start + 3))
+        .setMeta(ySyncPluginKey, { isUndoRedoOperation: true }),
+    );
+    expect(editor.state.selection.from).toBe(shownTopStart + 2);
+    expect(
+      editor.state.selection.to >= findBlock(editor, "mid-hidden").pos &&
+        editor.state.selection.to <= findBlock(editor, "mid-hidden").end + 1,
+    ).toBe(false);
+  });
+
+  it("falls back to TextSelection instead of crashing when a restored NodeSelection target is replaced by text", () => {
+    const {
+      editor,
+      doc: yDoc,
+      undoManager,
+    } = openEditor({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          attrs: { id: "p1" },
+          content: [
+            { type: "text", text: "Notice is sixty days" },
+            {
+              type: "documentChip",
+              attrs: { documentId: "doc-1", name: "Amendment" },
+            },
+            { type: "text", text: "." },
+          ],
+        },
+      ],
+    });
+
+    // Find chip position and select it as a NodeSelection, then edit and undo so Undo restores NodeSelection.
+    let chipPos = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "documentChip") chipPos = pos;
+    });
+    expect(chipPos).toBeGreaterThan(0);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, chipPos)),
+    );
+    undoManager.stopCapturing();
+    editor.view.dispatch(editor.state.tr.insertText("Z"));
+    undoInNote(editor);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+
+    // Now an external Yjs update replaces the paragraph removing the chip, leaving text at that offset.
+    const fragment = yDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    yDoc.transact(() => {
+      const p = fragment.get(0);
+      if (p instanceof Y.XmlElement) {
+        p.delete(0, p.length);
+        const ytext = new Y.XmlText();
+        ytext.insert(0, "Notice is forty-five days.");
+        p.insert(0, [ytext]);
+      }
+    }, "external-ai");
+
+    // Must not create an invalid NodeSelection on a text node.
+    expect(editor.state.selection).toBeInstanceOf(TextSelection);
+    expect(editor.state.doc.textContent).toBe("Notice is forty-five days.");
   });
 });

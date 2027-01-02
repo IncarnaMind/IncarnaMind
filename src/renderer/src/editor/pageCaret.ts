@@ -127,6 +127,7 @@ export const PageCaret = Extension.create({
 
   addProseMirrorPlugins() {
     let focusCheckDue = false;
+    let pointerMoved = false;
     let clearTimer: ReturnType<typeof setTimeout> | null = null;
     let focusToken = 0;
     const cancelClear = () => {
@@ -143,6 +144,7 @@ export const PageCaret = Extension.create({
             destroy() {
               cancelClear();
               focusCheckDue = false;
+              pointerMoved = false;
             },
           };
         },
@@ -167,12 +169,17 @@ export const PageCaret = Extension.create({
               return false;
             },
             mouseup(view) {
+              pointerMoved = true;
               if (focusCheckDue) readPageAfterKey(view);
               return false;
             },
           },
           handleKeyDown(view, event) {
             if (event.isComposing) return false;
+            if (pointerMoved) {
+              pointerMoved = false;
+              flushDomObserver(view);
+            }
             if (focusCheckDue) readPageAfterKey(view);
             const edge = documentEdge(view.state.selection, event);
             if (edge) return moveToDocumentEdge(view, edge);

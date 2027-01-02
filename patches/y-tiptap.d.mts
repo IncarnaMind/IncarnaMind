@@ -14,6 +14,8 @@ export const LIBRARY_UNDO_VIEW: string;
 export const PATCHED_UNDO_VIEW: string;
 export function libraryRestoreSelection(y: string): string;
 export function patchedRestoreSelection(y: string, sel: string): string;
+export function libraryCreateSafeNodeSelection(ns: string, ts: string): string;
+export function patchedCreateSafeNodeSelection(ns: string, ts: string): string;
 export const LIBRARY_RECOVER_SELECTION_ENDPOINT: string;
 export const LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE: string;
 export const LIBRARY_REBUILD: string;

@@ -8,7 +8,6 @@ import {
   type EditorState,
   Plugin,
   PluginKey,
-  Selection,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
@@ -22,6 +21,7 @@ import {
   pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
 import { applyTargetRangeDelete, visibleDeleteKeyDir } from "./hiddenProposalBeforeInput";
+import { clampHiddenSelection } from "./hiddenProposalClamp";
 import { moveVisibleSelection } from "./hiddenProposalDrag";
 import {
   type DeleteUnit,
@@ -101,69 +101,6 @@ function touchesHiddenStep(tr: Transaction, hidden: readonly HiddenProposalRange
       .filter((h) => h.to > h.from);
   }
   return false;
-}
-
-function clampHiddenSelection(
-  before: EditorState,
-  state: EditorState,
-  hidden: readonly HiddenProposalRange[],
-  isUndoRedo = false,
-): Transaction | null {
-  const { selection, doc } = state;
-  if (!(selection instanceof TextSelection)) return null;
-  if (!selection.empty && !isUndoRedo) return null;
-  const movingLeft =
-    !isUndoRedo && before.selection.empty && before.selection.from > selection.from;
-  const inlineHit = hidden.find((h) => {
-    if (h.kind !== "inline") return false;
-    if (selection.from > h.from && selection.from < h.to) return true;
-    if (selection.from !== h.from) return false;
-    const cur = textblockAt(doc, h.from);
-    return cur !== null && h.from === cur.start;
-  });
-  if (inlineHit) {
-    if (movingLeft) {
-      const cur = textblockAt(doc, inlineHit.from);
-      if (cur && inlineHit.from === cur.start) {
-        const prev = Selection.findFrom(doc.resolve(cur.pos), -1, true);
-        if (prev) return state.tr.setSelection(prev).setMeta("addToHistory", false);
-      } else {
-        return state.tr
-          .setSelection(TextSelection.create(doc, inlineHit.from))
-          .setMeta("addToHistory", false);
-      }
-    }
-    return state.tr
-      .setSelection(TextSelection.create(doc, inlineHit.to))
-      .setMeta("addToHistory", false);
-  }
-  const blockHit = hidden.find(
-    (h) =>
-      h.kind === "block" &&
-      (selection.empty
-        ? selection.from >= h.from && selection.from <= h.to
-        : selection.from < h.to && selection.to > h.from),
-  );
-  if (!blockHit) return null;
-  const scan = (start: number, dir: -1 | 1): Selection | null => {
-    let at = start;
-    while (at >= 0 && at <= doc.content.size) {
-      const found = Selection.findFrom(doc.resolve(at), dir, true);
-      if (!found) return null;
-      const hit = hidden.find(
-        (h) => h.kind === "block" && found.from >= h.from && found.from <= h.to,
-      );
-      if (!hit) return found;
-      const nextAt = dir === -1 ? hit.from : hit.to;
-      if (nextAt === at) return null;
-      at = nextAt;
-    }
-    return null;
-  };
-  const next = movingLeft
-    ? (scan(blockHit.from, -1) ?? scan(blockHit.to, 1))
-    : (scan(blockHit.to, 1) ?? scan(blockHit.from, -1));
-  return next ? state.tr.setSelection(next).setMeta("addToHistory", false) : null;
 }
 
 /**
