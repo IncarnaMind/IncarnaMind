@@ -30,19 +30,23 @@ test("modified Backspace beside a hidden original", async ({ browserName: _brows
       const visible = line.locator("ins.proposal-insert").first();
       await expect(visible).toBeVisible();
       await expect(line.locator("del.proposal-delete").first()).toBeHidden();
+      await visible.scrollIntoViewIfNeeded();
       const box = await visible.boundingBox();
       if (!box) throw new Error(`The replacement in ${place.id} has no box.`);
       await window.mouse.click(box.x + 1, box.y + box.height / 2);
       await window.waitForTimeout(300);
       const selection = await editor.evaluate((dom) => {
         const note = (dom as unknown as { editor: Editor }).editor;
-        const page = window.getSelection();
+        const page = dom.ownerDocument.getSelection();
         return {
           editor: note.state.selection.toJSON(),
+          parent: note.state.selection.$head.parent.attrs.id,
           focus: note.view.hasFocus(),
           page: page?.anchorNode ? note.view.posAtDOM(page.anchorNode, page.anchorOffset) : null,
         };
       });
+      expect(selection.focus, place.id).toBe(true);
+      expect(selection.parent, place.id).toBe(place.id);
       const before = await readContent(window, id);
       await window.keyboard.press(
         process.platform === "darwin" ? "Alt+Backspace" : "Control+Backspace",
@@ -61,8 +65,13 @@ test("modified Backspace beside a hidden original", async ({ browserName: _brows
         expect.soft(JSON.stringify(after), place.id).toContain('"id":"picture-old"');
         expect.soft(JSON.stringify(after), place.id).toContain('"id":"picture-new"');
       }
-      expect.soft(undone, `Undo ${place.id}`).toEqual(before);
-      expect.soft(redone, `Redo ${place.id}`).toEqual(after);
+      const normalize = (json: unknown) =>
+        editor.evaluate((dom, content) => {
+          const note = (dom as unknown as { editor: Editor }).editor;
+          return note.schema.nodeFromJSON(content).toJSON();
+        }, json);
+      expect.soft(await normalize(undone), `Undo ${place.id}`).toEqual(await normalize(before));
+      expect.soft(await normalize(redone), `Redo ${place.id}`).toEqual(await normalize(after));
     }
   } finally {
     await info.attach("modifier-clicks", {
