@@ -590,4 +590,59 @@ describe("safe browser delete (F1 and F2)", () => {
       doc.destroy();
     }
   });
+
+  test("composing at the start of a hidden rewrite leaves handleTextInput to ProseMirror so one Undo removes preedit and commit", () => {
+    const ref = {
+      id: "rw-1",
+      request: "req-1",
+      target: recordedTarget("Original paragraph stays."),
+    };
+    const doc = new Y.Doc();
+    const editor = boundEditorTo(doc, [ProposalRewrites], true);
+    try {
+      updateYFragment(
+        doc,
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+        editor.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              attrs: { id: "rw" },
+              content: [
+                {
+                  type: "text",
+                  text: "Original paragraph stays.",
+                  marks: [{ type: PROPOSAL_DELETE_MARK, attrs: ref }],
+                },
+                {
+                  type: "text",
+                  text: "Replacement paragraph shows.",
+                  marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }, { type: GENERATED_MARK }],
+                },
+              ],
+            },
+          ],
+        }),
+        { mapping: new Map(), isOMark: new Map() },
+      );
+      let startOfNew = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text === "Replacement paragraph shows.") startOfNew = pos;
+      });
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, startOfNew)),
+      );
+      Object.defineProperty(editor.view, "composing", { value: true, configurable: true });
+      const handled = editor.view.someProp("handleTextInput", (fn) =>
+        fn(editor.view, startOfNew, startOfNew, "nihao", () =>
+          editor.state.tr.insertText("nihao", startOfNew, startOfNew).setMeta("composition", 1),
+        ),
+      );
+      expect(Boolean(handled)).toBe(false);
+    } finally {
+      editor.destroy();
+      doc.destroy();
+    }
+  });
 });

@@ -47,7 +47,11 @@ async function setCaretAtParagraph(
   await focusSettled(window, editor);
 }
 
-async function setGapBeforeBlock(window: Page, blockId: string): Promise<void> {
+async function setGapBesideBlock(
+  window: Page,
+  blockId: string,
+  side: "before" | "after",
+): Promise<void> {
   const editor = frontMind(window).getByTestId("mind-editor");
   await editor.evaluate((dom, id) => {
     const note = (dom as unknown as { editor: Editor }).editor;
@@ -72,7 +76,7 @@ async function setGapBeforeBlock(window: Page, blockId: string): Promise<void> {
     note.commands.focus();
   }, blockId);
   await focusSettled(window, editor);
-  await window.keyboard.press("ArrowLeft");
+  await window.keyboard.press(side === "before" ? "ArrowLeft" : "ArrowRight");
 }
 
 async function editorJson(window: Page): Promise<unknown> {
@@ -190,34 +194,136 @@ test("F1, F2, and F3: browser delete guard, word-delete before atoms, and GapCur
       expect(await editorJson(window)).toEqual(initialDoc);
     }
 
-    // F3 (all OSes): IME composition at a GapCursor beside a picture, chart, or divider undoes
-    // both the committed words and the created paragraph in one Undo, and Redo restores both.
-    for (const blockId of ["chart", "divider"]) {
-      await reset(window, id, original, initialDoc);
-      await setGapBeforeBlock(window, blockId);
+    // F3 & composition Undo (all OSes): one Undo takes back the whole composition with no pinyin
+    // left at a gap beside a picture, chart, and divider, at the start of a collapsed rewrite, in
+    // plain text, and in a commented word.
+    const assertComposeOneUndo = async (label: string, beforeDoc: unknown) => {
       await cdp.send("Input.imeSetComposition", {
-        text: "chao",
-        selectionStart: 4,
-        selectionEnd: 4,
+        text: "nihao",
+        selectionStart: 5,
+        selectionEnd: 5,
       });
-      await cdp.send("Input.insertText", { text: "潮汐" });
+      await cdp.send("Input.insertText", { text: "你好" });
       await expect
         .poll(() =>
           editor.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.view.composing),
         )
         .toBe(false);
       const afterCommit = await editorJson(window);
-      expect(JSON.stringify(afterCommit), `F3 commit ${blockId}`).toContain("潮汐");
+      expect(JSON.stringify(afterCommit), `compose commit ${label}`).toContain("你好");
+      expect(JSON.stringify(afterCommit), `compose no pinyin ${label}`).not.toContain("nihao");
       await waitForCore(window, id, afterCommit);
 
       await window.keyboard.press("ControlOrMeta+z");
-      await expect.poll(() => editorJson(window)).toEqual(initialDoc);
-      await waitForCore(window, id, initialDoc);
+      await expect
+        .poll(() => editorJson(window), { message: `one Undo ${label}` })
+        .toEqual(beforeDoc);
+      expect(
+        JSON.stringify(await editorJson(window)),
+        `no pinyin after Undo ${label}`,
+      ).not.toContain("nihao");
+      await waitForCore(window, id, beforeDoc);
 
       await window.keyboard.press("ControlOrMeta+Shift+z");
-      await expect.poll(() => editorJson(window)).toEqual(afterCommit);
+      await expect
+        .poll(() => editorJson(window), { message: `Redo ${label}` })
+        .toEqual(afterCommit);
       await waitForCore(window, id, afterCommit);
+    };
+
+    for (const [blockId, side] of [
+      ["picture", "after"],
+      ["chart", "after"],
+      ["divider", "before"],
+    ] as const) {
+      await reset(window, id, original, initialDoc);
+      await setGapBesideBlock(window, blockId, side);
+      await assertComposeOneUndo(`gap ${side} ${blockId}`, initialDoc);
     }
+
+    // Start of a collapsed rewrite (hidden <del> before <ins>).
+    await reset(window, id, original, initialDoc);
+    await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      const plugin = note.state.plugins.find(
+        (item) => (item as unknown as { key: string }).key === "y-undo$",
+      );
+      const manager = plugin?.getState(note.state) as
+        | { undoManager?: { clear(): void; stopCapturing(): void } }
+        | undefined;
+      manager?.undoManager?.clear();
+      manager?.undoManager?.stopCapturing();
+      let at = -1;
+      note.state.doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "rewrite") {
+          node.descendants((child, offset) => {
+            if (child.isText && child.text?.startsWith("Replacement")) {
+              at = pos + 1 + offset;
+              return false;
+            }
+            return true;
+          });
+          return false;
+        }
+        return true;
+      });
+      if (at < 0) throw new Error("Missing rewrite replacement");
+      note.commands.setTextSelection(at);
+      note.commands.focus();
+    });
+    await focusSettled(window, editor);
+    await assertComposeOneUndo("collapsed rewrite start", initialDoc);
+
+    // Plain text paragraph.
+    await reset(window, id, original, initialDoc);
+    await setCaretAtParagraph(window, "start", "start");
+    await assertComposeOneUndo("plain text", initialDoc);
+
+    // Inside a commented word.
+    await reset(window, id, original, initialDoc);
+    await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      const { schema } = note;
+      const paragraph = schema.nodes.paragraph;
+      const comment = schema.marks.comment;
+      if (!paragraph || !comment) throw new Error("Missing schema types");
+      let startPos = -1;
+      note.state.doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "start") {
+          startPos = pos;
+          return false;
+        }
+        return true;
+      });
+      const para = paragraph.create({ id: "compose-comment" }, [
+        schema.text("See "),
+        schema.text("note", [comment.create({ id: "c-compose" })]),
+        schema.text(" end."),
+      ]);
+      note.view.dispatch(note.state.tr.insert(startPos, para));
+      const plugin = note.state.plugins.find(
+        (item) => (item as unknown as { key: string }).key === "y-undo$",
+      );
+      const manager = plugin?.getState(note.state) as
+        | { undoManager?: { clear(): void; stopCapturing(): void } }
+        | undefined;
+      manager?.undoManager?.clear();
+      manager?.undoManager?.stopCapturing();
+      let at = -1;
+      note.state.doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "compose-comment") {
+          at = pos + 1 + "See no".length;
+          return false;
+        }
+        return true;
+      });
+      note.commands.setTextSelection(at);
+      note.commands.focus();
+    });
+    await focusSettled(window, editor);
+    const commentBeforeCompose = await editorJson(window);
+    await waitForCore(window, id, commentBeforeCompose);
+    await assertComposeOneUndo("commented word", commentBeforeCompose);
 
     // F4 (all OSes): at the start of a hidden rewritten paragraph/heading (right after hidden <del>),
     // the DOM caret stays visible and typing lands cleanly as User text without changing hidden <del>.
