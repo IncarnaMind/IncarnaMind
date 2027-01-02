@@ -20,13 +20,13 @@ import {
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
 } from "../api";
+import { alignRunBoundaries } from "../proposals/inlineFormula";
 import {
   carryKeptFormattingInTokens,
   EMPHASIS_MARKS,
   type FormattingNewToken,
   type FormattingOldToken,
   type GroupSlot,
-  hasEmphasis,
   isWordText,
   matchWordSlots,
   resolveGroupMatches,
@@ -76,19 +76,34 @@ export function carryKeptFormattingInBlocks(
   const perBlock: GroupSlot[][] = textblocks.map(() => []);
   for (let b = 0; b < textblocks.length; b++) {
     const slots = perBlock[b] ?? [];
+    const rawPieces: { key: string; text?: string; marks?: Attributes; origNode?: NodeJSON }[] = [];
     for (const child of textblocks[b]?.content ?? []) {
       if (child.type === "text" && child.text) {
         const attrs = formattingOf(child.marks) ?? {};
         for (const word of wordsOf(child.text, splitWords)) {
-          const slotIndex = slots.length;
-          const key = plainSpaces(word);
-          slots.push({ key, text: word, isWord: isWordText(word), keptUser: false });
-          flat.push({ block: b, slotIndex, key, text: word, marks: attrs });
+          rawPieces.push({
+            key: plainSpaces(word).replaceAll("\u2060", ""),
+            text: word,
+            marks: attrs,
+          });
         }
       } else {
-        const slotIndex = slots.length;
+        rawPieces.push({ key: `\u0000node:${child.type}`, origNode: child });
+      }
+    }
+    for (const piece of alignRunBoundaries(available, rawPieces, splitWords)) {
+      const slotIndex = slots.length;
+      if (piece.origNode) {
         slots.push({ isWord: false, keptUser: false });
-        flat.push({ block: b, slotIndex, key: `\u0000node:${child.type}`, origNode: child });
+        flat.push({ block: b, slotIndex, key: piece.key, origNode: piece.origNode });
+      } else {
+        slots.push({
+          key: piece.key,
+          text: piece.text,
+          isWord: isWordText(piece.text),
+          keptUser: false,
+        });
+        flat.push({ block: b, slotIndex, key: piece.key, text: piece.text, marks: piece.marks });
       }
     }
   }
@@ -192,26 +207,6 @@ export function collapsedMarksOf(
   return out;
 }
 
-/** Clears emphasis when `aligned` has identical words to `oldTokens` and no emphasis of its own. */
-export function clearEmphasisOnly<
-  T extends { key: string; look?: { bold?: true; italic?: true; strike?: true }; node?: unknown },
->(
-  oldTokens: readonly { key: string; attributes?: Attributes; keep?: true; inlineShown?: string }[],
-  aligned: readonly T[],
-  allow: boolean,
-): T[] | null {
-  if (!allow) return null;
-  const visibleOld = oldTokens.filter((t) => !(t.keep && t.inlineShown === undefined));
-  if (aligned.length !== visibleOld.length) return null;
-  if (!aligned.every((t, i) => t.key === visibleOld[i]?.key)) return null;
-  if (!visibleOld.some((t) => hasEmphasis(t.attributes))) return null;
-  return aligned.map((t, i) =>
-    t.node || (visibleOld[i]?.attributes && INLINE_CODE_MARK in visibleOld[i].attributes)
-      ? t
-      : { ...t, look: {} },
-  );
-}
-
 /** Carries kept formatting onto unchanged words inside a hunk and from removed sibling paragraphs. */
 export function carryHunkFormatting<T extends FormattingNewToken>(
   removed: readonly FormattingOldToken[],
@@ -221,7 +216,7 @@ export function carryHunkFormatting<T extends FormattingNewToken>(
   used?: Set<FormattingOldToken>,
 ): T[] {
   if (added.length === 0) return [...added];
-  let out =
+  const out =
     removed.length > 0
       ? (carryKeptFormattingInTokens(removed, [added], keepEmphasis, {
           keepChecks: true,
@@ -229,25 +224,30 @@ export function carryHunkFormatting<T extends FormattingNewToken>(
         })[0] ?? [...added])
       : [...added];
   if (!extraOldTokens?.length) return out;
-  const idx: number[] = [];
-  const unmatched: T[] = [];
-  for (let i = 0; i < out.length; i++) {
-    const tok = out[i];
-    if (tok && !tok.kept && !tok.node) {
-      idx.push(i);
-      unmatched.push(tok);
+  const runs: T[][] = [];
+  const pieces: ({ kept: T } | { runIndex: number })[] = [];
+  let currentRun: T[] | null = null;
+  for (const tok of out) {
+    if (!tok.kept && !tok.node) {
+      if (!currentRun) {
+        currentRun = [];
+        pieces.push({ runIndex: runs.length });
+        runs.push(currentRun);
+      }
+      currentRun.push(tok);
+    } else {
+      currentRun = null;
+      pieces.push({ kept: tok });
     }
   }
-  if (unmatched.length === 0) return out;
-  const carried =
-    carryKeptFormattingInTokens(extraOldTokens, [unmatched], false, { used })[0] ?? unmatched;
-  out = [...out];
-  for (let i = 0; i < idx.length; i++) {
-    const at = idx[i];
-    const tok = carried[i];
-    if (at !== undefined && tok) out[at] = tok;
+  if (runs.length === 0) return out;
+  const carried = carryKeptFormattingInTokens(extraOldTokens, runs, false, { used });
+  const rebuilt: T[] = [];
+  for (const piece of pieces) {
+    if ("kept" in piece) rebuilt.push(piece.kept);
+    else rebuilt.push(...(carried[piece.runIndex] ?? runs[piece.runIndex] ?? []));
   }
-  return out;
+  return rebuilt;
 }
 
 export const withoutProposal = (node: NodeJSON): NodeJSON => ({

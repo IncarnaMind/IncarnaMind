@@ -700,7 +700,7 @@ describe("Real imported .docx transforms with Word pieces", () => {
         arguments: {
           mindId,
           version: String(readNoOp.structuredContent?.version ?? ""),
-          changes: [{ paragraph: "¶1", text: "Before  and E=mc2 end [note:1]" }],
+          changes: [{ paragraph: "¶1", text: "Before  and E=mc2 end" }],
         },
       })) as ToolAnswer;
       expect(onlyOmitPic.structuredContent?.waiting).toBe(0);

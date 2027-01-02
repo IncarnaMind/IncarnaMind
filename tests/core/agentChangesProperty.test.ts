@@ -124,8 +124,6 @@ const NOISE = [
   "[link](https://example.com)",
   "[[1]](https://example.com)",
   "[see](https://example.com/[1])",
-  "[kept:2]",
-  "[note:2]",
   "\\[kept:1]",
   "\\[note:1]",
   "[cite:zzzz9999]",
@@ -174,7 +172,7 @@ const WRAPPED = Object.keys(WRAPS) as Wrap[];
  * words, the tokens it wraps, and whether it keeps the User's Citation ("[kept:1]") and footnote
  * ("[note:1]") by their handles.
  */
-function agentText(rng: ReturnType<typeof random>) {
+function agentText(rng: ReturnType<typeof random>, allowHandles = true) {
   const units: { tokens: Citable[]; wrapped: { wrap: Wrap; token: Citable }[] }[] = [];
   let current: { tokens: Citable[]; wrapped: { wrap: Wrap; token: Citable }[] } | null = null;
   let keepsCitation = false;
@@ -193,11 +191,11 @@ function agentText(rng: ReturnType<typeof random>) {
       current?.tokens.push(token);
       return `[cite:${token}]`;
     }
-    if (roll < 0.16) {
+    if (allowHandles && !keepsCitation && roll < 0.16) {
       keepsCitation = true;
       return "[kept:1]";
     }
-    if (roll < 0.2) {
+    if (allowHandles && !keepsNote && roll < 0.2) {
       keepsNote = true;
       return "[note:1]";
     }
@@ -242,7 +240,7 @@ describe("an outside agent's change, whatever it writes (#352)", () => {
       const rng = random(path === "rewrite" ? 352 : 2387);
       const outcomes: Record<string, number> = {};
       for (let index = 0; index < CASES; index++) {
-        const written = agentText(rng);
+        const written = agentText(rng, path === "rewrite");
         const { blocks, outcome } = propose(path, written.text);
         outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
         const expected: Record<string, number> = {};
@@ -281,6 +279,10 @@ describe("an outside agent's change, whatever it writes (#352)", () => {
       // Most texts are proposed: a refusal is only for a change IncarnaMind can't write as it is.
       expect(outcomes.accepted ?? 0).toBeGreaterThan(CASES * 0.7);
       expect(outcomes["agents.propose.unplaced"] ?? 0).toBe(0);
+      // Unplaceable handles are always refused and never land as literal text.
+      for (const stray of ["Stray [kept:2] text.", "Stray [note:2] text."]) {
+        expect(propose(path, stray).outcome).toBe("agents.propose.handle");
+      }
     });
   }
 });

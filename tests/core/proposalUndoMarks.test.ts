@@ -684,4 +684,216 @@ describe("Undo after an outside Proposal never leaves both proposalInsert and pr
 
     expect(readMind(client).textContent).toContain("Keep my clause.");
   });
+
+  test("Citation in the middle of a paragraph: accept joins texts, later suggestion still refuses after Undo", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "MidCite" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          { type: "text", text: "Harbour staff costs " },
+          {
+            type: CITATION_NODE,
+            attrs: {
+              passageId: "p-1",
+              documentId: "d-1",
+              documentName: "Ledger.pdf",
+              contentHash: "h-1",
+              pageFrom: 1,
+              pageTo: 1,
+              location: { kind: "page", from: 1, to: 1 },
+              quote: "staff costs",
+              check: "found",
+              checkReason: null,
+            },
+          },
+          { type: "text", text: " rose to 90,905 in March." },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const req1 = suggestRewrite(client, 0, "Harbour staff costs rose to 53,545 in March.");
+    await client.settled();
+    const accepted = await resolveChanges(client, "accept");
+    expect(accepted.length).toBeGreaterThan(0);
+
+    const req2 = suggestRewrite(client, 0, "Harbour staff costs rose to 53,545.25 in March.");
+    await client.settled();
+
+    while (undo.undoStack.length > 0) undo.undo();
+    await client.settled();
+
+    client.doc.transact(
+      () =>
+        resolveProposals(
+          client.blocks,
+          (ref) => ref.request === req1 || ref.request === req2,
+          "reject",
+        ),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toBe("Harbour staff costs  rose to 90,905 in March.");
+  });
+
+  test("Mark as mine, Undo, later agent insertion inside it, then Redo still refuses later AI words", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "MineThenAgent" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [{ type: "text", text: "AI drafted clause.", marks: [{ type: GENERATED_MARK }] }],
+      },
+    ]);
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+
+    client.doc.transact(() => {
+      text.format(0, text.length, { [GENERATED_MARK]: null });
+    }, "editor");
+    undo.undo();
+
+    const req = suggestRewrite(client, 0, "AI drafted revised clause.");
+    await client.settled();
+
+    undo.redo();
+    client.doc.transact(
+      () => resolveProposals(client.blocks, (ref) => ref.request === req, "reject"),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toBe("AI drafted clause.");
+    const hasGenerated = (text.toDelta() as { attributes?: Record<string, unknown> }[]).some(
+      (run) => run.attributes?.[GENERATED_MARK] != null,
+    );
+    expect(hasGenerated).toBe(false);
+  });
+
+  test("User types inside AI words, later suggestion after it still refuses after Undo", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "TypedInsideAi" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          { type: "text", text: "Alpha " },
+          { type: "text", text: "delta words", marks: [{ type: GENERATED_MARK }] },
+          { type: "text", text: " omega." },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+
+    client.doc.transact(() => {
+      text.insert(11, " own", { [GENERATED_MARK]: null });
+    }, "editor");
+
+    const req = suggestRewrite(client, 0, "Alpha delta own revised words omega.");
+    await client.settled();
+
+    undo.undo();
+    await client.settled();
+
+    client.doc.transact(
+      () => resolveProposals(client.blocks, (ref) => ref.request === req, "reject"),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toBe("Alpha delta words omega.");
+  });
+
+  test("Redo of Mark as mine after an undone deletion keeps the restored piece on Reject", async () => {
+    const core = startCore(await createTempDataFolder());
+    openCores.push(core);
+    const mind = await core.createMind({ title: "MineAfterDeleteUndo" });
+    const client = await connectToMind(core, mind.id);
+    const req = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    client.doc.transact(() => {
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute("id", "p1");
+      const ytext = new Y.XmlText();
+      p.insert(0, [ytext]);
+      client.blocks.insert(0, [p]);
+      ytext.insert(0, "abcdef", {
+        [GENERATED_MARK]: {},
+        [markKeyOf(PROPOSAL_INSERT_MARK, id)]: { id, request: req, target: targetHash("") },
+      });
+    }, "agent");
+    await client.settled();
+
+    const undo = withProposalUndo(
+      new Y.UndoManager(client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
+    const para = client.blocks.get(0) as Y.XmlElement;
+    const text = para.toArray().find((child): child is Y.XmlText => child instanceof Y.XmlText);
+    if (!text) throw new Error("Paragraph text missing");
+
+    // 1. Mark as mine
+    client.doc.transact(() => {
+      text.format(0, text.length, { [GENERATED_MARK]: null });
+    }, "editor");
+    // 2. Delete "cd" in a separate history step
+    client.doc.transact(() => {
+      text.delete(2, 2);
+    }, "editor");
+    // 3. Undo deletion, then undo Mark as mine
+    undo.undo();
+    undo.undo();
+    // 4. Redo Mark as mine
+    undo.redo();
+    // 5. Reject the proposal — all of "abcdef" was marked as mine and must remain
+    client.doc.transact(
+      () => resolveProposals(client.blocks, (ref) => ref.request === req, "reject"),
+      "agent",
+    );
+    await client.settled();
+
+    expect(readMind(client).textContent).toBe("abcdef");
+  });
 });

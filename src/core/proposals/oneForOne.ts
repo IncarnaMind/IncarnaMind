@@ -9,10 +9,13 @@ import {
   carryKeptFormattingInTokens,
   type FormattingNewToken,
   type FormattingOldToken,
-  reserveMatchedOldTokens,
+  type GroupSlot,
+  isWordText,
+  matchWordSlots,
 } from "../agents/keptFormatting";
 import type { BlockKind } from "../api";
 import { kindBeside } from "./blockKinds";
+import { diffSteps } from "./diff";
 
 export interface OneForOneParagraph<T extends FormattingNewToken> {
   kind: BlockKind | "table" | null;
@@ -42,6 +45,22 @@ export function formatParagraphGroups<
     const rows = p.table.rows.map((row) => row.map(() => formatted[cursor++] ?? []));
     return { ...p, table: { ...p.table, rows }, tokens: rows.flat(2) };
   });
+}
+
+function jointParagraphMatches<T extends FormattingNewToken, P extends OneForOneParagraph<T>>(
+  oldTokens: readonly FormattingOldToken[],
+  paragraphs: readonly P[],
+): GroupSlot[][] {
+  const perParagraph: GroupSlot[][] = paragraphs.map((p) =>
+    p.tokens.map((t) => ({
+      key: t.key,
+      text: t.text,
+      isWord: !t.node && isWordText(t.text),
+      keptUser: false,
+    })),
+  );
+  matchWordSlots(oldTokens, perParagraph);
+  return perParagraph;
 }
 
 /**
@@ -79,6 +98,25 @@ export function runOneForOne<
     isTable: Boolean(p.table),
   }));
   let match = bestMatchingBlockIndex(segment.tokens, segment.kind, candidates);
+  // Match all output paragraphs jointly against `segment.tokens` in Note order so splitting a
+  // paragraph never lets the later half steal repeated words from the earlier half.
+  const jointSlots = jointParagraphMatches(segment.tokens, paragraphs);
+  const totalSegWords = segment.tokens.filter((t) => !t.node && isWordText(t.text)).length;
+  const matchedWordsAt = (idx: number) =>
+    (jointSlots[idx] ?? []).filter((slot) => slot.matched !== undefined).length;
+  const compatibleAt = (idx: number) => {
+    const cand = candidates[idx];
+    return Boolean(cand && !cand.isTable && (cand.kind === null || cand.kind === segment.kind));
+  };
+  // When splitting one paragraph in two (not prepending a new Block before an untouched original),
+  // keep the first compatible half in place so it keeps the Block id, footnotes, and prefix order.
+  if (match && !match.exact && match.index > 0 && totalSegWords > 0 && compatibleAt(0)) {
+    const firstShare = matchedWordsAt(0) / totalSegWords;
+    const pickedShare = matchedWordsAt(match.index) / totalSegWords;
+    if (firstShare >= 0.25 && pickedShare < 0.75) {
+      match = { index: 0, exact: false };
+    }
+  }
   // If `segment` holds an inline picture/atom echoed in one candidate paragraph (and not in the
   // word-overlap winner), pair `segment` with the candidate that echoes it so the inline node
   // stays live instead of turning into plain text beside a spurious `stayed` warning.
@@ -94,10 +132,8 @@ export function runOneForOne<
     let bestEchoIdx = -1;
     let bestEcho = currentEchoed;
     for (let i = 0; i < paragraphs.length; i++) {
-      const cand = candidates[i];
       const para = paragraphs[i];
-      if (!cand || !para || cand.isTable) continue;
-      if (cand.kind !== null && cand.kind !== segment.kind) continue;
+      if (!para || !compatibleAt(i)) continue;
       const count = echoedCount(para);
       if (count > bestEcho) {
         bestEcho = count;
@@ -118,10 +154,43 @@ export function runOneForOne<
   const sharedUsed = used ?? new Set<FormattingOldToken>();
   if (match) {
     const matched = paragraphs[match.index];
-    // Reserve words that `pairWith` keeps in `segment` so additions beside it cannot steal them,
-    // without blocking `pairWith` itself from reading its own `segment.tokens`.
+    // Reserve `jointSlots[match.index]` to preserve Note order across sibling paragraphs, swapping
+    // to the exact token `diffSteps` retains in place whenever `pairWith` keeps a differently
+    // formatted occurrence (e.g. a distinct link on a repeated word).
     const reserved = new Set<FormattingOldToken>();
-    if (matched) reserveMatchedOldTokens(segment.tokens, matched.tokens, reserved);
+    if (match.exact) {
+      for (const token of segment.tokens) reserved.add(token);
+    } else if (matched) {
+      const jointMatched = (jointSlots[match.index] ?? []).map((slot) => slot.matched);
+      for (const tok of jointMatched) if (tok) reserved.add(tok);
+      const steps = diffSteps(
+        segment.tokens.map((t) => t.key),
+        matched.tokens.map((t) => t.key),
+      );
+      let oldAt = 0;
+      let newAt = 0;
+      for (const step of steps) {
+        if (step === "insert") {
+          newAt += 1;
+          continue;
+        }
+        if (step === "equal") {
+          const keptTok = segment.tokens[oldAt];
+          const jointTok = jointMatched[newAt];
+          if (
+            keptTok &&
+            jointTok &&
+            keptTok !== jointTok &&
+            JSON.stringify(keptTok.attributes ?? {}) !== JSON.stringify(jointTok.attributes ?? {})
+          ) {
+            reserved.delete(jointTok);
+            reserved.add(keptTok);
+          }
+          newAt += 1;
+        }
+        oldAt += 1;
+      }
+    }
     const sideUsed = new Set<FormattingOldToken>([...sharedUsed, ...reserved]);
     const before = paragraphs.slice(0, match.index);
     const after = paragraphs.slice(match.index + 1);

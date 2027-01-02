@@ -4,8 +4,10 @@
  */
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { PAGE_BREAK_NODE, WORD_ATOM_NODE } from "../api";
+import { hasEmphasis, isWordText } from "./keptFormatting";
 
 export const PAGE_BREAK_STAYED = "\u0000pageBreak";
+export const FORMATTING_STAYED = "\u0000formatting";
 
 const stripJoiner = (text: string) => text.replaceAll("[\u2060", "[");
 
@@ -68,18 +70,61 @@ export function formatStayedInPlace(
   t: (key: MessageKey, params?: MessageParams) => string,
 ): string | undefined {
   if (!rawStayed || rawStayed.length === 0) return undefined;
+  const formattingStayed = rawStayed.includes(FORMATTING_STAYED);
   const items = [
     ...new Set(
-      rawStayed.map((raw) =>
-        raw === PAGE_BREAK_STAYED
-          ? t("wordAtom.kind.pageBreak")
-          : clipFn(raw.replace(/\s+/g, " ").trim(), 80),
-      ),
+      rawStayed
+        .filter((raw) => raw !== FORMATTING_STAYED)
+        .map((raw) =>
+          raw === PAGE_BREAK_STAYED
+            ? t("wordAtom.kind.pageBreak")
+            : clipFn(raw.replace(/\s+/g, " ").trim(), 80),
+        ),
     ),
   ];
-  if (items.length === 0) return undefined;
-  return t(
-    items.length === 1 ? "agents.propose.stayedInPlace.one" : "agents.propose.stayedInPlace.other",
-    { items: items.join(t("agents.propose.namesJoin")) },
+  const parts: string[] = [];
+  if (items.length > 0) {
+    parts.push(
+      t(
+        items.length === 1
+          ? "agents.propose.stayedInPlace.one"
+          : "agents.propose.stayedInPlace.other",
+        { items: items.join(t("agents.propose.namesJoin")) },
+      ),
+    );
+  }
+  if (formattingStayed) parts.push(t("agents.propose.formattingStayed"));
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
+
+/** Whether any emphasized word in `oldTokens` survived outside `hunks`. */
+export function hasUntouchedEmphasis(
+  oldTokens: readonly { text?: string; node?: unknown; attributes?: Record<string, unknown> }[],
+  hunks: readonly { oldFrom: number; oldTo: number }[],
+): boolean {
+  return oldTokens.some(
+    (tok, i) =>
+      !tok.node &&
+      isWordText(tok.text) &&
+      hasEmphasis(tok.attributes) &&
+      !hunks.some((h) => i >= h.oldFrom && i < h.oldTo),
+  );
+}
+
+/** Whether any added word token in a hunk keeps emphasis (carried or from surrounding marks). */
+export function hasAddedEmphasis(
+  added: readonly {
+    text?: string;
+    node?: unknown;
+    kept?: true;
+    marks?: Record<string, unknown>;
+  }[],
+  fallbackMarks: Record<string, unknown>,
+): boolean {
+  return added.some(
+    (tok) =>
+      !tok.node &&
+      isWordText(tok.text) &&
+      (hasEmphasis(tok.marks) || (!tok.kept && hasEmphasis(fallbackMarks))),
   );
 }

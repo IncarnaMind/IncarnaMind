@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, get-back, copy-paste, sleep-clock, at-once, linked-folders, refusals)
+        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, get-back, copy-paste, sleep-clock, at-once, ai-edit, linked-folders, refusals)
         type: choice
         default: all
         options:
@@ -23,14 +23,15 @@ on:
           - copy-paste
           - sleep-clock
           - at-once
+          - ai-edit
           - linked-folders
           - refusals
       first_seed:
-        description: First seed for shard 1 of sent-files, given-files, kept-inside, get-back, copy-paste, sleep-clock, at-once and linked-folders (blank for nightly default)
+        description: First seed for shard 1 of sent-files, given-files, kept-inside, get-back, copy-paste, sleep-clock, at-once, ai-edit and linked-folders (blank for nightly default)
         type: string
         default: ""
       count:
-        description: Seeds per shard for sent-files, given-files, kept-inside, get-back, copy-paste, sleep-clock, at-once and linked-folders (blank for default)
+        description: Seeds per shard for sent-files, given-files, kept-inside, get-back, copy-paste, sleep-clock, at-once, ai-edit and linked-folders (blank for default)
         type: string
         default: ""
 
@@ -688,6 +689,49 @@ jobs:
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
           INPUT_COUNT: ${{ inputs.count }}
 
+  # Seeded AI edit walk (read_mind + propose_changes over English, Chinese and mixed Notes in
+  # the real editor). A failure names its seed: AI_EDIT_WALK="<seed>:1" runs one again.
+  ai-edit:
+    name: AI edit walk (${{ matrix.shard }}/2)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'ai-edit' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: |
+          COUNT="${INPUT_COUNT:-250}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            BASE="$INPUT_FIRST_SEED"
+          else
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 5000))
+          fi
+          START=$((BASE + (SHARD - 1) * COUNT))
+          echo "Running AI_EDIT_WALK=${START}:${COUNT}"
+          AI_EDIT_WALK="${START}:${COUNT}" npx vitest run tests/renderer/aiEditWalk.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
   # Seeded random days in a Linked folder with the real OS watcher on Linux, macOS and Windows.
   # A failure names its seed: LINKED_FOLDERS="<seed>:1" runs that day again.
   linked-folders:
@@ -842,7 +886,7 @@ jobs:
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, python-and-seeded-linux, acp-real-macos, sent-files, table-words, given-files, kept-inside, at-once, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, python-and-seeded-linux, acp-real-macos, sent-files, table-words, given-files, kept-inside, at-once, ai-edit, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
