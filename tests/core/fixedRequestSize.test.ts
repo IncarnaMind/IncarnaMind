@@ -12,7 +12,6 @@ import { conversationToolsFor } from "../../src/core/agents/askedChecks";
 import { conversationFilesInstructionsOf } from "../../src/core/agents/conversationFilesPrompt";
 import { serveConnection } from "../../src/core/agents/mcp";
 import { estimateTokens } from "../../src/core/answers/context";
-import { LANGUAGE_NAMES } from "../../src/core/language";
 import { TOOL_OUTPUT_TOKENS } from "../../src/main/codex";
 
 type MeasuredProgram = "claude-code" | "codex" | "opencode" | "antigravity";
@@ -107,7 +106,7 @@ async function inspectNoteMcp(
 }
 
 function instructionsForProgram(clientId: MeasuredProgram): string {
-  const base = conversationFilesInstructionsOf(LANGUAGE_NAMES.en);
+  const base = conversationFilesInstructionsOf();
   if (clientId === "codex") return `${base}\n\n${CODEX_SCRIPT_OUTPUT}`;
   if (clientId === "antigravity") return formatAcpFirstPrompt(base, "");
   return base;

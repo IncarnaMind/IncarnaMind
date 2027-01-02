@@ -39,7 +39,6 @@ export function createNoteRequestSizing(
     agentName(pairingId: string): string;
     titleOf(mindId: string): string;
     titleForAi?(mindId: string): string;
-    language?(): string | null;
     authorName?(): string | null;
     allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
     conversationFiles?: ConversationFilesTurnHooks;
@@ -63,7 +62,6 @@ export function createNoteRequestSizing(
   ): void => {
     const client = deps.agentClient?.(pairing.id) ?? pairing.client;
     if (requestBytesFor(client) === undefined) return;
-    const languageName = deps.language?.() ?? null;
     const files = deps.conversationFiles;
     const libraryDir =
       files && ctx?.conversationId
@@ -74,7 +72,7 @@ export function createNoteRequestSizing(
       ...(files && libraryDir ? { libraryDir } : {}),
       ...(hasUserName ? { hasUserName: true } : {}),
     };
-    const instructions = conversationInstructions(languageName, files, filesOpts);
+    const instructions = conversationInstructions(files, filesOpts);
     const meeting = withMeetingTemplate(
       deps.liveMeeting?.(targetMindId, ctx?.isMeetingNotes ?? false) ?? null,
       ctx?.meetingTemplate,
@@ -93,7 +91,6 @@ export function createNoteRequestSizing(
         quoteText,
         caretText,
         meeting,
-        languageName,
         checkAsItLands,
         empty,
         sealed,

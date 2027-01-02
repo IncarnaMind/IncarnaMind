@@ -177,7 +177,6 @@ describe("waitingSelectionNote", () => {
       NEW_REWRITE,
       "",
       null,
-      "en",
       false,
       false,
       false,

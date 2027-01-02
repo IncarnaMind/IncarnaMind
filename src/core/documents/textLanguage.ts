@@ -94,6 +94,15 @@ const SET_APART =
 export const detectOwnLanguage = (text: string): TextLanguage | null =>
   detectLanguage(text.replace(SET_APART, " ")) ?? detectLanguage(text);
 
+const REQUEST_QUOTED = /“[^“”]*”|"[^"]*"|「[^」]*」/gu;
+
+/** The language a request's own words are in, or null when mixed or too short to tell. */
+export function requestLanguage(request: string): TextLanguage | null {
+  const words = request.replace(REQUEST_QUOTED, " ");
+  if (/\p{Script=Latin}/u.test(words) && /\p{Script=Han}/u.test(words)) return null;
+  return detectOwnLanguage(words);
+}
+
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 /** Whether two texts are in different languages; one too short to tell is told by its script. */

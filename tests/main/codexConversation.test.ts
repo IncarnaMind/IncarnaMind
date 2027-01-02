@@ -25,7 +25,6 @@ import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import { conversationFilesPromptOf } from "../../src/core/agents/conversationFilesPrompt";
 import type { NoteAnswer } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
-import { LANGUAGE_NAMES } from "../../src/core/language";
 import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
 import { runCodexConversation } from "../../src/main/codexConversation";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
@@ -1843,7 +1842,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                   '{"documentId":"doc-1","passages":[{"text":"stale transcript secret"}]}',
               }
             : meeting,
-          LANGUAGE_NAMES.en,
           false,
           false,
           false,
