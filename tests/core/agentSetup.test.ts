@@ -1193,11 +1193,9 @@ describe("the Skill that installs with an agent's connection", () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/meeting summary.*`create_mind`/);
     expect(SERVER_INSTRUCTIONS).toContain("name any unread");
     expect(SERVER_INSTRUCTIONS).toMatch(
-      /not chat or your own file.*artifact from Documents: `publish_canvas`/,
+      /any subject.*Any finished piece: make it here, unasked.*not chat or your own file.*artifact: `publish_canvas`.*Deck, Excel, PDF: then `hand_over_file`/s,
     );
-    expect(SERVER_INSTRUCTIONS).toMatch(
-      /deck, Excel or PDF from Documents\? Finish with `hand_over_file`, unasked/,
-    );
+    expect(SERVER_INSTRUCTIONS).toContain("a project's files: your own way");
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeGreaterThan(-1);
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeLessThan(
       SERVER_INSTRUCTIONS.indexOf("`read_request`"),

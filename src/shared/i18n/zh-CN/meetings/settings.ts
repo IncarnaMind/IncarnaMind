@@ -24,7 +24,7 @@ export const messages = {
   "meetings.settings.keysPress": "按下新的快捷键…",
   "meetings.settings.keysRemove": "移除",
   "meetings.settings.keysTaken": "已是“{name}”的快捷键",
-  "meetings.settings.panelBody": "录制时，一个小面板浮在会议应用上方，提供会中帮助。",
+  "meetings.settings.panelBody": "录制时，一个小面板浮在会议应用上方，提供通话助手。",
   "meetings.settings.pictureLimit": "每场会议的图片上限",
   "meetings.settings.pictureLimitBody": "设为 0 时只发送文字。",
   "meetings.settings.route": "转写位置",

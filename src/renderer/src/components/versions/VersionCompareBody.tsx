@@ -25,6 +25,16 @@ export function VersionCompareBody({
   const writing = useWritingProperties(mindId ?? "");
   const mergedRows = comparison.rows.map(mergeRowParts);
   const numbers = citationNumbers(mergedRows);
+  const hasAdded = mergedRows.some((parts) => parts.some((part) => part.change === "added"));
+  const hasRemoved = mergedRows.some((parts) => parts.some((part) => part.change === "removed"));
+  const legendKey =
+    hasAdded && hasRemoved
+      ? "versions.compare.legend.both"
+      : hasAdded
+        ? "versions.compare.legend.added"
+        : hasRemoved
+          ? "versions.compare.legend.removed"
+          : null;
 
   return (
     <div className="version-compare" data-testid="version-compare-body">
@@ -32,6 +42,11 @@ export function VersionCompareBody({
         {comparison.changes === 0 && (
           <p className="version-compare-empty" data-testid="version-compare-empty">
             {t("versions.compare.noChanges")}
+          </p>
+        )}
+        {comparison.changes > 0 && legendKey !== null && (
+          <p className="version-compare-legend" data-testid="version-compare-legend">
+            {t(legendKey)}
           </p>
         )}
         {comparison.rows.map((row, index) => {

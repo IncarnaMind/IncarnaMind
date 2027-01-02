@@ -26,7 +26,7 @@ export const messages = {
   "meetings.settings.keysRemove": "Remove",
   "meetings.settings.keysTaken": "Already the shortcut for “{name}”",
   "meetings.settings.panelBody":
-    "While recording, a small panel floats above the meeting app with help for the call.",
+    "While recording, a small panel floats above the meeting app with call help.",
   "meetings.settings.pictureLimit": "Pictures per meeting",
   "meetings.settings.pictureLimitBody": "Set to zero to send only text.",
   "meetings.settings.route": "Transcribe on",

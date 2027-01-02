@@ -4,18 +4,14 @@ import type { Middleware, VirtualElement } from "@floating-ui/dom";
 const GAP = 8;
 
 /**
- * A file's card opens to the left of its mark, over the sidebar. Where another file stands on that
- * side, such as the source it quotes, it stays in its own half, under or over its whole sentence.
+ * A file's sentence card stays inside its document pane, never covering the sidebar, another pane,
+ * or the sentence it is about.
  */
 export function clearOfTheSource(anchor: Element | VirtualElement): Middleware[] {
   const mark = anchor instanceof Element ? anchor : anchor.contextElement;
   const pane = mark?.closest('[data-testid="tab-group"]');
   if (!mark || !pane || mark.closest(".mind-tab-page")) return [];
-  const { left, width } = pane.getBoundingClientRect();
-  const beside = [...document.querySelectorAll('[data-testid="tab-group"]')].some(
-    (each) => each !== pane && each.getBoundingClientRect().right <= left + 1,
-  );
-  if (!beside) return [];
+  const { left, right, width } = pane.getBoundingClientRect();
   const edge = left + GAP;
   const widest = `${Math.floor(width - 2 * GAP)}px`;
   return [
@@ -39,7 +35,15 @@ export function clearOfTheSource(anchor: Element | VirtualElement): Middleware[]
         return { reset: { rects: { ...rects, reference: { ...reference, y, height } } } };
       },
     },
-    { name: "inItsOwnHalf", fn: ({ x }) => (x < edge ? { x: edge } : {}) },
+    {
+      name: "inItsOwnHalf",
+      fn({ x, rects }) {
+        const maxLeft = Math.max(edge, right - GAP - rects.floating.width);
+        if (x < edge) return { x: edge };
+        if (x > maxLeft) return { x: maxLeft };
+        return {};
+      },
+    },
   ];
 }
 

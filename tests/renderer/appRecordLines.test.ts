@@ -175,7 +175,7 @@ describe("AI use statement app-written lines (#4872)", () => {
     expect(afterAdd.state?.kind).toBe("not-checked");
     expect(
       exportStateLine(afterAdd.state, afterAdd.health.toCheck.length, t, "en")?.label,
-    ).toContain("1 sentence not checked yet");
+    ).toContain("1 not checked yet");
 
     // Editing an app-written paragraph makes that edited line count too.
     doc.transact(() => {

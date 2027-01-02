@@ -112,7 +112,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await bridge.setOwnAiProgram("claude-code", true);
       });
 
-      const oneLabel = language === "en" ? "Start a note from this Document" : "从此文档新建笔记";
+      const oneLabel = language === "en" ? "Start a note" : "新建笔记";
       const threeLabel =
         language === "en" ? "Start a note from these 3 Documents" : "用这 3 个文档新建笔记";
       const threeTitle = language === "en" ? "3 Documents" : "3 个文档";

@@ -36,9 +36,9 @@ export const messages = {
   "privacy.intro": "IncarnaMind collects no usage data.",
   "privacy.intro.usageData": "IncarnaMind collects usage data only if you agree.",
   "privacy.meetings.words":
-    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
   "privacy.meetings.wordsHere":
-    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   "privacy.ownAiSteps.body": "IncarnaMind sees only what your own AI does in steps.",
   "privacy.ownAiSteps.body.details":
     "In a note’s conversation, whether it read outside IncarnaMind follows what your own AI does in steps — steps where Claude Code only looks up which tools it has, and, in Codex, making a plan, don’t count. Text your own settings give it with no step (instruction files and their imports, hooks, and its own memory) isn’t seen by IncarnaMind and doesn’t withhold check reasons.",

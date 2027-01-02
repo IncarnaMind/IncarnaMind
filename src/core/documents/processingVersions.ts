@@ -86,8 +86,10 @@ import type { DocumentKind } from "../api";
  * Excel cell notes, sheet text boxes and readable chartsheets, PDF FreeText comments, Word
  * embedded charts and PowerPoint slide comments read; unread chartsheets, uncomputable formula
  * results, non-trivial Word headers and slide footers recorded in `unread_parts`).
+ * 48: workbook date cells whose format omits the day read as year-month ("2025-01") and year-only
+ * formats as year ("2025"), including Chinese built-in date formats, instead of inventing day 01.
  */
-export const PROCESSING_VERSION = 47;
+export const PROCESSING_VERSION = 48;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -181,6 +183,8 @@ export const PROCESSING_VERSION = 47;
  * are recorded in `unread_parts`. What reads as it did keeps its Passages, ids and vectors, and
  * worked formula values are indexed into `passages_fts` / `passages_own_fts` without changing
  * stored Unit or Passage text.
+ * Version 48 only workbooks': date cells whose format shows no day read as year-month ("2025-01")
+ * or year ("2025") rather than a full day, and Chinese built-in date/time formats are recognised.
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 47,
@@ -188,7 +192,7 @@ export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   markdown: 44,
   docx: 47,
   pptx: 47,
-  xlsx: 47,
+  xlsx: 48,
   csv: 44,
   image: 22,
   rtf: 31,

@@ -61,6 +61,8 @@
 
 点击“连接”。Claude 会打开并显示 IncarnaMind：点击“安装”，然后新建一个对话。所有 Claude 套餐都可用，包括免费版。
 
+在这个应用里，除非你点名 IncarnaMind，Claude 会把做好的东西放进它自己的文档和页面。所以请说清楚放在哪里。例如，“在 IncarnaMind 里写一篇三季度供应商报告。”会生成笔记，“在 IncarnaMind 里给我们的面包店做一个网页。”会生成页面。只说根据 IncarnaMind 文库来写，说明的是从哪里读，不是放在哪里。想让它自动这样做，在“设置 → AI”中点击该连接旁的“复制这句话”，粘贴到 Claude 的 Settings → Your Claude → Instructions 里。
+
 Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急，退出 IncarnaMind 也不会丢失。如果 Claude 提示找不到文件，在“设置 → AI”中点击该连接旁的“在 Claude 中重新打开安装”。
 
 <a id="claude-code"></a>
@@ -173,7 +175,7 @@ IncarnaMind 可在笔记的对话里直接以手动批准模式运行 Goose（`g
 任何能启动本地 MCP 服务器的智能体都可以使用。点击“连接”，也可以给它起个名字：IncarnaMind 会复制它的设置，格式是多数智能体采用的 `mcpServers` 形式（`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`）。把它粘贴到你的智能体添加 MCP 服务器的地方，然后重新启动。已连接智能体的“技术细节”可以再次复制这些设置；如果智能体要求分别填写命令、参数和环境变量，它也会逐项显示，每项都有自己的“复制”（屏幕上密钥是隐藏的，复制时会包含密钥）。IncarnaMind 不会写入这些智能体的文件。Cherry Studio 也这样连接，要求分别填写命令、参数和环境变量。
 
 <a id="custom-acp"></a>
-如果要在笔记对话中直接运行支持 ACP v1 的命令行 AI，请前往“设置 → AI → 其他程序…”，输入以 ACP 模式启动该程序的命令（例如 `mytool acp`），再点击“检查并使用”。IncarnaMind 会在隔离的临时主目录中仅发送 ACP `initialize` 进行探测（不调用模型、不创建会话；探测不会阻止该程序自行登录或联网），确认它支持 ACP v1 与按会话传入 MCP 服务器；在 macOS 和 Linux（以及 Windows 上的 `.exe` 程序）上直接启动程序而不经过 shell（Windows 上的 `.cmd` 和 `.bat` 包装脚本会通过 `cmd.exe` 启动）。由于 IncarnaMind 无法读取未知程序的权限模式，笔记输入框下方会提示无法判断该程序行动前是否会先询问你，权限请求会以卡片原样显示该程序提供的全部选项（包括持久选项，由该程序保存在它自己的设置中）。后台核对与通话助手不会使用该程序。
+如果要在笔记对话中直接运行支持 ACP v1 的命令行 AI，请前往“设置 → AI → 连接其他 AI… → 其他程序…”，输入以 ACP 模式启动该程序的命令（例如 `mytool acp`），再点击“检查并使用”。IncarnaMind 会在隔离的临时主目录中仅发送 ACP `initialize` 进行探测（不调用模型、不创建会话；探测不会阻止该程序自行登录或联网），确认它支持 ACP v1 与按会话传入 MCP 服务器；在 macOS 和 Linux（以及 Windows 上的 `.exe` 程序）上直接启动程序而不经过 shell（Windows 上的 `.cmd` 和 `.bat` 包装脚本会通过 `cmd.exe` 启动）。由于 IncarnaMind 无法读取未知程序的权限模式，笔记输入框下方会提示无法判断该程序行动前是否会先询问你，权限请求会以卡片原样显示该程序提供的全部选项（包括持久选项，由该程序保存在它自己的设置中）。后台核对与通话助手不会使用该程序。
 
 只能在互联网上使用的聊天应用（网页版 ChatGPT 和 Claude、Gemini、Le Chat、Grok、Microsoft 365 Copilot、扣子、元宝）无法连接 IncarnaMind，因为它只服务这台电脑。
 

@@ -68,6 +68,7 @@ export const messages = {
   "noteColumn.made.canvas": "页面",
   "noteColumn.made.note": "笔记",
   "noteColumn.made.open": "打开",
+  "noteColumn.made.show": "查看",
   "noteColumn.made.version": "{what} · 第 {version} 版",
   "noteColumn.made.waiting.one": "1 处修改等你确认",
   "noteColumn.made.waiting.other": "{count} 处修改等你确认",
