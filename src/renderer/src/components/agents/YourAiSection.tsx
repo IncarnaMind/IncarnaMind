@@ -259,6 +259,19 @@ export function YourAiSection({
     }
   };
 
+  const hasCustomAcp = Boolean(settings.customAcpCommand?.trim());
+  const customAcpRow = (
+    <CustomAcpProgramRow
+      settings={settings}
+      folders={folders}
+      canKeepKey={secretState.canKeepKey}
+      onSecretStorageError={secretState.retry}
+      onSettingsChange={setSettings}
+    />
+  );
+  const showConfiguredCustomAcp = hasCustomAcp && showClient("custom-acp");
+  const showUnconfiguredCustomAcp = !hasCustomAcp && showClient("custom-acp");
+
   const connectAllRow =
     !searching && foundToConnect.length >= 2 ? (
       <SettingsRow
@@ -386,6 +399,7 @@ export function YourAiSection({
             />
           )}
           {(otherConnected.length > 0 ||
+            showConfiguredCustomAcp ||
             (switchShown && connected.length > 0) ||
             !listed ||
             (installRow && !installUnderWay)) && (
@@ -433,6 +447,7 @@ export function YourAiSection({
                   onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
                 />
               ))}
+              {showConfiguredCustomAcp && customAcpRow}
               {!installUnderWay && installRow}
               {!listed && connectAllRow}
               {!listed && (
@@ -461,25 +476,16 @@ export function YourAiSection({
               {t("agents.settings.listFailed")}
             </ProblemLine>
           )}
-          {listed && clients && !clientsFailed && (
-            <SettingsGroup data-testid="agents-list">
-              {connectAllRow}
-              {toConnect.map(clientRow)}
-            </SettingsGroup>
-          )}
-          {showPrograms && (
-            <div hidden={!showClient("custom-acp")}>
-              <SettingsGroup>
-                <CustomAcpProgramRow
-                  settings={settings}
-                  folders={folders}
-                  canKeepKey={secretState.canKeepKey}
-                  onSecretStorageError={secretState.retry}
-                  onSettingsChange={setSettings}
-                />
+          {listed &&
+            clients &&
+            !clientsFailed &&
+            (connectAllRow !== null || toConnect.length > 0 || showUnconfiguredCustomAcp) && (
+              <SettingsGroup data-testid="agents-list">
+                {connectAllRow}
+                {toConnect.map(clientRow)}
+                {showUnconfiguredCustomAcp && customAcpRow}
               </SettingsGroup>
-            </div>
-          )}
+            )}
         </div>
       </SettingsSection>
 

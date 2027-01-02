@@ -15,22 +15,18 @@ import {
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } from "../../askYourAi";
-import { menuKeysLabel } from "../../commands/keymap";
-import { commands } from "../../commands/registry";
 import { core } from "../../core";
-import { withKeys } from "../../editor/withShortcut";
 import { clearHomeAskFocus, setHomeAskScope, useHomeView } from "../../home";
 import { useLanguage, useT } from "../../i18n";
 import { askInNote, setNoteDraft } from "../../ownAiInNote";
 import { runsInBackground } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskScopeChips, useResolvedScopeItems } from "../AskScopeChips";
-import { AskArrowIcon, FilePlusIcon, FolderLineIcon, MindLineIcon } from "../icons";
-import { NewMenu } from "../NewMenu";
+import { AskArrowIcon } from "../icons";
 import { NoAiLine } from "../NoAiLine";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
+import { StartActions } from "../StartActions";
 import { TypingTextarea } from "../TypingTextarea";
-import { buttonStyle } from "../ui";
 
 /**
  * The Note made for an ask that never went: the User didn't make it, so none of it waits in
@@ -58,8 +54,6 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
   const runsHere = useOwnAiRunsHere();
-  const pickDocuments = useAppStore((state) => state.pickDocuments);
-  const addLinkedFolder = useAppStore((state) => state.addLinkedFolder);
   const openSettings = useAppStore((state) => state.openSettings);
   const library = useAppStore((state) => state.library);
   const askScope = useHomeView((state) => state.askScope);
@@ -69,8 +63,6 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const sending = useHomeView((state) => state.askSending);
   // An ask the core found no AI to read, though one seemed to: said as when none may, the words kept.
   const [refused, setRefused] = useState(false);
-  const newMind = commands.get("mind.new");
-  const newMindKeys = newMind ? menuKeysLabel(newMind) : null;
   const groups = library?.groups ?? [];
   const folderByDoc = folderByDocumentMap(library?.assignments);
   const activeScope = askScope && hasSearchScope(askScope) ? askScope : null;
@@ -262,39 +254,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
             : t(readsDocument ? "home.ask.cantRead.document" : "home.ask.cantRead")}
         </ProblemLine>
       )}
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          data-testid="home-add-files"
-          onClick={() => void pickDocuments()}
-          className={buttonStyle(noAi && empty ? "primary" : "secondary")}
-        >
-          <FilePlusIcon aria-hidden="true" className="@max-[540px]/home:hidden" />
-          {t("startGuide.documents.addFiles")}
-        </button>
-        <button
-          type="button"
-          data-testid="home-link-folder"
-          onClick={() => void addLinkedFolder()}
-          className={buttonStyle("secondary")}
-        >
-          <FolderLineIcon aria-hidden="true" className="@max-[540px]/home:hidden" />
-          {t("startGuide.documents.linkFolder")}
-        </button>
-        <span className="flex">
-          <button
-            type="button"
-            data-testid="home-new-mind"
-            title={withKeys(t, t("menu.newMind"), newMindKeys)}
-            onClick={() => void commands.run("mind.new").catch(useAppStore.getState().reportError)}
-            className={`${buttonStyle("secondary")} rounded-r-none`}
-          >
-            <MindLineIcon aria-hidden="true" className="@max-[540px]/home:hidden" />
-            {t("menu.newMind")}
-          </button>
-          <NewMenu place="home" />
-        </span>
-      </div>
+      <StartActions place="home" primary={noAi && empty ? "add" : "none"} />
       {/* With an input here, what is pasted goes in it. */}
       {agents !== null && !agent && (
         <p data-testid="home-paste" className="text-small text-ink-meta">

@@ -1,7 +1,7 @@
 import type { messages as english } from "../../en/agents/settings";
 
 export const messages = {
-  "agents.settings.connectAnother": "连接其他智能体\u2026",
+  "agents.settings.connectAnother": "连接其他 AI\u2026",
   "agents.settings.connectButton": "连接",
   "agents.settings.connectFirst": "连接智能体\u2026",
   "agents.settings.connectNamed": "连接 {agent}",

@@ -13,7 +13,7 @@
 
 1. In **Settings → AI**:
    - With Codex installed: turn on Codex, open **Also use IncarnaMind from Codex itself**, and click **Set up in Codex…**.
-   - With the ChatGPT desktop app (without Codex): click **ChatGPT → Connect** (open **Connect an agent…** or **Connect another agent…** if folded).
+   - With the ChatGPT desktop app (without Codex): click **ChatGPT → Connect** (open **Connect an agent…** or **Connect another AI…** if folded).
    Pick what it may read (**All my Documents and notes, and what I add later** or **Choose Folders**), then click **Allow and connect** (or **Connect anyway** if not found).
 2. IncarnaMind updates `~/.codex/config.toml` (keeping other servers) and installs `~/.agents/skills/incarnamind/SKILL.md`. **Undo** reverts both while unchanged.
 3. Start a new session. In Codex, run `codex mcp list` or `/mcp` to check.
@@ -40,7 +40,7 @@ If a call fails, see [If something goes wrong](agents.md#if-something-goes-wrong
 
 1. 在“设置 → AI”中：
    - 已安装 Codex：打开 Codex 开关，展开“也在 Codex 中直接使用 IncarnaMind”，点“在 Codex 中配置…”。
-   - 仅用 ChatGPT 桌面应用：点“ChatGPT”旁的“连接”（列表收起时，先点“连接智能体…”或“连接其他智能体…”）。
+   - 仅用 ChatGPT 桌面应用：点“ChatGPT”旁的“连接”（列表收起时，先点“连接智能体…”或“连接其他 AI…”）。
    选择读取范围（“我的全部文档和笔记，包括以后添加的”或“选择文件夹”），点“允许并连接”（未检测到时显示“仍然连接”）。
 2. IncarnaMind 更新 `~/.codex/config.toml`（保留其他服务）并安装 `~/.agents/skills/incarnamind/SKILL.md`，未改动时可点“撤销”。
 3. 新开会话；在 Codex 中运行 `codex mcp list` 或 `/mcp` 检查。

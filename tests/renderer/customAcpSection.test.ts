@@ -121,8 +121,10 @@ async function mount(settings: AgentSettings, language: "en" | "zh-CN" = "en") {
 describe("Another program… in Settings › AI (#4049)", () => {
   test("shows Another program… even with no built-in CLIs, displays plain probe problems, and saves when ready", async () => {
     const { container, setSettings } = await mount(EMPTY_SETTINGS, "en");
-    const row = container.querySelector('[data-testid="custom-acp-row"]');
+    const list = container.querySelector('[data-testid="agents-list"]');
+    const row = list?.querySelector('[data-testid="custom-acp-row"]');
     expect(row?.textContent).toContain("Another program…");
+    expect(list?.lastElementChild).toBe(row);
 
     const openBtn = container.querySelector('[data-testid="custom-acp-open"]') as HTMLElement;
     await act(async () => openBtn.click());
@@ -181,8 +183,10 @@ describe("Another program… in Settings › AI (#4049)", () => {
     expect(setSettings).toHaveBeenLastCalledWith(readySettings);
     expect(container.querySelector('[data-testid="custom-acp-form"]')).toBeNull();
 
-    // Configured state renders in Chinese too, with saved command, switch, and Remove button.
+    // Configured state renders in Chinese too, as its own row under Your AI (outside the connect list).
     const zh = await mount(readySettings, "zh-CN");
+    expect(zh.container.querySelector('[data-testid="agents-list"]')).toBeNull();
+    expect(zh.container.querySelector('[data-testid="custom-acp-row"]')).not.toBeNull();
     expect(
       zh.container.querySelector('[data-testid="custom-acp-command-shown"]')?.textContent,
     ).toBe("mytool acp");

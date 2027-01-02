@@ -176,6 +176,7 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   // protects=the empty page offers to check the one Word file just added, first, with New note beside it, also after files added later and after the add's line has gone; its press checks the file and ends with the card open, and the page is itself again once the file was opened (#4956); fails_when=the page still says only Start a note, forgets the file with the line, or keeps offering it after it was opened
   test(`the empty page checks the one Word file just added (${language})`, async () => {
+    const testInfo = test.info();
     test.setTimeout(120_000);
     const { app, window } = await launched(language);
     try {
@@ -193,6 +194,41 @@ for (const language of ["en", "zh-CN"] as const) {
         translate(language, "undo.checkAdded", { name: "Harbour report" }),
         newNote,
       ]);
+      if (language === "en" && process.env.INCARNAMIND_KEEP_ARTIFACTS === "1") {
+        for (const [stillLang, appearance] of [
+          ["en", "light"],
+          ["zh-CN", "light"],
+          ["en", "dark"],
+          ["zh-CN", "dark"],
+        ] as const) {
+          await setLanguage(window, stillLang);
+          await window.evaluate(
+            (mode) =>
+              (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+                device: { appearance: mode },
+              }),
+            appearance,
+          );
+          await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+          for (const [width, height] of [
+            [1440, 900],
+            [640, 460],
+          ] as const) {
+            await setWindowSize(app, window, width, height);
+            await window.screenshot({
+              path: testInfo.outputPath(`empty-page-word-${stillLang}-${appearance}-${width}.png`),
+            });
+          }
+        }
+        await setLanguage(window, "en");
+        await window.evaluate(() =>
+          (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+            device: { appearance: "light" },
+          }),
+        );
+        await expect(window.locator("html")).toHaveAttribute("data-theme", "light");
+        await setWindowSize(app, window, 1280, 820);
+      }
       await pointAndClick(window, page.getByTestId("empty-page-check"));
       const button = window.getByTestId("file-check").getByTestId("note-check");
       await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
@@ -202,7 +238,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       await window.keyboard.press("ControlOrMeta+w");
       await expect(heading).toHaveText(translate(language, "mind.noneOpen.title"));
-      await expect(page.getByRole("button")).toHaveText([newNote]);
+      await expect(page.getByTestId("empty-page-check")).toHaveCount(0);
+      await expect(page.getByTestId("empty-page-add-files")).toHaveText(
+        translate(language, "startGuide.documents.addFiles"),
+      );
+      await expect(page.getByTestId("empty-page-link-folder")).toHaveText(
+        translate(language, "startGuide.documents.linkFolder"),
+      );
+      await expect(page.getByTestId("empty-page-new-mind")).toHaveText(newNote);
+      await expect(page.getByTestId("empty-page-new-mind")).toHaveClass(/\bbg-ink\b/);
     } finally {
       await app.close();
     }

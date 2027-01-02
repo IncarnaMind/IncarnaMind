@@ -1,5 +1,5 @@
 export const messages = {
-  "agents.settings.connectAnother": "Connect another agent\u2026",
+  "agents.settings.connectAnother": "Connect another AI\u2026",
   "agents.settings.connectButton": "Connect",
   "agents.settings.connectFirst": "Connect an agent\u2026",
   "agents.settings.connectNamed": "Connect {agent}",
