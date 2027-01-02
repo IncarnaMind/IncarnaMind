@@ -24,6 +24,11 @@ const clamp = (value: number, low: number, high: number) =>
  * Places the waiting-changes foot bar centred on the foot's text column (`column`), 8px above the
  * Note's input box or `bottomLimit`, never wider than the column and never cut off by the page.
  */
+export function barSizeOf(element: Element): { width: number; height: number } {
+  const rect = element.getBoundingClientRect();
+  return { width: Math.ceil(rect.width), height: Math.ceil(rect.height) };
+}
+
 export function footBarPlace(
   page: ChangeBarBox,
   column: ChangeBarBox | null,
