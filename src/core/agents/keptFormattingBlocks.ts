@@ -7,15 +7,10 @@ import { keyedMarkOf } from "../../shared/markKeys";
 import { plainSpaces } from "../../shared/plainSpaces";
 import { formattingOf, marksOfRun, type NodeJSON } from "../answers/blocks";
 import {
-  BLOCK_ID_ATTRIBUTE,
-  CALCULATED_FIGURE_NODE,
-  CITATION_NODE,
   CLAIM_CHECK_MARK,
   COMMENT_MARK,
-  FOOTNOTE_NODE,
   GENERATED_MARK,
   KEPT_USER_MARK,
-  PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../api";
@@ -90,15 +85,39 @@ export function carryKeptFormattingInBlocks(
   const flat: BlockWordPiece[] = [];
   const perBlock: GroupSlot[][] = textblocks.map(() => []);
   const resolvedByBlock: (Attributes | null)[][] = textblocks.map(() => []);
-  const sharedIndices: number[] = [];
+  let pendingShared: number[] = [];
+
+  const flushShared = () => {
+    if (pendingShared.length === 0) return;
+    const sharedAvailable = used ? available.filter((t) => !used.has(t)) : available;
+    if (sharedAvailable.length > 0) {
+      matchWordSlots(
+        sharedAvailable,
+        pendingShared.map((b) => perBlock[b] ?? []),
+      );
+      for (const b of pendingShared) {
+        resolvedByBlock[b] = resolveGroupMatches(
+          perBlock[b] ?? [],
+          sharedAvailable,
+          false,
+          false,
+          used,
+        );
+      }
+    }
+    pendingShared = [];
+  };
 
   for (let b = 0; b < textblocks.length; b++) {
     const moved = blockMoved.get(b);
+    if (moved) flushShared();
     const sourceTokens = moved
       ? used
         ? moved.tokens.filter((t) => !used.has(t))
         : moved.tokens
-      : available;
+      : used
+        ? available.filter((t) => !used.has(t))
+        : available;
     const slots = perBlock[b] ?? [];
     const rawPieces: { key: string; text?: string; marks?: Attributes; origNode?: NodeJSON }[] = [];
     for (const child of textblocks[b]?.content ?? []) {
@@ -140,19 +159,10 @@ export function carryKeptFormattingInBlocks(
         used,
       );
     } else {
-      sharedIndices.push(b);
+      pendingShared.push(b);
     }
   }
-
-  if (sharedIndices.length > 0 && available.length > 0) {
-    matchWordSlots(
-      available,
-      sharedIndices.map((b) => perBlock[b] ?? []),
-    );
-    for (const b of sharedIndices) {
-      resolvedByBlock[b] = resolveGroupMatches(perBlock[b] ?? [], available, false, false, used);
-    }
-  }
+  flushShared();
   const byBlock: NodeJSON[][] = textblocks.map(() => []);
   for (const piece of flat) {
     if (piece.block < 0) continue;
@@ -300,24 +310,9 @@ export function carryHunkFormatting<T extends FormattingNewToken>(
   return rebuilt;
 }
 
-export const withoutProposal = (node: NodeJSON): NodeJSON => ({
-  ...node,
-  attrs: Object.fromEntries(
-    Object.entries(node.attrs ?? {}).filter(([key]) => key !== PROPOSAL_ATTRIBUTE),
-  ),
-});
-
-/** `node` with an id of its own, and each Citation and footnote in it one of its own too. */
-export function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
-  const owned =
-    node.type === CITATION_NODE ||
-    node.type === FOOTNOTE_NODE ||
-    node.type === CALCULATED_FIGURE_NODE;
-  return {
-    ...node,
-    ...(owned && { attrs: { ...node.attrs, [BLOCK_ID_ATTRIBUTE]: newId() } }),
-    ...(node.content && { content: node.content.map((each) => withIdsOf(each, newId)) }),
-  };
-}
-
-export { keptHunkSplitPoint, markCopiedFootnotes } from "./swappedBlocksFormat";
+export {
+  keptHunkSplitPoint,
+  markCopiedFootnotes,
+  withIdsOf,
+  withoutProposal,
+} from "./swappedBlocksFormat";

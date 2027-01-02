@@ -667,6 +667,54 @@ describe("Manual editor list commands match partial numbering continuation", () 
     } finally {
       ed4.destroy();
     }
+
+    // 5. Nested checklist item holding a child list converts cleanly to bullets and to numbers
+    for (const target of ["bullet-list", "ordered-list"] as const) {
+      const ed5 = headlessEditor();
+      try {
+        ed5.commands.setContent({
+          type: "doc",
+          content: [
+            {
+              type: "orderedList",
+              content: [
+                item("tk-out", "Outer ordered", {
+                  type: "taskList",
+                  content: [
+                    {
+                      type: "taskItem",
+                      attrs: { checked: true },
+                      content: [
+                        {
+                          type: "paragraph",
+                          attrs: { id: "tk-lead" },
+                          content: [{ type: "text", text: "Checklist lead" }],
+                        },
+                        {
+                          type: "bulletList",
+                          content: [item("tk-deep", "Deep child")],
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              ],
+            },
+          ],
+        });
+        caretIn(ed5, "Checklist lead");
+        const cmd = target === "bullet-list" ? toBullets : toOrdered;
+        expect(() => cmd?.run(ed5)).not.toThrow();
+        expect(ed5.state.doc.textContent).toContain("Checklist lead");
+        expect(ed5.state.doc.textContent).toContain("Deep child");
+        const outerItem = ed5.getJSON().content?.[0]?.content?.[0] as JSONContent | undefined;
+        const converted = outerItem?.content?.[1] as JSONContent | undefined;
+        expect(converted?.type).toBe(target === "bullet-list" ? "bulletList" : "orderedList");
+        expect(converted?.content?.[0]?.type).toBe("listItem");
+      } finally {
+        ed5.destroy();
+      }
+    }
   });
 });
 
@@ -822,6 +870,40 @@ describe("AI list rebuild edge cases", () => {
       expect(highlights).toEqual(["Alpha sentence."]);
     } finally {
       await env5.close();
+    }
+
+    // 6. Added ordered list starting at 7 keeps its start: 7 when spliced into a rebuilt list
+    const env6 = await setupNote([
+      { type: "bulletList", content: [item("sp1", "Alpha"), item("sp2", "Beta")] },
+    ]);
+    try {
+      const read = await env6.read();
+      const res = await env6.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", text: "1. Alpha" },
+        { paragraph: "¶2+", text: "7. New" },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env6.client.settled();
+      expect(markersOf(env6.editor)).toEqual(["1.", "7."]);
+    } finally {
+      await env6.close();
+    }
+
+    // 7. Rewriting 1. Alpha, 2. Beta as "5. Alpha" and "Beta edited" (no number on Beta) starts at 5
+    const env7 = await setupNote([
+      { type: "orderedList", content: [item("num1", "Alpha"), item("num2", "Beta")] },
+    ]);
+    try {
+      const read = await env7.read();
+      const res = await env7.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", text: "5. Alpha" },
+        { paragraph: "¶2", text: "Beta edited" },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env7.client.settled();
+      expect(markersOf(env7.editor)).toEqual(["5.", "6."]);
+    } finally {
+      await env7.close();
     }
   });
 });

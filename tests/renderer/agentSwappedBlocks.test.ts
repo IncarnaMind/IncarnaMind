@@ -594,6 +594,97 @@ describe("Swapped and moved Blocks keep their own look, sources, and User owners
     }
   });
 
+  it("keeps donor look, User ownership, and comment on the first copy only across moved+partly-moved and separate additions", async () => {
+    // 1. One addition: wholly moved block S followed by partly moved block S + extra sentence
+    const env1 = await setupNote([
+      {
+        type: "paragraph",
+        attrs: { id: "mp-1" },
+        content: [
+          {
+            type: "text",
+            text: "Harbour crane contract signed in March.",
+            marks: [{ type: "highlight" }, { type: "comment", attrs: { id: "cm-mp1" } }],
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "mp-2" },
+        content: [{ type: "text", text: "Baseline line kept untouched." }],
+      },
+    ]);
+    try {
+      const read = await env1.read();
+      const res = await env1.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", remove: true },
+        {
+          paragraph: "¶2+",
+          text: "Harbour crane contract signed in March.\n\nHarbour crane contract signed in March. Extra closing note added here.",
+        },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env1.client.settled();
+
+      const first = runsInBlock(env1.editor, 1);
+      const second = runsInBlock(env1.editor, 2);
+      expect(first.some((r) => r.marks.includes("highlight"))).toBe(true);
+      expect(first.some((r) => r.marks.includes("comment"))).toBe(true);
+      expect(first.some((r) => r.marks.includes(GENERATED_MARK))).toBe(false);
+      expect(second.some((r) => r.marks.includes("highlight"))).toBe(false);
+      expect(second.some((r) => r.marks.includes("comment"))).toBe(false);
+      expect(second.some((r) => r.marks.includes(GENERATED_MARK))).toBe(true);
+    } finally {
+      await env1.close();
+    }
+
+    // 2. Two separate additions reusing the same commented donor
+    const env2 = await setupNote([
+      {
+        type: "paragraph",
+        attrs: { id: "sa-1" },
+        content: [
+          {
+            type: "text",
+            text: "Harbour crane contract signed in March.",
+            marks: [{ type: "highlight" }, { type: "comment", attrs: { id: "cm-sa1" } }],
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "sa-2" },
+        content: [{ type: "text", text: "First anchor paragraph." }],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "sa-3" },
+        content: [{ type: "text", text: "Second anchor paragraph." }],
+      },
+    ]);
+    try {
+      const read = await env2.read();
+      const res = await env2.propose(String(read.structuredContent?.version), [
+        { paragraph: "¶1", remove: true },
+        { paragraph: "¶2+", text: "Harbour crane contract signed in March." },
+        { paragraph: "¶3+", text: "Harbour crane contract signed in March." },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      await env2.client.settled();
+
+      const copy1 = runsInBlock(env2.editor, 1);
+      const copy2 = runsInBlock(env2.editor, 3);
+      expect(copy1.some((r) => r.marks.includes("highlight"))).toBe(true);
+      expect(copy1.some((r) => r.marks.includes("comment"))).toBe(true);
+      expect(copy1.some((r) => r.marks.includes(GENERATED_MARK))).toBe(false);
+      expect(copy2.some((r) => r.marks.includes("highlight"))).toBe(false);
+      expect(copy2.some((r) => r.marks.includes("comment"))).toBe(false);
+      expect(copy2.some((r) => r.marks.includes(GENERATED_MARK))).toBe(true);
+    } finally {
+      await env2.close();
+    }
+  });
+
   it("does not copy replaced-target comments onto a heading sourced from another paragraph", async () => {
     const env = await setupNote([
       {

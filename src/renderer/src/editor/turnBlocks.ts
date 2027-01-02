@@ -1,6 +1,6 @@
 import type { ChainedCommands, Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import type { Transaction } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { liftTarget } from "@tiptap/pm/transform";
 import { PROPOSAL_ATTRIBUTE } from "../../../core/api";
 import { readProposalAttribute } from "../../../shared/proposals";
@@ -115,9 +115,36 @@ export function turnIntoList(editor: Editor, listName: "bulletList" | "orderedLi
           const targetType = tr.doc.type.schema.nodes[listName];
           if (!targetType) return false;
           for (let d = $from.depth; d > floorDepth; d--) {
-            const name = $from.node(d).type.name;
+            const listNode = $from.node(d);
+            const name = listNode.type.name;
             if (name === "bulletList" || name === "orderedList" || name === "taskList") {
-              if (name !== listName) tr.setNodeMarkup($from.before(d), targetType);
+              if (name === listName) return true;
+              const listPos = $from.before(d);
+              if (name === "taskList") {
+                const listItemType = tr.doc.type.schema.nodes.listItem;
+                if (!listItemType) return false;
+                const items: ProseMirrorNode[] = [];
+                listNode.forEach((child) => {
+                  items.push(
+                    child.type.name === "taskItem"
+                      ? listItemType.create(null, child.content)
+                      : child,
+                  );
+                });
+                const selFrom = tr.selection.from;
+                const selTo = tr.selection.to;
+                tr.replaceWith(
+                  listPos,
+                  listPos + listNode.nodeSize,
+                  targetType.create(null, items),
+                );
+                const maxPos = tr.doc.content.size;
+                tr.setSelection(
+                  TextSelection.create(tr.doc, Math.min(selFrom, maxPos), Math.min(selTo, maxPos)),
+                );
+              } else {
+                tr.setNodeMarkup(listPos, targetType);
+              }
               return true;
             }
           }

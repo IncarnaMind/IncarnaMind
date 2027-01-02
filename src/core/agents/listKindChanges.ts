@@ -6,7 +6,8 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { LIST_ITEMS, LISTS } from "../../shared/emptiedLists";
 import { isTicked, kindOf, readBlockMarker, taskOf } from "../proposals/blockKinds";
-import { buildRebuiltList, copyKeepingUser, parsedItemsFrom } from "./listKindBuild";
+import { acceptedNode } from "./checklistChanges";
+import { buildRebuiltList, copyKeepingUser, isDeletedHere, parsedItemsFrom } from "./listKindBuild";
 
 export type ListType = "bulletList" | "orderedList" | "taskList";
 
@@ -49,7 +50,7 @@ export interface ListItemChange {
 export interface RebuiltListTarget {
   readonly target: Y.XmlElement;
   nodes(
-    was: NodeJSON,
+    request: string,
     make: (item: ListItemChange) => readonly NodeJSON[],
     addedAfter?: (at: number) => readonly NodeJSON[] | undefined,
   ): NodeJSON[];
@@ -99,12 +100,11 @@ function orderedStartChanged(list: Y.XmlElement, items: readonly ListItemChange[
     return false;
   }
   const sorted = [...items].sort((a, b) => a.at - b.at);
-  if (sorted.some((it) => it.writtenNumber === undefined)) return false;
-  const nums = sorted.map((it) => it.writtenNumber ?? 1);
-  const firstNum = nums[0] ?? 1;
+  const firstNum = sorted[0]?.writtenNumber;
+  if (firstNum === undefined) return false;
   const currentStart = Math.max(1, Number(list.getAttribute("start")) || 1);
   if (firstNum === currentStart) return false;
-  if (nums.length > 1 && nums.every((n) => n === 1)) return false;
+  if (sorted.length > 1 && sorted.every((it) => it.writtenNumber === 1)) return false;
   return true;
 }
 
@@ -257,7 +257,7 @@ export function planListKindChanges(
   const ctx = { byList, allByItem, activeLists, removedItems, addsByItem };
   const targets: RebuiltListTarget[] = topLists.map((list) => ({
     target: list,
-    nodes: (was, make, addedAfter) => buildRebuiltList(list, was, make, ctx, addedAfter),
+    nodes: (request, make, addedAfter) => buildRebuiltList(list, request, make, ctx, addedAfter),
   }));
 
   for (const it of [...tickOnlyItems.values()]
@@ -268,10 +268,18 @@ export function planListKindChanges(
     }
     targets.push({
       target: it.item,
-      nodes: (was, make) => {
-        const [, ...held] = (was.content ?? []).map((child) => copyKeepingUser(child, false));
+      nodes: (request, make) => {
+        const children = it.item
+          .toArray()
+          .filter(
+            (child): child is Y.XmlElement =>
+              child instanceof Y.XmlElement && !isDeletedHere(child, request),
+          );
+        const [leadEl, ...rest] = children;
+        const wasLead = leadEl ? acceptedNode(leadEl, request) : undefined;
+        const held = rest.map((child) => copyKeepingUser(acceptedNode(child, request), false));
         const made = it.sameWords ? [] : make(it);
-        return parsedItemsFrom("taskList", it.checked, was, it.sameWords, made, held);
+        return parsedItemsFrom("taskList", it.checked, wasLead, it.sameWords, made, held);
       },
     });
   }

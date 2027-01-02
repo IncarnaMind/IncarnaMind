@@ -4,7 +4,14 @@
  */
 import type { NodeJSON } from "../../shared/blockJson";
 import { sentenceSpans } from "../../shared/sentences";
-import { FOOTNOTE_NODE, PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../api";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  CALCULATED_FIGURE_NODE,
+  CITATION_NODE,
+  FOOTNOTE_NODE,
+  PROPOSAL_ATTRIBUTE,
+  type ProposalAttribute,
+} from "../api";
 import { plainWordsOf } from "../proposals/diff";
 import { matchSentenceRun } from "./droppedSentenceMatch";
 import {
@@ -241,4 +248,24 @@ export function movedKeepsForWrite<
     emptyKeeps,
   );
   return withMovedBlockPool(attached, targetAt, ownSentences, movedIndex, minSources);
+}
+
+export const withoutProposal = (node: NodeJSON): NodeJSON => ({
+  ...node,
+  attrs: Object.fromEntries(
+    Object.entries(node.attrs ?? {}).filter(([key]) => key !== PROPOSAL_ATTRIBUTE),
+  ),
+});
+
+/** `node` with an id of its own, and each Citation and footnote in it one of its own too. */
+export function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
+  const owned =
+    node.type === CITATION_NODE ||
+    node.type === FOOTNOTE_NODE ||
+    node.type === CALCULATED_FIGURE_NODE;
+  return {
+    ...node,
+    ...(owned && { attrs: { ...node.attrs, [BLOCK_ID_ATTRIBUTE]: newId() } }),
+    ...(node.content && { content: node.content.map((each) => withIdsOf(each, newId)) }),
+  };
 }

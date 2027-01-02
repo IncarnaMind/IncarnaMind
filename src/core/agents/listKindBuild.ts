@@ -6,17 +6,25 @@
 import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { LISTS } from "../../shared/emptiedLists";
+import { readProposalAttribute } from "../../shared/proposals";
+import { nodeOf } from "../answers/blocks";
 import { BLOCK_ID_ATTRIBUTE, GENERATED_MARK, KEPT_USER_MARK, PROPOSAL_ATTRIBUTE } from "../api";
 import { isTicked } from "../proposals/blockKinds";
+import { acceptedNode } from "./checklistChanges";
 import {
   type ListItemChange,
   type ListType,
   markdownForItem,
   wordsAfterMarker,
 } from "./listKindChanges";
+import { type BuiltEntry, groupListEntries } from "./listKindGroup";
 
-const CONTINUES_ATTRIBUTE = "continues";
 const PRESERVED_PARA_ATTRS = [BLOCK_ID_ATTRIBUTE, "wordLook", "paragraphFormat"] as const;
+
+export const isDeletedHere = (el: Y.XmlElement, request: string): boolean => {
+  const proposal = readProposalAttribute(el.getAttribute(PROPOSAL_ATTRIBUTE));
+  return proposal?.kind === "delete" && proposal.request === request;
+};
 
 /**
  * Copies `node`, keeping paragraph/citing IDs (stripping list wrapper IDs when `stripListId`)
@@ -71,14 +79,13 @@ function withPreservedParaAttrs(node: NodeJSON, was: NodeJSON | undefined): Node
 export function parsedItemsFrom(
   targetList: ListType,
   checked: boolean | undefined,
-  was: NodeJSON | undefined,
+  wasLead: NodeJSON | undefined,
   sameWords: boolean,
   made: readonly NodeJSON[],
   held: readonly NodeJSON[],
 ): NodeJSON[] {
   const itemType = targetList === "taskList" ? "taskItem" : "listItem";
   const itemAttrs = targetList === "taskList" ? { checked: checked === true } : undefined;
-  const [wasLead] = was?.content ?? [];
   if (sameWords && wasLead) {
     return [
       {
@@ -117,13 +124,6 @@ export function parsedItemsFrom(
   ];
 }
 
-interface BuiltEntry {
-  readonly targetList: ListType;
-  readonly untouched: boolean;
-  readonly writtenNumber?: number;
-  readonly items: readonly NodeJSON[];
-}
-
 export interface BuildListContext {
   readonly byList: ReadonlyMap<Y.XmlElement, readonly ListItemChange[]>;
   readonly allByItem: ReadonlyMap<Y.XmlElement, ListItemChange>;
@@ -132,49 +132,68 @@ export interface BuildListContext {
   readonly addsByItem: ReadonlyMap<Y.XmlElement, number>;
 }
 
-const spliceAdded = (entries: BuiltEntry[], nodes: readonly NodeJSON[] | undefined) => {
+const spliceAdded = (
+  entries: BuiltEntry[],
+  nodes: readonly NodeJSON[] | undefined,
+  origType: ListType,
+  nextOrigNum: number,
+) => {
   if (!nodes || nodes.length === 0) return;
   for (const node of nodes) {
     if (!LISTS.has(node.type) || !node.content?.length) continue;
-    entries.push({ targetList: node.type as ListType, untouched: false, items: node.content });
+    const rawStart = node.type === "orderedList" ? Number(node.attrs?.start) : Number.NaN;
+    const continuesOld =
+      origType === "orderedList" &&
+      entries.at(-1)?.targetList === "orderedList" &&
+      rawStart === nextOrigNum;
+    const writtenNumber =
+      !continuesOld && Number.isInteger(rawStart) && rawStart > 1 ? rawStart : undefined;
+    entries.push({
+      targetList: node.type as ListType,
+      untouched: false,
+      ...(writtenNumber !== undefined ? { writtenNumber } : {}),
+      items: node.content,
+    });
   }
 };
 
-/** Recursively rebuilds `listEl` and any nested active lists into grouped `NodeJSON` list runs. */
+/** Recursively rebuilds `listEl` and any nested active lists directly from the live Yjs tree. */
 export function buildRebuiltList(
   listEl: Y.XmlElement,
-  wasList: NodeJSON,
+  request: string,
   make: (item: ListItemChange) => readonly NodeJSON[],
   ctx: BuildListContext,
   addedAfter?: (at: number) => readonly NodeJSON[] | undefined,
 ): NodeJSON[] {
   const origType = listEl.nodeName as ListType;
-  const origAttrs = cleanListAttrs(wasList.attrs);
+  const origAttrs = cleanListAttrs(nodeOf(listEl).attrs);
+  const origStart = origType === "orderedList" ? Math.max(1, Number(origAttrs.start) || 1) : 1;
   const entries: BuiltEntry[] = [];
   const childElements = listEl
     .toArray()
     .filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
 
-  for (let i = 0; i < childElements.length; i++) {
-    const itemEl = childElements[i] as Y.XmlElement;
-    const wasItem = wasList.content?.[i];
+  let origItemIndex = 0;
+  for (const itemEl of childElements) {
+    if (isDeletedHere(itemEl, request)) continue;
+    const itemIndex = origItemIndex++;
     const itemChildren = itemEl
       .toArray()
       .filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
     const held: NodeJSON[] = [];
     for (let c = 1; c < itemChildren.length; c++) {
       const subEl = itemChildren[c] as Y.XmlElement;
-      const wasSub = wasItem?.content?.[c];
-      if (!wasSub) continue;
+      if (isDeletedHere(subEl, request)) continue;
       if (ctx.activeLists.has(subEl)) {
-        held.push(...buildRebuiltList(subEl, wasSub, make, ctx, addedAfter));
+        held.push(...buildRebuiltList(subEl, request, make, ctx, addedAfter));
       } else {
-        held.push(copyKeepingUser(wasSub, false));
+        held.push(copyKeepingUser(acceptedNode(subEl, request), false));
       }
     }
 
     const addAt = ctx.addsByItem.get(itemEl);
-    if (ctx.removedItems.has(itemEl)) {
+    const leadEl = itemChildren[0];
+    if (ctx.removedItems.has(itemEl) || (leadEl && isDeletedHere(leadEl, request))) {
       for (const child of held) {
         if (LISTS.has(child.type) && child.content?.length) {
           entries.push({
@@ -190,20 +209,26 @@ export function buildRebuiltList(
           });
         }
       }
-      if (addAt !== undefined) spliceAdded(entries, addedAfter?.(addAt));
+      if (addAt !== undefined) {
+        spliceAdded(entries, addedAfter?.(addAt), origType, origStart + itemIndex + 1);
+      }
       continue;
     }
 
+    if (!leadEl) throw new Error("List item has no lead element during list rebuild.");
+    const wasLead = acceptedNode(leadEl, request);
     const change = ctx.allByItem.get(itemEl);
     if (!change) {
-      const [wasLead] = wasItem?.content ?? [];
+      const itemAttrs = cleanListAttrs(nodeOf(itemEl).attrs);
       const copiedItem: NodeJSON = {
-        ...(wasItem ?? { type: origType === "taskList" ? "taskItem" : "listItem" }),
-        attrs: wasItem?.attrs ? cleanListAttrs(wasItem.attrs) : undefined,
-        content: [...(wasLead ? [copyKeepingUser(wasLead, false)] : []), ...held],
+        type: origType === "taskList" ? "taskItem" : "listItem",
+        ...(Object.keys(itemAttrs).length > 0 ? { attrs: itemAttrs } : {}),
+        content: [copyKeepingUser(wasLead, false), ...held],
       };
       entries.push({ targetList: origType, untouched: true, items: [copiedItem] });
-      if (addAt !== undefined) spliceAdded(entries, addedAfter?.(addAt));
+      if (addAt !== undefined) {
+        spliceAdded(entries, addedAfter?.(addAt), origType, origStart + itemIndex + 1);
+      }
       continue;
     }
 
@@ -235,7 +260,7 @@ export function buildRebuiltList(
     const builtItems = parsedItemsFrom(
       effectiveTarget,
       effectiveChecked,
-      wasItem,
+      wasLead,
       effectiveChange.sameWords,
       made,
       held,
@@ -248,76 +273,10 @@ export function buildRebuiltList(
         items: builtItems,
       });
     }
-    if (addAt !== undefined) spliceAdded(entries, addedAfter?.(addAt));
+    if (addAt !== undefined) {
+      spliceAdded(entries, addedAfter?.(addAt), origType, origStart + itemIndex + 1);
+    }
   }
 
   return groupListEntries(entries, origType, origAttrs);
-}
-
-function groupListEntries(
-  entries: readonly BuiltEntry[],
-  origType: ListType,
-  origAttrs: Record<string, unknown>,
-): NodeJSON[] {
-  const groups: NodeJSON[] = [];
-  let seenOrdered = false;
-  let currentType: ListType | null = null;
-  let currentAttrs: Record<string, unknown> = {};
-  let currentItems: NodeJSON[] = [];
-  let expectedNum = 1;
-
-  const flush = () => {
-    if (!currentType || currentItems.length === 0) return;
-    if (currentType === "orderedList") seenOrdered = true;
-    groups.push({
-      type: currentType,
-      ...(Object.keys(currentAttrs).length > 0 ? { attrs: currentAttrs } : {}),
-      content: currentItems,
-    });
-    currentType = null;
-    currentAttrs = {};
-    currentItems = [];
-  };
-
-  for (const entry of entries) {
-    const num = entry.writtenNumber;
-    const explicitJump =
-      currentType === "orderedList" &&
-      entry.targetList === "orderedList" &&
-      !entry.untouched &&
-      num !== undefined &&
-      num > 1 &&
-      num !== expectedNum;
-    if (currentType !== entry.targetList || explicitJump) {
-      flush();
-      currentType = entry.targetList;
-      if (entry.targetList === "orderedList") {
-        if (origType === "orderedList" && (entry.untouched || num === undefined)) {
-          const base = { ...origAttrs };
-          if (seenOrdered) {
-            base[CONTINUES_ATTRIBUTE] = true;
-            delete base.start;
-          }
-          currentAttrs = base;
-          expectedNum = (Number(base.start) || 1) + entry.items.length;
-        } else {
-          const base = origType === "orderedList" ? { ...origAttrs } : {};
-          delete base[CONTINUES_ATTRIBUTE];
-          const start = num && num > 1 ? num : 1;
-          if (start !== 1) base.start = start;
-          else delete base.start;
-          currentAttrs = base;
-          expectedNum = start + entry.items.length;
-        }
-      } else {
-        currentAttrs = {};
-      }
-      currentItems = [...entry.items];
-    } else {
-      currentItems.push(...entry.items);
-      if (currentType === "orderedList") expectedNum += entry.items.length;
-    }
-  }
-  flush();
-  return groups;
 }

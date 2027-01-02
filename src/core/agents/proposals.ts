@@ -2644,9 +2644,12 @@ function writeChanges(
       deferredAdds.set(after, built);
     }
   }
+  for (const rem of listRemoves) {
+    if (listPlan.claimedAt.has(rem.at)) tallyCiting(placed, rem.paragraph, options.request, -1);
+  }
   for (const { target, nodes } of listPlan.targets) {
     const made = nodes(
-      acceptedNode(target, options.request),
+      options.request,
       (item) => {
         const k = keepsAt.get(item.at);
         const each = newBlocks(

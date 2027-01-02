@@ -198,11 +198,12 @@ interface FlatPiece {
 function restoreCommentsOnBlocks(
   textblocks: readonly NodeJSON[],
   oldTokens: readonly ReplacedToken[],
-  skipComments?: ReadonlySet<string>,
+  skipComments: Set<string>,
+  used?: Set<ReplacedToken>,
 ): void {
   const hasComment = oldTokens.some((token) =>
     Object.keys(token.attributes ?? {}).some(
-      (key) => keyedMarkOf(key) === COMMENT_MARK && !skipComments?.has(key),
+      (key) => keyedMarkOf(key) === COMMENT_MARK && !skipComments.has(key),
     ),
   );
   if (!hasComment || textblocks.length === 0) return;
@@ -223,6 +224,7 @@ function restoreCommentsOnBlocks(
     }
   }
   const [withComments] = keptComments(oldTokens, flat, {}, skipComments);
+  const newlyRestored = new Set<string>();
   const byBlock: NodeJSON[][] = textblocks.map(() => []);
   for (const piece of withComments) {
     if (piece.blockIndex < 0) continue;
@@ -231,8 +233,19 @@ function restoreCommentsOnBlocks(
     if (piece.origNode) {
       list.push(piece.origNode);
     } else if (piece.text !== undefined && piece.text !== "") {
+      for (const key of Object.keys(piece.marks ?? {})) {
+        if (keyedMarkOf(key) === COMMENT_MARK && !skipComments.has(key)) newlyRestored.add(key);
+      }
       const marks = marksOfRun(piece.marks);
       list.push({ type: "text", text: piece.text, ...(marks.length > 0 && { marks }) });
+    }
+  }
+  for (const key of newlyRestored) skipComments.add(key);
+  if (used && newlyRestored.size > 0) {
+    for (const token of oldTokens) {
+      if (Object.keys(token.attributes ?? {}).some((key) => newlyRestored.has(key))) {
+        used.add(token);
+      }
     }
   }
   for (let b = 0; b < textblocks.length; b++) {
@@ -260,6 +273,7 @@ export function restoreReplacedInline(
   }
   const cloned = cloneNodes(nodes);
   const stayed = oldTokens.length > 0 ? restoreInlineNodes(cloned, oldTokens, heldKeys) : [];
+  const usedBefore = used ? new Set(used) : null;
   const movedBlocks = new Map<number, readonly ReplacedToken[]>();
   const restoredComments = carryKeptFormattingInBlocks(
     cloned,
@@ -269,15 +283,17 @@ export function restoreReplacedInline(
     movedPool,
     movedBlocks,
   );
+  const unusedFormat = usedBefore ? formatTokens.filter((t) => !usedBefore.has(t)) : formatTokens;
   if (movedBlocks.size === 0) {
-    restoreCommentsOnBlocks(collectTextblocks(cloned, true), formatTokens, restoredComments);
+    restoreCommentsOnBlocks(collectTextblocks(cloned, true), unusedFormat, restoredComments, used);
   } else {
     const allBlocks = collectTextblocks(cloned, true);
     const unmoved = allBlocks.filter((_, index) => !movedBlocks.has(index));
-    restoreCommentsOnBlocks(unmoved, formatTokens, restoredComments);
+    restoreCommentsOnBlocks(unmoved, unusedFormat, restoredComments, used);
     for (const [index, tokens] of movedBlocks) {
       const block = allBlocks[index];
-      if (block) restoreCommentsOnBlocks([block], tokens, restoredComments);
+      const unusedMoved = usedBefore ? tokens.filter((t) => !usedBefore.has(t)) : tokens;
+      if (block) restoreCommentsOnBlocks([block], unusedMoved, restoredComments, used);
     }
   }
   return { nodes: cloned, stayed };
