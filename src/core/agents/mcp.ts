@@ -717,7 +717,7 @@ export function createAgentServer(
       outputSchema: z.object({
         removed: z.string().optional(),
         mindId: z.string(),
-        status: z.enum(["applied", "waiting"]),
+        status: z.enum(["applied", "waiting", "unchanged"]),
         waiting: z.number(),
         waitingInNote: z.number(),
         version: z.string(),

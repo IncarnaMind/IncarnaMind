@@ -92,9 +92,10 @@ export interface AgentProposed extends AgentToldCitations {
   /**
    * "applied": the changes are in the Note, one step the User can undo: at once in a Note this
    * agent wrote (#3371), once the request ends in the Note it was asked from (ADR-0034);
-   * "waiting": they wait for the User to accept or reject.
+   * "waiting": they wait for the User to accept or reject;
+   * "unchanged": the call matched what was already in the Note and changed nothing.
    */
-  status: "applied" | "waiting";
+  status: "applied" | "waiting" | "unchanged";
   /** How many of its changes wait for the User in the Note; 0 once they applied. */
   waiting: number;
   /** How many changes wait for the User in the Note in all, this agent's and any before them. */

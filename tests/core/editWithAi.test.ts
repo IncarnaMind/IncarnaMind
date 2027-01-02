@@ -638,11 +638,10 @@ describe("Edit with AI", () => {
     );
     expect(result.kind).toBe("proposed");
     await resolveChanges(client, "accept");
-    expect(readMind(client).firstChild?.toJSON()).toMatchObject({
-      type: "heading",
-      attrs: { level: 2 },
-      content: [{ type: "text", text: after }],
-    });
+    const first = readMind(client).firstChild;
+    expect(first?.type.name).toBe("heading");
+    expect(first?.attrs.level).toBe(2);
+    expect(first?.textContent).toBe(after);
   });
 
   test("fix-sentence is refused with nothing to rest the rewrite on (#3383)", async () => {

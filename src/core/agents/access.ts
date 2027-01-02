@@ -268,6 +268,7 @@ import {
   sentenceRefKey,
   sentenceRefTag,
 } from "./inlineCitations";
+import { touchedRewriteIds } from "./keptBlockMatch";
 import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
 import { howBeside } from "./monthFiles";
@@ -5420,6 +5421,7 @@ export function createAgentAccess(
             ...(scope.writeOwn !== undefined && { own: scope.writeOwn }),
           });
           const kinds = changeKinds(blocks, mine);
+          const touchedBlockIds = touchedRewriteIds(blocks, placed, note.paragraphs, mine);
           const isAccept = mode === "core-accept";
           const removedIds = new Set(
             placed.flatMap((change) =>
@@ -5492,11 +5494,7 @@ export function createAgentAccess(
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
             ...(rewrittenBefore && { rewrittenBefore }),
-            rewrittenIds: new Set(
-              placed.flatMap((change) =>
-                change.kind === "rewrite" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
-              ),
-            ),
+            rewrittenIds: touchedBlockIds,
             moved,
             holds,
             earlier,
@@ -5664,16 +5662,19 @@ export function createAgentAccess(
           reportHookError("citationsMade", mind.id, pairing, error),
         );
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
-        const applied = appliedNow || (askedHere && written.holds === null);
+        const unchanged = written.unchanged === true;
+        const applied = !unchanged && (appliedNow || (askedHere && written.holds === null));
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
-        reportMeetingWrite(
-          madeFor?.meetingNotes,
-          hears,
-          written,
-          writtenInfo.blockIds,
-          request,
-          appliedNow,
-        );
+        if (!unchanged) {
+          reportMeetingWrite(
+            madeFor?.meetingNotes,
+            hears,
+            written,
+            writtenInfo.blockIds,
+            request,
+            appliedNow,
+          );
+        }
         const blockIds = [
           ...new Set([
             ...(written.summary?.firstBlockId ? [written.summary.firstBlockId] : []),
@@ -5703,30 +5704,32 @@ export function createAgentAccess(
           wroteNames: wroteStretch?.shown ?? [],
           outlineLines: writtenInfo.outline,
         });
-        told(
-          key,
-          written.now,
-          written.settled,
-          applied
-            ? {
-                act: "applied",
-                endedAt: written.adds ? resolveChangeEnd(written.adds, written.now) : null,
-                known: nextKnown.known,
-                movedFrom: nextKnown.movedFrom,
-                rawVersion: written.rawVersion,
-                neutralSettled: written.neutralSettled,
-              }
-            : {
-                act: "waiting",
-                waitingRequest: request,
-                waitingEnd: written.adds,
-                known: nextKnown.known,
-                movedFrom: nextKnown.movedFrom,
-                rawVersion: written.rawVersion,
-                neutralSettled: written.neutralSettled,
-              },
-        );
-        if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
+        if (!unchanged) {
+          told(
+            key,
+            written.now,
+            written.settled,
+            applied
+              ? {
+                  act: "applied",
+                  endedAt: written.adds ? resolveChangeEnd(written.adds, written.now) : null,
+                  known: nextKnown.known,
+                  movedFrom: nextKnown.movedFrom,
+                  rawVersion: written.rawVersion,
+                  neutralSettled: written.neutralSettled,
+                }
+              : {
+                  act: "waiting",
+                  waitingRequest: request,
+                  waitingEnd: written.adds,
+                  known: nextKnown.known,
+                  movedFrom: nextKnown.movedFrom,
+                  rawVersion: written.rawVersion,
+                  neutralSettled: written.neutralSettled,
+                },
+          );
+        }
+        if (!unchanged && appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           try {
             deps.recordAiUse?.(written.aiUse);
           } catch (error) {
@@ -5735,8 +5738,8 @@ export function createAgentAccess(
         }
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
-          own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);
-        if ((askedHere || ownFront) && hears) {
+          !unchanged && own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);
+        if (!unchanged && (askedHere || ownFront) && hears) {
           try {
             hears.asked({
               mindId: mind.id,
@@ -5750,7 +5753,7 @@ export function createAgentAccess(
             reportHookError("hears.asked", mind.id, pairing, error);
           }
         }
-        if (appliedNow && (step !== null || appliedInEditor)) {
+        if (!unchanged && appliedNow && (step !== null || appliedInEditor)) {
           if (fromFixAsk) deps.onFixAskLanded?.(request);
           const { summary } = written;
           try {

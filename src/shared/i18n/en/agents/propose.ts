@@ -65,6 +65,8 @@ export const messages = {
     "Not attached: unknown citation token — it was not issued in this session or is outside your shared folders. Read the passage with cited: true and use its sentence handle, or call cite.",
   "agents.propose.doneApplied":
     "The changes are in the note. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the note by its title or “this note”.",
+  "agents.propose.doneUnchanged":
+    "Nothing in the note changed: the text sent already matched what is there. Do not tell the User a change was made.",
   "agents.propose.doneWaiting":
     "The changes are waiting on the note for the User to accept. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the note by its title or “this note”, and saying it is waiting.",
   "agents.propose.elsewhere.agent":
@@ -235,6 +237,8 @@ export const messages = {
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",
   "agents.propose.typedTag":
     "The text for {name} leaves out a <removed> tag the User typed there, which would take their words out, so nothing was written. Keep each tag as the paragraph has it.",
+  "agents.propose.unchanged":
+    "Nothing in the note changed: the text sent already matched what is there.",
   "agents.propose.unchecked":
     "{count} sentences of the note hold no check result now: check them before you finish, with check_mind_yourself, which gives only those.",
   // After an agent's change to a note it wrote, what is left to check (#3378).

@@ -86,6 +86,7 @@ export function buildProposeResultBody(params: {
     placedAfterAccepted: string | null;
     elsewhere: ChangedElsewhere;
     stayed?: readonly string[];
+    unchanged?: true;
     now: { version: string; paragraphs: readonly { blockId: string; name: string }[] };
     uncited: readonly { blockId: string; sentence: string }[];
   };
@@ -98,12 +99,14 @@ export function buildProposeResultBody(params: {
   ) => AgentProposed;
 }): AgentProposed {
   const { written, applied, t } = params;
+  const unchanged = written.unchanged === true;
   const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
-  const wroteNames = params.wroteText
-    ? applied
-      ? params.wroteText
-      : t("agents.propose.wroteWaiting", { names: params.wroteText })
-    : undefined;
+  const wroteNames =
+    !unchanged && params.wroteText
+      ? applied
+        ? params.wroteText
+        : t("agents.propose.wroteWaiting", { names: params.wroteText })
+      : undefined;
   const placed = formatProposePlaced(written, applied, t);
   const removed = [params.removed, params.removedShown].filter(Boolean).join(" ");
   const paragraphByBlock = new Map(
@@ -131,18 +134,24 @@ export function buildProposeResultBody(params: {
     (told, refused) => ({
       ...(removed !== "" && { removed }),
       mindId: params.mindId,
-      status: applied ? ("applied" as const) : ("waiting" as const),
-      waiting: applied ? 0 : written.waiting + written.earlier,
-      ...formatProposeWhy(
-        params.held,
-        written.holds,
-        written.earlier,
-        params.hasFront,
-        params.askedHere,
-        params.revisesSelection,
-        params.droppedOutside,
-        t,
-      ),
+      status: unchanged
+        ? ("unchanged" as const)
+        : applied
+          ? ("applied" as const)
+          : ("waiting" as const),
+      waiting: unchanged || applied ? 0 : written.waiting + written.earlier,
+      ...(unchanged
+        ? { why: t("agents.propose.unchanged") }
+        : formatProposeWhy(
+            params.held,
+            written.holds,
+            written.earlier,
+            params.hasFront,
+            params.askedHere,
+            params.revisesSelection,
+            params.droppedOutside,
+            t,
+          )),
       waitingInNote: written.waitingInNote,
       version: written.now.version,
       lastParagraph,
@@ -164,7 +173,13 @@ export function buildProposeResultBody(params: {
         params.omitUncited ? 0 : written.uncited.length,
         params.hasNeedsLookCitation,
         params.unreadDocuments,
-        t(applied ? "agents.propose.doneApplied" : "agents.propose.doneWaiting"),
+        t(
+          unchanged
+            ? "agents.propose.doneUnchanged"
+            : applied
+              ? "agents.propose.doneApplied"
+              : "agents.propose.doneWaiting",
+        ),
       ),
     }),
     uncitedLeft,

@@ -31,6 +31,45 @@ interface TextEdit {
 const hasGeneratedMark = (attributes: Record<string, unknown> | undefined): boolean =>
   attributes?.[GENERATED_MARK] != null;
 
+export const isKeptGenerated = (attributes: Record<string, unknown> | undefined): boolean => {
+  const value = attributes?.[GENERATED_MARK];
+  return typeof value === "object" && value !== null && (value as { kept?: unknown }).kept === true;
+};
+
+/**
+ * Clears temporary `{ kept: true }` AI markers inside an accepted Block so unchanged User words
+ * stay theirs, returning how many characters were cleared.
+ */
+export function clearKeptGenerated(
+  element: Y.XmlElement,
+  hasPendingInsertBlock: (child: Y.XmlElement) => boolean,
+): number {
+  let cleared = 0;
+  for (const child of element.toArray()) {
+    if (child instanceof Y.XmlText) {
+      const edits: { at: number; length: number }[] = [];
+      let at = 0;
+      for (const run of child.toDelta() as TextRun[]) {
+        const length = typeof run.insert === "string" ? run.insert.length : 1;
+        const hasPendingInsert = Object.entries(run.attributes ?? {}).some(
+          ([key, value]) => value != null && keyedMarkOf(key) === PROPOSAL_INSERT_MARK,
+        );
+        if (!hasPendingInsert && isKeptGenerated(run.attributes)) {
+          edits.push({ at, length });
+          cleared += length;
+        }
+        at += length;
+      }
+      for (const edit of edits.reverse()) {
+        child.format(edit.at, edit.length, { [GENERATED_MARK]: null });
+      }
+    } else if (child instanceof Y.XmlElement && !hasPendingInsertBlock(child)) {
+      cleared += clearKeptGenerated(child, hasPendingInsertBlock);
+    }
+  }
+  return cleared;
+}
+
 /** Computes the Yjs `(client, [from, to))` ranges added between two state vectors. */
 export function diffStateVectors(
   before: ReadonlyMap<number, number>,
@@ -84,9 +123,14 @@ export function resolveProposalText(
       const keep = leakedDelete || (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
       const usersWords =
         mark === PROPOSAL_INSERT_MARK && !isAi && !ref.id.startsWith(WORD_CHANGE_ID);
-      if (keep || usersWords) cleared[key] = null;
-      else gone = true;
-      onNote(ref, keep && mark === PROPOSAL_INSERT_MARK ? length : 0);
+      const keptUser = isKeptGenerated(run.attributes);
+      if (keep || usersWords) {
+        cleared[key] = null;
+        if (keep && mark === PROPOSAL_INSERT_MARK && keptUser) {
+          cleared[GENERATED_MARK] = null;
+        }
+      } else gone = true;
+      onNote(ref, keep && mark === PROPOSAL_INSERT_MARK && !keptUser ? length : 0);
       onRejected(ref.request);
     }
     if (gone || Object.keys(cleared).length > 0) edits.push({ at, length, cleared, gone });

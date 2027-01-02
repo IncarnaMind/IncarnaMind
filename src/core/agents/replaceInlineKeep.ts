@@ -7,7 +7,9 @@ import { formattingOf, marksOfRun, type NodeJSON } from "../answers/blocks";
 import { withoutEmphasisEscapes } from "../answers/markdown";
 import { COMMENT_MARK, IMAGE_NODE, PROPOSAL_ATTRIBUTE } from "../api";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
+import { splitWords } from "../proposals/diff";
 import { keptComments } from "../proposals/newWordMarks";
+import { carryKeptFormattingInBlocks } from "./keptFormatting";
 import {
   afterOrAt,
   type BlockPos,
@@ -192,12 +194,18 @@ interface FlatPiece {
   origNode?: NodeJSON;
 }
 
-function restoreComments(nodes: NodeJSON[], oldTokens: readonly ReplacedToken[]): void {
+function restoreComments(
+  nodes: NodeJSON[],
+  oldTokens: readonly ReplacedToken[],
+  skipComments?: ReadonlySet<string>,
+): void {
   const hasComment = oldTokens.some((token) =>
-    Object.keys(token.attributes ?? {}).some((key) => keyedMarkOf(key) === COMMENT_MARK),
+    Object.keys(token.attributes ?? {}).some(
+      (key) => keyedMarkOf(key) === COMMENT_MARK && !skipComments?.has(key),
+    ),
   );
   if (!hasComment) return;
-  const textblocks = collectTextblocks(nodes);
+  const textblocks = collectTextblocks(nodes, true);
   if (textblocks.length === 0) return;
 
   const flat: FlatPiece[] = [];
@@ -242,11 +250,15 @@ export function restoreReplacedInline(
   nodes: readonly NodeJSON[],
   segments: readonly ReplacedSegment[],
   heldKeys: ReadonlySet<string>,
+  extraFormatTokens: readonly ReplacedToken[] = [],
 ): { nodes: NodeJSON[]; stayed: string[] } {
   const oldTokens = segments.flatMap((segment) => segment.tokens);
-  if (oldTokens.length === 0) return { nodes: [...nodes], stayed: [] };
+  const formatTokens =
+    extraFormatTokens.length > 0 ? [...oldTokens, ...extraFormatTokens] : oldTokens;
+  if (formatTokens.length === 0) return { nodes: [...nodes], stayed: [] };
   const cloned = cloneNodes(nodes);
-  const stayed = restoreInlineNodes(cloned, oldTokens, heldKeys);
-  restoreComments(cloned, oldTokens);
+  const stayed = oldTokens.length > 0 ? restoreInlineNodes(cloned, oldTokens, heldKeys) : [];
+  const restoredComments = carryKeptFormattingInBlocks(cloned, formatTokens, splitWords);
+  restoreComments(cloned, formatTokens, restoredComments);
   return { nodes: cloned, stayed };
 }
