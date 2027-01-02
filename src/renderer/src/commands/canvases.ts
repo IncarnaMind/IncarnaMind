@@ -86,6 +86,7 @@ export const canvasCommands: readonly Command[] = [
     group: "main",
     top: 14,
     appliesTo: ["canvas", "tab"],
+    orInFront: true,
     when: (ctx) => canvasForExport(ctx) !== null,
     reversible: true,
     async run(ctx) {
@@ -118,6 +119,7 @@ export const canvasCommands: readonly Command[] = [
       keywords: ["export.keywords"],
       group: "main",
       appliesTo: ["canvas", "tab"],
+      orInFront: true,
       when: (ctx) => canvasForExport(ctx) !== null,
       reversible: true,
       run(ctx) {
