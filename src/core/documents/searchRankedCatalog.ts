@@ -4,7 +4,7 @@ import type { RankedHit, RankedPage } from "./search";
 import type { PassageCatalog } from "./searchCatalog";
 
 /** Libraries above this many searchable Documents use the catalog-backed exact FTS5 ranker (#3989). */
-export const CATALOG_RANK_MIN_DOCS = 2500;
+export const CATALOG_RANK_MIN_DOCS = 200;
 
 /** Document scopes at or below this size use exact SQL so tiny scopes avoid scanning all postings (#3989). */
 export const CATALOG_RANK_MIN_SCOPE = 50;

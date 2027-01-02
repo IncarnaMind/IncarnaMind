@@ -16,6 +16,7 @@ import { indexedTextSql } from "./indexedText";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 import { cachedLivePassage } from "./readCache";
+import { bestPassagesCatalog } from "./searchBestPassages";
 import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
 import {
   CATALOG_RANK_MIN_DOCS,
@@ -206,37 +207,45 @@ export function bestPassagesOf(
   if (!match || documentIds.length === 0 || most < 1) return best;
   const legacy = hasLegacyOwnCached(db, knownStamp);
   const fetchLimit = most >= 2 ? Math.max(most, FIGURE_CANDIDATE_POOL) : most;
-  // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
-  // Passage at a time took ten times as long at 10,000 Documents (#3989).
-  const { scoredSql, rangesSql } = bestPassagesSql(legacy);
-  const rows = db.all<{ seq: number; documentId: string; position: number; text: string }>(
-    `WITH ranges AS MATERIALIZED (${rangesSql}),
-     scored AS MATERIALIZED (${scoredSql}),
-     ranked AS (
-       SELECT seq, document_id, position,
-         row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
-       FROM scored
-     )
-     SELECT r.seq, r.document_id AS documentId, r.position, p.text
-     FROM ranked r JOIN passages p ON p.seq = r.seq
-     WHERE r.nth <= ?3 ORDER BY r.document_id, r.nth`,
-    [
-      match,
-      JSON.stringify(documentIds),
-      fetchLimit,
-      ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
-    ],
-  );
-  const preloadedRaw = new Map<number, RawPassageText>();
-  for (const row of rows) {
-    const seqs = best.get(row.documentId);
-    if (seqs) seqs.push(row.seq);
-    else best.set(row.documentId, [row.seq]);
-    preloadedRaw.set(row.seq, {
-      documentId: row.documentId,
-      position: row.position,
-      text: row.text,
-    });
+  let preloadedRaw: Map<number, RawPassageText>;
+  if (!legacy && db.eachRow) {
+    const cat = passageCatalog(db, knownStamp);
+    const fast = bestPassagesCatalog(db, match, cat, documentIds, fetchLimit);
+    for (const [docId, seqs] of fast.best) best.set(docId, seqs);
+    preloadedRaw = fast.preloadedRaw;
+  } else {
+    // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
+    // Passage at a time took ten times as long at 10,000 Documents (#3989).
+    const { scoredSql, rangesSql } = bestPassagesSql(legacy);
+    const rows = db.all<{ seq: number; documentId: string; position: number; text: string }>(
+      `WITH ranges AS MATERIALIZED (${rangesSql}),
+       scored AS MATERIALIZED (${scoredSql}),
+       ranked AS (
+         SELECT seq, document_id, position,
+           row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
+         FROM scored
+       )
+       SELECT r.seq, r.document_id AS documentId, r.position, p.text
+       FROM ranked r JOIN passages p ON p.seq = r.seq
+       WHERE r.nth <= ?3 ORDER BY r.document_id, r.nth`,
+      [
+        match,
+        JSON.stringify(documentIds),
+        fetchLimit,
+        ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
+      ],
+    );
+    preloadedRaw = new Map<number, RawPassageText>();
+    for (const row of rows) {
+      const seqs = best.get(row.documentId);
+      if (seqs) seqs.push(row.seq);
+      else best.set(row.documentId, [row.seq]);
+      preloadedRaw.set(row.seq, {
+        documentId: row.documentId,
+        position: row.position,
+        text: row.text,
+      });
+    }
   }
   return most >= 2
     ? selectBestWithFigures(

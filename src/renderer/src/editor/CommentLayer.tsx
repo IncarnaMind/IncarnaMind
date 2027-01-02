@@ -134,6 +134,8 @@ export function CommentLayer({
   const [placed, setPlaced] = useState<{ id: string; top: number }[]>([]);
   // Read each render: a text change moves a comment's words without changing the comment map.
   const places = comments.length === 0 ? EMPTY_COMMENT_PLACES : placesOf(editor);
+  const placesRef = useRef(places);
+  placesRef.current = places;
 
   // The comment being typed opens at its words, in `DraftComment`, at every width.
   const shown = comments.filter(
@@ -145,14 +147,17 @@ export function CommentLayer({
   const measure = useCallback(() => {
     const element = layer.current;
     const frame = element?.parentElement;
-    if (!element || !frame) return;
+    if (!element || !frame || editor.isDestroyed) return;
+    const frameTop = frame.getBoundingClientRect().top;
     const cards = [...element.querySelectorAll<HTMLElement>("[data-comment-card]")];
     const next: { id: string; top: number }[] = [];
     let bottom = Number.NEGATIVE_INFINITY;
     for (const card of cards) {
       const id = card.dataset.commentCard;
       if (!id) continue;
-      const anchor = Number(card.dataset.anchorTop ?? "0");
+      const place = placesRef.current.get(id);
+      const coords = place ? editor.view.coordsAtPos(place.from) : null;
+      const anchor = coords ? coords.top - frameTop : 0;
       const top = Math.max(anchor, bottom + 8);
       next.push({ id, top });
       bottom = top + card.getBoundingClientRect().height;
@@ -165,7 +170,7 @@ export function CommentLayer({
         ? was
         : next,
     );
-  }, []);
+  }, [editor]);
 
   useEffect(() => {
     if (!beside || shownKey === "") {
@@ -193,21 +198,17 @@ export function CommentLayer({
   }, [beside, editor, measure, shownKey]);
 
   if (!beside) return null;
-  const frame = layer.current?.parentElement;
 
   return (
     <div className="comments-layer" ref={layer} data-testid="comment-layer">
       {shown.map((comment) => {
         const place = places.get(comment.id) ?? null;
-        const coords = place && frame ? editor.view.coordsAtPos(place.from) : null;
-        const anchorTop = coords && frame ? coords.top - frame.getBoundingClientRect().top : 0;
-        const top = placed.find((each) => each.id === comment.id)?.top ?? anchorTop;
+        const top = placed.find((each) => each.id === comment.id)?.top ?? 0;
         return (
           <div
             key={comment.id}
             className="comment-card-place"
             data-comment-card={comment.id}
-            data-anchor-top={anchorTop}
             style={{ top }}
           >
             <CommentCard

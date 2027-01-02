@@ -43,6 +43,7 @@ import { isContentKind, keptReadingParts, parseUnreadParts } from "../../shared/
 import { silentLogger } from "../activityLog";
 import type { Logger } from "../adapters";
 import { dropPurgedHanded, isKeptCopy } from "../agentFiles/kept";
+import { inCheckTurn } from "../agents/passagesWithPauses";
 import { createWholeTableCache, type WholeTableRead } from "../analysis/wholeFile";
 import { cleanQuote } from "../answers/citations";
 import type { CitedUnits } from "../answers/citedVersions";
@@ -78,7 +79,6 @@ import { referenceOf, writeFileReference } from "../referenceRecords/store";
 import { isRefusedWrite } from "../refusedWrites";
 import type { Database, SqlValue } from "../storage";
 import { whileOpen } from "../whileOpen";
-import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
 import {
   cleanupStagedOnClose,
@@ -180,7 +180,6 @@ import { waitingFromAnotherReader } from "./scan/otherReader";
 import { MIN_PAGE_TEXT } from "./scan/pages";
 import { keepScannedPdfs } from "./scannedPdfsKept";
 import {
-  bestPassagesOf,
   distinctPassages,
   fuseRankings,
   HYBRID_CANDIDATES,
@@ -191,18 +190,17 @@ import {
   passagesBetween,
   passagesBySeq,
   passagesCovering,
-  passagesHolding,
   passagesInWindow,
   phraseDocuments,
   rankedPage,
   type SearchPage,
   type WindowedPassage,
   windowedPassagesBySeq,
-  wordsHeld,
 } from "./search";
 import { createDocumentReadCache } from "./searchableCache";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { excludedIds, MAX_SEARCH_LIMIT, parseSearchOptions, searchLimit } from "./searchOptions";
+import { assembleSearchPage } from "./searchPageAssemble";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
 import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
@@ -2738,16 +2736,23 @@ export function createDocuments(options: DocumentsOptions) {
   const hybridSearch = (searchKeywords: typeof keywordSearch) =>
     createHybridToolSearch({
       rankings: async (query, listed, documentIds, keywordListed, background) => {
-        const scope = searchScope(documentIds, true);
         const vector = await whileOpen(() => closed, queryVector(query, "hybrid", background));
-        const keyword = searchKeywords(db, query, keywordListed, scope);
-        const similar = vector ? vectors.search(vector, listed, scope).map((hit) => hit.seq) : [];
-        const lists = distinctPassages(db, [keyword, similar]);
-        const keywordOnly =
-          similar.length > 0
-            ? keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0)
-            : new Set<number>();
-        return { lists, keywordOnly };
+        return whileOpen(
+          () => closed,
+          inCheckTurn(() => {
+            const scope = searchScope(documentIds, true);
+            const keyword = searchKeywords(db, query, keywordListed, scope);
+            const similar = vector
+              ? vectors.search(vector, listed, scope).map((hit) => hit.seq)
+              : [];
+            const lists = distinctPassages(db, [keyword, similar]);
+            const keywordOnly =
+              similar.length > 0
+                ? keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0)
+                : new Set<number>();
+            return { lists, keywordOnly };
+          }),
+        );
       },
       load: (seqs) => windowedPassagesBySeq(db, seqs),
       window: (documentId, window) => passagesInWindow(db, documentId, window),
@@ -2974,68 +2979,17 @@ export function createDocuments(options: DocumentsOptions) {
           return [{ seq, documentId }];
         });
       }
-      const fromFirst = first.slice(options.offset, options.offset + options.count);
-      const stamp = documentDataStamp(db);
-      const firstIds = first.map((each) => each.documentId);
-      const rest = rankedPage(db, query, scope, {
-        byDocument,
-        offset: Math.max(0, options.offset - first.length),
-        count: options.count - fromFirst.length,
-        skip: byDocument ? firstIds : first.map((each) => each.seq),
-        stamp,
-      });
-      const held = wordsHeld(db, query, firstIds);
-      const hits = [
-        ...fromFirst.map((each) => ({ ...each, matched: held.get(each.documentId) ?? 0 })),
-        ...rest.hits,
-      ];
-      const best = bestPassagesOf(
+      return assembleSearchPage({
         db,
         query,
-        hits.filter((hit) => hit.matched > 0).map((hit) => hit.documentId),
-        options.perDocument ?? 0,
-        stamp,
-      );
-      const matched = new Map(hits.map((hit) => [hit.documentId, hit.matched]));
-      const matching = new Set([
-        ...[...best.values()].flat(),
-        ...rest.hits.filter((hit) => hit.matched > 0).map((hit) => hit.seq),
-        ...passagesHolding(
-          db,
-          query,
-          fromFirst.map((each) => each.seq),
-        ),
-      ]);
-      const passages = windowedPassagesBySeq(
-        db,
-        hits.flatMap((hit) =>
-          [hit.seq, ...(best.get(hit.documentId) ?? []).filter((seq) => seq !== hit.seq)].slice(
-            0,
-            options.perDocument ?? 1,
-          ),
-        ),
-      );
-      const at = new Map(hits.map((hit, index) => [hit.documentId, index]));
-      if (byDocument) {
-        passages.sort(
-          (a, b) =>
-            (at.get(a.documentId) ?? 0) - (at.get(b.documentId) ?? 0) || a.position - b.position,
-        );
-      }
-      return {
-        passages: passages.map((passage) => ({
-          ...passage,
-          matched: matched.get(passage.documentId) ?? 0,
-          matches: matching.has(passage.seq),
-        })),
-        results: first.length + rest.results,
-        matchedPassages: rest.passages,
-        // A Document vector search alone found holds no word of the query, yet is a result.
-        matchedDocuments:
-          rest.documents +
-          new Set(first.map((each) => each.documentId).filter((id) => !held.has(id))).size,
-        ...searchPageFacts(db, query, scope, rest, passages, stamp),
-      };
+        scope,
+        first,
+        byDocument,
+        perDocument: options.perDocument,
+        offset: options.offset,
+        count: options.count,
+        whileOpen: (promise) => whileOpen(() => closed, promise),
+      });
     },
 
     /**
