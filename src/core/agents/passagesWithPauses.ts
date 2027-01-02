@@ -13,6 +13,9 @@ const TYPING_WINDOW_MS = 400;
 const TYPING_PAUSE_MS = 40;
 /** Gap between calls that proves the event loop already ran between turns. */
 const IDLE_GAP_MS = 4;
+const realSetTimeout = globalThis.setTimeout;
+const realSetImmediate =
+  typeof globalThis.setImmediate === "function" ? globalThis.setImmediate : null;
 
 let lastInteractiveAt = 0;
 let sliceBusyMs = 0;
@@ -35,8 +38,13 @@ export const isUserTypingNow = (): boolean => isUserTyping(Date.now());
 /** Monotonic count of cooperative pauses and turn handoffs: bumps whenever `inCheckTurn` yields. */
 export const currentTurnEpoch = (): number => turnEpoch;
 
-/** Runs `work` in a cooperative turn, calling `onYield` inside the turn if a pause occurred first. */
-export function inCheckTurnGuarded<T>(onYield: () => void, work: () => T): Promise<T> {
+/** Runs `work` in a cooperative turn, calling `onYield` only when a pause occurred and `check` holds. */
+export function inCheckTurnGuarded<T>(
+  check: boolean,
+  onYield: () => void,
+  work: () => T,
+): Promise<T> {
+  if (!check) return inCheckTurn(work);
   const epoch = turnEpoch;
   return inCheckTurn(() => {
     if (turnEpoch !== epoch) onYield();
@@ -45,8 +53,8 @@ export function inCheckTurnGuarded<T>(onYield: () => void, work: () => T): Promi
 }
 
 const yieldMacrotask = (): Promise<void> =>
-  typeof setImmediate === "function"
-    ? new Promise<void>((resolve) => setImmediate(resolve))
+  realSetImmediate
+    ? new Promise<void>((resolve) => realSetImmediate(resolve))
     : typeof MessageChannel === "function"
       ? new Promise<void>((resolve) => {
           const { port1, port2 } = new MessageChannel();
@@ -57,11 +65,11 @@ const yieldMacrotask = (): Promise<void> =>
           };
           port2.postMessage(undefined);
         })
-      : new Promise<void>((resolve) => setTimeout(resolve, 0));
+      : new Promise<void>((resolve) => realSetTimeout(resolve, 0));
 
 const pauseForTurn = async (now: number): Promise<void> => {
   if (isUserTyping(now)) {
-    await new Promise<void>((resolve) => setTimeout(resolve, TYPING_PAUSE_MS));
+    await new Promise<void>((resolve) => realSetTimeout(resolve, TYPING_PAUSE_MS));
   } else {
     await yieldMacrotask();
   }

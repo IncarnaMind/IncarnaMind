@@ -171,17 +171,21 @@ export function CommentLayer({
     );
   }, [editor]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!beside || shownKey === "") {
       setPlaced([]);
       return;
     }
+    measure();
+  }, [beside, measure, shownKey]);
+
+  useEffect(() => {
+    if (!beside || shownKey === "") return;
     let frame = 0;
     const later = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
-    later();
     const observer = new ResizeObserver(later);
     const frameEl = layer.current?.parentElement ?? null;
     if (frameEl) observer.observe(frameEl);

@@ -932,6 +932,7 @@ export function createAgentAccess(
       restOfSource.read(reads);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
       await inCheckTurnGuarded(
+        (done.effects ?? effects).every((each) => each.action === "read"),
         () => (uniqueDocIds.length > 0 ? stillReaching(uniqueDocIds) : deps.admit(pairingId)),
         () =>
           record(
