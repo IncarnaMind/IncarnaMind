@@ -10,7 +10,7 @@
  */
 import type { Editor } from "@tiptap/core";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, it } from "vitest";
@@ -38,7 +38,7 @@ import {
   proposalRewritesKey,
 } from "../../src/renderer/src/editor/proposalRewrites";
 import { markKeyOf } from "../../src/shared/markKeys";
-import { recordedTarget } from "../../src/shared/proposals";
+import { NODE_CHARACTER, recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo, typeText } from "../helpers/editor";
 
 const REQ = "req-1";
@@ -554,16 +554,8 @@ describe("hidden Proposal zero-width editing table", () => {
       "New replacement words.",
       "New replacement ",
     ],
-    [
-      "Ctrl+Backspace",
-      "Backspace",
-      { ctrlKey: true },
-      "New replacement words.",
-      "New replacement ",
-    ],
     ["Option+Delete", "Delete", { altKey: true }, "New ", "New  words."],
     ["Ctrl+Delete", "Delete", { ctrlKey: true }, "New ", "New  words."],
-    ["Cmd+Backspace", "Backspace", { metaKey: true }, "New replacement words.", ""],
     ["Cmd+Delete", "Delete", { metaKey: true }, "", ""],
   ] as const)(
     "%s changes only shown text in a rewritten paragraph",
@@ -596,6 +588,166 @@ describe("hidden Proposal zero-width editing table", () => {
       expect(editor.getJSON()).toEqual(after);
     },
   );
+
+  for (const context of ["paragraph", "heading", "list", "cell"] as const) {
+    it.each([
+      ["word backward", "Backspace", { altKey: true }, "New replacement ", "New words."],
+      ["word forward", "Delete", { altKey: true }, "New ", "New  words."],
+      ["line forward", "Delete", { metaKey: true }, "New ", "New "],
+    ] as const)(
+      `%s keeps the original in a rewritten ${context}`,
+      (_name, key, mods, prefix, expected) => {
+        const oldText = "Old original words.";
+        const shown = "New replacement words.";
+        const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+        const { editor } = openFixture((blocks) => {
+          const replacement = new Y.XmlElement(context === "heading" ? "heading" : "paragraph");
+          replacement.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+          if (context === "heading") replacement.setAttribute("level", "2");
+          const text = new Y.XmlText();
+          text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+          text.insert(oldText.length, shown, {
+            [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+            [GENERATED_MARK]: {},
+          });
+          replacement.insert(0, [text]);
+          const before = makeParagraph("before", [{ text: "Before." }]);
+          const after = makeParagraph("after", [{ text: "After." }]);
+          if (context === "list") {
+            const list = new Y.XmlElement("bulletList");
+            list.insert(
+              0,
+              [before, replacement, after].map((paragraph) => {
+                const item = new Y.XmlElement("listItem");
+                item.insert(0, [paragraph]);
+                return item;
+              }),
+            );
+            blocks.insert(0, [list]);
+          } else if (context === "cell") {
+            const cell = new Y.XmlElement("tableCell");
+            cell.insert(0, [before, replacement, after]);
+            const row = new Y.XmlElement("tableRow");
+            row.insert(0, [cell]);
+            const table = new Y.XmlElement("table");
+            table.insert(0, [row]);
+            blocks.insert(0, [table]);
+          } else blocks.insert(0, [before, replacement, after]);
+        });
+        const before = editor.getJSON();
+        const block = findBlock(editor, 1);
+        setPos(editor, block.start + oldText.length + prefix.length);
+        expect(pressKey(editor, key, mods)).toBe(true);
+        expect(hiddenTextParts(editor)).toEqual([oldText]);
+        expect(visibleText(editor)).toBe(`Before.\n${expected}\nAfter.`);
+        const after = editor.getJSON();
+        undoOnce(editor);
+        expect(editor.getJSON()).toEqual(before);
+        yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+        expect(editor.getJSON()).toEqual(after);
+      },
+    );
+  }
+
+  for (const side of ["before", "after"] as const)
+    for (const kind of ["insert", "delete"] as const)
+      it(`selects a ${kind} picture ${side} a rewritten paragraph before removing it`, () => {
+        const oldText = "Old original words.";
+        const shown = "New replacement words.";
+        const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+        const { editor } = openFixture((blocks) => {
+          const picture = new Y.XmlElement("picture");
+          picture.setAttribute(BLOCK_ID_ATTRIBUTE, "near-picture");
+          picture.setAttribute("src", "data:image/png;base64,AA==");
+          picture.setAttribute("alt", "A picture");
+          setProposal(
+            picture,
+            blockProposal(
+              { id: "picture-change", request: "picture-request" },
+              kind,
+              kind === "delete" ? NODE_CHARACTER : "",
+            ),
+          );
+          const paragraph = new Y.XmlElement("paragraph");
+          paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+          const text = new Y.XmlText();
+          text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+          text.insert(oldText.length, shown, {
+            [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+            [GENERATED_MARK]: {},
+          });
+          paragraph.insert(0, [text]);
+          blocks.insert(0, side === "before" ? [picture, paragraph] : [paragraph, picture]);
+        });
+        const before = editor.getJSON();
+        const block = findBlock(editor, 0);
+        setPos(editor, side === "before" ? block.start + oldText.length : block.end);
+        const key = side === "before" ? "Backspace" : "Delete";
+        expect(pressKey(editor, key, { altKey: true })).toBe(true);
+        expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+        expect(editor.state.selection.$from.nodeAfter?.attrs.id).toBe("near-picture");
+        expect(editor.getJSON()).toEqual(before);
+        expect(pressKey(editor, key, { altKey: true })).toBe(true);
+        expect(JSON.stringify(editor.getJSON())).not.toContain('"id":"near-picture"');
+        undoOnce(editor);
+        expect(editor.getJSON()).toEqual(before);
+      });
+
+  for (const direction of ["into", "out of"] as const)
+    it.each([
+      ["Backspace", "Backspace", {}],
+      ["Delete", "Delete", {}],
+      ["Option+Backspace", "Backspace", { altKey: true }],
+      ["Option+Delete", "Delete", { altKey: true }],
+    ] as const)(
+      `%s keeps the original when selecting ${direction} a rewritten paragraph`,
+      (_name, key, mods) => {
+        const oldText = "Old original words.";
+        const shown = "New replacement words.";
+        const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+        const { editor } = openFixture((blocks) => {
+          const replacement = new Y.XmlElement("paragraph");
+          replacement.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+          const text = new Y.XmlText();
+          text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+          text.insert(oldText.length, shown, {
+            [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+            [GENERATED_MARK]: {},
+          });
+          replacement.insert(0, [text]);
+          blocks.insert(0, [
+            makeParagraph("before", [{ text: "Before." }]),
+            replacement,
+            makeParagraph("after", [{ text: "After." }]),
+          ]);
+        });
+        const before = editor.getJSON();
+        const first = findBlock(editor, 0);
+        const middle = findBlock(editor, 1);
+        const last = findBlock(editor, 2);
+        const split = middle.start + oldText.length + "New ".length;
+        if (direction === "into") setPos(editor, first.start + 1, split);
+        else setPos(editor, split, last.end - 1);
+        expect(pressKey(editor, key, mods)).toBe(true);
+        const textAfter = allText(editor);
+        const after = editor.getJSON();
+        undoOnce(editor);
+        expect(editor.getJSON()).toEqual(before);
+        yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+        expect(editor.getJSON()).toEqual(after);
+        expect(textAfter).toContain(oldText);
+        expect(textAfter).not.toContain(shown);
+        if (direction === "into") {
+          expect(textAfter).not.toContain("efore");
+          expect(textAfter).toContain("replacement words.");
+          expect(textAfter).toContain("After.");
+        } else {
+          expect(textAfter).toContain("New ");
+          expect(textAfter).not.toContain("replacement words.");
+          expect(textAfter).not.toContain("After");
+        }
+      },
+    );
 
   describe(".change-hidden removed blocks in a rewritten section", () => {
     const buildSection = (blocks: Y.XmlFragment) => {
