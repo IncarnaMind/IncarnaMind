@@ -4,20 +4,28 @@ import { expect } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../../src/core/api";
 import { HELP_SHORTCUTS } from "../../src/shared/meetingHelp";
 import {
+  checkCard,
   createDataFolder,
   dismissChatSetup,
+  launchApp,
+  noteCheck,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "../app";
-import {
-  assertNoBuiltInChatModel,
-  checkAndCiteInNote,
-  launchWithOwnAi,
-  writeOwnAiScenario,
-} from "../ownAiStandIn";
+import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
-import { atSurface, type Box, film, pointer, SURFACE, sleep } from "./agentTake";
+import {
+  atSurface,
+  type Box,
+  FULL_SURFACE,
+  film,
+  liveOwnAiEnv,
+  pointer,
+  seedModels,
+  sleep,
+} from "./agentTake";
+import { connectCall, learnLines, sayLine, speech } from "./call";
 import { openMind } from "./steps";
 
 interface Line {
@@ -87,7 +95,10 @@ export interface MeetingFilmOptions {
   recordFilm?: boolean;
 }
 
-/** Runs the meeting film story end to end: record call, view transcript, stop, write notes via User's own AI, open quote card. */
+/**
+ * Runs the meeting film story end to end at full 16:9 app-alone framing: record call, show live
+ * transcript, stop, write cited meeting notes via the User's own AI, and open a transcript quote.
+ */
 export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<{
   outcome: string;
   marks: Record<string, number>;
@@ -95,10 +106,8 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   const language = options.language ?? "en";
   const outDir = options.outDir ?? "";
   const rehearse = options.rehearse ?? true;
+  const writer = options.writer ?? "claude-haiku-5-5";
   const recordFilm = options.recordFilm ?? Boolean(outDir);
-  if (!rehearse) {
-    throw new Error("Live films need a connected AI program and are not wired yet.");
-  }
   if (recordFilm && !outDir) throw new Error("Set DEMO_OUT to the folder the take goes in.");
 
   const words = WORDS[language];
@@ -107,6 +116,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   const home = await createDataFolder();
   const papers = await createDataFolder();
   const scenarioDir = await createDataFolder();
+  const audioDir = await createDataFolder();
   const started = Date.now();
   const marks: Record<string, number> = {};
   const mark = (name: string) => {
@@ -116,19 +126,45 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   const take: Record<string, unknown> = {
     language,
     part: "meeting",
-    writer: "rehearsal",
-    surface: SURFACE,
+    writer: rehearse ? "rehearsal" : writer,
+    surface: FULL_SURFACE,
     started,
     outcome: "unfinished",
   };
   const pause = (ms: number) => (recordFilm ? sleep(ms) : Promise.resolve());
   const myLines = words.call.filter((line) => line.side === "me").map((line) => line.text);
   const theirLines = words.call.filter((line) => line.side === "them").map((line) => line.text);
-  const { app, window } = await launchWithOwnAi(dataDir, {
-    home,
-    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-    transcriber: { lines: myLines, theirLines },
-  });
+
+  let liveAudio: number[][] = [];
+  if (!rehearse) {
+    const seeded = await seedModels(dataDir);
+    if (!seeded) {
+      throw new Error(
+        "Live meeting takes need local speech models: set INCARNAMIND_MODEL_CACHE to the folder holding models/.",
+      );
+    }
+    for (let i = 0; i < words.call.length; i++) {
+      const line = words.call[i];
+      if (!line) continue;
+      liveAudio.push(await speech(audioDir, `line-${i}`, words.voices[line.side], line.text));
+    }
+  }
+
+  const { app, window } = rehearse
+    ? await launchWithOwnAi(dataDir, {
+        home,
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+        transcriber: { lines: myLines, theirLines },
+      })
+    : await launchApp(dataDir, {
+        home,
+        fakeChat: false,
+        real: ["embedder", "transcriber"],
+        sandboxed: true,
+        ownAi: process.env.DEMO_CLAUDE_BIN || undefined,
+        extraEnv: liveOwnAiEnv(),
+      });
+
   const shot = (name: string) =>
     recordFilm
       ? window.screenshot({ path: join(outDir, "shots", `${name}.png`) }).catch(() => undefined)
@@ -137,9 +173,14 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   try {
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
-    if (recordFilm) await atSurface(app, window);
+    if (recordFilm) await atSurface(app, window, FULL_SURFACE);
     else await setWindowSize(app, window, 1280, 860);
     if (language !== "en") await setLanguage(window, language);
+    if (!rehearse) {
+      await connectCall(app);
+      await learnLines(app, liveAudio);
+      liveAudio = [];
+    }
 
     const credit = await writeNorthwindPapers(papers, language, app);
     const { folderId, launch } = await window.evaluate(
@@ -198,7 +239,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await openMind(window, words.prep);
     const editor = window.getByTestId("mind-editor");
     await expect(editor).toContainText(words.prep);
-    await pause(1500);
+    await pause(1200);
     await editor.click();
     await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     for (const question of words.questions) {
@@ -210,19 +251,20 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
       words.questions,
     );
     await pause(600);
-    const { glide, boxOf, click, leave } = await pointer(window, rects);
-    const pressTarget = async (target: Parameters<typeof click>[0], label: string) => {
-      if (recordFilm) await click(target, label);
+
+    const ptr = await pointer(window, rects, FULL_SURFACE);
+    const pressTarget = async (target: Parameters<typeof ptr.click>[0], label: string) => {
+      if (recordFilm) await ptr.click(target, label);
       else await target.click();
     };
 
-    if (recordFilm) stopFilm = await film(window, join(outDir, "app"));
+    if (recordFilm) stopFilm = await film(window, join(outDir, "app"), FULL_SURFACE);
     const finish = (outcome: string) => {
       take.outcome = outcome;
       mark("end");
       return { outcome, marks };
     };
-    await pause(1500);
+    await pause(1200);
     await shot("01-prep");
 
     mark("plus");
@@ -236,23 +278,37 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     const control = window.getByTestId("meeting-foot");
     await expect(control).toHaveAttribute("data-status", "recording", { timeout: 60_000 });
     mark("recording");
-    if (recordFilm) await boxOf(control, "control");
-    await pause(900);
+    if (recordFilm) await ptr.boxOf(control, "control");
+    await pause(800);
     await shot("03-recording");
 
-    await pause(2500);
+    const spokenCall = rehearse
+      ? Promise.resolve()
+      : (async () => {
+          await sleep(1200);
+          for (let i = 0; i < words.call.length; i++) {
+            const line = words.call[i];
+            if (!line) continue;
+            await sayLine(app, line.side === "me" ? "microphone" : "system", i);
+            await sleep(700);
+          }
+        })();
+
+    await pause(1200);
     mark("to-transcript");
     await pressTarget(control.getByTestId("meeting-foot-transcript"), "view-transcript");
     const sheet = window.getByTestId("meeting-sheet");
     await expect(sheet).toBeVisible();
     mark("transcript");
-    if (recordFilm) await leave();
+    if (recordFilm) await ptr.leave();
     const lines = sheet.getByTestId("transcript-line");
     await expect
       .poll(() => lines.count(), { timeout: 120_000 })
-      .toBeGreaterThan(0)
+      .toBeGreaterThanOrEqual(2)
       .catch(() => undefined);
-    await pause(3000);
+    await spokenCall;
+    mark("transcript-shown");
+    await pause(2400);
     take.heardLive = await lines.allInnerTexts().catch(() => []);
     await shot("04-transcript");
     if ((await lines.count()) === 0) return finish("no transcript line");
@@ -261,11 +317,11 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await pressTarget(sheet.getByTestId("meeting-sheet-hide"), "view-notes");
     await expect(sheet).toBeHidden();
     mark("notes");
-    await pause(900);
+    await pause(600);
     mark("to-stop");
     await pressTarget(control.getByTestId("meeting-foot-stop"), "stop");
     mark("stop");
-    if (recordFilm) await leave();
+    if (recordFilm) await ptr.leave();
     const ready = window.getByTestId("meeting-write-notes");
     const offered = await ready
       .waitFor({ timeout: 120_000 })
@@ -284,18 +340,42 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
       return finish("hand-over not offered");
     }
     mark("ready");
-    if (recordFilm) await boxOf(ready, "ready");
+    if (recordFilm) await ptr.boxOf(ready, "ready");
     take.readyLine = await ready.textContent();
-    await pause(1800);
+    await pause(1200);
 
-    // With the User's own AI stand-in wired, Write notes runs directly in the Note's own
-    // conversation and writes cited notes straight into the Note with an Undo line.
-    await writeOwnAiScenario(scenarioDir, { mode: "meeting-fill" });
+    if (rehearse) {
+      await writeOwnAiScenario(scenarioDir, { mode: "meeting-fill" });
+    }
     mark("ask");
     await pressTarget(ready, "ask");
     mark("asked");
-    await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 120_000 });
-    await checkAndCiteInNote(window);
+    if (recordFilm) await ptr.leave();
+    await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 180_000 });
+
+    // Wait for automatic Check to finish and add found Transcript citations if not already inline.
+    const checkBtn = noteCheck(window);
+    await expect
+      .poll(async () => (await checkBtn.getAttribute("data-state")) ?? "", {
+        timeout: 180_000,
+        intervals: [400],
+      })
+      .toMatch(/^(checked|look)$/);
+    if ((await editor.getByTestId("citation").count()) === 0) {
+      const card = await checkCard(window);
+      const addAll = card.getByTestId("found-passages-add");
+      if ((await addAll.count()) > 0) {
+        await addAll.click();
+        await expect(card.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 30_000 });
+      }
+      await window.keyboard.press("Escape");
+      await expect(checkBtn).toBeVisible();
+    }
+    await expect
+      .poll(() => editor.getByTestId("citation").count(), { timeout: 30_000 })
+      .toBeGreaterThan(0);
+    mark("cited");
+    await pause(1000);
     await shot("08-notes");
     take.note = (await editor.textContent())?.slice(0, 4000);
 
@@ -304,7 +384,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     let quote = quotes.first();
     for (const each of await quotes.all()) {
       const box = await each.boundingBox();
-      if (box && box.y > 300 && box.y < 620) {
+      if (box && box.y > 180 && box.y < FULL_SURFACE.height - 220) {
         quote = each;
         break;
       }
@@ -313,11 +393,13 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await pressTarget(quote, "quote");
     const card = window.getByTestId("citation-card");
     await expect(card).toBeVisible();
-    if (recordFilm) await boxOf(card, "quote-card");
+    if (recordFilm) {
+      await ptr.boxOf(card, "quote-card");
+      await ptr.leave();
+    }
     take.quoteCard = (await card.textContent())?.slice(0, 800);
     mark("quote-card");
-    if (recordFilm) await glide(SURFACE.width - 70, 560);
-    await pause(3000);
+    await pause(2800);
     await shot("09-quote");
     return finish("notes written, quote opened");
   } finally {
@@ -332,7 +414,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
       );
     }
     await app.close().catch(() => undefined);
-    for (const folder of [home, papers, scenarioDir]) {
+    for (const folder of [home, papers, scenarioDir, audioDir]) {
       await rm(folder, { recursive: true, force: true });
     }
     await removeDataFolder(dataDir);

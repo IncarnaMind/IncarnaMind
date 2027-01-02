@@ -1,10 +1,10 @@
 /**
  * Records one take of the README film's meeting part (#1812): a call recorded and transcribed on
- * this computer, and its notes prepared by the User's own AI through the Note's own conversation,
- * with no AI model set up in the app. Test Documents and synthetic speech only. Build the test
- * app first (`npx electron-vite build --mode test`), then:
+ * this computer, its cited notes written by the User's own AI through the Note's own conversation,
+ * and one citation opened to show the transcript words it rests on. Test Documents and synthetic
+ * speech only. Build the test app first (`npx electron-vite build --mode test`), then:
  *
- *   DEMO_OUT=<folder> DEMO_LANGUAGE=en DEMO_REHEARSE=1 npx playwright test \
+ *   DEMO_OUT=<folder>/meeting DEMO_LANGUAGE=en DEMO_REHEARSE=0 npx playwright test \
  *     -c e2e/demo/playwright.demo.config.ts meetingFilm
  */
 import { test } from "@playwright/test";

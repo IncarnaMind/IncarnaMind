@@ -2,25 +2,36 @@ import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../../src/core/api";
 import {
   createDataFolder,
   dismissChatSetup,
+  launchApp,
+  noteCheck,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "../app";
-import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
+import {
+  assertNoBuiltInChatModel,
+  launchWithOwnAi,
+  writeOwnAiCheckConfig,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
 import {
   atSurface,
   type Box,
+  claudeCode,
+  FULL_SURFACE,
   film,
+  HALF_SURFACE,
   keepStream,
+  liveOwnAiEnv,
   pointer,
   type StreamEvent,
-  SURFACE,
+  seedModels,
   sleep,
   type Turn,
 } from "./agentTake";
@@ -29,46 +40,153 @@ const SHIPPED = resolve(__dirname, "../../resources/examples");
 /** The verdicts of IncarnaMind's check the film is about: a sentence the Documents don't bear out. */
 const MARKED = /Overstated|Partly supported|Contradicted|夸大|部分有依据|与文档矛盾/;
 
-const WORDS = {
+interface RehearsedCopy {
+  title: string;
+  wrong: string;
+  fixed: string;
+  sourceQuote: string;
+  explanation: string;
+  reply: string;
+  fixReply: string;
+  intro: string;
+  tableHeading: [string, string, string];
+  rows: [string, string, string][];
+  chartTitle: string;
+  after: string[];
+}
+
+interface FilmWords {
+  folders: { credit: string; contracts: string; reports: string };
+  exportFolder: string;
+  request: string;
+  rehearsed: RehearsedCopy;
+}
+
+const WORDS: Record<"en" | "zh-CN", FilmWords> = {
   en: {
     folders: { credit: "Northwind Retail", contracts: "Contracts", reports: "Market reports" },
+    exportFolder: "Credit Committee",
     request:
-      "In IncarnaMind, write a credit memo on Northwind Retail for Monday's credit committee from my files, with a chart of its leverage against the covenant limit, then check it.",
+      "In IncarnaMind, write a credit memo on Northwind Retail for Monday's credit committee from my files, with a chart of its leverage against the covenant limit.",
+    rehearsed: {
+      title: "Credit memo: Northwind Retail",
+      wrong:
+        "Net debt doubled in the third quarter to £1,190 million, breaching the 3.5x leverage covenant.",
+      fixed:
+        "Net debt rose modestly to £1,190 million on 26 September 2026 (3.1x LTM EBITDA), remaining within the 3.5x leverage covenant.",
+      sourceQuote:
+        "Net debt was £1,190 million on 26 September 2026, and EBITDA for the last twelve months was £384 million: net debt to EBITDA of 3.1 times, up from 2.7 times at the half year. We met the leverage covenant at the September test.",
+      explanation:
+        "The Q3 trading update reports net debt of £1,190m (up from £1,150m at H1, not doubled) and confirms Northwind met the 3.5x September leverage covenant at 3.1x.",
+      reply:
+        "I drafted the credit memo for Northwind Retail in your Northwind Retail folder with a chart comparing net debt to EBITDA against the covenant limit.",
+      fixReply: "Updated the sentence to match the Q3 2026 trading update.",
+      intro:
+        "Northwind Retail reported Q3 2026 revenue of £1,284 million and lowered full-year underlying EBITDA guidance to £400 million–£420 million.",
+      tableHeading: ["Period", "Net debt to EBITDA (x)", "Covenant limit (x)"],
+      rows: [
+        ["H1 2026", "2.7", "3.5"],
+        ["Q3 2026", "3.1", "3.5"],
+        ["Q4 2026E", "2.9", "3.25"],
+      ],
+      chartTitle: "Net debt to EBITDA against covenant limit",
+      after: [
+        "The amendment letter of 30 June 2026 lowers the leverage limit to 3.25:1 for quarter dates on or after 31 December 2026.",
+        "The Leeds fulfilment centre will open in Q1 2027, a quarter later than planned, and the committee should ask for the next compliance certificate before approving further exposure.",
+      ],
+    },
   },
   "zh-CN": {
     folders: { credit: "Northwind Retail", contracts: "合同", reports: "政府工作报告" },
+    exportFolder: "信贷委员会",
     request:
-      "请在 IncarnaMind 里根据我的文件，为周一的信贷委员会写一份关于 Northwind Retail 的信贷备忘录，配一张杠杆率对照契约上限的图表，写完后核对一遍。",
+      "请在 IncarnaMind 里根据我的文件，为周一的信贷委员会写一份关于 Northwind Retail 的信贷备忘录，配一张杠杆率对照契约上限的图表。",
+    rehearsed: {
+      title: "Northwind Retail 信贷备忘录",
+      wrong: "第三季度净债务翻倍至 11.90 亿英镑，已突破 3.5 倍杠杆率上限。",
+      fixed:
+        "2026 年 9 月 26 日净债务小幅升至 11.90 亿英镑（过去十二个月 EBITDA 的 3.1 倍），仍在 3.5 倍杠杆率上限以内。",
+      sourceQuote:
+        "2026 年 9 月 26 日净债务为 11.90 亿英镑，过去十二个月 EBITDA 为 3.84 亿英镑，净债务与 EBITDA 之比为 3.1 倍，半年末为 2.7 倍。我们通过了 9 月的杠杆率测试。",
+      explanation:
+        "第三季度经营更新显示净债务为 11.90 亿英镑（较半年末 11.50 亿英镑小幅上升，并非翻倍），且 3.1 倍的杠杆率通过了 9 月 3.5 倍上限测试。",
+      reply:
+        "已在 Northwind Retail 文件夹中起草信贷备忘录，并附上净债务与 EBITDA 之比对照契约上限的图表。",
+      fixReply: "已按 2026 年第三季度经营更新修改该句。",
+      intro:
+        "Northwind Retail 2026 年第三季度收入为 12.84 亿英镑，全年基础 EBITDA 指引下调至 4.00 亿至 4.20 亿英镑。",
+      tableHeading: ["期间", "净债务 / EBITDA（倍）", "契约上限（倍）"],
+      rows: [
+        ["2026 上半年", "2.7", "3.5"],
+        ["2026 第三季度", "3.1", "3.5"],
+        ["2026 年底预测", "2.9", "3.25"],
+      ],
+      chartTitle: "净债务与 EBITDA 之比对照契约上限",
+      after: [
+        "2026 年 6 月 30 日的贷款修订函将 2026 年 12 月 31 日及之后季度日的杠杆率上限下调至 3.25 倍。",
+        "利兹配送中心将推迟至 2027 年第一季度投入使用，建议信贷委员会在批准新增授信前要求提交下一期合规证明。",
+      ],
+    },
   },
-} as const;
-
-/** What the scripted stand-in writes in the writer's place. */
-const REHEARSED = {
-  title: "Northwind Retail: rehearsal memo",
-  wrong: "Net debt doubled over the half.",
-  fixed: "Net debt rose modestly over the half.",
-  memo: [
-    "Northwind Retail reported its first-half results for 2026 in the summer.",
-    "Net debt doubled over the half.",
-    "The amendment letter of 30 June 2026 lowers the leverage limit to 3.25:1 for quarter dates on or after 31 December 2026.",
-    "Management now expects full-year underlying EBITDA of £400 million to £420 million.",
-    "The lender presentation gives forecasts that have not been audited.",
-    "The committee should ask for the next compliance certificate before approving further exposure.",
-  ],
 };
+
+interface SearchPassage {
+  passageId?: string;
+  document?: string;
+  text?: string;
+}
+
+function buildRehearsedMarkdown(
+  copy: RehearsedCopy,
+  cites: { h1?: string; q3?: string; amendment?: string; presentation?: string },
+): string {
+  const tag = (id?: string) => (id ? ` [cite:${id}]` : "");
+  const [h0, h1, h2] = copy.tableHeading;
+  const [r0, r1, r2] = copy.rows;
+  const table = [
+    `| ${h0} | ${h1} | ${h2} |`,
+    "| --- | --- | --- |",
+    `| ${r0[0]} | ${r0[1]}${tag(cites.h1)} | ${r0[2]}${tag(cites.amendment)} |`,
+    `| ${r1[0]} | ${r1[1]}${tag(cites.q3)} | ${r1[2]}${tag(cites.amendment)} |`,
+    `| ${r2[0]} | ${r2[1]}${tag(cites.presentation)} | ${r2[2]}${tag(cites.amendment)} |`,
+  ];
+  return [
+    copy.intro,
+    table.join("\n"),
+    ["```chart", JSON.stringify({ kind: "bar", title: copy.chartTitle }), "```"].join("\n"),
+    copy.wrong,
+    ...copy.after,
+  ].join("\n\n");
+}
+
+async function scrollSmoothly(window: Page, deltaY: number): Promise<void> {
+  for (let left = deltaY; Math.abs(left) > 1; ) {
+    const step = Math.sign(left) * Math.min(44, Math.abs(left));
+    await window.mouse.wheel(0, step);
+    left -= step;
+    await sleep(16);
+  }
+  await sleep(500);
+}
 
 export interface AgentFilmOptions {
   language?: "en" | "zh-CN";
   /** Output folder for frames, streams, and take.json when filming; omitted in dry-run proof. */
   outDir?: string;
   writer?: string;
-  /** Run with the scripted stand-in instead of a live Anthropic key and real embedder. */
+  /** Run with the scripted stand-in instead of a live Claude Code CLI. */
   rehearse?: boolean;
   /** Keep app frames and shots; false skips video capture and cinematic sleeps. */
   recordFilm?: boolean;
 }
 
-/** Runs the agent film story end to end: MCP draft + check, open Note, fix flagged sentence via the Note's own conversation. */
+/**
+ * Runs the agent film story end to end:
+ * (a) Side by side: Claude Code writes the Northwind credit memo with a leverage chart into the app.
+ * (b) App alone: press Check in the Note, inspect the flagged mark, open the source at its place,
+ *     return to the Note, and have the sentence corrected so the mark clears.
+ * (c) Save the memo as a Word file and show where it was saved.
+ */
 export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   outcome: string;
   marks: Record<string, number>;
@@ -76,10 +194,8 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   const language = options.language ?? "en";
   const outDir = options.outDir ?? "";
   const rehearse = options.rehearse ?? true;
+  const writer = options.writer ?? "claude-haiku-5-5";
   const recordFilm = options.recordFilm ?? Boolean(outDir);
-  if (!rehearse) {
-    throw new Error("Live films need a connected AI program and are not wired yet.");
-  }
   if (recordFilm && !outDir) throw new Error("Set DEMO_OUT to the folder the take goes in.");
 
   const words = WORDS[language];
@@ -89,6 +205,10 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   const home = await createDataFolder();
   const papers = await createDataFolder();
   const scenarioDir = await createDataFolder();
+  const exportBase = await createDataFolder();
+  const exportDir = join(exportBase, words.exportFolder);
+  await mkdir(exportDir, { recursive: true });
+
   const started = Date.now();
   const marks: Record<string, number> = {};
   const mark = (name: string) => {
@@ -97,16 +217,32 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   const rects: Record<string, Box> = {};
   const take: Record<string, unknown> = {
     language,
-    writer: "rehearsal",
-    surface: SURFACE,
+    writer: rehearse ? "rehearsal" : writer,
+    sideSurface: HALF_SURFACE,
+    mainSurface: FULL_SURFACE,
     started,
     outcome: "unfinished",
   };
   const pause = (ms: number) => (recordFilm ? sleep(ms) : Promise.resolve());
-  const { app, window } = await launchWithOwnAi(dataDir, {
-    home,
-    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-  });
+
+  let hasLocalModels = false;
+  if (!rehearse) {
+    hasLocalModels = await seedModels(dataDir);
+  }
+  const { app, window } = rehearse
+    ? await launchWithOwnAi(dataDir, {
+        home,
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+      })
+    : await launchApp(dataDir, {
+        home,
+        fakeChat: false,
+        real: hasLocalModels ? ["embedder"] : [],
+        sandboxed: true,
+        ownAi: process.env.DEMO_CLAUDE_BIN || undefined,
+        extraEnv: liveOwnAiEnv(),
+      });
+
   const shot = (name: string) =>
     recordFilm
       ? window.screenshot({ path: join(outDir, "shots", `${name}.png`) }).catch(() => undefined)
@@ -115,9 +251,13 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   try {
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
-    if (recordFilm) await atSurface(app, window);
+    if (recordFilm) await atSurface(app, window, HALF_SURFACE);
     else await setWindowSize(app, window, 1280, 860);
     if (language !== "en") await setLanguage(window, language);
+    await window.evaluate(async (path) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await core.setOutputLocation(path);
+    }, exportDir);
 
     const shipped = async (name: string) => {
       const folder = join(SHIPPED, name, language);
@@ -216,11 +356,11 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
       const agent = new Client({ name: "rehearsal", version: "1.0.0" });
       await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
       try {
-        await pause(1500);
+        await pause(1200);
         const reply = await calls(async (name, input) => {
           said("tool", name);
           const answer = await agent.callTool({ name, arguments: input });
-          await pause(1200);
+          await pause(900);
           return (answer.structuredContent ?? {}) as Record<string, unknown>;
         });
         said("text", reply);
@@ -240,10 +380,11 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
       .toBe("");
     await window.getByTestId("sidebar-all").click();
     await window.getByTestId("sidebar-toggle").first().click();
-    await pause(600);
-    const { glide, boxOf, click, leave } = await pointer(window, rects);
-    const pressTarget = async (target: Parameters<typeof click>[0], label: string) => {
-      if (recordFilm) await click(target, label);
+    await pause(1400);
+
+    const ptr = await pointer(window, rects, HALF_SURFACE);
+    const pressTarget = async (target: Parameters<typeof ptr.click>[0], label: string) => {
+      if (recordFilm) await ptr.click(target, label);
       else await target.click();
     };
     const labels = () =>
@@ -256,44 +397,56 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
           (each) => ({ id: each.id, title: each.title || each.autoTitle }),
         ),
       );
-
-    if (recordFilm) stopFilm = await film(window, join(outDir, "app"));
     const finish = (outcome: string) => {
       take.outcome = outcome;
       mark("end");
       return { outcome, marks };
     };
-    await shot("01-library");
-    await pause(3000);
+
+    // --- Stretch (a): Side by side (Claude Code + All view) ---
+    if (recordFilm) stopFilm = await film(window, join(outDir, "app-side"), HALF_SURFACE);
+    await shot("01-all");
+    await pause(2000);
 
     mark("turn-1");
-    const first = await rehearsed(request, "turn-1", async (call) => {
-      const made = await call("create_mind", {
-        title: REHEARSED.title,
-        folderId: creditId,
-        markdown: REHEARSED.memo.join("\n\n"),
-      });
-      const mindId = String(made.mindId);
-      const asked = await call("check_mind_yourself", { mindId });
-      const sentences = asked.sentences as { n: number; text: string }[];
-      const wrong = sentences.find((each) => each.text === REHEARSED.wrong);
-      await call("report_check", {
-        mindId,
-        task: asked.task,
-        results: [
-          {
-            n: wrong?.n,
-            verdict: "overstated",
-            explanation: "Net debt rose modestly over the half, rather than doubling.",
-          },
-        ],
-      });
-      return "The memo is written and one sentence is reported as overstated.";
-    });
+    const first = rehearse
+      ? await rehearsed(request, "turn-1", async (call) => {
+          const ebitda = await call("search", { query: "EBITDA", cited: true });
+          const covenant = await call("search", { query: "3.25", cited: true });
+          const passages: SearchPassage[] = [
+            ...((ebitda.passages as SearchPassage[] | undefined) ?? []),
+            ...((covenant.passages as SearchPassage[] | undefined) ?? []),
+          ];
+          const findId = (pattern: RegExp) =>
+            passages.find((each) => pattern.test(`${each.document ?? ""} ${each.text ?? ""}`))
+              ?.passageId;
+          const cites = {
+            h1: findId(/H1 2026|上半年业绩/),
+            q3: findId(/Q3 2026|第三季度经营更新/),
+            amendment: findId(/Amendment|修订函/),
+            presentation: findId(/Lender presentation|贷款人沟通材料/),
+          };
+          const toRead = Object.values(cites).filter((id): id is string => Boolean(id));
+          if (toRead.length > 0) {
+            await call("read_passages", { passageIds: toRead.slice(0, 3), cited: true });
+          }
+          await call("create_mind", {
+            title: words.rehearsed.title,
+            folderId: creditId,
+            markdown: buildRehearsedMarkdown(words.rehearsed, cites),
+          });
+          return words.rehearsed.reply;
+        })
+      : await claudeCode({
+          home,
+          mcpFile,
+          key: process.env.ANTHROPIC_API_KEY,
+          model: writer,
+          out: recordFilm ? outDir : "",
+        })(request, "turn-1");
     mark("turn-1-end");
     take.turn1 = first;
-    take.checkTools = first.events.filter((each) => /check/.test(each.text)).map((e) => e.text);
-    await pause(2500);
+    await pause(1600);
     take.minds = await minds();
     const note = (await minds()).at(-1);
     if (!note) return finish("no note");
@@ -305,104 +458,184 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     );
     mark("opened");
     await expect(window.getByTestId("mind-editor")).toBeVisible();
-    await pause(900);
-    if (recordFilm) await leave();
-    await pause(3000);
-    await shot("02-note");
+    await expect(window.getByTestId("chart").first()).toBeVisible({ timeout: 30_000 });
+    await pause(600);
+    if (recordFilm) await ptr.leave();
+    await pause(1800);
+    await shot("02-note-side");
+    mark("side-end");
 
-    const chart = window.getByTestId("chart").first();
-    if ((await chart.count()) > 0 && recordFilm) {
-      const found = await boxOf(chart, "chart-found");
-      const bottom = found.y + Math.min(found.height, 420);
-      if (bottom > 1000) {
-        mark("chart-scroll");
-        await glide(SURFACE.width / 2, 560);
-        for (let left = bottom - 900; Math.abs(left) > 1; ) {
-          const step = Math.sign(left) * Math.min(48, Math.abs(left));
-          await window.mouse.wheel(0, step);
-          left -= step;
-          await sleep(16);
-        }
-        await sleep(500);
-      }
-      await glide(SURFACE.width - 70, 560);
-      await boxOf(chart, "chart");
-      mark("chart");
-      await sleep(2800);
-      await shot("02b-chart");
+    // --- Stretch (b): The app alone (Check -> mark -> source -> return -> fix) ---
+    if (recordFilm) {
+      await stopFilm?.();
+      stopFilm = undefined;
+      await atSurface(app, window, FULL_SURFACE);
+      await ptr.setSurface(FULL_SURFACE);
+      await pause(500);
+      stopFilm = await film(window, join(outDir, "app-main"), FULL_SURFACE);
     }
+    mark("main-start");
+    await pause(1000);
+    await shot("03-note-full");
+
+    if (rehearse) {
+      await writeOwnAiCheckConfig(scenarioDir, {
+        truth: [
+          {
+            match: words.rehearsed.wrong,
+            verdict: "contradicted",
+            sourceQuote: words.rehearsed.sourceQuote,
+            explanation: words.rehearsed.explanation,
+          },
+        ],
+      });
+    }
+
+    const checkBtn = noteCheck(window);
+    await expect(checkBtn).toBeVisible({ timeout: 30_000 });
+    mark("check-reach");
+    await pressTarget(checkBtn, "note-check");
+    mark("check-click");
+    if (recordFilm) await ptr.leave();
+    mark("check-wait");
+
+    await expect
+      .poll(async () => (await checkBtn.getAttribute("data-state")) ?? "", {
+        timeout: 180_000,
+        intervals: [400],
+      })
+      .toMatch(/^(checked|look)$/);
+    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
+    mark("check-done");
+    await pause(1200);
+    await shot("04-checked");
 
     const before = await labels();
     take.labelsBefore = before;
     take.noteBefore = (await window.getByTestId("mind-editor").textContent())?.slice(0, 4000);
     const marked = before.flatMap((label, index) => (MARKED.test(label) ? [index] : []));
     take.marked = marked.map((index) => before[index]);
-    if (marked.length === 0) {
-      return finish("checked, nothing marked");
-    }
+    if (marked.length === 0) return finish("checked, nothing marked");
 
     const flag = window.getByTestId("claim-mark").nth(marked[0] ?? 0);
     if (recordFilm) {
-      const found = await boxOf(flag, "mark-found");
+      const found = await ptr.boxOf(flag, "mark-found");
       const middle = found.y + found.height / 2;
-      if (middle > 660 || middle < 560) {
+      if (middle > FULL_SURFACE.height - 150 || middle < 140) {
         mark("scroll");
-        await glide(SURFACE.width / 2, 560);
-        for (let left = middle - 610; Math.abs(left) > 1; ) {
-          const step = Math.sign(left) * Math.min(48, Math.abs(left));
-          await window.mouse.wheel(0, step);
-          left -= step;
-          await sleep(16);
-        }
-        await sleep(700);
+        await ptr.glide(FULL_SURFACE.width / 2, FULL_SURFACE.height / 2);
+        await scrollSmoothly(window, middle - FULL_SURFACE.height * 0.45);
       }
     }
-    mark("mark");
+    mark("mark-reach");
     await pressTarget(flag, "mark");
     const card = window.getByTestId("claim-card");
     await expect(card).toBeVisible();
-    await pause(400);
-    if (recordFilm) await boxOf(card, "card");
-    mark("card");
+    mark("mark-click");
+    if (recordFilm) {
+      await ptr.boxOf(card, "card");
+      await ptr.leave();
+    }
+    mark("card-open");
     take.card = (await card.textContent())?.slice(0, 1500) ?? null;
-    await pause(3200);
-    await shot("03-card");
+    await pause(2500);
+    await shot("05-card");
 
+    // Open the source Document at its quoted place.
+    const openQuote = card.getByTestId("claim-open-quote").first();
+    const openPlace = card.getByTestId("claim-open-place").first();
+    const sourceTarget = (await openQuote.count()) > 0 ? openQuote : openPlace;
+    await expect(sourceTarget).toBeVisible({ timeout: 10_000 });
+    mark("source-reach");
+    await pressTarget(sourceTarget, "open-source");
+    mark("source-click");
+    await expect(window.getByTestId("viewer")).toBeVisible({ timeout: 30_000 });
+    await pause(600);
+    if (recordFilm) await ptr.leave();
+    mark("source-open");
+    await pause(2400);
+    await shot("06-source");
+
+    // Return to the Note by closing the opened Document tab.
+    mark("return-reach");
+    const documentTab = window.getByTestId("document-tab").first();
+    if ((await documentTab.count()) > 0) {
+      await pressTarget(documentTab.locator("..").getByTestId("tab-close"), "close-source");
+    } else {
+      await pressTarget(
+        window.locator(`[data-testid="mind-tab"][data-mind-id="${note.id}"]`).first(),
+        "return-note",
+      );
+    }
+    await expect(window.getByTestId("viewer")).toBeHidden({ timeout: 15_000 });
+    await pause(500);
+    mark("returned");
+
+    // Reopen the mark's card if closing/opening the source closed it, then have the AI fix it.
+    if (!(await card.isVisible())) {
+      const currentMark = window.getByTestId("claim-mark").nth(marked[0] ?? 0);
+      await pressTarget(currentMark, "reopen-mark");
+      await expect(card).toBeVisible({ timeout: 10_000 });
+      await pause(400);
+    }
     const ask = window.getByTestId("claim-ask-agent").first();
     if (!(await ask.isVisible())) {
-      mark("menu");
-      await pressTarget(card.getByTestId("check-menu"), "menu");
+      await pressTarget(card.getByTestId("check-menu"), "check-menu");
       await expect(ask).toBeVisible();
-      await pause(1100);
-      take.cardMenu = (await window.locator('[role="menu"]').last().textContent())?.slice(0, 400);
+      await pause(500);
     }
-    await shot("04-ask");
+    if (rehearse) {
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "propose-existing",
+        changes: [{ matchText: words.rehearsed.wrong, text: words.rehearsed.fixed }],
+        reply: words.rehearsed.fixReply,
+      });
+    }
+    mark("fix-reach");
+    await pressTarget(ask, "fix");
+    mark("fix-click");
+    if (recordFilm) await ptr.leave();
+    mark("fix-wait");
 
-    // With the Note's own conversation wired to the stand-in, clicking Fix in Claude Code fixes
-    // the flagged sentence directly in the Note with an Undo line.
-    await writeOwnAiScenario(scenarioDir, {
-      mode: "propose-existing",
-      changes: [
-        {
-          matchText: REHEARSED.wrong,
-          text: REHEARSED.fixed,
-        },
-      ],
-      reply: "Updated the sentence to match the first-half results.",
-    });
-    mark("ask");
-    await pressTarget(ask, "ask");
-    mark("asked");
-    await expect(card).toBeHidden();
-    await expect(window.getByTestId("mind-editor")).toContainText(REHEARSED.fixed, {
-      timeout: 60_000,
-    });
-    await expect(window.getByTestId("mind-editor")).not.toContainText(REHEARSED.wrong);
-    await expect(window.getByTestId("applied-line")).toBeVisible({ timeout: 30_000 });
+    await expect(card).toBeHidden({ timeout: 30_000 });
+    if (rehearse) {
+      await expect(window.getByTestId("mind-editor")).toContainText(words.rehearsed.fixed, {
+        timeout: 60_000,
+      });
+      await expect(window.getByTestId("mind-editor")).not.toContainText(words.rehearsed.wrong);
+    }
+    await expect(window.getByTestId("applied-line")).toBeVisible({ timeout: 120_000 });
+    await expect
+      .poll(async () => (await labels()).filter((label) => MARKED.test(label)).length, {
+        timeout: 30_000,
+      })
+      .toBeLessThan(marked.length);
+    mark("fixed");
+    await pause(2000);
     await shot("07-fixed");
     take.labelsAfterFix = await labels();
     take.noteAfterFix = (await window.getByTestId("mind-editor").textContent())?.slice(0, 4000);
-    return finish("fixed in note");
+
+    // --- Stretch (c): Save as Word and show where it is ---
+    mark("export-reach");
+    await pressTarget(window.getByTestId("export-mind"), "export-mind");
+    const menu = window.getByTestId("export-menu");
+    await expect(menu).toBeVisible();
+    mark("export-menu");
+    await pause(900);
+    await shot("08-export-menu");
+
+    mark("export-docx");
+    await pressTarget(menu.getByTestId("export-as-docx"), "export-docx");
+    if (recordFilm) await ptr.leave();
+    const done = window.getByTestId("export-result").getByTestId("export-done");
+    await expect(done).toBeVisible({ timeout: 30_000 });
+    take.exportLine = (await done.textContent())?.trim() ?? "";
+    mark("exported");
+    await pause(2400);
+    await shot("09-exported");
+
+    return finish("exported");
   } finally {
     if (marks.end === undefined) mark("end");
     await stopFilm?.().catch(() => undefined);
@@ -415,7 +648,7 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
       );
     }
     await app.close().catch(() => undefined);
-    for (const folder of [home, papers, scenarioDir]) {
+    for (const folder of [home, papers, scenarioDir, exportBase]) {
       await rm(folder, { recursive: true, force: true });
     }
     await removeDataFolder(dataDir);
