@@ -65,7 +65,7 @@ import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import { claimAtLivePlace } from "./liveClaim";
 import type { LiveBoxRead } from "./marginHeightShift";
-import { readClaimLiveBox, spanEndBox } from "./marginLiveBox";
+import { collectClaimSpans, endsInText, readClaimLiveBox, spanEndBox } from "./marginLiveBox";
 import { useMarginMarkFocus } from "./marginMarkFocus";
 import {
   endOfSentence,
@@ -807,27 +807,15 @@ export function MarginChecks({
         (selection instanceof TextSelection || selection instanceof AllSelection);
       const measuredBefore = last;
       last = new Map();
-      // Map `[data-claim-check]` spans directly so unfolded marks read their first line box without
-      // walking ProseMirror's ViewDesc tree (`coordsAtPos`): across the whole editor on a full
-      // pass, or across only the changed blocks when marks land or a paragraph is edited (#3943).
+      // Map `[data-claim-check]` spans directly so marks read their line box without walking
+      // ProseMirror's ViewDesc tree (`coordsAtPos`): first span when unfolded, last when folded.
       let spansById: Map<string, HTMLElement> | null = null;
       let duplicateIds: Set<string> | null = null;
       if ((!keepBoxes && claims.length > 8) || (keepBoxes && changed.length > 0)) {
-        spansById = new Map();
-        if (!keepBoxes) {
-          for (const span of editor.view.dom.querySelectorAll<HTMLElement>("[data-claim-check]")) {
-            const cid = span.dataset.claimCheck;
-            if (cid && !spansById.has(cid)) spansById.set(cid, span);
-          }
-        } else {
-          for (const entry of changed) {
-            if (!entry.checked) continue;
-            for (const span of entry.dom.querySelectorAll<HTMLElement>("[data-claim-check]")) {
-              const cid = span.dataset.claimCheck;
-              if (cid && !spansById.has(cid)) spansById.set(cid, span);
-            }
-          }
-        }
+        const roots = !keepBoxes
+          ? [editor.view.dom]
+          : changed.filter((entry) => entry.checked).map((entry) => entry.dom);
+        spansById = collectClaimSpans(roots, folded);
         if (spansById.size > 0) {
           const seenIds = new Set<string>();
           for (const claim of claims) {
@@ -895,7 +883,7 @@ export function MarginChecks({
             !duplicateIds?.has(claim.check.id)
           ) {
             const span = spansById.get(claim.check.id);
-            if (span && folded && claim.to === claim.sentence.to) {
+            if (span && folded && claim.to === claim.sentence.to && endsInText(editor, claim)) {
               coords = spanEndBox(span);
               if (coords) measuredSpan = span;
             } else if (span && !folded && claim.from === claim.sentence.from) {

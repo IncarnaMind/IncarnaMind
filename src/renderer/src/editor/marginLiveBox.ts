@@ -19,6 +19,35 @@ function lastTextNode(root: Node): Text | null {
   return null;
 }
 
+/** Whether `claim.sentence.to` sits directly after a text node (not a Citation, footnote, or number chip). */
+export function endsInText(editor: Pick<Editor, "state">, claim: ShownClaim): boolean {
+  const { doc } = editor.state;
+  const to = claim.sentence.to;
+  if (to <= 0 || to > doc.content.size) return false;
+  return doc.resolve(to).nodeBefore?.isText === true;
+}
+
+/**
+ * Maps each check id inside `roots` to the `[data-claim-check]` span that measures its mark:
+ * the last span in DOM order when `folded` (the end of the sentence, past inline Citations,
+ * formatting, footnotes or number chips), and the first when unfolded. Spans inside `.footnote`
+ * are skipped so a footnote's own checks never collide with outer sentence spans.
+ */
+export function collectClaimSpans(
+  roots: readonly ParentNode[],
+  folded: boolean,
+): Map<string, HTMLElement> {
+  const spansById = new Map<string, HTMLElement>();
+  for (const root of roots) {
+    for (const span of root.querySelectorAll<HTMLElement>("[data-claim-check]")) {
+      if (span.closest(".footnote")) continue;
+      const cid = span.dataset.claimCheck;
+      if (cid && (folded || !spansById.has(cid))) spansById.set(cid, span);
+    }
+  }
+  return spansById;
+}
+
 /** Last character's box inside a `[data-claim-check]` span (excludes `.claim-inline-room` padding). */
 export function spanEndBox(span: HTMLElement): SentenceBox | null {
   const text = lastTextNode(span);
@@ -28,7 +57,7 @@ export function spanEndBox(span: HTMLElement): SentenceBox | null {
   range.setEnd(text, text.length);
   const rects = range.getClientRects();
   const rect = rects[rects.length - 1];
-  return rect ? drawnBox(rect.top, rect.bottom, rect.right) : null;
+  return rect && rect.width > 0 ? drawnBox(rect.top, rect.bottom, rect.right) : null;
 }
 
 /** Reads a single claim's live line box relative to the margin layer, for shift verification. */
@@ -42,13 +71,15 @@ export function readClaimLiveBox(
 ): { box: { top: number; bottom: number; at: number }; spanEl: HTMLElement | null } | null {
   try {
     if (folded) {
-      const box =
-        (span?.isConnected &&
-          claim.kind !== "chart" &&
-          !claim.footnote &&
-          claim.to === claim.sentence.to &&
-          spanEndBox(span)) ||
-        endOfSentence(editor, claim.sentence.to);
+      const fromSpan =
+        span?.isConnected &&
+        claim.kind !== "chart" &&
+        !claim.footnote &&
+        claim.to === claim.sentence.to &&
+        endsInText(editor, claim)
+          ? spanEndBox(span)
+          : null;
+      const box = fromSpan ?? endOfSentence(editor, claim.sentence.to);
       return box
         ? {
             box: {
@@ -56,7 +87,7 @@ export function readClaimLiveBox(
               bottom: box.bottom - rect.top,
               at: Math.round(box.at - rect.left + inlineGap),
             },
-            spanEl: span?.isConnected ? span : null,
+            spanEl: fromSpan ? (span ?? null) : null,
           }
         : null;
     }

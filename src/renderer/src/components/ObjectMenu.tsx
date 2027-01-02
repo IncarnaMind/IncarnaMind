@@ -248,6 +248,18 @@ export function ObjectMenu({
   hereNow.current = here;
   const openChanged = useRef(onOpenChange);
   openChanged.current = onOpenChange;
+  const menuNow = useRef(menu);
+  menuNow.current = menu;
+  const foldNow = useRef(fold);
+  foldNow.current = fold;
+  const targetKey = keyOf(target);
+  const lastTargetKey = useRef(targetKey);
+  useEffect(() => {
+    if (lastTargetKey.current === targetKey) return;
+    lastTargetKey.current = targetKey;
+    if (foldNow.current.open) foldNow.current.close({ instant: true });
+    if (menuNow.current.open) menuNow.current.close({ instant: true });
+  }, [targetKey]);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (menu.open === wasOpen.current) return;
