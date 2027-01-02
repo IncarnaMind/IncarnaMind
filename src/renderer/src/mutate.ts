@@ -15,6 +15,7 @@ import type { Words } from "./lineNames";
 import { useNotices } from "./notices";
 
 export type ActionPlace = "library" | "deleted" | "sidebar" | "home" | "viewer";
+export type OverlayScope = "documents" | "minds" | "library" | "canvases" | "deleted";
 
 export interface ActionProblem {
   id: number;
@@ -192,13 +193,20 @@ export interface MutateOptions<T> {
   place?: ActionPlace;
   /** Re-applied over incoming core snapshots while `call()` is in flight to prevent flicker. */
   overlay?: () => void;
+  /** Which core lists `overlay` touches; omit to reapply on every list update. */
+  overlayScopes?: readonly OverlayScope[];
   /** Coordinates refusal with an optimistic Undo step. */
   control?: MutationControl;
 }
 
 export type MutateResult<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
-const activeOverlays = new Set<() => void>();
+interface ActiveOverlay {
+  apply: () => void;
+  scopes?: readonly OverlayScope[];
+}
+
+const activeOverlays = new Set<ActiveOverlay>();
 
 /** Reads one of the core's lists into this window; `still` says whether it may still be shown. */
 export type ReadAgain = (still: () => boolean) => Promise<unknown>;
@@ -280,18 +288,36 @@ export function startOf<T>(key: string, shown: T, control: MutationControl): () 
   return own.before;
 }
 
-/** Re-applies all active in-flight optimistic overlays over a freshly received core snapshot. */
-export function reapplyPendingOverlays(): void {
+/** Re-applies active in-flight optimistic overlays matching `scope` (or all when omitted). */
+export function reapplyPendingOverlays(scope?: OverlayScope | readonly OverlayScope[]): void {
   if (activeOverlays.size === 0) return;
-  for (const overlay of activeOverlays) overlay();
+  if (!scope) {
+    for (const entry of activeOverlays) entry.apply();
+    return;
+  }
+  // A matching overlay may also write another list, so expand `touched` as we go to keep later
+  // overlays on that list in registration order.
+  const touched = new Set<OverlayScope>(typeof scope === "string" ? [scope] : scope);
+  let all = false;
+  for (const entry of activeOverlays) {
+    if (!all && entry.scopes && !entry.scopes.some((each) => touched.has(each))) continue;
+    entry.apply();
+    if (!entry.scopes) all = true;
+    else for (const each of entry.scopes) touched.add(each);
+  }
 }
 
 /**
  * Holds an overlay active while `work` is in flight so core events cannot flicker back. When
  * `work` is refused, the lists are read again as after a refused `mutate`.
  */
-export async function withOverlay<T>(overlay: () => void, work: () => Promise<T>): Promise<T> {
-  activeOverlays.add(overlay);
+export async function withOverlay<T>(
+  overlay: () => void,
+  work: () => Promise<T>,
+  scopes?: readonly OverlayScope[],
+): Promise<T> {
+  const entry: ActiveOverlay = { apply: overlay, ...(scopes && { scopes }) };
+  activeOverlays.add(entry);
   return whileWaiting(async () => {
     try {
       return await work();
@@ -299,7 +325,7 @@ export async function withOverlay<T>(overlay: () => void, work: () => Promise<T>
       readingDue = true;
       throw error;
     } finally {
-      activeOverlays.delete(overlay);
+      activeOverlays.delete(entry);
     }
   });
 }
@@ -309,12 +335,15 @@ export async function withOverlay<T>(overlay: () => void, work: () => Promise<T>
  * and reports one plain problem line where the action was taken.
  */
 export async function mutate<T>(options: MutateOptions<T>): Promise<MutateResult<T>> {
-  const { apply, revert, call, problem, place, overlay, control } = options;
+  const { apply, revert, call, problem, place, overlay, overlayScopes, control } = options;
   if (place) useActionProblems.getState().clear(place);
+  const entry: ActiveOverlay | null = overlay
+    ? { apply: overlay, ...(overlayScopes && { scopes: overlayScopes }) }
+    : null;
   const stopOverlay = () => {
-    if (overlay) activeOverlays.delete(overlay);
+    if (entry) activeOverlays.delete(entry);
   };
-  if (overlay) activeOverlays.add(overlay);
+  if (entry) activeOverlays.add(entry);
   control?._bindOverlay(stopOverlay);
   apply();
   return whileWaiting(async () => {

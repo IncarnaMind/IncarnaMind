@@ -32,7 +32,7 @@ onReadAgain(async (still) => {
 
 core.on("canvases.changed", (canvases) => {
   useCanvases.setState({ canvases, loaded: true });
-  reapplyPendingOverlays();
+  reapplyPendingOverlays("canvases");
 });
 
 /** Where each Canvas shown in this window is drawn now, by its id: for what asks about it. */
