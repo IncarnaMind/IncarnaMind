@@ -82,7 +82,6 @@ export function FileCheckList({
     onShown();
     showClaim(tab, row.checkId);
   };
-  const [shownLimit, setShownLimit] = useState(PAGE_SIZE);
   const [notFoundOpen, setNotFoundOpen] = useState(false);
   const [notFoundLimit, setNotFoundLimit] = useState(PAGE_SIZE);
   const notFoundMarks = file.marks.filter((each) => each.notFoundApart === true);
@@ -93,7 +92,6 @@ export function FileCheckList({
         ((everyResult && !marksBesideText(kind)) || countsAsLook(each)),
     )
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
-  const visibleShown = shown.slice(0, shownLimit);
   const visibleNotFound = notFoundOpen ? notFoundMarks.slice(0, notFoundLimit) : [];
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
   const sheetOf = ({ page }: { page: number | null }): string | null => {
@@ -161,17 +159,7 @@ export function FileCheckList({
     <div className="file-check-places thin-scrollbar">
       {shown.length > 0 && (
         <div className="check-rows" data-testid="file-check-list">
-          {renderRows(visibleShown, "file-check-item")}
-          {shown.length > visibleShown.length && (
-            <button
-              type="button"
-              data-testid="file-check-show-more"
-              className="check-row"
-              onClick={() => setShownLimit((limit) => limit + PAGE_SIZE)}
-            >
-              <span className="check-row-text text-ink-secondary">{t("checks.row.showMore")}</span>
-            </button>
-          )}
+          {renderRows(shown, "file-check-item")}
         </div>
       )}
       {kind === "workbook" && verification?.workbook && (

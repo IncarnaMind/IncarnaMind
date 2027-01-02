@@ -551,4 +551,43 @@ describe("FileCheckList folded not-found disclosure and 1,000-row pagination", (
     expect(foldedMs).toBeLessThan(1000);
     expect(openMs).toBeLessThan(1000);
   });
+
+  test("keeps the needs-a-look list whole with no Show more even above 50 rows", async () => {
+    dom = mountViewerDom(() => ({ status: 404, bytes: new Uint8Array() }));
+    const { FileCheckList } = await import("../../src/renderer/src/viewer/FileCheckList");
+    const sixtyMarks: FileCheckMark[] = Array.from({ length: 60 }, (_, i) => ({
+      checkId: `c-${i}`,
+      blockId: `bc-${i}`,
+      text: `Contradicted ${i + 1}`,
+      state: "contradicted",
+      page: 1,
+      heading: "claim.why.contradicted",
+      quiet: false,
+      wash: "contradicted",
+    }));
+    const file = {
+      checkDoc: {
+        targetId: "check-2",
+        of: { kind: "file", documentId: "doc-2", contentHash: "h" },
+      },
+      marks: sixtyMarks,
+      cellNames: {},
+      verification: { pages: {} },
+    } as unknown as FileCheckView;
+
+    const mounted = dom;
+    await act(() =>
+      mounted.root.render(
+        createElement(FileCheckList, {
+          kind: "word",
+          file,
+          everyResult: false,
+          goTo: () => {},
+          onShown: () => {},
+        }),
+      ),
+    );
+    expect(dom.container.querySelectorAll('[data-testid="file-check-item"]')).toHaveLength(60);
+    expect(dom.container.querySelector('[data-testid="file-check-show-more"]')).toBeNull();
+  });
 });
