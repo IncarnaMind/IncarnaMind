@@ -30,7 +30,7 @@ export interface Core extends CoreApi, CoreEventSource {
    * unknown or deleted Document, or one whose file is missing or can't be
    * reached (the UI then shows `readDocumentText` instead).
    */
-  openDocumentFile(documentId: string): Promise<DocumentFile>;
+  openDocumentFile(documentId: string, options?: { preview?: boolean }): Promise<DocumentFile>;
   /**
    * Opens a picture a live Markdown Document shows from beside it, by the
    * relative path written in the file ("figures/map.png"), or one a saved web

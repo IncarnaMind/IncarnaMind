@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { GapCursor } from "@tiptap/pm/gapcursor";
+import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
 import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -187,9 +188,44 @@ function beside(view: EditorView, selection: PieceSelection, id: string, direct:
   }
 }
 
+function prepareGapCursor(editor: Editor, view: EditorView, beforePrepare: () => void): boolean {
+  if (!view.editable || view.composing || !(view.state.selection instanceof GapCursor)) {
+    return false;
+  }
+  flushDomObserver(view);
+  const { state } = view;
+  if (!(state.selection instanceof GapCursor)) return false;
+  const { $from } = state.selection;
+  const textNode = state.schema.nodes.text;
+  if (!textNode) return false;
+  const wrapping = $from.parent.contentMatchAt($from.index()).findWrapping(textNode);
+  if (!wrapping?.length) return false;
+  const id = crypto.randomUUID();
+  let frag = Fragment.empty;
+  for (let i = wrapping.length - 1; i >= 0; i--) {
+    const type = wrapping[i];
+    if (!type) return false;
+    const attrs =
+      i === wrapping.length - 1 && type.name === "paragraph" ? { [BLOCK_ID_ATTRIBUTE]: id } : null;
+    const created = type.createAndFill(attrs, frag);
+    if (!created) return false;
+    frag = Fragment.from(created);
+  }
+  beforePrepare();
+  const tr = state.tr.replace($from.pos, $from.pos, new Slice(frag, 0, 0));
+  tr.setSelection(TextSelection.near(tr.doc.resolve($from.pos + 1)));
+  view.dispatch(tr.scrollIntoView());
+  if (wrapping.at(-1)?.name === "paragraph") placeholders.set(editor, new Set([id]));
+  if (view.hasFocus()) view.focus();
+  return false;
+}
+
 export function compositionSelectionPlugin(editor: Editor, beforePrepare: () => void): Plugin {
   const prepare = (view: EditorView, direct: boolean) => {
     if (!view.editable || view.composing) return false;
+    if (view.state.selection instanceof GapCursor) {
+      return prepareGapCursor(editor, view, beforePrepare);
+    }
     const selected = selectedPieces(view.state);
     if (!selected) return false;
     if (

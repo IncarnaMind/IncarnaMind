@@ -4,7 +4,8 @@ import { frontMind } from "../app";
 
 export interface KeyPlace {
   at: number;
-  mode: "text" | "object" | "before-object" | "after-object" | "start" | "end";
+  mode: "text" | "object" | "before-object" | "after-object" | "start" | "end" | "cell";
+  cellRange?: { anchor: number; head: number };
   names: string[];
   inListOrTable: boolean;
 }
@@ -24,13 +25,22 @@ export interface KeyReading {
   visibleLineBeforeCaret: string;
   visibleLineAfterCaret: string;
   visibleSelected: string;
+  visibleOutsideSelection: string;
   visibleBlocks: number;
   visibleBreaks: number;
   hidden: Record<string, string>;
   objects: KeyObject[];
   marks: KeyObject[];
   screenProblems: string[];
-  selection: { from: number; to: number; empty: boolean; visible: boolean; type: string };
+  selection: {
+    from: number;
+    to: number;
+    empty: boolean;
+    visible: boolean;
+    type: string;
+    kind: string;
+    ranges: { from: number; to: number }[];
+  };
 }
 
 export function placesOf(window: Page): Promise<KeyPlace[]> {
@@ -48,13 +58,27 @@ export function placesOf(window: Page): Promise<KeyPlace[]> {
         }
         return target !== null;
       };
-      const add = (at: number, mode: KeyPlace["mode"], name: string, inListOrTable: boolean) => {
-        const key = `${mode}:${at}`;
+      const add = (
+        at: number,
+        mode: KeyPlace["mode"],
+        name: string,
+        inListOrTable: boolean,
+        cellRange?: { anchor: number; head: number },
+      ) => {
+        const key = cellRange ? `${mode}:${cellRange.anchor}:${cellRange.head}` : `${mode}:${at}`;
         const prior = places.get(key);
         if (prior) {
           prior.names.push(name);
           prior.inListOrTable ||= inListOrTable;
-        } else places.set(key, { at, mode, names: [name], inListOrTable });
+        } else {
+          places.set(key, {
+            at,
+            mode,
+            ...(cellRange ? { cellRange } : {}),
+            names: [name],
+            inListOrTable,
+          });
+        }
       };
       const insideListOrTable = (at: number) => {
         const resolved = editor.state.doc.resolve(
@@ -111,18 +135,33 @@ export function placesOf(window: Page): Promise<KeyPlace[]> {
           return false;
         }
         if (
-          [
-            "table",
-            "tableRow",
-            "tableCell",
-            "tableHeader",
-            "bulletList",
-            "orderedList",
-            "taskList",
-            "listItem",
-            "taskItem",
-            "blockquote",
-          ].includes(node.type.name) &&
+          ["table", "tableRow", "tableCell", "tableHeader"].includes(node.type.name) &&
+          node.type.spec.selectable !== false
+        ) {
+          add(at, "before-object", `${name}:before`, context);
+          add(at, "after-object", `${name}:after`, context);
+          if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+            add(at, "cell", `${name}:selected`, true, { anchor: at, head: at });
+          } else {
+            let firstCell = -1;
+            let lastCell = -1;
+            node.descendants((child, offset) => {
+              if (child.type.name === "tableCell" || child.type.name === "tableHeader") {
+                const pos = at + 1 + offset;
+                if (firstCell < 0) firstCell = pos;
+                lastCell = pos;
+                return false;
+              }
+              return true;
+            });
+            if (firstCell >= 0 && lastCell >= 0) {
+              add(at, "cell", `${name}:selected`, true, { anchor: firstCell, head: lastCell });
+            }
+          }
+        } else if (
+          ["bulletList", "orderedList", "taskList", "listItem", "taskItem", "blockquote"].includes(
+            node.type.name,
+          ) &&
           node.type.spec.selectable !== false
         ) {
           add(at, "before-object", `${name}:before`, context);
@@ -153,9 +192,14 @@ export function readingOf(window: Page): Promise<KeyReading> {
       let visibleLineBeforeCaret = "";
       let visibleLineAfterCaret = "";
       let visibleSelected = "";
+      let visibleOutsideSelection = "";
       let visibleBlocks = 0;
       let visibleBreaks = 0;
       let lineAfterEnded = false;
+      const selRanges = selection.ranges
+        .map((r) => ({ from: r.$from.pos, to: r.$to.pos }))
+        .sort((a, b) => a.from - b.from);
+      const selKind = String((selection.toJSON() as { type?: unknown }).type ?? "");
       const isVisible = (target: Node | null) => {
         let element = target instanceof HTMLElement ? target : target?.parentElement;
         while (element && element !== dom) {
@@ -234,14 +278,6 @@ export function readingOf(window: Page): Promise<KeyReading> {
         const shown = isVisible(target);
         const change = node.marks.find((mark) => mark.type.name === "proposalDelete");
         const resolved = doc.resolve(at);
-        let owner = "";
-        for (let depth = resolved.depth; depth > 0; depth -= 1) {
-          const id = resolved.node(depth).attrs.id;
-          if (typeof id === "string" && id !== "") {
-            owner = id;
-            break;
-          }
-        }
         if (shown) {
           visible += text;
           visibleBeforeCaret += text.slice(
@@ -257,9 +293,22 @@ export function readingOf(window: Page): Promise<KeyReading> {
             visibleLineAfterCaret += text.slice(
               Math.max(0, Math.min(text.length, selection.to - at)),
             );
-          const start = Math.max(0, Math.min(text.length, selection.from - at));
-          const end = Math.max(0, Math.min(text.length, selection.to - at));
-          visibleSelected += text.slice(start, end);
+          if (selRanges.length <= 1) {
+            const start = Math.max(0, Math.min(text.length, selection.from - at));
+            const end = Math.max(0, Math.min(text.length, selection.to - at));
+            visibleSelected += text.slice(start, end);
+            visibleOutsideSelection += text.slice(0, start) + text.slice(end);
+          } else {
+            let cursor = 0;
+            for (const r of selRanges) {
+              const start = Math.max(cursor, Math.min(text.length, r.from - at));
+              const end = Math.max(start, Math.min(text.length, r.to - at));
+              if (start > cursor) visibleOutsideSelection += text.slice(cursor, start);
+              if (end > start) visibleSelected += text.slice(start, end);
+              cursor = end;
+            }
+            if (cursor < text.length) visibleOutsideSelection += text.slice(cursor);
+          }
           if (!target?.textContent?.includes(text)) {
             const start = editor.view.domAtPos(at);
             const end = editor.view.domAtPos(at + node.nodeSize);
@@ -290,7 +339,9 @@ export function readingOf(window: Page): Promise<KeyReading> {
           )
             continue;
           const id =
-            typeof mark.attrs.id === "string" && mark.attrs.id !== "" ? mark.attrs.id : owner;
+            typeof mark.attrs.id === "string" && mark.attrs.id !== ""
+              ? mark.attrs.id
+              : `${JSON.stringify(mark.attrs)}:${text}`;
           marks.push({
             key: `${mark.type.name}:${id}`,
             from: at,
@@ -301,6 +352,10 @@ export function readingOf(window: Page): Promise<KeyReading> {
         return false;
       });
       const anchor = document.getSelection()?.anchorNode ?? null;
+      const selectionVisible =
+        selKind === "cell"
+          ? dom.contains(document.activeElement) && isVisible(editor.view.nodeDOM(selection.from))
+          : dom.contains(anchor) && isVisible(anchor);
       return {
         document: doc.toJSON(),
         visible,
@@ -308,6 +363,7 @@ export function readingOf(window: Page): Promise<KeyReading> {
         visibleLineBeforeCaret,
         visibleLineAfterCaret,
         visibleSelected,
+        visibleOutsideSelection,
         visibleBlocks,
         visibleBreaks,
         hidden,
@@ -318,8 +374,10 @@ export function readingOf(window: Page): Promise<KeyReading> {
           from: selection.from,
           to: selection.to,
           empty: selection.empty,
-          visible: dom.contains(anchor) && isVisible(anchor),
+          visible: selectionVisible,
           type: selection.constructor.name,
+          kind: selKind,
+          ranges: selRanges,
         },
       };
     });

@@ -15,14 +15,30 @@ export const DOCUMENT_SCHEME = "incarnamind-document";
 export const documentFileUrl = (documentId: string): string =>
   `${DOCUMENT_SCHEME}://${encodeURIComponent(documentId)}/`;
 
-/** The Document id a `documentFileUrl` names, or null if the URL isn't one. */
-export function documentIdFromUrl(url: string): string | null {
+/** The URL a card uses to draw a PDF's first page without downloading cloud files or large files. */
+export const documentPreviewUrl = (documentId: string): string =>
+  `${documentFileUrl(documentId)}?preview=1`;
+
+/** The Document id and preview flag a `documentFileUrl` / `documentPreviewUrl` names, or null. */
+export function documentRequestFromUrl(
+  url: string,
+): { documentId: string; preview: boolean } | null {
   const parsed = URL.parse(url);
   if (parsed?.protocol !== `${DOCUMENT_SCHEME}:` || !parsed.hostname) return null;
-  if ((parsed.pathname !== "/" && parsed.pathname !== "") || parsed.search || parsed.hash) {
+  if ((parsed.pathname !== "/" && parsed.pathname !== "") || parsed.hash) {
     return null;
   }
-  return decodeURIComponent(parsed.hostname);
+  if (parsed.search !== "" && parsed.search !== "?preview=1") return null;
+  return {
+    documentId: decodeURIComponent(parsed.hostname),
+    preview: parsed.search === "?preview=1",
+  };
+}
+
+/** The Document id a `documentFileUrl` names, or null if the URL isn't one. */
+export function documentIdFromUrl(url: string): string | null {
+  const parsed = documentRequestFromUrl(url);
+  return parsed && !parsed.preview ? parsed.documentId : null;
 }
 
 /**

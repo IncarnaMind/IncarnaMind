@@ -256,6 +256,7 @@ async function checkMindNow(
       setCheckProblem(mindId, {
         kind: "find-failed",
         error: result.error,
+        failedAt: new Date().toISOString(),
         retry: again(mindId, mode, allDocuments, figureIds, blockIds),
       });
     } else if (result.kind === "nothing") setCheckProblem(mindId, { kind: "no-claims" });

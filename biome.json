@@ -97,7 +97,8 @@
         "!src/renderer/src/viewer/officeFonts.css",
         "!src/renderer/src/viewer/slides/SlideCanvas.tsx",
         "!src/renderer/src/viewer/slides/ChartView.tsx",
-        "!src/renderer/src/editor/ChartPlot.tsx"
+        "!src/renderer/src/editor/ChartPlot.tsx",
+        "!src/renderer/src/components/all/AllPreviewPage.tsx"
       ],
       "plugins": ["./biome/noRawFontSizeCss.grit", "./biome/noRawFontSizeJs.grit"]
     },

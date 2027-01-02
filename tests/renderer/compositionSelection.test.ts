@@ -1,11 +1,15 @@
 import type { JSONContent } from "@tiptap/core";
+import { GapCursor } from "@tiptap/pm/gapcursor";
 import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { updateYFragment } from "@tiptap/y-tiptap";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
+import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { blockProposal } from "../../src/core/proposals/write";
-import { NoteUndoKeys } from "../../src/renderer/src/editor/noteUndoKeys";
+import { NoteUndoKeys, undoInNote } from "../../src/renderer/src/editor/noteUndoKeys";
 import { recordedTarget } from "../../src/shared/proposals";
-import { editorExtensions, headlessEditor } from "../helpers/editor";
+import { boundEditorTo, editorExtensions, headlessEditor } from "../helpers/editor";
 import { stubEditorDom } from "../helpers/editorDom";
 
 beforeAll(stubEditorDom);
@@ -786,5 +790,121 @@ describe("composing over a selected piece", () => {
     expect(force).not.toHaveBeenCalled();
     expect(view.state.selection).toBeInstanceOf(TextSelection);
     expect(view.state.selection.empty).toBe(false);
+  });
+
+  test("composing at a GapCursor beside a picture, wordBlock, or divider undoes both words and created paragraph in one Undo", async () => {
+    const blocks: JSONContent[] = [
+      { type: "wordBlock", attrs: { id: "wb", kind: "control", text: "Kept Word." } },
+      { type: "picture", attrs: { id: "pic", src: "data:image/png;base64,AA==", alt: "Pic" } },
+      { type: "horizontalRule", attrs: { id: "hr" } },
+      { type: "paragraph", attrs: { id: "tail" }, content: [{ type: "text", text: "End." }] },
+    ];
+    for (const gapPos of [0, 2]) {
+      const doc = new Y.Doc();
+      const editor = boundEditorTo(doc, [NoteUndoKeys], true);
+      try {
+        updateYFragment(
+          doc,
+          doc.getXmlFragment(MIND_CONTENT_FIELD),
+          editor.schema.nodeFromJSON({ type: "doc", content: blocks }),
+          { mapping: new Map(), isOMark: new Map() },
+        );
+        const undoManager = (
+          editor.state.plugins
+            .find((each) => Reflect.get(each, "key") === "y-undo$")
+            ?.getState(editor.state) as { undoManager?: { clear(): void } } | undefined
+        )?.undoManager;
+        undoManager?.clear();
+
+        editor.view.dispatch(
+          editor.state.tr.setSelection(new GapCursor(editor.state.doc.resolve(gapPos))),
+        );
+        expect(editor.state.selection).toBeInstanceOf(GapCursor);
+        const before = editor.getJSON();
+
+        // Simulate CDP/direct compositionstart at the GapCursor, then gapcursor's beforeinput
+        // (after microtask clears `starting`), then ProseMirror's composition transaction + end.
+        startComposition(editor, editor.view);
+        await Promise.resolve();
+        // If compositionSelection did not prepare the GapCursor yet, prosemirror-gapcursor's
+        // beforeinput runs here and creates a paragraph without `composition` meta.
+        if (editor.state.selection instanceof GapCursor) {
+          const event = { inputType: "insertCompositionText" } as InputEvent;
+          editor.view.someProp("handleDOMEvents", (handlers) =>
+            handlers.beforeinput ? handlers.beforeinput(editor.view, event) : false,
+          );
+        }
+        expect(editor.state.selection).toBeInstanceOf(TextSelection);
+        editor.view.dispatch(
+          editor.state.tr
+            .insertText("chao", editor.state.selection.from, editor.state.selection.to)
+            .setMeta("composition", 1),
+        );
+        editor.view.dispatch(
+          editor.state.tr
+            .insertText("潮汐", editor.state.selection.from - 4, editor.state.selection.from)
+            .setMeta("composition", 1),
+        );
+        for (const plugin of editor.state.plugins) {
+          const key = Reflect.get(plugin, "key");
+          if (typeof key === "string" && key.startsWith("compositionHistory$")) {
+            plugin.props.handleDOMEvents?.compositionend?.call(plugin, editor.view, {
+              type: "compositionend",
+              data: "潮汐",
+            } as CompositionEvent);
+          }
+        }
+        const afterCommit = editor.getJSON();
+        expect(JSON.stringify(afterCommit)).toContain("潮汐");
+
+        undoInNote(editor);
+        expect(editor.getJSON(), `gapPos=${gapPos}`).toEqual(before);
+      } finally {
+        editor.destroy();
+        doc.destroy();
+      }
+    }
+  });
+
+  test("cancelling composition at a GapCursor removes the temporary paragraph", async () => {
+    const doc = new Y.Doc();
+    const editor = boundEditorTo(doc, [NoteUndoKeys], true);
+    try {
+      updateYFragment(
+        doc,
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+        editor.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            {
+              type: "picture",
+              attrs: { id: "pic", src: "data:image/png;base64,AA==", alt: "Pic" },
+            },
+            { type: "paragraph", attrs: { id: "tail" }, content: [{ type: "text", text: "End." }] },
+          ],
+        }),
+        { mapping: new Map(), isOMark: new Map() },
+      );
+      editor.view.dispatch(
+        editor.state.tr.setSelection(new GapCursor(editor.state.doc.resolve(0))),
+      );
+      const before = editor.getJSON();
+      startComposition(editor, editor.view);
+      expect(editor.state.doc.childCount).toBe(3);
+      for (const plugin of editor.state.plugins) {
+        const key = Reflect.get(plugin, "key");
+        if (typeof key === "string" && key.startsWith("compositionHistory$")) {
+          plugin.props.handleDOMEvents?.compositionend?.call(plugin, editor.view, {
+            type: "compositionend",
+            data: "",
+          } as CompositionEvent);
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(editor.getJSON()).toEqual(before);
+    } finally {
+      editor.destroy();
+      doc.destroy();
+    }
   });
 });

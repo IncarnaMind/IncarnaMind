@@ -22,7 +22,8 @@ const RED_RULES = [
   'src/styles.css .margin-check[data-check="contradicted"], .citation-marker[data-check="contradicted"], .citation-card--contradicted',
   // A contradicted Citation's badge in an Answer, which has no margin for its mark.
   'src/styles.css .mind-editor.assistant-answer-text .citation-marker &[data-check="contradicted"]',
-  'src/styles.css .margin-check &[data-check="contradicted"]',
+  // The deeper wash on a contradicted sentence while its check card is open (DESIGN.md, Red sparingly).
+  'src/styles.css .claim-outline &[data-check="contradicted"]',
   'src/styles.css .citation-marker &[data-check="contradicted"]',
   'src/styles.css .citation-run &[data-check="contradicted"]',
   "src/styles.css .chart-check--contradicted",

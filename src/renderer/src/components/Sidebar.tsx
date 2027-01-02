@@ -75,12 +75,14 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
       <ActionProblemLine place="sidebar" className="mx-2 px-2 pb-1.5 text-small leading-4" />
       <UndoLine />
       <CopiedLine />
+      <div className="shrink-0 px-2">
+        <SidebarStatus problemsOnly={firstOpen} />
+      </div>
       <footer
         data-testid="sidebar-footer"
-        // Its rule is inset 8px each side, like the header's.
+        // Its rule is inset 8px each side, like the header's, and sits under the status strip.
         className="relative flex shrink-0 flex-col p-2 before:absolute before:inset-x-2 before:top-0 before:h-px before:bg-rule before:content-['']"
       >
-        <SidebarStatus problemsOnly={firstOpen} />
         <div className={rowClass(false)}>
           <button type="button" onClick={onOpenSettings} className={rowButtonClass}>
             <SettingsLineIcon className={rowIconClass} />

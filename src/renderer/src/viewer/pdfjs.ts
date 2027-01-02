@@ -1,3 +1,4 @@
+/// <reference path="./pdfWorker.d.ts" />
 /**
  * pdf.js in the renderer, loaded on first use so the app starts without it.
  *

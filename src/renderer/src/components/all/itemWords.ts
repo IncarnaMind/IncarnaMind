@@ -226,7 +226,10 @@ export function checkWords(
     };
   }
   if (state.look > 0) {
-    return { tone: "look", text: t("all.check.look", { count: state.look }) };
+    return {
+      tone: "look",
+      text: t(state.look === 1 ? "all.check.look.one" : "all.check.look", { count: state.look }),
+    };
   }
   if (state.outdated) {
     return {

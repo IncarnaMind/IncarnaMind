@@ -646,7 +646,7 @@ function resolveExactly(
   }
   if (sameAnswer.size > 0) resolveProposals(blocks, (ref) => sameAnswer.has(ref.id), "reject");
   if (blocks.doc) {
-    // A change written over Blocks gave them its origin (`setOriginsOf`): taken out, it gives theirs back.
+    // A change written over Blocks gave them its origin: taken out, it gives theirs back.
     const requests = [...rejectedIn.keys()];
     for (const top of new Set([...rejectedIn.values()].flatMap((tops) => [...tops]))) {
       const done = requests.filter((request) => !waitsIn(blocks, top, request));

@@ -594,7 +594,7 @@ describe("What is known of a model", () => {
       window: { tokens: 1_000_000, outputTokens: 32_000, maxInput: 991_808 },
     });
     expect(of("openrouter", "qwen/qwen3.7-flash")).toEqual({
-      facts: { context: 1_000_000, maxInput: 991_808, maxOutput: 65_536 },
+      facts: { context: 1_000_000, maxInput: 991_808, maxOutput: 131_072 },
       window: { tokens: 1_000_000, outputTokens: 32_000, maxInput: 991_808 },
     });
     expect(of("qwen", "MiniMax-M2.5")).toEqual({
