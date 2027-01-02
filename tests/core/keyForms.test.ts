@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { checkKey, serviceOfKey } from "../../src/core/providers/catalog/keyForms";
+import { checkKey } from "../../src/core/providers/catalog/keyForms";
 
 const alnum = (length: number, seed = "aZ3") =>
   seed.repeat(Math.ceil(length / seed.length)).slice(0, length);
@@ -23,7 +23,6 @@ const STRICT = ["anthropic", "openrouter", "xai", "google"];
 
 describe("A key's prefix and its service (#1384)", () => {
   test.each(NAMED)("a $service key is recognised as its own", ({ service, key }) => {
-    expect(serviceOfKey(key)).toBe(service);
     expect(checkKey(service, key)).toEqual({ ok: true });
   });
 
@@ -47,15 +46,21 @@ describe("A key's prefix and its service (#1384)", () => {
     ["a bare sk- and 32 hex digits", `sk-${"0123456789abcdef".repeat(2)}`],
     ["Model Studio's newer sk-ws key", "sk-ws-0123456789abcdef0123456789abcdef"],
     ["not a key", "hello"],
-  ])("%s names nobody by itself, so a provider's form never switches to it", (_what, key) => {
-    expect(serviceOfKey(key)).toBeNull();
+  ])("%s names nobody by itself, so checkKey reports no other service for it", (_what, key) => {
+    expect(checkKey("anthropic", key)).toMatchObject({ ok: false, service: null });
+    expect(checkKey("openai", key)).toEqual({ ok: true });
   });
 
   test("a key is read as it is cleaned: invisible characters around it change nothing", () => {
     const key = `sk-ant-api03-${alnum(40)}`;
     for (const around of ["\u200B", "\uFEFF", "\u00A0", "\u2800", "\uFE0F", " \n"]) {
-      expect(serviceOfKey(`${around}${key}${around}`), JSON.stringify(around)).toBe("anthropic");
-      expect(checkKey("anthropic", `${around}${key}${around}`)).toEqual({ ok: true });
+      expect(checkKey("anthropic", `${around}${key}${around}`), JSON.stringify(around)).toEqual({
+        ok: true,
+      });
+      expect(checkKey("openai", `${around}${key}${around}`), JSON.stringify(around)).toEqual({
+        ok: false,
+        service: "anthropic",
+      });
     }
   });
 

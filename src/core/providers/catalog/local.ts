@@ -106,30 +106,3 @@ export const LOCAL_MODELS: readonly LocalModel[] = [
     licence: "MIT",
   },
 ];
-
-/**
- * What each size of memory is offered, the default first, in GB: the
- * largest tier at or below this computer's memory applies, and the smallest
- * below 8 GB.
- */
-export const LOCAL_MODEL_TIERS: readonly { memoryGb: number; models: readonly string[] }[] = [
-  { memoryGb: 8, models: ["qwen3.5:4b", "qwen3.5:2b"] },
-  { memoryGb: 16, models: ["qwen3.5:4b", "qwen3.5:9b", "gemma4:12b"] },
-  // qwen3.5:9b leads from 32 GB; the 27B models don't fit once MLX's prefix cache is counted.
-  { memoryGb: 32, models: ["qwen3.5:9b", "qwen3.5:4b", "gemma4:26b-a4b"] },
-  {
-    memoryGb: 64,
-    models: ["qwen3.6:35b-a3b", "qwen3.8:27b", "gemma4:31b", "glm-4.7-flash"],
-  },
-];
-
-const GIB = 1024 ** 3;
-
-/** The models recommended for a computer with this much memory, the default first. */
-export function recommendedLocalModels(memoryBytes: number): LocalModel[] {
-  // A "16 GB" computer reports 16 GiB; a little less still counts, as the OS reserves some.
-  const gb = Math.round(memoryBytes / GIB);
-  const tier =
-    [...LOCAL_MODEL_TIERS].reverse().find((each) => each.memoryGb <= gb) ?? LOCAL_MODEL_TIERS[0];
-  return (tier?.models ?? []).flatMap((tag) => LOCAL_MODELS.filter((each) => each.tag === tag));
-}

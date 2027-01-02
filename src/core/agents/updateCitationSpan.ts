@@ -225,11 +225,3 @@ export function namedWordsCandidates(
         state.proseOffsets,
       );
 }
-
-/** The cited Block's prose before and after the words the program said its Update replaces. */
-export function namedWordsAffixes(
-  state: BlockRead,
-  target: UpdateCitationTarget,
-): { before: string; after: string } | null {
-  return namedWordsCandidates(state, target)[0] ?? null;
-}

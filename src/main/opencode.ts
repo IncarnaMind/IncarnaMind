@@ -17,7 +17,6 @@ import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 import {
   effectiveActionEffect,
-  inspectOpenCodePermissions,
   OPENCODE_UNASKED_MODE,
   type OpenCodeAgentSummary,
   type OpenCodePermissionEffect,
@@ -28,12 +27,10 @@ import {
   parseOpenCodeAgents,
   readAllOpenCodePermissionStates,
   readOpenCodePermissionState,
-  readOpenCodePermissions,
 } from "./opencodePermissions";
 
 export {
   effectiveActionEffect,
-  inspectOpenCodePermissions,
   OPENCODE_UNASKED_MODE,
   type OpenCodeAgentSummary,
   type OpenCodePermissionEffect,
@@ -44,7 +41,6 @@ export {
   parseOpenCodeAgents,
   readAllOpenCodePermissionStates,
   readOpenCodePermissionState,
-  readOpenCodePermissions,
 };
 
 /**

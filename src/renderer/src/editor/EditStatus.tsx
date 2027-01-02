@@ -1,10 +1,9 @@
 import { REFUSAL_WORDS } from "../../../shared/changeRefusals";
-import { ProblemLine } from "../components/ProblemLine";
 import { readinessAction, readinessAlso } from "../components/providers/ChatReadinessNotice";
 import { readinessKey, serviceName } from "../components/providers/shared";
 import { dismissEditProblem, type EditProblem } from "../editWithAi";
 import { providerErrorText, serviceSaidText } from "../errors";
-import { useLanguage, useT } from "../i18n";
+import type { useLanguage, useT } from "../i18n";
 import { turnOffLocalMode } from "../localMode";
 import { localModelSavedNow } from "../savedProviders";
 import { useAppStore } from "../store";
@@ -141,46 +140,4 @@ export function editProblemParts(
         role: "alert",
       };
   }
-}
-
-/**
- * The one line for why an Edit with AI gave no changes, with the one thing
- * that helps. `onRetry` is told as Try again asks for the edit again.
- */
-export function EditProblemLine({
-  mindId,
-  problem,
-  className = "composer-problem",
-  onRetry,
-}: {
-  mindId: string;
-  problem: EditProblem;
-  className?: string;
-  onRetry?(): void;
-}) {
-  const t = useT();
-  const language = useLanguage();
-  const openSettings = useAppStore((state) => state.openSettings);
-  const parts = editProblemParts(problem, t, language, openSettings, mindId, onRetry);
-  const close = {
-    label: t("edit.close"),
-    testId: "edit-problem-close",
-    onClick: () => dismissEditProblem(mindId),
-  };
-  const action = parts.action
-    ? { label: parts.action.label, onClick: () => parts.action?.run() }
-    : close;
-  const also = parts.also && { label: parts.also.label, onClick: () => parts.also?.run() };
-  return (
-    <ProblemLine
-      role={parts.role}
-      testId="edit-problem"
-      className={className}
-      serviceSaid={parts.serviceSaid}
-      action={action}
-      {...(also ? { also } : {})}
-    >
-      {parts.text}
-    </ProblemLine>
-  );
 }

@@ -25,8 +25,6 @@ const expected = (platform: NodeJS.Platform): string[] => [
   "IncarnaMind transcription: sherpa-onnx-node",
   "IncarnaMind transcription: sherpa-onnx-node/addon.js",
   "IncarnaMind speakers: sherpa-onnx-node",
-  ...(platform === "win32" ? [] : ["main process: @anthropic-ai/sandbox-runtime"]),
-  ...(platform === "linux" ? ["main process: sandbox-runtime's seccomp helper"] : []),
   ...(platform === "darwin"
     ? ["main process: the calendar helper", "main process: the call watcher"]
     : []),

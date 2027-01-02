@@ -256,6 +256,7 @@ export function conversationFilesCleanup(
       const owned = files?.owned?.() ?? [];
       const ids = owned.filter((each) => each.pairingId === pairingId).map((each) => each.id);
       if (!files || lifetime?.aborted || ids.length === 0) return;
+      await markPendingClearMany(files, ids, lifetime?.aborted, log);
       await files.clearMany(ids).catch((error: unknown) => {
         log?.warn("agents.conversationFiles.clearOnForgetFailed", {
           error: error instanceof Error ? error.name : "unknown",

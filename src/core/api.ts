@@ -92,7 +92,6 @@ export {
   type KeptCitationText,
   type LibrarySource,
   MAX_CITED_PAGES,
-  MOST_ASKED_QUOTES,
   type QuotedName,
   type QuotedPiece,
   type QuotedWords,

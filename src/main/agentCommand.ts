@@ -12,11 +12,11 @@ import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import type { OwnAiFailure } from "../core/adapters";
-import { stopProcessTree } from "../core/execution";
 import { pathFolders } from "./agentPlaces";
 import type { ProcessTreeHandle } from "./agentProcessTree";
 import { OutputTooLargeError, StalledError, UnreadableLineError } from "./agentStreamErrors";
 import type { KeptBytes } from "./keptBytes";
+import { stopProcessTree } from "./processControl";
 import { createLoginShellProcesses, type LoginShellOptions } from "./processes";
 import { type StallWatch, stallWatch } from "./stallWatch";
 
@@ -193,6 +193,8 @@ export async function drained(
   closed: Promise<unknown>,
   agent: string,
 ): Promise<void> {
+  child.stdout?.resume();
+  child.stderr?.resume();
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(true), STOP_WAIT_MS);
@@ -348,7 +350,8 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
     watch.end();
     signal.removeEventListener("abort", stop);
     stop();
-    await drained(child, closed, agent);
+    if (signal.aborted) void drained(child, closed, agent);
+    else await drained(child, closed, agent);
   }
 }
 
@@ -444,22 +447,22 @@ export function openPersistentJsonProcess(
 
   const close = (): Promise<void> => {
     if (closing !== null) return closing;
-    closing = (async () => {
-      const current = detachActive();
-      stdout.removeListener("data", onData);
-      kill();
-      await drained(child, closed, agent);
+    const current = detachActive();
+    stdout.removeListener("data", onData);
+    stdout.resume();
+    kill();
+    notifyDead();
+    if (current) {
+      current.reject(
+        current.turn.signal.aborted
+          ? current.turn.signal.reason
+          : new Error(`${agent} could not complete the request.`),
+      );
+    }
+    closing = drained(child, closed, agent).finally(() => {
       child.removeListener("error", onChildError);
       stdin.removeListener("error", onStdinError);
-      notifyDead();
-      if (current) {
-        current.reject(
-          current.turn.signal.aborted
-            ? current.turn.signal.reason
-            : new Error(`${agent} could not complete the request.`),
-        );
-      }
-    })();
+    });
     return closing;
   };
 

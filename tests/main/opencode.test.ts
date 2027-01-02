@@ -17,7 +17,6 @@ import {
   effectiveActionEffect,
   findOpenCode,
   hasOpenCodeSubstitution,
-  inspectOpenCodePermissions,
   isOpenCodeIsolatedConfig,
   isOpenCodeSealedPermissions,
   LOWEST_OPENCODE,
@@ -31,6 +30,7 @@ import {
   opencodeStatus,
   opencodeVersion,
   parseOpenCodeAgents,
+  readOpenCodePermissionState,
   verifyOpenCodeConfigIsolation,
   verifyOpenCodeSealedPermissions,
 } from "../../src/main/opencode";
@@ -600,7 +600,17 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
   });
 });
 
-describe("inspectOpenCodePermissions via debug agents --standalone", () => {
+describe("readOpenCodePermissionState via debug agents --standalone", () => {
+  const inspectOpenCodePermissions = async (
+    path: string,
+    cwd: string,
+    agentId: string,
+    version: string,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ) =>
+    (await readOpenCodePermissionState(path, cwd, agentId, version, signal, timeoutMs))?.mode ??
+    null;
   // protects=permissions inspection always runs `opencode debug agents --standalone` with OPENCODE_DISABLE_PROJECT_CONFIG=1 so port 49374 and planted folder configs are never touched; fails_when=--standalone is omitted or a planted opencode.json widens rules
   it("passes --standalone and OPENCODE_DISABLE_PROJECT_CONFIG=1, ignoring a planted opencode.json", async () => {
     const cwd = join(bin, "conv");

@@ -73,7 +73,6 @@ export const messages = {
   "library.preset.reports.description": "行业报告、项目进展和演示文稿。",
   "library.preset.research": "研究论文",
   "library.preset.research.description": "学术论文、实验和研究方法。",
-  "library.review.separator": "，",
   "library.save": "保存文件夹",
   "library.unsorted": "不在文件夹中",
 } satisfies Record<keyof typeof english, string>;

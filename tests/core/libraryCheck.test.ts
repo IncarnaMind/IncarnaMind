@@ -4,7 +4,6 @@
  * Through the core's public interface, with a scripted model and a stand-in for Python.
  */
 import { expect, onTestFinished, test } from "vitest";
-import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import { listsFor } from "../../src/core/answers/checks/checkSetup";
 import type { ClaimCheckAttributes, LibrarySource } from "../../src/core/api";
 import { libraryLists, libraryVersion } from "../../src/core/library/lists";
@@ -17,6 +16,7 @@ import { isCheckRun } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime, type FakeAnswer } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";

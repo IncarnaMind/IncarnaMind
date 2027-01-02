@@ -13,7 +13,6 @@ import {
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
 } from "../../src/core/agents/sheetParts";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
@@ -37,6 +36,7 @@ import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder } from "../helpers/core";
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";

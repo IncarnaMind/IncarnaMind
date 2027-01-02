@@ -244,6 +244,8 @@ export interface Done<T> {
   fileVersion?: number;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
+  /** Runs inside the final guarded turn right before delivery; returns a replacement result when already consumed. */
+  commit?: () => T | undefined;
   checkReport?: CheckReportUsage;
   /** A report of a shared check that leaves nothing to tell or ask its program (#4036). */
   nothingAsked?: boolean;

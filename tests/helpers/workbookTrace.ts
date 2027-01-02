@@ -4,15 +4,15 @@
  * formulas), each named by its row and column headings; and what-if, the
  * figure worked out again with one or more inputs changed, in memory.
  */
-import { MAX_INPUTS_PER_FIGURE } from "../../shared/calculatedFigures";
+
 import {
   cellIndex,
   nameFormula,
   type WorkbookCell,
   type WorkbookModel,
   type WorkbookSheet,
-} from "./model";
-import { cellName } from "./parse";
+} from "../../src/core/workbooks/model";
+import { cellName } from "../../src/core/workbooks/parse";
 import {
   type CellProblem,
   cellsIn,
@@ -24,8 +24,9 @@ import {
   recalculate,
   untrustedOf,
   type WorkbookEngine,
-} from "./recalculate";
-import { isError, type Scalar } from "./values";
+} from "../../src/core/workbooks/recalculate";
+import { isError, type Scalar } from "../../src/core/workbooks/values";
+import { MAX_INPUTS_PER_FIGURE } from "../../src/shared/calculatedFigures";
 
 /** The most formula steps a chain lists, nearest the figure first. */
 export const MAX_CHAIN_STEPS = 40;

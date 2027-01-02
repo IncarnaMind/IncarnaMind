@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { AnalysisRuntime, OwnAiRunner } from "../../src/core/adapters";
-import { FAKE_PYTHON } from "../../src/core/analysis/fake";
 import type { NoteTurnEvent } from "../../src/core/api";
 import {
   type AnalysisJob,
@@ -11,6 +10,7 @@ import {
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { FAKE_PYTHON } from "../helpers/fakeAnalysis";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";

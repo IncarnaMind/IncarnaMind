@@ -5,11 +5,11 @@
  * a column summed.
  */
 import { beforeAll, describe, expect, test } from "vitest";
-import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFakeAnalysisRuntime } from "../helpers/fakeAnalysis";
 import { structured } from "../helpers/handedFiles";
 import { xlsxOf } from "../helpers/office";
 

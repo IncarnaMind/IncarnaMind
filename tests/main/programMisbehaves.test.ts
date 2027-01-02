@@ -29,7 +29,7 @@ vi.mock("../../src/main/ownAiWorkingTime", async (original) =>
 vi.mock("../../src/core/agents/ownCheckClock", async () =>
   (await import("../helpers/aiProgram/mocks")).checkClock(),
 );
-vi.mock("../../src/core/execution", async (original) =>
+vi.mock("../../src/main/processControl", async (original) =>
   (await import("../helpers/aiProgram/mocks")).execution(original as never),
 );
 

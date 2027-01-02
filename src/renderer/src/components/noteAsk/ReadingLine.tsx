@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   NoteReadDocument,
   NoteTurnReading,
@@ -10,6 +10,69 @@ import { useAppStore } from "../../store";
 import { ChevronRightLineIcon } from "../icons";
 
 type Translate = ReturnType<typeof useT>;
+
+const VIRTUAL_THRESHOLD = 40;
+const VIRTUAL_ROW_PX = 22;
+const VIRTUAL_VIEWPORT_PX = 280;
+const VIRTUAL_OVERSCAN = 6;
+
+const openReadingDocument = (documentId: string) => {
+  void useAppStore
+    .getState()
+    .openDocument({ documentId })
+    .catch(useAppStore.getState().reportError);
+};
+
+const ReadingDocRow = memo(function ReadingDocRow({
+  documentId,
+  name,
+  canOpen,
+  viaCode,
+  openTitle,
+  viaCodeLabel,
+}: {
+  documentId: string;
+  name: string;
+  canOpen: boolean;
+  viaCode: boolean;
+  openTitle: string;
+  viaCodeLabel: string;
+}) {
+  return (
+    <li className="note-column-reading-item">
+      {canOpen ? (
+        <button
+          type="button"
+          data-testid="note-column-reading-doc"
+          data-document-id={documentId}
+          title={openTitle}
+          onClick={() => openReadingDocument(documentId)}
+          className="note-column-reading-doc"
+        >
+          <span className="truncate">{name}</span>
+        </button>
+      ) : (
+        <span className="note-column-reading-doc-plain truncate">{name}</span>
+      )}
+      {viaCode && <span className="note-column-reading-meta">{viaCodeLabel}</span>}
+    </li>
+  );
+});
+
+const ReadingUnreadableRow = memo(function ReadingUnreadableRow({
+  name,
+  reasonLabel,
+}: {
+  name: string;
+  reasonLabel: string;
+}) {
+  return (
+    <li className="note-column-reading-item">
+      <span className="note-column-reading-doc-plain truncate">{name}</span>
+      <span className="note-column-reading-meta">{reasonLabel}</span>
+    </li>
+  );
+});
 
 function readingSummary(reading: NoteTurnReading, t: Translate): string {
   if (reading.kind === "unknown") return t("noteColumn.reading.unknown");
@@ -116,17 +179,134 @@ function readingGroups(reading: NoteTurnReading, t: Translate): ReadingGroup[] {
   return groups;
 }
 
+type FlatRow =
+  | { kind: "group"; key: string; groupKey: string; label: string }
+  | { kind: "doc"; key: string; doc: NoteReadDocument }
+  | { kind: "unreadable"; key: string; doc: NoteUnreadableDocument };
+
+const ReadingDocumentList = memo(function ReadingDocumentList({
+  listId,
+  groups,
+}: {
+  listId: string;
+  groups: readonly ReadingGroup[];
+}) {
+  const t = useT();
+  const liveDocs = useAppStore((state) => state.documents);
+  const liveIds = useMemo(() => new Set(liveDocs.map((doc) => doc.id)), [liveDocs]);
+  const viaCodeLabel = t("noteColumn.reading.viaCode");
+  const flatRows = useMemo<FlatRow[]>(() => {
+    const out: FlatRow[] = [];
+    for (const group of groups) {
+      out.push({ kind: "group", key: `g:${group.key}`, groupKey: group.key, label: group.label });
+      for (const doc of group.docs ?? []) {
+        out.push({ kind: "doc", key: `d:${group.key}:${doc.documentId}`, doc });
+      }
+      for (const doc of group.unreadable ?? []) {
+        out.push({ kind: "unreadable", key: `u:${group.key}:${doc.documentId}`, doc });
+      }
+    }
+    return out;
+  }, [groups]);
+  const [scrollTop, setScrollTop] = useState(0);
+  const virtual = flatRows.length > VIRTUAL_THRESHOLD;
+
+  if (virtual) {
+    const start = Math.max(0, Math.floor(scrollTop / VIRTUAL_ROW_PX) - VIRTUAL_OVERSCAN);
+    const visibleCount = Math.ceil(VIRTUAL_VIEWPORT_PX / VIRTUAL_ROW_PX) + VIRTUAL_OVERSCAN * 2;
+    const end = Math.min(flatRows.length, start + visibleCount);
+    const topPad = start * VIRTUAL_ROW_PX;
+    const bottomPad = Math.max(0, (flatRows.length - end) * VIRTUAL_ROW_PX);
+    return (
+      <div
+        id={listId}
+        data-testid="note-column-reading-list"
+        data-virtual=""
+        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+        className="note-column-reading-list note-column-reading-list--virtual thin-scrollbar"
+      >
+        <ul className="note-column-reading-items">
+          {topPad > 0 && <li aria-hidden="true" style={{ height: topPad }} />}
+          {flatRows.slice(start, end).map((row) => {
+            if (row.kind === "group") {
+              return (
+                <li key={row.key} className="note-column-reading-group" data-group={row.groupKey}>
+                  <div className="note-column-reading-group-label">{row.label}</div>
+                </li>
+              );
+            }
+            if (row.kind === "doc") {
+              return (
+                <ReadingDocRow
+                  key={row.key}
+                  documentId={row.doc.documentId}
+                  name={row.doc.name}
+                  canOpen={liveIds.has(row.doc.documentId)}
+                  viaCode={row.doc.via === "code"}
+                  openTitle={t("noteColumn.reading.openDocument", { name: row.doc.name })}
+                  viaCodeLabel={viaCodeLabel}
+                />
+              );
+            }
+            return (
+              <ReadingUnreadableRow
+                key={row.key}
+                name={row.doc.name}
+                reasonLabel={t(`noteColumn.reading.reason.${row.doc.reason}`)}
+              />
+            );
+          })}
+          {bottomPad > 0 && <li aria-hidden="true" style={{ height: bottomPad }} />}
+        </ul>
+      </div>
+    );
+  }
+
+  return (
+    <div id={listId} data-testid="note-column-reading-list" className="note-column-reading-list">
+      {groups.map((group) => (
+        <div key={group.key} className="note-column-reading-group" data-group={group.key}>
+          <div className="note-column-reading-group-label">{group.label}</div>
+          <ul className="note-column-reading-items">
+            {group.docs?.map((doc) => (
+              <ReadingDocRow
+                key={doc.documentId}
+                documentId={doc.documentId}
+                name={doc.name}
+                canOpen={liveIds.has(doc.documentId)}
+                viaCode={doc.via === "code"}
+                openTitle={t("noteColumn.reading.openDocument", { name: doc.name })}
+                viaCodeLabel={viaCodeLabel}
+              />
+            ))}
+            {group.unreadable?.map((doc) => (
+              <ReadingUnreadableRow
+                key={doc.documentId}
+                name={doc.name}
+                reasonLabel={t(`noteColumn.reading.reason.${doc.reason}`)}
+              />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+});
+
 /**
  * One short line under a reply saying how many Documents were read in full and how many were left
  * out, expanding on press to name the unread ones first (#3977).
  */
-export function ReadingLine({ reading }: { reading: NoteTurnReading | null | undefined }) {
+export const ReadingLine = memo(function ReadingLine({
+  reading,
+}: {
+  reading: NoteTurnReading | null | undefined;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const liveDocs = useAppStore((state) => state.documents);
 
   useEffect(() => {
     if (!open) return;
@@ -143,6 +323,9 @@ export function ReadingLine({ reading }: { reading: NoteTurnReading | null | und
     return () => node.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
+  const groups = useMemo(() => (reading ? readingGroups(reading, t) : []), [reading, t]);
+  const summary = useMemo(() => (reading ? readingSummary(reading, t) : ""), [reading, t]);
+
   if (!reading || !shouldShowReadingLine(reading)) return null;
 
   const incomplete =
@@ -151,9 +334,7 @@ export function ReadingLine({ reading }: { reading: NoteTurnReading | null | und
       reading.kind !== "unknown" &&
       (reading.total ?? 0) === 0 &&
       (reading.unreadable?.length ?? 0) > 0);
-  const groups = readingGroups(reading, t);
   const hasDetails = groups.length > 0;
-  const liveIds = new Set(liveDocs.map((doc) => doc.id));
 
   return (
     <div
@@ -172,7 +353,7 @@ export function ReadingLine({ reading }: { reading: NoteTurnReading | null | und
           onClick={() => setOpen((was) => !was)}
           className="answer-steps-line note-column-reading-toggle"
         >
-          <span className="note-column-reading-text">{readingSummary(reading, t)}</span>
+          <span className="note-column-reading-text">{summary}</span>
           <ChevronRightLineIcon
             className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
             aria-hidden="true"
@@ -180,63 +361,10 @@ export function ReadingLine({ reading }: { reading: NoteTurnReading | null | und
         </button>
       ) : (
         <span className="answer-steps-line note-column-reading-toggle">
-          <span className="note-column-reading-text">{readingSummary(reading, t)}</span>
+          <span className="note-column-reading-text">{summary}</span>
         </span>
       )}
-      {open && hasDetails && (
-        <div
-          id={listId}
-          data-testid="note-column-reading-list"
-          className="note-column-reading-list"
-        >
-          {groups.map((group) => (
-            <div key={group.key} className="note-column-reading-group" data-group={group.key}>
-              <div className="note-column-reading-group-label">{group.label}</div>
-              <ul className="note-column-reading-items">
-                {group.docs?.map((doc) => {
-                  const canOpen = liveIds.has(doc.documentId);
-                  return (
-                    <li key={doc.documentId} className="note-column-reading-item">
-                      {canOpen ? (
-                        <button
-                          type="button"
-                          data-testid="note-column-reading-doc"
-                          data-document-id={doc.documentId}
-                          title={t("noteColumn.reading.openDocument", { name: doc.name })}
-                          onClick={() =>
-                            void useAppStore
-                              .getState()
-                              .openDocument({ documentId: doc.documentId })
-                              .catch(useAppStore.getState().reportError)
-                          }
-                          className="note-column-reading-doc"
-                        >
-                          <span className="truncate">{doc.name}</span>
-                        </button>
-                      ) : (
-                        <span className="note-column-reading-doc-plain truncate">{doc.name}</span>
-                      )}
-                      {doc.via === "code" && (
-                        <span className="note-column-reading-meta">
-                          {t("noteColumn.reading.viaCode")}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-                {group.unreadable?.map((doc) => (
-                  <li key={doc.documentId} className="note-column-reading-item">
-                    <span className="note-column-reading-doc-plain truncate">{doc.name}</span>
-                    <span className="note-column-reading-meta">
-                      {t(`noteColumn.reading.reason.${doc.reason}`)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
+      {open && hasDetails && <ReadingDocumentList listId={listId} groups={groups} />}
     </div>
   );
-}
+});
