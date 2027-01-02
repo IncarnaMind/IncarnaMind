@@ -207,6 +207,7 @@ describe("PDF first-page picture queue rules", () => {
     // Abort doc-2 while still queued: it resolves immediately and never calls openPdf.
     ac2.abort();
     expect(await p2).toBeNull();
+    await Promise.resolve();
     expect(opened).toEqual(["doc-1"]);
 
     // Abort doc-1 while in flight: destroys its loading task and does not cache null.
@@ -221,6 +222,45 @@ describe("PDF first-page picture queue rules", () => {
     expect(opened).toEqual(["doc-1", "doc-3"]);
     expect(peak).toBe(1);
     expect(revoked).toEqual([]);
+  });
+
+  test("an aborted load whose pdf.js task.promise never settles after destroy() does not stall later cards", async () => {
+    const destroyed: string[] = [];
+    const deps: FirstPagePictureDeps = {
+      loadPdfJs: async () => ({}) as PdfJs,
+      openPdf: (_pdfjs, documentId) => {
+        if (documentId === "stalled") {
+          return {
+            promise: new Promise(() => {}),
+            destroy: vi.fn(async () => {
+              destroyed.push(documentId);
+            }),
+          } as unknown as PDFDocumentLoadingTask;
+        }
+        return fakeTask([
+          fakePage(1, [
+            { str: "Enough characters to pass the forty character threshold here.", y: 700 },
+          ]),
+        ]);
+      },
+      renderPage: async () => "blob:after-stall",
+      revokeObjectURL: () => {},
+    };
+
+    const queue = createFirstPagePictureQueue(deps);
+    const ac = new AbortController();
+    const first = queue.request("stalled", "h1", 240, ac.signal);
+    const next = queue.request("next", "h2", 240);
+
+    // Let pump start loading "stalled", then abort it while task.promise never resolves.
+    await Promise.resolve();
+    await Promise.resolve();
+    ac.abort();
+
+    expect(await first).toBeNull();
+    expect(await next).toBe("blob:after-stall");
+    expect(destroyed).toContain("stalled");
+    expect(queue.peek("stalled", "h1")).toBeUndefined();
   });
 
   test("enforces memory-only LRU cap (120 default), revokes evicted URLs, and redraws on contentHash change", async () => {

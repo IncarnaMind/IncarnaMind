@@ -6,6 +6,34 @@ export const MAX_CACHED_PICTURES = 120;
 const MIN_VISIBLE_CHARS = 40;
 const CARD_TOP_RATIO = 0.55;
 const MAX_SCAN_PAGES = 4;
+const ABORTED = Symbol("aborted");
+
+/** Resolves to `ABORTED` as soon as `signal` fires, even if `promise` never settles after destroy. */
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | typeof ABORTED> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    void promise.catch(() => {});
+    return Promise.resolve(ABORTED);
+  }
+  return new Promise<T | typeof ABORTED>((resolve, reject) => {
+    const onAbort = () => {
+      void promise.catch(() => {});
+      resolve(ABORTED);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) resolve(ABORTED);
+        else reject(error);
+      },
+    );
+  });
+}
 
 interface CacheEntry {
   url: string | null;
@@ -153,16 +181,25 @@ export function createFirstPagePictureQueue(
     };
     job.signal?.addEventListener("abort", destroyTask, { once: true });
     try {
-      const pdfjs = await deps.loadPdfJs();
-      if (job.signal?.aborted) return null;
+      const pdfjs = await raceAbort(deps.loadPdfJs(), job.signal);
+      if (pdfjs === ABORTED || job.signal?.aborted) return null;
       task = deps.openPdf(pdfjs, job.documentId, documentPreviewUrl(job.documentId));
-      const pdf = await task.promise;
-      if (job.signal?.aborted) return null;
-      const page = await pickPreviewPage(pdf, job.signal);
-      if (!page || job.signal?.aborted) return null;
-      const url = await deps.renderPage(page, job.width, job.signal);
-      if (job.signal?.aborted) {
-        if (url) deps.revokeObjectURL(url);
+      const pdf = await raceAbort(task.promise, job.signal);
+      if (pdf === ABORTED || job.signal?.aborted) return null;
+      const page = await raceAbort(pickPreviewPage(pdf, job.signal), job.signal);
+      if (page === ABORTED || !page || job.signal?.aborted) return null;
+      const renderPromise = deps.renderPage(page, job.width, job.signal);
+      const url = await raceAbort(renderPromise, job.signal);
+      if (url === ABORTED || job.signal?.aborted) {
+        if (url !== ABORTED && url) deps.revokeObjectURL(url);
+        else {
+          void renderPromise.then(
+            (lateUrl) => {
+              if (lateUrl) deps.revokeObjectURL(lateUrl);
+            },
+            () => {},
+          );
+        }
         return null;
       }
       store(job.key, job.documentId, url);
