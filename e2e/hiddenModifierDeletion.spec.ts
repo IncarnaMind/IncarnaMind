@@ -307,7 +307,7 @@ for (const language of ["en", "zh-CN"] as const)
           for (const [key, edge] of keys) {
             await reset(window, id, original, expected);
             await clickEdge(window, edge, words, place.endsWith("-tail"));
-            if (key !== "Meta+Delete" && key !== "Control+k")
+            if (key !== "Control+k")
               await window.keyboard.press(edge === "start" ? "Backspace" : "Delete");
             await window.waitForTimeout(300);
             const plain = await savedCompositionNote(window, id);
@@ -355,7 +355,6 @@ for (const language of ["en", "zh-CN"] as const)
             const besidePicture =
               ((place === "picture" && edge === "start") ||
                 (place === "picture-after" && edge === "end")) &&
-              key !== "Meta+Delete" &&
               key !== "Control+k";
             if (besidePicture) {
               const selected = await editor.evaluate((dom) => {
@@ -564,10 +563,19 @@ test("ordinary boundary controls on macOS", async () => {
         });
         const before = await savedCompositionNote(window, id);
         await window.keyboard.press(key);
-        const after = await savedCompositionNote(window, id);
-        console.log("ORDINARY_BOUNDARY", JSON.stringify({ language, place, key, before, after }));
+        const after = (await savedCompositionNote(window, id)) as {
+          content?: { type?: string; content?: unknown[] }[];
+        };
         for (const text of [words.shown, "Before the change.", "After the change."])
           expect(JSON.stringify(after)).toContain(text);
+        if (place === "paragraph") {
+          expect(after.content).toHaveLength(2);
+          expect(JSON.stringify(after.content?.[1])).toContain(`${words.shown}After the change.`);
+        } else {
+          const items = after.content?.[0]?.content as { content?: unknown[] }[] | undefined;
+          expect(items).toHaveLength(2);
+          expect(items?.[1]?.content).toHaveLength(2);
+        }
         await window.keyboard.press("ControlOrMeta+z");
         await expect.poll(() => savedCompositionNote(window, id)).toEqual(before);
       }

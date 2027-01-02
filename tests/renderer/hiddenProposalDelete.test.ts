@@ -26,7 +26,10 @@ import {
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
 import { findMatches } from "../../src/renderer/src/editor/findInMindMatch";
 import { replaceMatches } from "../../src/renderer/src/editor/findInMindReplace";
-import { applyTargetRangeDelete } from "../../src/renderer/src/editor/hiddenProposalBeforeInput";
+import {
+  applyTargetRangeDelete,
+  visibleDeleteKeyDir,
+} from "../../src/renderer/src/editor/hiddenProposalBeforeInput";
 import {
   ProposalReview,
   proposalReviewKey,
@@ -612,6 +615,137 @@ describe("hidden Proposal zero-width editing table", () => {
       plugin.props.handleKeyDown.call(plugin, editor.view, event as unknown as KeyboardEvent),
     ).toBe(false);
     expect(allText(editor)).toContain(oldText);
+  });
+
+  it("maps modified edge-deletion keys only at visible edges and leaves shortcuts alone", () => {
+    const oldText = "Old original words.";
+    const shown = "New replacement words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const keyEvent = (
+      key: string,
+      mods: {
+        altKey?: boolean;
+        ctrlKey?: boolean;
+        metaKey?: boolean;
+        shiftKey?: boolean;
+        code?: string;
+      } = {},
+    ) =>
+      ({
+        key,
+        code: mods.code ?? "",
+        altKey: mods.altKey ?? false,
+        ctrlKey: mods.ctrlKey ?? false,
+        metaKey: mods.metaKey ?? false,
+        shiftKey: mods.shiftKey ?? false,
+      }) as KeyboardEvent;
+
+    for (const oldSide of ["before", "after"] as const) {
+      const { editor } = openFixture((blocks) => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+        const text = new Y.XmlText();
+        const oldAt = oldSide === "before" ? 0 : shown.length;
+        const shownAt = oldSide === "before" ? oldText.length : 0;
+        text.insert(0, oldSide === "before" ? oldText + shown : shown + oldText);
+        text.format(oldAt, oldText.length, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.format(shownAt, shown.length, {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        paragraph.insert(0, [text]);
+        blocks.insert(0, [paragraph]);
+      });
+      const hidden = hiddenProposalRanges(editor.state);
+      const block = findBlock(editor, 0);
+      const shownStart = block.start + (oldSide === "before" ? oldText.length : 0);
+
+      setPos(editor, shownStart);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { altKey: true }), true),
+      ).toBe(-1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { altKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { metaKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { ctrlKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("Backspace", { metaKey: true, shiftKey: true }),
+          true,
+        ),
+      ).toBeNull();
+
+      setPos(editor, shownStart + shown.length);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { altKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { metaKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("Backspace", { ctrlKey: true, altKey: true }),
+          true,
+        ),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("∂", { altKey: true, code: "KeyD" }),
+          true,
+        ),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { ctrlKey: true }), false),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { metaKey: true }), false),
+      ).toBeNull();
+
+      setPos(editor, shownStart + "New ".length);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { altKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { altKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { metaKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { ctrlKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("∂", { altKey: true, code: "KeyD" }),
+          true,
+        ),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), false),
+      ).toBe(-1);
+    }
   });
 
   const checkMappedBoundary = (
