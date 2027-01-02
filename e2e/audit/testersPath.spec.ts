@@ -208,7 +208,7 @@ async function runFullMainPath(options: {
     // Pick a realistic non-meeting work area by visible label.
     await pointAndClick(
       window,
-      window.getByRole("button", { name: new RegExp(say(language, "setupPage.work.reports")) }),
+      window.getByText(say(language, "setupPage.work.reports"), { exact: true }),
     );
     const continueBtn = window.getByRole("button", {
       name: new RegExp(
