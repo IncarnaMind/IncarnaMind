@@ -61,6 +61,8 @@
 
 点击“连接”。Claude 会打开并显示 IncarnaMind：点击“安装”，然后新建一个对话。所有 Claude 套餐都可用，包括免费版。
 
+在这个应用里，除非你点名 IncarnaMind，Claude 会把做好的东西放进它自己的文档和页面。所以请说清楚放在哪里：“在 IncarnaMind 里写一篇三季度供应商报告”会生成笔记，“在 IncarnaMind 里做一个……网页”会生成页面。“根据我的 IncarnaMind 文库”只说明从哪里读。想让它自动这样做，在“设置 → AI”中点击该连接旁的“复制这句话”，粘贴到 Claude 的“Settings → Your Claude → Instructions”里。
+
 Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急，退出 IncarnaMind 也不会丢失。如果 Claude 提示找不到文件，在“设置 → AI”中点击该连接旁的“在 Claude 中重新打开安装”。
 
 <a id="claude-code"></a>

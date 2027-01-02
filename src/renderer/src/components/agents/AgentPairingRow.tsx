@@ -27,7 +27,7 @@ import {
   PairingReadsLines,
   usePairingFolders,
 } from "./PairingFolders";
-import { PairingMissingLine, PairingRepairLine } from "./PairingProgramLines";
+import { PairingKeepHereLine, PairingMissingLine, PairingRepairLine } from "./PairingProgramLines";
 import { ProposeChoice } from "./ProposeChoice";
 
 /** What setting this agent up just did, shown under it until the page goes. */
@@ -248,6 +248,7 @@ export function AgentPairingRow({
               {t("agents.pairing.skill", { agent: pairingInSentence(pairing, t) })}
             </span>
           )}
+          {pairing.client === "claude-desktop" && folderState.propose && <PairingKeepHereLine />}
           {sealedCheckBlocked === "managed-settings" && (
             <span data-testid="agent-pairing-managed-settings" className="block">
               {t("agents.connect.background.managedSettings", {

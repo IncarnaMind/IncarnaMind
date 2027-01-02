@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { AgentPairing } from "../../../../core/api";
+import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -63,6 +65,35 @@ export function PairingMissingLine({
           </a>
         </>
       )}
+    </span>
+  );
+}
+
+/**
+ * Claude's desktop app never passes our instructions to the model, so only a line in the User's own
+ * Claude settings makes it keep what it writes here unasked (#4047).
+ */
+export function PairingKeepHereLine() {
+  const t = useT();
+  const reportError = useAppStore((state) => state.reportError);
+  const [copied, setCopied] = useState(false);
+  return (
+    <span data-testid="agent-pairing-keep-here" className="block">
+      {t("agents.pairing.keepHere")}
+      <span aria-hidden="true"> · </span>
+      <button
+        type="button"
+        data-testid="agent-pairing-keep-here-copy"
+        onClick={() =>
+          writeClipboardText(t("agents.pairing.keepHere.line")).then(
+            () => setCopied(true),
+            reportError,
+          )
+        }
+        className={LINK}
+      >
+        {copied ? t("agents.pairing.copied") : t("agents.pairing.keepHere.copy")}
+      </button>
     </span>
   );
 }
