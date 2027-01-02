@@ -251,7 +251,7 @@ dialog.showMessageBoxSync = (options) => {
     const pause = new Int32Array(new SharedArrayBuffer(4));
     while (!existsSync(join(folder, "dismiss-problem"))) Atomics.wait(pause, 0, 0, 5);
   }
-  return 0;
+  return process.env.INCARNAMIND_TEST_UPDATE_PROBLEM_ACTION === "download" ? 1 : 0;
 };
 const relaunch = app.relaunch.bind(app);
 app.relaunch = (options) => {

@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
   folder: "",
   data: "",
   requests: [] as RequestOptions[],
+  onBeforeSendHeaders: vi.fn(),
 }));
 
 vi.mock("electron-updater", async () => {
@@ -20,7 +21,11 @@ vi.mock("electron-updater", async () => {
   const { UpdaterAppFixture } = await import("../helpers/updaterSdk");
   const app = new UpdaterAppFixture(fixture.folder);
   fixture.data = app.userDataPath;
-  return { autoUpdater: new NsisUpdater(null, app) };
+  const updater = new NsisUpdater(null, app);
+  Object.defineProperty(updater, "netSession", {
+    value: { webRequest: { onBeforeSendHeaders: fixture.onBeforeSendHeaders } },
+  });
+  return { autoUpdater: updater };
 });
 
 const FEED = `<?xml version="1.0" encoding="utf-8"?>
@@ -58,6 +63,7 @@ function fakeTransport() {
 beforeEach(() => {
   vi.resetModules();
   fixture.requests = [];
+  fixture.onBeforeSendHeaders.mockReset();
   fixture.folder = mkdtempSync(join(tmpdir(), "incarnamind-update-check-"));
   mkdirSync(join(fixture.folder, "data"));
   writeFileSync(
@@ -96,6 +102,52 @@ test("the update check reads a version without sending an install identifier", a
   );
   expect(sent).not.toContain("x-user-staging-id");
   expect(existsSync(join(fixture.data, ".updaterId"))).toBe(false);
+});
+
+test("the update check disables differential downloads so no installed version goes out in a blockmap URL", async () => {
+  const { autoUpdater } = await import("../../src/main/autoUpdater");
+  expect(autoUpdater.disableDifferentialDownload).toBe(true);
+});
+
+test("loading autoUpdater attaches Accept-Language stripping to its netSession when present", async () => {
+  await import("../../src/main/autoUpdater");
+  expect(fixture.onBeforeSendHeaders).toHaveBeenCalledOnce();
+});
+
+test("update session strips Accept-Language headers before requests leave", async () => {
+  const { stripUpdateSessionHeaders } = await import("../../src/main/autoUpdater");
+  let handler:
+    | ((
+        details: { requestHeaders: Record<string, string> },
+        callback: (res: { requestHeaders?: Record<string, string> }) => void,
+      ) => void)
+    | undefined;
+  stripUpdateSessionHeaders({
+    webRequest: {
+      onBeforeSendHeaders: (listener: typeof handler) => {
+        handler = listener;
+      },
+    } as unknown as Electron.WebRequest,
+  });
+  expect(handler).toBeTypeOf("function");
+  let sent: Record<string, string> | undefined;
+  handler?.(
+    {
+      requestHeaders: {
+        "User-Agent": "electron-builder",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "accept-language": "en-US",
+        Accept: "*/*",
+      },
+    },
+    (result) => {
+      sent = result.requestHeaders;
+    },
+  );
+  expect(sent).toEqual({
+    "User-Agent": "electron-builder",
+    Accept: "*/*",
+  });
 });
 
 test.each(["stagingUserIdPromise", "computeFinalHeaders"] as const)(

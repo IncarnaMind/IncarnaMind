@@ -217,6 +217,7 @@ function start(
   options: {
     language?: "en" | "zh-CN";
     repairAction?: "download" | "quit";
+    problemAction?: "reopen" | "download";
     ownerRenameProbe?: boolean;
     args?: readonly string[];
   } = {},
@@ -252,6 +253,7 @@ function start(
       INCARNAMIND_TEST_UPDATE_NEXT_PORT: String(nextPort),
       INCARNAMIND_TEST_UPDATE_LANGUAGE: options.language ?? "en",
       INCARNAMIND_TEST_UPDATE_REPAIR_ACTION: options.repairAction ?? "quit",
+      INCARNAMIND_TEST_UPDATE_PROBLEM_ACTION: options.problemAction ?? "reopen",
       ...(options.ownerRenameProbe && { INCARNAMIND_TEST_OWNER_RENAME_LOG: "1" }),
       APPIMAGE: process.platform === "linux" ? mainExecutable() : "",
       ...(generation === "old-with-hint" && { APPIMAGE_SILENT_INSTALL: "true" }),
@@ -645,6 +647,7 @@ for (const scenario of ["base-error", "squirrel-error"] as const) {
       test.setTimeout(120_000);
       const old = start(scenario, true, "old", {
         language,
+        problemAction: scenario === "base-error" ? "download" : "reopen",
         ownerRenameProbe: process.platform === "win32",
       });
       const port = await devToolsPort(old);
@@ -674,7 +677,10 @@ for (const scenario of ["base-error", "squirrel-error"] as const) {
               language === "en"
                 ? "IncarnaMind will reopen when you close this message. You can install the update later."
                 : "关闭此提示后，IncarnaMind 会重新打开。之后可以再安装更新。",
-            buttons: [language === "en" ? "Reopen IncarnaMind" : "重新打开 IncarnaMind"],
+            buttons:
+              language === "en"
+                ? ["Reopen IncarnaMind", "Download update"]
+                : ["重新打开 IncarnaMind", "下载更新"],
           }),
         }),
       ]);
@@ -713,6 +719,15 @@ for (const scenario of ["base-error", "squirrel-error"] as const) {
         expect(recorded.filter((entry) => entry.kind === "relaunch")).toHaveLength(1);
         expect(recorded.filter((entry) => entry.kind === "startup-problem")).toEqual([]);
         expect(recorded.filter((entry) => entry.kind === "problem")).toHaveLength(1);
+        expect(recorded.filter((entry) => entry.kind === "external-open")).toEqual(
+          scenario === "base-error"
+            ? [
+                expect.objectContaining({
+                  url: `https://github.com/IncarnaMind/IncarnaMind/releases/tag/v${apps.updatedVersion}`,
+                }),
+              ]
+            : [],
+        );
         const recoveryArgs = recorded.find((entry) => entry.kind === "relaunch")?.options?.args;
         if (!recoveryArgs?.length)
           throw new Error("The failed install did not name its recovery start.");
@@ -801,7 +816,10 @@ for (const language of ["en", "zh-CN"] as const) {
         visibleWindows: 0,
         options: expect.objectContaining({
           message: language === "en" ? "The update couldn’t be installed" : "未能安装更新",
-          buttons: [language === "en" ? "Reopen IncarnaMind" : "重新打开 IncarnaMind"],
+          buttons:
+            language === "en"
+              ? ["Reopen IncarnaMind", "Download update"]
+              : ["重新打开 IncarnaMind", "下载更新"],
         }),
       }),
     ]);
