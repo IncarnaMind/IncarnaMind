@@ -7,7 +7,9 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import type { CheckItem } from "../../../core/api";
 import { useViewerHandle } from "../commands/handles";
+import { useTabPlace } from "../components/tabs/tabItems";
 import { core } from "../core";
+import { clearPendingClaimInMind, requestOpenClaimInMind } from "../editor/showClaimCard";
 import { translateNow } from "../i18n";
 import { openCardOf } from "../itemCard";
 import { itemKey } from "../itemCheck";
@@ -42,15 +44,21 @@ async function checkIfWaiting(mindId: string): Promise<void> {
 export function useEditAsNote(
   item: CheckItem,
   version: string | null,
-  { name, onOpened, check = false }: { name: string; onOpened(): void; check?: boolean },
-): { run(): void; working: boolean } | null {
+  {
+    name,
+    onOpened,
+    check = false,
+    registerHandle = true,
+  }: { name: string; onOpened(): void; check?: boolean; registerHandle?: boolean },
+): { run(checkId?: string): void; working: boolean } | null {
   const [working, setWorking] = useState(false);
+  const tabId = useTabPlace()?.tabId;
   const file: FileItem | null =
     item.kind === "file" && version !== null ? { ...item, contentHash: version } : null;
-  const latest = useRef({ file, item, name, onOpened, check });
-  latest.current = { file, item, name, onOpened, check };
+  const latest = useRef({ file, item, name, onOpened, check, tabId });
+  latest.current = { file, item, name, onOpened, check, tabId };
 
-  const run = useCallback(() => {
+  const run = useCallback((checkId?: string) => {
     const now = latest.current;
     const { file: checked } = now;
     if (!checked) return;
@@ -71,11 +79,15 @@ export function useEditAsNote(
         if (made.kind === "refused") {
           report(new Error(translateNow(refusalKey(made.refusal), { name: now.name })));
         } else if (made.kind === "changed") {
+          now.onOpened();
           useChangedFiles.setState({ [key]: true });
           openCardOf(now.item);
         } else {
           now.onOpened();
-          const shown = await store.showNewMind(made.mind);
+          const targetCheck = typeof checkId === "string" && checkId !== "" ? checkId : undefined;
+          if (targetCheck) requestOpenClaimInMind(made.mind.id, targetCheck);
+          const shown = await store.showNewMind(made.mind, undefined, now.tabId);
+          if (!shown && targetCheck) clearPendingClaimInMind(made.mind.id);
           if (shown && now.check) await checkIfWaiting(made.mind.id);
         }
       } catch (error) {
@@ -89,7 +101,10 @@ export function useEditAsNote(
   const offered = file !== null;
   useViewerHandle(
     check ? "checkAsNote" : "editAsNote",
-    useMemo(() => (offered && !working ? { run } : null), [offered, working, run]),
+    useMemo(
+      () => (registerHandle && offered && !working ? { run: () => run() } : null),
+      [registerHandle, offered, working, run],
+    ),
   );
   return offered ? { run, working } : null;
 }

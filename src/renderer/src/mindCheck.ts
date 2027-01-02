@@ -57,6 +57,7 @@ import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { editorDoc } from "./editor/proposalReview";
 import { logCaught } from "./errorLog";
 import { languageNow, translateNow } from "./i18n";
+import { clearJustAdded } from "./justAdded";
 import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
 import { noModelSetUp } from "./noModelSetUp";
@@ -466,6 +467,7 @@ export function startMindCheck(
   mode: CheckMindMode,
   { allDocuments = false }: { allDocuments?: boolean } = {},
 ): Promise<CheckOutcome> {
+  clearJustAdded();
   return start(
     mindId,
     async (): Promise<Planned> => ({

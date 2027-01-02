@@ -336,7 +336,7 @@ export interface AppState extends LayoutSlice {
   /** Deletes the Minds, Documents and Folders given, together, with one Undo. */
   deleteSelection(items: readonly ObjectRef[]): Promise<void>;
   /** Lists a Mind just made and opens it in a new tab after the shown one, in the focused group or `groupId`; false if the core refused it. */
-  showNewMind(mind: Mind, groupId?: string): Promise<boolean>;
+  showNewMind(mind: Mind, groupId?: string, replaceTabId?: string): Promise<boolean>;
   /** Called once the new Mind's text has the focus. */
   bodyFocused(): void;
   /** Starts a Question at the end of the open Mind, or of a new Mind if none is open. */
@@ -1350,7 +1350,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       return made;
     },
 
-    showNewMind: async (mind, groupId) => {
+    showNewMind: async (mind, groupId, replaceTabId) => {
       // The "minds.changed" event may have listed it already.
       set((state) => ({ minds: [mind, ...state.minds.filter((each) => each.id !== mind.id)] }));
       await preloadAgentsToAsk(mind.id, undefined, 150);
@@ -1358,7 +1358,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         (await get().changeLayout({
           type: "open",
           item: { kind: "mind", mindId: mind.id },
-          where: { in: "group", ...(groupId && { groupId }) },
+          where: replaceTabId
+            ? { in: "replace", tabId: replaceTabId }
+            : { in: "group", ...(groupId && { groupId }) },
         })) !== null
       );
     },

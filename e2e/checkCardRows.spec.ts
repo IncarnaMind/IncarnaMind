@@ -57,7 +57,7 @@ const WORDS = {
     button: (done: number) => `正在核对 ${done}/4…`,
     title: "Claude Code 正在核对这篇笔记。",
     canBeCited: "3 句可添加引用",
-    look: "1 句需要留意",
+    look: "1 处需要留意",
     stop: "停止",
   },
 } as const;

@@ -252,55 +252,28 @@ async function runFullMainPath(options: {
     await interceptOpenDialog(app, fixtures.allPaths);
     await pointAndClick(window, addDocsOnHome);
 
-    // Wait briefly so the add toast is visible, then check whether "Check <draft>" is offered.
-    // (When 2+ .docx files are added together, no Check offer appears and Home shows no files.)
-    await window.waitForTimeout(1_000);
-    const checkOfferLabel = say(language, "undo.checkAdded", { name: fixtures.draftName });
-    const checkOfferBtn = window.getByRole("button", { name: checkOfferLabel }).first();
-    const hadCheckOffer = await checkOfferBtn.isVisible().catch(() => false);
+    // Home shows the just-added row: "Added 4 Documents", "Check a file…", and "Show them".
+    const homeAddedRow = window.getByTestId("home-just-added");
+    await expect(homeAddedRow).toBeVisible({ timeout: 20_000 });
+    const pickAddedBtn = homeAddedRow.getByRole("button", {
+      name: say(language, "undo.checkOneAdded"),
+    });
+    await expect(pickAddedBtn).toBeVisible({ timeout: 15_000 });
+    await expect(
+      homeAddedRow.getByRole("button", { name: say(language, "home.justAdded.show") }),
+    ).toBeVisible();
     await recorder.snap(
       window,
       "02b-added-all-at-once",
-      hadCheckOffer
-        ? `Added 4 files in one go; visible Check offer: ${checkOfferLabel}`
-        : "Added 4 files in one go (2 .docx + PDF + xlsx): NO Check offer on toast or Home; Home shows no files",
+      "Added 4 files in one go: Home shows Added 4 Documents, Check a file…, and Show them",
     );
 
-    // STEP 3: Find Check and press it -> capture while running -> release -> capture when done.
-    if (hadCheckOffer) {
-      await pointAndClick(window, checkOfferBtn);
-    } else {
-      // A stranger on blank Home has to go to All, open their draft Word file, and press Check.
-      await pointAndClick(
-        window,
-        window.getByRole("button", { name: say(language, "sidebar.all") }),
-      );
-      const draftRow = window.getByRole("button", { name: new RegExp(fixtures.draftName) }).first();
-      await expect(draftRow).toBeVisible({ timeout: 30_000 });
-      await recorder.snap(
-        window,
-        "02c-all-after-add-all",
-        "Opened All to find the 4 newly added files",
-      );
-      await pointAndClick(window, draftRow);
-      const viewerCheckBtn = window
-        .getByRole("button", { name: say(language, "mindCheck.check"), exact: true })
-        .first();
-      await expect(viewerCheckBtn).toBeVisible({ timeout: 30_000 });
-      await expect(viewerCheckBtn).toBeEnabled({ timeout: 30_000 });
-      // Wait for the Word preview text to finish rendering before snapping.
-      await expect(
-        window
-          .getByText(language === "en" ? "412,000 trips" : "412,000人次", { exact: false })
-          .first(),
-      ).toBeVisible({ timeout: 20_000 });
-      await recorder.snap(
-        window,
-        "02d-draft-opened-from-all",
-        "Draft Word file opened from All with Check button ready",
-      );
-      await pointAndClick(window, viewerCheckBtn);
-    }
+    // STEP 3: Pick the draft from Home's "Check a file…" menu -> capture while running -> release -> capture when done.
+    await pointAndClick(window, pickAddedBtn);
+    const pickMenu = window.getByRole("menu", { name: say(language, "undo.checkOneAdded") });
+    const pickDraft = pickMenu.getByRole("menuitem", { name: new RegExp(fixtures.draftName) });
+    await expect(pickDraft).toBeVisible({ timeout: 10_000 });
+    await pointAndClick(window, pickDraft);
     await waitForFile(readyFile, 45_000);
     await window.waitForTimeout(300);
     await recorder.snap(window, "03a-check-running", "Check running on the Word draft");
@@ -314,23 +287,39 @@ async function runFullMainPath(options: {
     await window.waitForTimeout(300);
     await recorder.snap(window, "03b-check-done-file-card", "Check done: file check card open");
 
-    // STEP 4: Open as a note to inspect & fix wrong sentences.
-    await pointAndClick(window, editAsNoteBtn);
+    // Inspect the first wrong sentence card on the file itself: under Suggested change sits Edit as a note.
+    await window.keyboard.press("Escape");
     const wrongMarkLabel = say(language, "claim.mark.label", {
       state: say(language, "claim.state.contradicted"),
     });
     const wrongMarks = window.getByRole("button", { name: wrongMarkLabel });
-    await expect(wrongMarks).toHaveCount(4, { timeout: 30_000 });
-    await recorder.snap(window, "04a-edit-as-note", "Draft opened as a Note with 4 wrong marks");
-
-    // Open the first wrong sentence (wrong figure against the Excel workbook).
-    await wrongMarks.first().scrollIntoViewIfNeeded();
+    await expect(wrongMarks.first()).toBeVisible({ timeout: 20_000 });
     await pointAndClick(window, wrongMarks.first());
+    const editFromSentence = window.getByRole("button", {
+      name: say(language, "checks.file.editAsNote"),
+    });
+    await expect(editFromSentence).toBeVisible({ timeout: 10_000 });
+    await recorder.snap(
+      window,
+      "03c-file-sentence-card",
+      "Sentence card on the Word file with Edit as a note under Suggested change",
+    );
+
+    // STEP 4: Press Edit as a note from the sentence card -> replaces the file's tab with the Note
+    // at that same sentence with its card open and Accept change ready.
+    await pointAndClick(window, editFromSentence);
+    await expect(wrongMarks).toHaveCount(4, { timeout: 30_000 });
+    await expect(window.getByRole("tab", { name: new RegExp(fixtures.draftName) })).toHaveCount(1);
     const acceptBtn = window.getByRole("button", {
       name: say(language, "claim.acceptChange"),
       exact: true,
     });
     await expect(acceptBtn).toBeVisible({ timeout: 15_000 });
+    await recorder.snap(
+      window,
+      "04a-edit-as-note",
+      "Draft replaced in-tab as Note at the same sentence with its card open",
+    );
     await recorder.snap(
       window,
       "04b-first-wrong-card",
@@ -365,6 +354,9 @@ async function runFullMainPath(options: {
     await expect(acceptBtn).toBeVisible({ timeout: 10_000 });
     await pointAndClick(window, acceptBtn);
     await expect(window.getByText(fixtures.correctedSnippets[0])).toBeVisible({ timeout: 15_000 });
+    await expect(
+      window.getByRole("button", { name: say(language, "health.state.look", { count: "3" }) }),
+    ).toBeVisible({ timeout: 1_000 });
     await window.keyboard.press("Escape");
     await recorder.snap(window, "05a-corrected-offered", "First error corrected via Accept change");
 
@@ -539,6 +531,46 @@ async function runFullMainPath(options: {
       "07-reopened",
       "Reopened app after close — checking if work is where the tester left it",
     );
+
+    // Extra Home pictures: a few notes (with no Folder cards), and the same with the sidebar folded.
+    const extraNotes =
+      language === "zh-CN"
+        ? ["季度预算摘要", "法务合规备忘"]
+        : ["Quarterly budget summary", "Compliance memo"];
+    for (const heading of extraNotes) {
+      await pointAndClick(
+        reopened.window,
+        reopened.window.getByRole("button", { name: say(language, "home.title"), exact: true }),
+      );
+      await pointAndClick(
+        reopened.window,
+        reopened.window.getByRole("button", { name: say(language, "menu.newMind"), exact: true }),
+      );
+      const editor = reopened.window.locator(".ProseMirror").first();
+      await expect(editor).toBeVisible({ timeout: 15_000 });
+      await editor.click();
+      await reopened.window.keyboard.insertText(heading);
+      await reopened.window.waitForTimeout(200);
+    }
+    await pointAndClick(
+      reopened.window,
+      reopened.window.getByRole("button", { name: say(language, "home.title"), exact: true }),
+    );
+    await expect(reopened.window.getByTestId("home-recent-row")).toHaveCount(3, {
+      timeout: 15_000,
+    });
+    await reopened.window.waitForTimeout(300);
+    await recorder.snap(reopened.window, "07a-home-few-notes", "Home with a few notes");
+
+    await reopened.window.keyboard.press("ControlOrMeta+Backslash");
+    await expect(reopened.window.getByTestId("sidebar")).toBeHidden({ timeout: 10_000 });
+    await reopened.window.waitForTimeout(300);
+    await recorder.snap(
+      reopened.window,
+      "07b-home-sidebar-folded",
+      "Home with a few notes and the sidebar folded",
+    );
+    await reopened.window.keyboard.press("ControlOrMeta+Backslash");
   } finally {
     await recorder.flush();
   }

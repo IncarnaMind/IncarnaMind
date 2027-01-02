@@ -88,6 +88,17 @@ test("the Folders list under All, the one used last first; pressing one shows Al
       "folder.delete",
     ]);
 
+    // Right-clicking a sidebar Folder opens the same menu.
+    await clients.click({ button: "right" });
+    await expect(clients.getByTestId("folder-actions")).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(clients.getByTestId("folder-actions")).toBeHidden();
+
+    // All's Filter and sort lists every Folder.
+    await window.getByTestId("all-filter-button").click();
+    await expect(window.getByTestId("all-filter-folder")).toHaveText(["Clients", "Research"]);
+    await window.keyboard.press("Escape");
+
     // By keyboard: ↓ from All reaches the Folders, Enter shows one, F2 renames it.
     await window.getByTestId("sidebar-all").focus();
     await window.keyboard.press("ArrowDown");

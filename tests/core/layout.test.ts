@@ -1198,6 +1198,38 @@ test("the Figure schedule opens beside its Note, is retained in layout and close
   expect((await core.getLayout(WINDOW)).groups.flatMap((group) => group.tabs)).toEqual([]);
 });
 
+test("opening with in: replace swaps the file tab in place for the Note, or reveals an open Note and drops the file tab", async () => {
+  const { mind, change } = await setUp();
+  const other = await mind("Other");
+  const made = await mind("From word");
+  const file = { kind: "document", documentId: "doc-word" } as const;
+  let layout = await change({ type: "open", item: other });
+  layout = await change({ type: "open", item: file, where: { in: "group" } });
+  const fileTab = tabOf(layout, file).tab;
+
+  layout = await change({
+    type: "open",
+    item: made,
+    where: { in: "replace", tabId: fileTab.id },
+  });
+  expect(layout.groups[0]?.tabs.map((tab) => tab.item)).toEqual([other, made]);
+  const noteTab = tabOf(layout, made).tab;
+  expect(noteTab.id).not.toBe(fileTab.id);
+  expect(layout.groups[0]?.activeTabId).toBe(noteTab.id);
+
+  // Open the file again beside the Note, then replace the file tab with the same Note: reveals the existing Note tab and drops the file tab.
+  layout = await change({ type: "open", item: file, where: { in: "group" } });
+  const fileTabAgain = tabOf(layout, file).tab;
+  expect(layout.groups[0]?.tabs).toHaveLength(3);
+  layout = await change({
+    type: "open",
+    item: made,
+    where: { in: "replace", tabId: fileTabAgain.id },
+  });
+  expect(layout.groups[0]?.tabs.map((tab) => tab.item)).toEqual([other, made]);
+  expect(layout.groups[0]?.activeTabId).toBe(noteTab.id);
+});
+
 test("a Figure schedule behind the Note is moved beside it rather than replacing the Note", async () => {
   const { mind, change } = await setUp();
   const note = await mind("Revenue / 收入");

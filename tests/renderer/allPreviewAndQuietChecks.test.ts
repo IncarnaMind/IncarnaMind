@@ -352,11 +352,60 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
   test("MiniSheet and formatPreviewText keep tab-separated cells in their own columns, capped at 4", async () => {
     const raw = "Region\tQ1\tQ2\tQ3\tQ4\tTotal\nNorth\t120\t135\t142\t150\t547";
     await withDomAsync(async () => {
-      const { formatPreviewText } = await import(
+      const { formatPreviewText, readPreviewWords } = await import(
         "../../src/renderer/src/components/all/AllPreview"
       );
       expect(formatPreviewText(raw, true)).toBe(raw);
       expect(formatPreviewText("Hello\tworld", false)).toBe("Hello world");
+
+      const calls: { pageFrom: number | null; pageTo: number | null }[] = [];
+      const units = [
+        { page: 1, text: "North Channel Annual Review", kind: "section" as const, label: null },
+        {
+          page: 2,
+          text: "1. Traffic\nPassenger volume reached 214,000.",
+          kind: "section" as const,
+          label: null,
+        },
+        {
+          page: 3,
+          text: "2. Lease\nRenewal due 30 June 2026.",
+          kind: "section" as const,
+          label: null,
+        },
+      ];
+      const readVersionText = async (input: {
+        documentId: string;
+        contentHash: string;
+        pageFrom: number | null;
+        pageTo: number | null;
+      }) => {
+        calls.push({ pageFrom: input.pageFrom, pageTo: input.pageTo });
+        const from = input.pageFrom ?? 1;
+        const to = input.pageTo ?? units.length;
+        return {
+          documentId: input.documentId,
+          contentHash: input.contentHash,
+          versionAt: "2026-01-01T00:00:00Z",
+          pages: units.filter((u) => u.page >= from && u.page <= to),
+        };
+      };
+      const word = await readPreviewWords(readVersionText, "doc-1", "h1", {
+        sheet: false,
+        multiPart: true,
+      });
+      expect(word).toContain("North Channel Annual Review");
+      expect(word).toContain("Passenger volume reached 214,000.");
+      expect(word).toContain("Renewal due 30 June 2026.");
+      expect(calls).toEqual([{ pageFrom: 1, pageTo: 8 }]);
+
+      calls.length = 0;
+      const single = await readPreviewWords(readVersionText, "doc-1", "h1", {
+        sheet: false,
+        multiPart: false,
+      });
+      expect(single).toBe("North Channel Annual Review");
+      expect(calls).toEqual([{ pageFrom: 1, pageTo: 1 }]);
     });
 
     const parsed = sheetPreviewRows(raw);

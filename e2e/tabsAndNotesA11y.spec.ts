@@ -383,10 +383,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(noteMenu).toBeHidden();
       await expect(gammaOpen).toBeFocused();
 
-      // Home Recent notes + Folders grid (with New Folder button wrapped in row/gridcell).
+      // Home Recent notes.
       await pointAndClick(window, window.getByTestId("sidebar-home"));
       await expect(window.getByTestId("home-recent")).toBeVisible();
-      await expect(window.getByTestId("home-folders")).toBeVisible();
       await motionSettled(window);
       await expectValidA11yTree(window, `${language}:home`);
 

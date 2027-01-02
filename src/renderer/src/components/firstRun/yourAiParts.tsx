@@ -102,7 +102,7 @@ export function StepFoot({
           type="button"
           data-testid="setup-skip"
           onClick={place.next}
-          className={buttonStyle("ghost", "lg")}
+          className={`${main ? "" : "-mr-2.5 "}${buttonStyle("ghost", "lg")}`}
         >
           {t("providers.setup.later")}
         </button>

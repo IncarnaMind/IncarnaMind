@@ -205,7 +205,8 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
         aria-busy={saving || undefined}
         className="tab-export"
       >
-        <ExportLineIcon />
+        <ExportLineIcon className="tab-export-icon" />
+        <span className="tab-export-word">{t("export.action")}</span>
       </button>
       <div
         {...menu.menuProps}

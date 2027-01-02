@@ -163,7 +163,7 @@ export function useHomeNeeds(): { reading: number } {
 }
 
 /**
- * A click on a Recent row or a Folder card: ⌘-click (Ctrl-click) and Shift-click select, as in
+ * A click on a Recent row: ⌘-click (Ctrl-click) and Shift-click select, as in
  * the sidebar (`useSelectable`). A plain click opens it and leaves nothing selected on Home, which
  * it leaves, so the sidebar lights the Mind shown, as it does for a Mind opened anywhere else.
  */

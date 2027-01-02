@@ -394,7 +394,7 @@ export function ItemCheckButton({
                       data-testid="file-check-edit-as-note"
                       disabled={asNote.working}
                       className={buttonStyle("secondary", "sm")}
-                      onClick={asNote.run}
+                      onClick={() => asNote.run()}
                     >
                       {t("checks.file.editAsNote")}
                     </button>

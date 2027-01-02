@@ -883,7 +883,7 @@ test("In Chinese and a narrow window, from the Mind's tab menu: a model on this 
   await expect(marks(window).and(window.locator('[data-check="contradicted"]'))).toHaveCount(1);
   await expect(widen).toHaveCount(0);
   await expect(marks(window)).toHaveCount(15);
-  await expect(health.getByTestId("health-look")).toContainText("12 句需要留意");
+  await expect(health.getByTestId("health-look")).toContainText("12 处需要留意");
   await screenshot(window, "mind-check-done-zh-narrow");
 
   // A sentence written since: the button keeps the check's verdict, and the card's "核对新改的 1 句"

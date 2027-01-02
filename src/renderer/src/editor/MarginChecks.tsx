@@ -105,6 +105,7 @@ import {
 } from "./pointerRest";
 import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
+import { useOpenPendingClaim } from "./showClaimCard";
 import { isLiveTableResizeMutation } from "./tableResizeDom";
 import { useEveryCheckResult } from "./useEveryCheckResult";
 import { useMindFolded } from "./useMindFolded";
@@ -1230,6 +1231,8 @@ export function MarginChecks({
       }),
     [],
   );
+
+  useOpenPendingClaim(editor, mind.id, place, marks);
 
   // Single shared interaction state & event delegation for all marks in this Note (#3943).
   const interactionsRef = useRef(new Map<string, MarkInteraction>());

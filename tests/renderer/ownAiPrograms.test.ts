@@ -255,6 +255,52 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
     expect(zh.container.textContent).toContain("未在这台电脑上找到。");
   });
 
+  // protects=externally configured CLI program starts folded with its "Set up" chip, opens on click, and opens automatically when broken or out of date or awaiting install; fails_when=a healthy external setup unfolds by default or an unhealthy one stays hidden
+  test("externally set up program starts folded with Set up chip and opens automatically only when attention is needed", async () => {
+    const claudePairing: AgentPairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: ["all"],
+      client: "claude-code",
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-12-04T00:00:00.000Z",
+    };
+    const healthy: AgentSettings = {
+      enabled: true,
+      paused: null,
+      pairings: [claudePairing],
+      skills: ["p-claude"],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: ["claude-code"],
+      tickedOnly: [],
+    };
+    const { container } = await renderSection(healthy, "en");
+    const row = container.querySelector('[data-testid="agent-program"][data-client="claude-code"]');
+    expect(row?.textContent).toContain("Set up");
+    expect(row?.querySelector('[data-testid="agent-external-panel"]')).toBeNull();
+    const toggle = row?.querySelector('[data-testid="agent-external-toggle"]') as
+      | (Element & { click(): void })
+      | null;
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle?.click());
+    expect(row?.querySelector('[data-testid="agent-external-panel"]')).not.toBeNull();
+
+    for (const patch of [
+      { skillsOutOfDate: ["p-claude"] },
+      { shimsOutOfDate: ["p-claude"] },
+      { awaitingInstall: ["p-claude"] },
+    ]) {
+      const attention = await renderSection({ ...healthy, ...patch }, "en");
+      const attentionRow = attention.container.querySelector(
+        '[data-testid="agent-program"][data-client="claude-code"]',
+      );
+      expect(attentionRow?.querySelector('[data-testid="agent-external-panel"]')).not.toBeNull();
+    }
+  });
+
   // protects=a legacy check-only Codex setup renders switch Off with "Used for checks" (EN) / "仅用于核对" (ZH); fails_when=legacy check-only Codex appears ticked on or omits its checks-only label
   test("renders legacy check-only Codex with switch Off and checks-only wording in EN and ZH (#4088 #5)", async () => {
     const codexPairing: AgentPairing = {

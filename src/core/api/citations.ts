@@ -97,13 +97,17 @@ export const DEFAULT_ASSISTANT: AssistantPlace = {
  * - "beside": revealed where it is open, else in the focused group if that shows a
  *   Document, Home or All, else to the side of it (Documents opened from a list);
  * - "group": a new tab in that group (the focused one by default), before `before`
- *   (at the end for null; after the active tab when left out).
+ *   (at the end for null; after the active tab when left out);
+ * - "replace": replaces that tab in place with a fresh tab holding the item,
+ *   unless the item is already open in another tab, which is revealed instead
+ *   while the replaced tab leaves.
  */
 export type OpenWhere =
   | { in: "place" }
   | { in: "side"; from?: string }
   | { in: "beside" }
-  | { in: "group"; groupId?: string; before?: string | null };
+  | { in: "group"; groupId?: string; before?: string | null }
+  | { in: "replace"; tabId: string };
 
 /**
  * The kinds of Document (ADR-0011): files of PDF, plain text, Markdown, Word

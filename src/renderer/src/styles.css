@@ -1194,10 +1194,49 @@
     margin: 0 2px 4px;
   }
   .tab-export {
-    width: 28px;
     margin: 0 2px 4px;
-    padding: 0;
+    padding: 0 8px;
     border-radius: 6px;
+    background: var(--color-chip);
+    color: var(--color-ink-secondary);
+    font-size: var(--text-small);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:active,
+    &[aria-expanded="true"] {
+      background: var(--color-press);
+      color: var(--color-ink);
+    }
+  }
+  .tab-export-icon {
+    display: none;
+  }
+  .tab-strip[data-export-icon] .tab-export {
+    width: 28px;
+    padding: 0;
+    background: transparent;
+    color: var(--color-ink-strong);
+
+    &:hover,
+    &[aria-expanded="true"] {
+      background: var(--color-tab-hover);
+      color: var(--color-ink);
+    }
+    &:active {
+      background: var(--color-tab-press);
+    }
+  }
+  .tab-strip[data-export-icon] .tab-export-icon {
+    display: block;
+  }
+  .tab-strip[data-export-icon] .tab-export-word {
+    display: none;
   }
   /* Waiting for a Note to export: the same button, quiet and inert. */
   .tab-export[aria-disabled="true"] {
@@ -2796,6 +2835,27 @@
   .mind-tab-page[data-word-look] {
     color-scheme: light;
     background: var(--color-sheet);
+  }
+  /* The ask box floats in the app's own theme over the paper, as cards and the outline button do. */
+  :root[data-theme="dark"] .mind-tab-page[data-word-look] .note-ask-box {
+    color-scheme: dark;
+  }
+  :root[data-theme="dark"]
+    .mind-tab-page[data-word-look]
+    :is(.note-ask, .meeting-foot-ask .note-ask)[data-upward-open]
+    > .note-ask-box {
+    box-shadow: var(--shadow-popover);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .mind-tab-page[data-word-look] .note-ask-box {
+      color-scheme: dark;
+    }
+    :root:not([data-theme="light"])
+      .mind-tab-page[data-word-look]
+      :is(.note-ask, .meeting-foot-ask .note-ask)[data-upward-open]
+      > .note-ask-box {
+      box-shadow: var(--shadow-popover);
+    }
   }
 
   /*

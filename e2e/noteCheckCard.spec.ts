@@ -106,7 +106,7 @@ const WORDS = {
     checkNew: "核对新改的 1 句",
     nothingChanged: "没有改动",
     every: "重新核对每一句",
-    look: "2 句需要留意",
+    look: "2 处需要留意",
     lookButton: "2 处需要留意",
     waits: "1 句未核对",
     canBeCited: "可添加引用",
