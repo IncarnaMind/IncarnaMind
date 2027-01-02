@@ -1,7 +1,10 @@
 import { type Editor, Extension } from "@tiptap/core";
 import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, QUESTION_BLOCK } from "../../../core/api";
+import { proposalRewritesKey } from "./changeOriginals";
+import { clampUndoRedoSelection, type FoldedRange } from "./shownCaretClamp";
 
 type Folded = ReadonlySet<string>;
 
@@ -33,6 +36,13 @@ export function questionFoldPlugin(mindId: string): Plugin<Folded> {
         foldedByMind.set(mindId, next);
         return next;
       },
+    },
+    appendTransaction(trs, _before, state) {
+      if (!trs.some((tr) => tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation === true)) return null;
+      const foldedRanges = foldedAnswerRanges(state);
+      if (foldedRanges.length === 0) return null;
+      const hidden = proposalRewritesKey.getState(state)?.hidden ?? [];
+      return clampUndoRedoSelection(state, hidden, foldedRanges);
     },
     props: {
       decorations(state) {
@@ -92,3 +102,16 @@ export function toggleFold(editor: Editor, questionId: string): void {
  */
 export const isQuestionFolded = (state: EditorState, questionId: string): boolean =>
   questionFoldKey.getState(state)?.has(questionId) ?? false;
+
+/** Top-level ranges of Answers currently hidden by a folded Question in `state`. */
+export function foldedAnswerRanges(state: EditorState): readonly FoldedRange[] {
+  const folded = questionFoldKey.getState(state);
+  if (!folded || folded.size === 0) return [];
+  const ranges: FoldedRange[] = [];
+  state.doc.forEach((node, pos) => {
+    if (node.type.name === ANSWER_BLOCK && folded.has(node.attrs.questionId)) {
+      ranges.push({ pos, end: pos + node.nodeSize });
+    }
+  });
+  return ranges;
+}

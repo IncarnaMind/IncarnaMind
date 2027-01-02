@@ -46,9 +46,9 @@ export function visibleDeleteKeyDir(
   mac: boolean,
 ): -1 | 1 | null {
   const key = event.key.toLowerCase();
-  if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+  if (mac && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
     if (key === "h") return -1;
-    if (mac && key === "d") return 1;
+    if (key === "d") return 1;
   }
   if (event.key === "Backspace" || event.key === "Delete") {
     const modified = event.altKey || event.ctrlKey || event.metaKey;
