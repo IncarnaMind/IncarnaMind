@@ -44,50 +44,17 @@ function isWallTableRead(sql: string): boolean {
   );
 }
 
-async function countWallReads<T>(
-  fn: () => Promise<T>,
-): Promise<{ count: number; reads: string[]; writes: string[] }> {
-  const reads: string[] = [];
-  const writes: string[] = [];
+async function countWallReads<T>(fn: () => Promise<T>): Promise<number> {
+  let count = 0;
   const origGet = StatementSync.prototype.get;
   const origAll = StatementSync.prototype.all;
   const origIter = StatementSync.prototype.iterate;
-  const origRun = StatementSync.prototype.run;
-  let lastV: unknown;
-  let lastDv: unknown;
-  const stackOf = () =>
-    (new Error().stack ?? "")
-      .split("\n")
-      .slice(2, 6)
-      .map((line) => line.trim())
-      .join(" <- ");
   const check = (stmt: StatementSync) => {
-    if (isWallTableRead(stmt.sourceSQL)) {
-      const sql = stmt.sourceSQL.replace(/\s+/g, " ").trim().slice(0, 72);
-      reads.push(`${sql} | ${stackOf()}`);
-    }
+    if (isWallTableRead(stmt.sourceSQL)) count++;
   };
   StatementSync.prototype.get = function (this: StatementSync, ...args: unknown[]) {
     check(this);
-    const res = Reflect.apply(origGet, this, args);
-    const sql = this.sourceSQL;
-    if (sql.includes("_search_doc_ver") && res && typeof res === "object" && "v" in res) {
-      if (res.v !== lastV) {
-        writes.push(`STAMP_V ${String(lastV)}->${String(res.v)} | ${stackOf()}`);
-        lastV = res.v;
-      }
-    } else if (
-      sql.includes("data_version") &&
-      res &&
-      typeof res === "object" &&
-      "data_version" in res
-    ) {
-      if (res.data_version !== lastDv) {
-        writes.push(`STAMP_DV ${String(lastDv)}->${String(res.data_version)} | ${stackOf()}`);
-        lastDv = res.data_version;
-      }
-    }
-    return res;
+    return Reflect.apply(origGet, this, args);
   } as typeof origGet;
   StatementSync.prototype.all = function (this: StatementSync, ...args: unknown[]) {
     check(this);
@@ -97,36 +64,29 @@ async function countWallReads<T>(
     check(this);
     return Reflect.apply(origIter, this, args);
   } as typeof origIter;
-  StatementSync.prototype.run = function (this: StatementSync, ...args: unknown[]) {
-    const sql = this.sourceSQL.replace(/\s+/g, " ").trim();
-    if (
-      !sql.includes("mind_updates") &&
-      !sql.includes("ai_timings") &&
-      !sql.includes("ai_use") &&
-      !sql.includes("retained_versions")
-    ) {
-      writes.push(`RUN ${sql.slice(0, 100)} | ${stackOf()}`);
-    }
-    return Reflect.apply(origRun, this, args);
-  } as typeof origRun;
   try {
     await fn();
-    return { count: reads.length, reads, writes };
+    return count;
   } finally {
     StatementSync.prototype.get = origGet;
     StatementSync.prototype.all = origAll;
     StatementSync.prototype.iterate = origIter;
-    StatementSync.prototype.run = origRun;
   }
 }
 
-async function measureLibrarySize(docCount: number): Promise<{
+async function measureLibrarySize(
+  docCount: number,
+  options?: { statusPieces?: number },
+): Promise<{
   check: number;
-  checkReads: string[];
-  checkWrites: string[];
   exportDocx: number;
   aiList: number;
 }> {
+  let statusDb: ReturnType<typeof openDatabase> | null = null;
+  let piecesRemaining = options?.statusPieces ?? 0;
+  let nextPieceStart = 0;
+  const pieceSize = piecesRemaining > 0 ? Math.ceil(docCount / piecesRemaining) : 0;
+  let checkReplyCalls = 0;
   const model = scriptedModel(
     (call: ModelCall) => {
       if (isCheckRun(call)) {
@@ -134,6 +94,20 @@ async function measureLibrarySize(docCount: number): Promise<{
           return {
             calls: [{ tool: "search_documents", input: { query: sentenceOf(call).slice(0, 24) } }],
           };
+        }
+        checkReplyCalls += 1;
+        if (statusDb && piecesRemaining > 0 && checkReplyCalls >= 1) {
+          const end = Math.min(docCount, nextPieceStart + pieceSize);
+          statusDb.transaction(() => {
+            for (let i = nextPieceStart; i < end; i++) {
+              statusDb?.run(
+                "UPDATE documents SET file_status = 'available', updated_at = ? WHERE id = ?",
+                [NOW, `doc-${String(i).padStart(4, "0")}`],
+              );
+            }
+          });
+          nextPieceStart = end;
+          piecesRemaining -= 1;
         }
         return { text: unsupportedReply(call) };
       }
@@ -313,22 +287,30 @@ async function measureLibrarySize(docCount: number): Promise<{
     const agent = await connectLegacyAgent(conn.launch);
     directAgent = agent;
 
+    // Wait for the background file look to finish marking the seeded Documents' missing paths
+    // before counting wall reads so startup status writes do not overlap the measured check.
+    await core.reconcileDocuments();
     await core.getLibrary();
-    const check = await countWallReads(() =>
-      core.checkMind({ requestId: randomUUID(), mindId: note.id, mode: "all", allDocuments: true }),
-    );
+    if (piecesRemaining > 0) statusDb = openDatabase(join(dataDir, DATABASE_FILE));
+    let checkResult: Awaited<ReturnType<typeof core.checkMind>> | null = null;
+    const check = await countWallReads(async () => {
+      checkResult = await core.checkMind({
+        requestId: randomUUID(),
+        mindId: note.id,
+        mode: "all",
+        allDocuments: true,
+      });
+    });
+    expect(checkResult).toMatchObject({ kind: "checked" });
+    statusDb?.close();
+    statusDb = null;
     const exportDocx = await countWallReads(() => core.exportMind(note.id, { format: "docx" }));
     const aiList = await countWallReads(() =>
       agent.callTool({ name: "list_minds", arguments: {} }),
     );
-    return {
-      check: check.count,
-      checkReads: check.reads,
-      checkWrites: check.writes,
-      exportDocx: exportDocx.count,
-      aiList: aiList.count,
-    };
+    return { check, exportDocx, aiList };
   } finally {
+    statusDb?.close();
     await directAgent?.close().catch(() => {});
     await core.close();
   }
@@ -343,15 +325,26 @@ describe("wall read count does not grow with Library size", () => {
     const small = await measureLibrarySize(20);
     const large = await measureLibrarySize(400);
 
-    expect(
-      large.check,
-      `large.check=${large.check} vs small.check=${small.check}\nWRITES:\n${large.checkWrites.join("\n")}\nREADS:\n${large.checkReads.slice(0, 15).join("\n")}`,
-    ).toBeLessThanOrEqual(small.check + 5);
+    expect(large.check).toBeLessThanOrEqual(small.check + 5);
     expect(large.exportDocx).toBeLessThanOrEqual(small.exportDocx + 5);
     expect(large.aiList).toBeLessThanOrEqual(small.aiList + 5);
 
     expect(large.check).toBeLessThanOrEqual(40);
     expect(large.exportDocx).toBeLessThanOrEqual(20);
     expect(large.aiList).toBeLessThanOrEqual(30);
+  });
+
+  // protects=when 400 Documents' file statuses change in pieces during a check, wall table reads scale with the number of pieces (one index rebuild per piece) rather than Documents x sentences; fails_when=wall reads grow with Document count or fail to track piece count
+  test("file status changes in pieces during a check scale with pieces, not Documents x sentences", {
+    timeout: 120_000,
+  }, async () => {
+    await buildAgentShim();
+    const twoPieces = await measureLibrarySize(400, { statusPieces: 2 });
+    const sixPieces = await measureLibrarySize(400, { statusPieces: 6 });
+
+    expect(twoPieces.check).toBeGreaterThan(5);
+    expect(sixPieces.check).toBeGreaterThan(twoPieces.check);
+    expect(twoPieces.check).toBeLessThanOrEqual(40);
+    expect(sixPieces.check).toBeLessThanOrEqual(90);
   });
 });
