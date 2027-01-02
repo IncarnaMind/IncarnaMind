@@ -93,6 +93,10 @@ export interface CoreEvents {
   /** The computer woke from sleep: open screens refresh clock-dependent words without waiting. */
   "system.awake": null;
   /**
+   * Items left Recently deleted, by deleting permanently or after 30 days: read `listDeleted` again.
+   */
+  "deleted.changed": null;
+  /**
    * Minds were created, renamed, moved to another Folder, deleted, restored or edited, or
    * their Folder was deleted or restored: the list as `listMinds` now returns it.
    */

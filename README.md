@@ -133,7 +133,7 @@ What your AI's service keeps depends on your plan and settings there; IncarnaMin
 - **Does it work offline?** Reading files, search and transcribing on your computer do, once their models are downloaded. Asking and checks need your AI.
 - **Can I use it on client documents?** Your files stay on your computer, and only the AI you connected and the services you allow receive anything. Read the [client data statement](docs/client-data-statement.md) first.
 - **Will it change my files?** Only when you edit a deck in it by hand or confirm a change your AI proposes to one. IncarnaMind keeps the file as it was first, so you can put it back. Everything else goes only to its own data folder and the files you export. An AI you ask in a note also has tools of its own, which follow your settings for that AI.
-- **How do I back up?** Copy the data folder. It holds your Notes, the search index, your settings and a record of what Claude Code, Codex and OpenCode were sent and read in Note requests, and of background checks. After 14 days without an update, the app tries to remove that record at its next daily cleanup or startup. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".
+- **How do I back up?** Copy the data folder. It holds your Notes, the search index, your settings and a record of what Claude Code, Codex and OpenCode were sent and read in Note requests, and of background checks. That record is deleted after 14 days without an update. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".
 
 </details>
 

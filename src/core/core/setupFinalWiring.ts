@@ -13,6 +13,7 @@ import { createNoteConversationSearch } from "../noteConversationSearch";
 import { keepLastPickInNotes } from "../providers/lastPick";
 import { createNoteModelPicks } from "../providers/noteModelPicks";
 import { addedCounts } from "../usageTracking";
+import { createDailyPurgeCleanup } from "./purgedCleanup";
 import type { Stage35 } from "./setupOwnAiConversations";
 
 export function setupFinalWiring(ctx: Stage35) {
@@ -272,6 +273,7 @@ export function setupFinalWiring(ctx: Stage35) {
     damaged: (damage) => events.emit("library.damaged", damage),
     reportError: (error) => console.error("libraryCopies: the daily copy failed", error),
   });
+  const purgedCleanup = createDailyPurgeCleanup(ctx);
   return {
     CONVERTIBLE,
     addDocuments,
@@ -283,6 +285,7 @@ export function setupFinalWiring(ctx: Stage35) {
     noteConversationSearch,
     noteModelPicks,
     olderOfficeTarget,
+    purgedCleanup,
     skippedForShowing,
     wordConversions,
   };

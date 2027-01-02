@@ -1,8 +1,8 @@
 import { type DeletedAgainRef, RECENTLY_DELETED_DAYS } from "../api";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
-import { forgetGonePlaces } from "../forgetPurged";
 import { parseFolderChoice, parseIds } from "../minds";
 import { DELETE_AGAIN_MARGIN_MS, parseDeletedAgain } from "./helpers";
+import { dropPurgedFiles } from "./purgedCleanup";
 import type { Stage36 } from "./setupFinalWiring";
 import type { Core } from "./types";
 
@@ -32,29 +32,21 @@ export function apiLibrary(
   | "listTags"
 > {
   const {
-    adapters,
     bindFolderOnDisk,
-    canvases,
     checks,
-    closingWork,
     conversations,
     conversationsChanged,
     db,
-    documentLive,
     documents,
     events,
     folders,
-    keptDecks,
     late,
     library,
     libraryCopies,
-    lifetime,
     mayFileWithin,
-    meetings,
     minds,
     mindsChanged,
     now,
-    ownAiConversations,
     rebindFolder,
     recentlyDeleted,
     removeCanvas,
@@ -63,14 +55,10 @@ export function apiLibrary(
     removeFolder,
     removeMind,
     removeTag,
-    sources,
     tags,
-    transcripts,
     unbindFolder,
     walledDocument,
     walledFolder,
-    webPages,
-    wordImports,
   } = ctx;
   return {
     listFolders: async () => folders.list(),
@@ -126,26 +114,9 @@ export function apiLibrary(
     listDeleted: async () => recentlyDeleted.list(),
     deletePermanently: async (refs) => {
       const purged = recentlyDeleted.deletePermanently(refs);
+      events.emit("deleted.changed", null);
       libraryCopies.deletedForGood();
-      const notRemoved = meetings.dropPurged();
-      const removals: (Promise<unknown> | undefined)[] = [
-        webPages.dropPurged(),
-        sources.dropPurged(),
-        wordImports.dropPurged(),
-        documents.dropPurged(),
-        canvases.dropPurged(),
-        ownAiConversations.dropPurged(),
-        ...purged.map((mindId) => adapters.requestTraces?.remove(mindId)),
-      ];
-      for (const removal of removals) {
-        if (removal) closingWork.track(removal);
-      }
-      await Promise.all(removals);
-      await closingWork.track(keptDecks.dropGone(documentLive, undefined, lifetime.signal));
-      if (!lifetime.signal.aborted) {
-        transcripts?.dropPurged();
-        forgetGonePlaces(db, now());
-      }
+      const notRemoved = await dropPurgedFiles(ctx, purged);
       // Said for these Notes only: one left from an earlier delete is retried, quietly, as at start.
       if (notRemoved.some((mindId) => purged.includes(mindId))) {
         throw new TranslatableError({ key: "error.meeting.purgeFailed" });

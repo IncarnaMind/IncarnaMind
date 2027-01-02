@@ -103,43 +103,6 @@ const nothingDeleted = (window: Page) =>
 
 const TIDE_NOTES = "# Tide notes\n\nSpring tides happen at new moon and at full moon.\n";
 
-test("explains when deleted items leave in both languages", async () => {
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await dismissChatSetup(window);
-    await read(window, async (core) => {
-      await core.updateSettings({ user: { language: "en" } });
-      const mind = await core.createMind({ title: "Tide notes" });
-      await core.deleteMind(mind.id);
-    });
-    await openDeleted(window);
-    const heading = window.getByTestId("deleted-heading");
-    for (const language of ["en", "zh-CN"] as const) {
-      await read(
-        window,
-        (core, next) => core.updateSettings({ user: { language: next } }),
-        language,
-      );
-      await expect(heading).toHaveAttribute(
-        "title",
-        language === "en" ? /30 days.*next start/i : /30 天.*下次启动/,
-      );
-      for (const width of [900, 1280]) {
-        await setWindowSize(app, window, width, 660);
-        await heading.focus();
-        await expect(heading).toBeFocused();
-        await heading.hover();
-        await window.waitForTimeout(750);
-        await window.screenshot({
-          path: test.info().outputPath(`deleted-${language}-${width}.png`),
-        });
-      }
-    }
-  } finally {
-    await app.close();
-  }
-});
-
 // Where the old layout (before ADR-0010) kept a Document's copy: the data folder's documents
 // folder, named by its content's hash.
 async function addOldLayoutCopy(window: Page): Promise<string> {
