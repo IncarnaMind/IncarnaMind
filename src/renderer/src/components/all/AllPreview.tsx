@@ -14,6 +14,10 @@ const MAX_CACHED_WORDS = 500;
 /** Each Document's first words, by version: read once, as its card first shows (#4169). */
 const firstWords = new Map<string, Promise<string>>();
 
+export function clearFirstWordsCache(): void {
+  firstWords.clear();
+}
+
 const plainCells = (line: string) =>
   line
     .split("\t")
@@ -181,11 +185,11 @@ export function AllPreview({
       {picture ? (
         <PdfPagePicture src={picture} />
       ) : item.kind === "pptx" ? (
-        <MiniSlide text={text} name={item.name} />
+        <MiniSlide text={text} kind={item.kind} />
       ) : item.kind === "xlsx" || item.kind === "csv" ? (
-        <MiniSheet text={text} />
+        <MiniSheet text={text} kind={item.kind} />
       ) : (
-        <MiniPage text={text} name={item.name} paper={item.kind === "docx"} />
+        <MiniPage text={text} name={item.name} kind={item.kind} />
       )}
     </div>
   );

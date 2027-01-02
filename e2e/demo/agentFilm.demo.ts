@@ -1,13 +1,14 @@
 /**
- * Records one take of the README film of an agent writing into IncarnaMind (#1812): the built
- * app's window, frame by frame at twice the pixel density, and beside it on the same clock what
- * Claude Code did. No AI model is set up in the app, as a User with only their own agent has it:
- * Claude Code writes a credit memo on Northwind Retail from the User's files and checks it
- * sentence by sentence against the Documents. The User opens the note and asks Claude Code to
- * fix a marked sentence from the mark's card through the Note's own conversation. Test Documents
- * only. Build the test app first (`npx electron-vite build --mode test`), then:
+ * Records one take of the README film's credit-memo part (#1812):
+ * (a) side by side: Claude Code writes the Northwind Retail credit memo with its leverage chart
+ *     into the app, streaming real `claude -p` output (or MCP rehearsal calls when DEMO_REHEARSE=1);
+ * (b) app alone: press Check in the Note, inspect the flagged sentence, open its source Document
+ *     at the highlighted place, return to the Note, and have Claude Code correct it;
+ * (c) save the memo as a Word file and show where it landed.
  *
- *   DEMO_OUT=<folder> DEMO_LANGUAGE=en DEMO_REHEARSE=1 npx playwright test \
+ * Build the test app first (`npx electron-vite build --mode test`), then:
+ *
+ *   DEMO_OUT=<folder>/agent DEMO_LANGUAGE=en DEMO_REHEARSE=0 npx playwright test \
  *     -c e2e/demo/playwright.demo.config.ts agentFilm
  */
 import { test } from "@playwright/test";

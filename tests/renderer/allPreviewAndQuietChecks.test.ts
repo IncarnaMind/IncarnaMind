@@ -25,12 +25,16 @@ import type { PdfJs } from "../../src/renderer/src/viewer/pdfjs";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 
+const bridgeOverrides: Record<string, (...args: never[]) => unknown> = {};
+
 const BRIDGE_STUB = {
   incarnamind: new Proxy(
     { on: () => () => undefined },
     {
-      get: (each, name) =>
-        name in each ? each[name as keyof typeof each] : () => Promise.resolve([]),
+      get: (each, name) => {
+        if (typeof name === "string" && name in bridgeOverrides) return bridgeOverrides[name];
+        return name in each ? each[name as keyof typeof each] : () => Promise.resolve([]);
+      },
     },
   ),
   incarnamindFiles: new Proxy({}, { get: () => () => Promise.resolve(null) }),
@@ -305,23 +309,37 @@ describe("PDF first-page picture queue rules", () => {
     expect(queue.size()).toBe(0);
   });
 
-  test("silently falls back to null on locked, broken, or missing PDFs without throwing", async () => {
+  test("silently falls back to null on locked, broken, or missing PDFs without throwing, and retries transient failures", async () => {
+    let attempts = 0;
     const deps: FirstPagePictureDeps = {
       loadPdfJs: async () => ({}) as PdfJs,
-      openPdf: (_pdfjs, documentId) =>
-        fakeTask([], {
-          fail: new Error(
-            documentId === "locked" ? "PasswordException" : "Unexpected server response (404)",
-          ),
-        }),
-      renderPage: async () => "blob:never",
+      openPdf: (_pdfjs, documentId) => {
+        if (documentId === "locked") {
+          return fakeTask([], { fail: new Error("PasswordException") });
+        }
+        attempts += 1;
+        if (attempts === 1) {
+          return fakeTask([], { fail: new Error("Unexpected server response (404)") });
+        }
+        return fakeTask([
+          fakePage(1, [
+            { str: "Recovered PDF preview content with more than forty characters.", y: 700 },
+          ]),
+        ]);
+      },
+      renderPage: async () => "blob:recovered",
       revokeObjectURL: () => {},
     };
 
     const queue = createFirstPagePictureQueue(deps);
     await expect(queue.request("locked", "h1", 240)).resolves.toBeNull();
-    await expect(queue.request("missing", "h2", 240)).resolves.toBeNull();
     expect(queue.peek("locked", "h1")).toBeNull();
+
+    // A transient refusal or missing file is not cached as permanently empty: the next request retries.
+    await expect(queue.request("missing", "h2", 240)).resolves.toBeNull();
+    expect(queue.peek("missing", "h2")).toBeUndefined();
+    await expect(queue.request("missing", "h2", 240)).resolves.toBe("blob:recovered");
+    expect(queue.peek("missing", "h2")).toBe("blob:recovered");
   });
 });
 
@@ -372,14 +390,248 @@ describe("All card miniature previews: MiniPage, MiniSheet (<= 4 cols), MiniSlid
   });
 
   test("MiniSlide shows first line and PdfPagePicture stays paper-white without competing bg-sheet", () => {
-    const slide = renderHtml(
-      createElement(MiniSlide, { name: "Deck", text: "\nQ4 Board Review\nSlide two" }),
-    );
+    const slide = renderHtml(createElement(MiniSlide, { text: "\nQ4 Board Review\nSlide two" }));
     expect(slide).toContain("Q4 Board Review");
 
     const pic = renderHtml(createElement(PdfPagePicture, { src: "blob:page-1" }));
     expect(pic).toContain("bg-sheet");
     expect(pic).toContain("[color-scheme:light]");
+  });
+
+  test("empty or unreadable MiniPage, MiniSheet, and MiniSlide show their kind icon instead of an empty box", () => {
+    const emptyPage = renderHtml(createElement(MiniPage, { name: "Note", text: "", kind: "note" }));
+    expect(emptyPage).toContain('data-testid="all-preview-icon"');
+    expect(emptyPage).toContain("<svg");
+
+    const titleOnly = renderHtml(
+      createElement(MiniPage, { name: "Harbour report", text: "Harbour report", kind: "docx" }),
+    );
+    expect(titleOnly).toContain('data-testid="all-preview-icon"');
+
+    const emptySheet = renderHtml(createElement(MiniSheet, { text: "", kind: "xlsx" }));
+    expect(emptySheet).toContain('data-testid="all-preview-icon"');
+    expect(emptySheet).toContain("<svg");
+
+    const emptySlide = renderHtml(createElement(MiniSlide, { text: "", kind: "pptx" }));
+    expect(emptySlide).toContain('data-testid="all-preview-icon"');
+    expect(emptySlide).toContain("<svg");
+  });
+
+  test("refused readMindPreviews and readVersionText stay quiet with an icon, then retry when All opens again", async () => {
+    await withDomAsync(async (container) => {
+      const [
+        { useMindPreviews, clearMindPreviewCache },
+        { AllPreview, clearFirstWordsCache },
+        { useNotices },
+      ] = await Promise.all([
+        import("../../src/renderer/src/components/all/useMindPreviews"),
+        import("../../src/renderer/src/components/all/AllPreview"),
+        import("../../src/renderer/src/notices"),
+      ]);
+      clearMindPreviewCache();
+      clearFirstWordsCache();
+      const prevErrors = useNotices.getState().errors;
+      useNotices.setState({ errors: [] });
+
+      let mindCalls = 0;
+      bridgeOverrides.readMindPreviews = async (ids: readonly string[]) => {
+        mindCalls += 1;
+        if (mindCalls === 1) throw new Error("ENOSPC: no space left on device");
+        return ids.map((mindId) => ({ mindId, text: "Recovered note preview line" }));
+      };
+      let docCalls = 0;
+      bridgeOverrides.readVersionText = async () => {
+        docCalls += 1;
+        if (docCalls === 1) throw new Error("EACCES: permission denied");
+        return {
+          documentId: "d1",
+          contentHash: "hash-d1",
+          versionAt: "2026-12-01T10:00:00Z",
+          pages: [{ page: 1, text: "Region\tQ1\nNorth\t120", kind: "rows" as const, label: null }],
+          totalPages: 1,
+        };
+      };
+
+      const mindItem = {
+        key: "mind:m1",
+        ref: { kind: "mind" as const, id: "m1" },
+        kind: "note" as const,
+        name: "Harbour plan",
+        changedAt: "2026-12-01T10:00:00Z",
+        added: false,
+        madeBy: null,
+        folderId: null,
+        linkedFolderId: null,
+        placeId: null,
+        status: null,
+        contentHash: null,
+        canvasVersion: 0,
+        addedAt: "2026-12-01T10:00:00Z",
+        meetingMs: null,
+      };
+      const sheetItem = {
+        key: "document:d1",
+        ref: { kind: "document" as const, id: "d1" },
+        kind: "xlsx" as const,
+        name: "Revenue",
+        changedAt: "2026-12-01T10:00:00Z",
+        added: true,
+        madeBy: null,
+        folderId: null,
+        linkedFolderId: null,
+        placeId: null,
+        status: "ready" as const,
+        contentHash: "hash-d1",
+        canvasVersion: null,
+        addedAt: "2026-12-01T10:00:00Z",
+        meetingMs: null,
+      };
+
+      function Probe() {
+        const previews = useMindPreviews([mindItem], true);
+        return createElement(
+          "div",
+          null,
+          createElement(AllPreview, {
+            item: mindItem,
+            snippet: previews.get("m1"),
+            scroller: null,
+          }),
+          createElement(AllPreview, {
+            item: sheetItem,
+            snippet: undefined,
+            scroller: null,
+          }),
+        );
+      }
+
+      const flush = () =>
+        act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        });
+
+      const root1 = createRoot(container);
+      try {
+        // First mount: both reads are refused, cards show their icons and no error banner.
+        await act(async () => {
+          root1.render(createElement(Probe));
+        });
+        await flush();
+        expect(mindCalls).toBe(1);
+        expect(docCalls).toBe(1);
+        expect(container.querySelectorAll('[data-testid="all-preview-icon"]')).toHaveLength(2);
+        expect(useNotices.getState().errors).toEqual([]);
+        await act(async () => root1.unmount());
+
+        // Next time All opens (remount): both refused previews ask again and render their content.
+        const root2 = createRoot(container);
+        try {
+          await act(async () => root2.render(createElement(Probe)));
+          await flush();
+          expect(mindCalls).toBe(2);
+          expect(docCalls).toBe(2);
+          expect(container.innerHTML).toContain("Recovered note preview line");
+          expect(container.innerHTML).toContain("Region");
+          expect(container.querySelectorAll('[data-testid="all-preview-icon"]')).toHaveLength(0);
+          await act(async () => root2.unmount());
+
+          // A third open reuses the cached previews without extra IPC calls.
+          const root3 = createRoot(container);
+          try {
+            await act(async () => root3.render(createElement(Probe)));
+            await flush();
+            expect(mindCalls).toBe(2);
+            expect(docCalls).toBe(2);
+          } finally {
+            await act(async () => root3.unmount());
+          }
+        } finally {
+          await act(async () => root2.unmount());
+        }
+      } finally {
+        delete bridgeOverrides.readMindPreviews;
+        delete bridgeOverrides.readVersionText;
+        clearMindPreviewCache();
+        clearFirstWordsCache();
+        useNotices.setState({ errors: prevErrors });
+        await act(async () => root1.unmount());
+      }
+    });
+  });
+
+  test("an in-flight PDF picture is not aborted when the store receives a new documents array", async () => {
+    await withDomAsync(async (container) => {
+      const [firstPageModule, { AllPreview, clearFirstWordsCache }, { useAppStore }] =
+        await Promise.all([
+          import("../../src/renderer/src/components/all/firstPagePicture"),
+          import("../../src/renderer/src/components/all/AllPreview"),
+          import("../../src/renderer/src/store"),
+        ]);
+      clearFirstWordsCache();
+      const prevState = useAppStore.getState();
+
+      let capturedSignal: AbortSignal | undefined;
+      let finishRender: ((url: string | null) => void) | undefined;
+      const pictureSpy = vi
+        .spyOn(firstPageModule, "firstPagePicture")
+        .mockImplementation((_id, _hash, _width, signal) => {
+          capturedSignal = signal;
+          return new Promise<string | null>((resolve) => {
+            finishRender = resolve;
+          });
+        });
+
+      const pdfItem = {
+        key: "document:pdf-1",
+        ref: { kind: "document" as const, id: "pdf-1" },
+        kind: "pdf" as const,
+        name: "Annual report",
+        changedAt: "2026-12-01T10:00:00Z",
+        added: true,
+        madeBy: null,
+        folderId: null,
+        linkedFolderId: null,
+        placeId: null,
+        status: "ready" as const,
+        contentHash: "hash-pdf-1",
+        canvasVersion: null,
+        addedAt: "2026-12-01T10:00:00Z",
+        meetingMs: null,
+      };
+
+      const root = createRoot(container);
+      try {
+        await act(async () => {
+          root.render(
+            createElement(AllPreview, { item: pdfItem, snippet: undefined, scroller: null }),
+          );
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        });
+        expect(pictureSpy).toHaveBeenCalledTimes(1);
+        expect(capturedSignal?.aborted).toBe(false);
+
+        // Simulate store file events replacing `documents` while the PDF page is still drawing.
+        await act(async () => {
+          useAppStore.setState({ documents: [] });
+          useAppStore.setState({ documents: [] });
+        });
+        expect(capturedSignal?.aborted).toBe(false);
+        expect(pictureSpy).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          finishRender?.("blob:pdf-drawn");
+          await Promise.resolve();
+        });
+        expect(container.innerHTML).toContain("blob:pdf-drawn");
+      } finally {
+        pictureSpy.mockRestore();
+        clearFirstWordsCache();
+        useAppStore.setState(prevState, true);
+        await act(async () => root.unmount());
+      }
+    });
   });
 });
 
