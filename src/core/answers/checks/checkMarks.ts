@@ -11,6 +11,7 @@ export interface CheckMarksOptions {
     checking: number;
     judged: number;
     needLook: readonly { result: string }[];
+    notFound?: number;
     /** Its results out of date, and how many of them needed a look. */
     outdated: { all: number; look: number };
     formulas: { differ: readonly unknown[] } | null;
@@ -34,7 +35,7 @@ export function createCheckMarks({ marked, peek, unmarked }: CheckMarksOptions) 
   };
   return (targetId: string): CheckMarks | null => {
     try {
-      const { checking, judged, needLook, outdated, formulas } = marked(targetId);
+      const { checking, judged, needLook, notFound = 0, outdated, formulas } = marked(targetId);
       // As the file's own card counts: what a check couldn't settle apart, a formula that differs in.
       const look =
         needLook.filter(({ result }) => result !== "not-checked").length +
@@ -49,7 +50,15 @@ export function createCheckMarks({ marked, peek, unmarked }: CheckMarksOptions) 
             : null,
       }));
       const partly = judged > 0 && doc !== null && unmarkedIn(targetId, doc) > 0;
-      return { checking, judged, look, at, partly, outdated: outdated.all - outdated.look };
+      return {
+        checking,
+        judged,
+        look,
+        ...(notFound > 0 && { notFound }),
+        at,
+        partly,
+        outdated: outdated.all - outdated.look,
+      };
     } catch (error) {
       if (error instanceof NotFoundError) return null;
       throw error;

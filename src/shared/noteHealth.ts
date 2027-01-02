@@ -49,6 +49,11 @@ export interface NoteHealth {
    * one of whose Citations isn't found, whatever its state, except while it is checked (#2831).
    */
   lookClaims: number[];
+  /**
+   * In a workbook or CSV file where the Documents don't cover most cells, cells headed Not found
+   * leave `lookClaims` and are counted here instead so real issues don't drown.
+   */
+  notFoundClaims: number[];
   /** The Citations not found on those sentences: a reason's count, never a sentence's (#1941). */
   lookNotFound: number[];
   unsupported: number[];

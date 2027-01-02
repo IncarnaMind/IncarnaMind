@@ -16,6 +16,8 @@ export interface CheckMarks {
   checking: number;
   judged: number;
   look: number;
+  /** In an uncovered workbook or CSV, cells counted apart as not found in Documents. */
+  notFound?: number;
   /** The newest result's time. */
   at: string | null;
   /** No check read it all, and sentences still wait (#4995). */

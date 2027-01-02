@@ -40,7 +40,7 @@ import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { isSkippedLine, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
-import { type CheckRow, checkRowOf } from "../../shared/noteHealth";
+import { checkRowOf } from "../../shared/noteHealth";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../shared/sentences";
 import {
@@ -51,6 +51,7 @@ import {
   signOffsOf,
 } from "../../shared/signOffs";
 import { verificationOf } from "../../shared/verification";
+import { createRecordNotFoundTracker, type SentenceRow } from "../../shared/workbookNotFound";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
@@ -193,7 +194,7 @@ export type SentenceItem = RecordItemFields & {
   /** Why no verdict shows, for a sentence that is Not checked. */
   reason: ClaimCheckFailure | null;
   /** The row of the Note's check card that counts it (#3453), by the rule its page counts by; null when none does. */
-  row: CheckRow | null;
+  row: SentenceRow | null;
   /** The Block it stands in; null when that has no id. */
   blockId?: string | null;
   /** The User left its Block out of what an AI is given: an AI is told its count, never its words. */
@@ -542,6 +543,7 @@ export function readRecord(sources: RecordSources): {
     }));
   const checked = checkedSentences(fragment);
   const lineOf = tableLinesOf(fragment.doc ? verificationOf(fragment.doc) : null);
+  const notFound = createRecordNotFoundTracker();
   for (const {
     element,
     from,
@@ -610,7 +612,7 @@ export function readRecord(sources: RecordSources): {
         ]),
       ).values(),
     ];
-    const row = checkRowOf({
+    const countedSentence = {
       from: sentences.length,
       text: sentence,
       ...chart,
@@ -620,7 +622,9 @@ export function readRecord(sources: RecordSources): {
       noteHeading:
         element.nodeName === "heading" && (!fragment.doc || verificationOf(fragment.doc) === null),
       state: checkedSentence({ text: sentence, check: shown, skipped: false, kept: false }),
-    });
+    };
+    const row = checkRowOf(countedSentence);
+    notFound.observe(sentences.length, countedSentence, shown, check);
     const toCite = row === "notYetCited" ? partToCite(check, citations) : null;
     const staleForReach = sources.reach != null && shown.state === "needs-recheck";
     const staleResult = result === "needsRecheck" || result === "changed";
@@ -881,6 +885,7 @@ export function readRecord(sources: RecordSources): {
 
   const doc = fragment.doc;
   const verification = doc ? verificationOf(doc) : null;
+  notFound.apply(sentences, verification, documents);
   const perCellWorkbook = isPerCellWorkbook(verification);
   const tableCache = createTableCache();
   const workbookCells = workbookCellsOf(verification);

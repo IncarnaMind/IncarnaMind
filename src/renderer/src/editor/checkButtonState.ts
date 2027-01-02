@@ -12,6 +12,7 @@ import {
   noteStateShowsUnread,
   noteStateUnreadWords,
 } from "../noteState";
+import { notFoundButtonView } from "./checkButtonParts";
 import { type CardStage, leftUnchecked } from "./checkCardStage";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -232,7 +233,8 @@ export function checkButtonOf(
 
   // Never checked (first whole check not yet done): one-press primary Check, never showing a number.
   // A check that ended with sentences left unreported says what it found (#4956).
-  const foundSome = input.ranToEnd === true && state.kind === "needs-look";
+  const foundSome =
+    input.ranToEnd === true && (state.kind === "needs-look" || (state.notFound ?? 0) > 0);
   const outdated = state.outdated ?? { all: 0, look: 0 };
   if (state.notChecked > outdatedWaiting(state) && !input.wholeCheck && !foundSome) {
     return {
@@ -295,6 +297,10 @@ export function checkButtonOf(
       disabled: true,
       mark: "check",
     };
+  }
+
+  if (state.look === 0 && (state.notFound ?? 0) > 0) {
+    return notFoundButtonView(state.notFound ?? 0, input.stage, base, titled, t, language);
   }
 
   // All supported (green check) or checked with unsettled caveats (neutral mark).

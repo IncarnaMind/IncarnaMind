@@ -19,6 +19,8 @@ export const messages = {
   "health.state.needsCheck": "{count} sentences not checked yet",
   "health.state.needsCheck.one": "1 sentence not checked yet",
   "health.state.notChecked": "Not checked yet",
+  "health.state.notFound": "{count} not found",
+  "health.state.notFound.one": "1 not found",
   "health.state.notRecalculated": "{count} figures not recalculated",
   "health.state.notRecalculated.one": "1 figure not recalculated",
   "health.tableCells": "{count} table cells",

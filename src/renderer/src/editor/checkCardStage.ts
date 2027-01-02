@@ -98,6 +98,7 @@ function allSupported(health: NoteHealth, state: NoteState, problem: boolean): b
   return (
     summary?.kind === "all" &&
     state.look === 0 &&
+    health.notFoundClaims.length === 0 &&
     state.unread === 0 &&
     health.kept.length === 0 &&
     health.keptCharts.length === 0 &&
