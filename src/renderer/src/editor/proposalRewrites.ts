@@ -189,6 +189,7 @@ export function visibleTextBetween(
   to: number,
   blockSeparator?: string,
   leafText?: string | ((leaf: ProseMirrorNode) => string),
+  fallbackIfEmpty = true,
 ): string {
   const { doc } = state;
   const start = Math.max(0, from);
@@ -202,7 +203,7 @@ export function visibleTextBetween(
     leafText,
     isRemovedProposalNode,
   );
-  if (primary !== "") return primary;
+  if (primary !== "" || !fallbackIfEmpty) return primary;
   const hidden = hiddenProposalRanges(state).filter((h) => h.from < end && h.to > start);
   return collectTextBetween(doc, start, end, blockSeparator, leafText, (_node, a, b) =>
     hidden.some((h) => a >= h.from && b <= h.to),

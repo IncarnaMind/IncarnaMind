@@ -10,7 +10,6 @@ import * as Y from "yjs";
 import {
   type AgentNoteChange,
   MIND_CONTENT_FIELD,
-  MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_REVISIONS_FIELD,
   MIND_TEXT_ORIGINS_FIELD,
 } from "../../../core/api";
@@ -166,7 +165,6 @@ export function takeAgentOwnChanges(mindId: string, doc: Y.Doc, history: UndoSta
       ...originMaps(doc),
       doc.getMap(MIND_TEXT_ORIGINS_FIELD),
       doc.getMap(MIND_REVISIONS_FIELD),
-      doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD),
     ]);
     history.stopCapturing();
     const before = history.undoStack.at(-1);

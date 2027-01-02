@@ -10,29 +10,16 @@ import {
   type NamedNote,
   type NamedOptions,
   type NamedWords,
-  namedNote,
 } from "../proposals";
 import { AgentRefusedError } from "../refusals";
 import { type OwnProposals, withReviseTarget } from "../reviseProposal";
 import {
-  elementAndAncestorProposals,
-  indexByBlockId,
   planSelectionRevise,
   targetedSelectionEntries,
   touchedProposalsBySelection,
 } from "../selectionRevise";
 import type { NoteVisuals } from "../visuals";
 import { askedChangeApplies, rowsSaid } from "./changeParse";
-
-const MINIMAL_WORDS: NamedWords = {
-  waiting: "",
-  busy: "",
-  leftOut: "",
-  leftOutMany: "",
-  leftOutChosen: "",
-  table: () => "",
-  citation: () => null,
-};
 
 /** Whether a `propose_changes` call may apply immediately, staying waiting when revising a selected proposal. */
 export function isImmediateWrite(
@@ -46,24 +33,10 @@ export function isImmediateWrite(
 ): boolean {
   if (reviseTarget || (!own && hasGrant)) return false;
   if (!own || !selection?.length || !asked.some((change) => change.kind !== "add")) return true;
-  return !deps.mindBlocks(mindId, (blocks) => {
-    const touched = touchedProposalsBySelection(blocks, selection);
-    if (touched.size === 0) return false;
-    const byId = indexByBlockId(blocks);
-    const byName = new Map(
-      namedNote(blocks, MINIMAL_WORDS, { title: true }).paragraphs.map((p) => [p.name, p]),
-    );
-    return asked.some((change) => {
-      if (change.kind === "add") return false;
-      const paragraph = byName.get(change.name);
-      if (paragraph?.held !== "waiting") return false;
-      const element = byId.get(paragraph.blockId);
-      return (
-        element !== undefined &&
-        elementAndAncestorProposals(element).some((ref) => touched.get(ref.id) === ref.request)
-      );
-    });
-  });
+  return !deps.mindBlocks(
+    mindId,
+    (blocks) => touchedProposalsBySelection(blocks, selection).size > 0,
+  );
 }
 
 /** Resolves `askedHere`, `overOwn` guard, and any selection-scoped revision for `propose_changes`. */

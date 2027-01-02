@@ -192,7 +192,7 @@ export const messages = {
   "agents.ask.selection.waiting.rewritten":
     "这些文字来自一处尚待确认的修改；修改前，该段原文为：“{before}”。",
   "agents.ask.selection.waiting.rewrittenAndAdded":
-    "所选内容中有一部分来自尚待确认的修改（包含尚未出现在正文中的新增段落）；改写前，原文为：“{before}”。",
+    "所选内容中有一部分来自尚待确认的修改（包含尚未出现在笔记正文中的新增段落）；改写前，原文为：“{before}”。",
   "agents.ask.selection.waiting.rewrittenPart":
     "所选内容中有一部分来自尚待确认的修改；修改前，原文为：“{before}”。",
   "agents.ask.verdict.contradicted": "与我的文档矛盾",

@@ -134,10 +134,11 @@ export function selectedForRequest(
     const start = pos + 1;
     const end = pos + node.nodeSize - 1;
     if (end <= from || start >= to) return;
+    const allowFallback = visibleTextBetween(state, start, end, " ", leafOf, false) === "";
     selection.push({
       blockId,
-      before: visibleTextBetween(state, start, Math.max(start, from), " ", leafOf),
-      after: visibleTextBetween(state, Math.min(end, to), end, " ", leafOf),
+      before: visibleTextBetween(state, start, Math.max(start, from), " ", leafOf, allowFallback),
+      after: visibleTextBetween(state, Math.min(end, to), end, " ", leafOf, allowFallback),
     });
     const piece = visibleTextBetween(
       state,
