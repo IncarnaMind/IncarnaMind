@@ -114,9 +114,27 @@ test("explains when deleted items leave in both languages", async () => {
     });
     await openDeleted(window);
     const heading = window.getByTestId("deleted-heading");
-    await expect(heading).toHaveAttribute("title", /30 days.*next start/i);
-    await read(window, (core) => core.updateSettings({ user: { language: "zh-CN" } }));
-    await expect(heading).toHaveAttribute("title", /30 天.*下次启动/);
+    for (const language of ["en", "zh-CN"] as const) {
+      await read(
+        window,
+        (core, next) => core.updateSettings({ user: { language: next } }),
+        language,
+      );
+      await expect(heading).toHaveAttribute(
+        "title",
+        language === "en" ? /30 days.*next start/i : /30 天.*下次启动/,
+      );
+      for (const width of [900, 1280]) {
+        await setWindowSize(app, window, width, 660);
+        await heading.focus();
+        await expect(heading).toBeFocused();
+        await heading.hover();
+        await window.waitForTimeout(750);
+        await window.screenshot({
+          path: test.info().outputPath(`deleted-${language}-${width}.png`),
+        });
+      }
+    }
   } finally {
     await app.close();
   }
