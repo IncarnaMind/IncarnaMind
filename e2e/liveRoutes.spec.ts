@@ -77,7 +77,7 @@ test("Deepgram's row in Your providers names the server it sends to; Change key 
   settings = await showSettingsPage(window, "meetings");
   const line = settings.getByTestId("meetings-route-line");
   await expect(line).toContainText(
-    "Audio goes to Cloudflare while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Audio goes to Cloudflare while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   );
   await expect(line).toContainText(
     "Cloudflare doesn’t train AI models on what Workers AI transcribes",
@@ -151,7 +151,7 @@ test("an AssemblyAI account out of credit is one line in the Transcript sheet wi
   await expect(settings.getByTestId("meetings-route")).toHaveValue("assemblyai");
   settings = await showSettingsPage(window, "meetings");
   await expect(settings.getByTestId("meetings-route-line")).toContainText(
-    "Audio goes to AssemblyAI while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Audio goes to AssemblyAI while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   );
   await closeSettings(window);
 
@@ -224,7 +224,7 @@ test("each service set up from the picker says whether Save checks its key; Glad
   const meetings = settings.getByTestId("meetings-settings");
   const line = meetings.getByTestId("meetings-route-line");
   await expect(line).toContainText(
-    "Audio goes to Gladia while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Audio goes to Gladia while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   );
   await expect(line).toContainText(
     "Gladia trains its models on the audio unless you opt out in your account",

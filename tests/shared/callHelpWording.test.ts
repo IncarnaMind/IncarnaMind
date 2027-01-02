@@ -5,8 +5,8 @@ import { type MessageKey, translate } from "../../src/shared/i18n";
 const WORDS: readonly (readonly [MessageKey, string, string])[] = [
   [
     "meetings.settings.panelBody",
-    "While recording, a small panel floats above the meeting app with help for the call.",
-    "录制时，一个小面板浮在会议应用上方，提供会中帮助。",
+    "While recording, a small panel floats above the meeting app with call help.",
+    "录制时，一个小面板浮在会议应用上方，提供通话助手。",
   ],
   [
     "meetings.template.title",

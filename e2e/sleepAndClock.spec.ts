@@ -368,7 +368,7 @@ test("crossing midnight into a new year and setting the clock back by a day upda
       has: window.getByTestId("deleted-name").filter({ hasText: /^Old Draft$/ }),
     });
     await expect(deletedRow.getByTestId("deleted-when")).toContainText("Today");
-    await expect(deletedRow.getByTestId("deleted-left")).toHaveText("30 days");
+    await expect(deletedRow.getByTestId("deleted-left")).toHaveText("30 days left");
 
     // Cross midnight into 2027-01-01 09:00 via wake (NO restart!).
     await app.evaluate(({ powerMonitor }) => void powerMonitor.emit("suspend"));
@@ -377,7 +377,7 @@ test("crossing midnight into a new year and setting the clock back by a day upda
 
     // Recently deleted updates immediately on wake to Yesterday + 30 days (9h elapsed).
     await expect(deletedRow.getByTestId("deleted-when")).toHaveText("Yesterday");
-    await expect(deletedRow.getByTestId("deleted-left")).toHaveText("30 days");
+    await expect(deletedRow.getByTestId("deleted-left")).toHaveText("30 days left");
 
     // Home updates immediately to Friday 1 January + Good morning.
     await pointAndClick(window, window.getByTestId("sidebar-home"));
@@ -399,16 +399,16 @@ test("crossing midnight into a new year and setting the clock back by a day upda
     const rowAfterBack = deletedAfterBack.getByTestId("deleted-item").filter({
       has: window.getByTestId("deleted-name").filter({ hasText: /^Old Draft$/ }),
     });
-    await expect(rowAfterBack.getByTestId("deleted-left")).toHaveText("30 days");
+    await expect(rowAfterBack.getByTestId("deleted-left")).toHaveText("30 days left");
 
     // Verify Simplified Chinese on the same session without restarting!
     await setLanguage(window, "zh-CN");
-    await expect(rowAfterBack.getByTestId("deleted-left")).toHaveText("30 天");
+    await expect(rowAfterBack.getByTestId("deleted-left")).toHaveText("还剩 30 天");
 
     await setWallClock(app, window, jan01Morning);
     await app.evaluate(({ powerMonitor }) => void powerMonitor.emit("resume"));
     await expect(rowAfterBack.getByTestId("deleted-when")).toHaveText("昨天");
-    await expect(rowAfterBack.getByTestId("deleted-left")).toHaveText("30 天");
+    await expect(rowAfterBack.getByTestId("deleted-left")).toHaveText("还剩 30 天");
 
     await pointAndClick(window, window.getByTestId("sidebar-home"));
     await expect(window.getByTestId("home-greeting")).toHaveText("早上好");

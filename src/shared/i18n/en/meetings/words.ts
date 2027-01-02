@@ -12,5 +12,5 @@ export const messages = {
   "meetings.words.send": "Send to {provider}",
   "meetings.words.title": "Words to know",
   "meetings.words.waiting":
-    "{provider} gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "{provider} gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
 } as const satisfies Record<string, string>;

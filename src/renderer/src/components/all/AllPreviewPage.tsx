@@ -15,13 +15,13 @@ export function PdfPagePicture({ src }: { src: string }) {
   );
 }
 
-/** A small slide showing a deck's first line. */
+/** A small slide showing a deck's first line, kept paper-white in dark mode. */
 export function MiniSlide({ text, name }: { text: string; name: string }) {
   const first = text.split("\n").find((line) => line.trim() !== "");
   return (
     <div
       data-testid="all-slide-preview"
-      className={`${pageFrame} flex w-[88%] items-center justify-center bg-sheet px-4 text-center text-[13px] leading-[18px] font-semibold text-ink`}
+      className={`${pageFrame} flex w-[88%] items-center justify-center bg-sheet px-4 text-center text-[13px] leading-[18px] font-semibold text-ink [color-scheme:light]`}
     >
       <span className="line-clamp-3">{first || name}</span>
     </div>
@@ -29,7 +29,15 @@ export function MiniSlide({ text, name }: { text: string; name: string }) {
 }
 
 /** A small page with the item's first lines, its first short line as a heading (never repeating name). */
-export function MiniPage({ text, name }: { text: string; name: string }) {
+export function MiniPage({
+  text,
+  name,
+  paper = false,
+}: {
+  text: string;
+  name: string;
+  paper?: boolean;
+}) {
   const lines = text
     .split("\n")
     .map((line) => line.trim())
@@ -42,7 +50,7 @@ export function MiniPage({ text, name }: { text: string; name: string }) {
   return (
     <div
       data-testid="all-page-preview"
-      className={`${pageFrame} w-[78%] bg-sheet px-4 pt-3.5 text-[9px] leading-[14px] text-ink-secondary`}
+      className={`${pageFrame} w-[78%] bg-sheet px-4 pt-3.5 text-[9px] leading-[14px] text-ink-secondary ${paper ? "[color-scheme:light]" : ""}`}
     >
       {headed && (
         <b className="mb-1 line-clamp-2 text-[11px] leading-[15px] font-semibold text-ink">
@@ -80,7 +88,7 @@ export function MiniSheet({ text }: { text: string }) {
     <div
       data-testid="all-sheet-preview"
       data-columns={columns}
-      className={`${pageFrame} w-[88%] bg-sheet text-[9px] leading-[15px] text-ink-secondary`}
+      className={`${pageFrame} w-[88%] bg-sheet text-[9px] leading-[15px] text-ink-secondary [color-scheme:light]`}
     >
       {rows.map((row, r) => (
         <div

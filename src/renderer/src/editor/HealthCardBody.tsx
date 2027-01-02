@@ -154,6 +154,8 @@ export function HealthCardBody({
   again = 0,
   rest = false,
   onAgain,
+  actions,
+  afterActions,
   children,
 }: {
   /** Names the card's parts for tests: "reply", "file". */
@@ -183,6 +185,10 @@ export function HealthCardBody({
   rest?: boolean;
   /** Check again; null while a check runs, or a problem holds the next step. */
   onAgain: (() => void) | null;
+  /** Card action buttons, rendered under the every-result switch with `againButton` last (or first when `rest`). */
+  actions?: (againButton: ReactNode, restLeads: boolean) => ReactNode;
+  /** Quiet footer lines below the action buttons (e.g. References). */
+  afterActions?: ReactNode;
   /** What the check lists below its rows. */
   children?: ReactNode;
 }) {
@@ -257,12 +263,12 @@ export function HealthCardBody({
       {everyResult !== null && (
         <EveryResultSwitch source={everyResult} testId={`${testId}-every-result`} />
       )}
-      {onAgain && (
-        <div className={rest ? "check-card-actions" : "check-card-foot"}>
+      {(() => {
+        const againButton = onAgain ? (
           <button
             type="button"
             data-testid={`${testId}-check-again`}
-            className={rest ? `${buttonStyle("primary", "sm")} ms-auto` : "check-card-again"}
+            className={rest ? buttonStyle("primary", "sm") : "check-card-again"}
             onClick={onAgain}
           >
             {rest
@@ -271,8 +277,11 @@ export function HealthCardBody({
                 ? t("claim.checkNow")
                 : checkAgainWords(again, t, language, neutralCount)}
           </button>
-        </div>
-      )}
+        ) : null;
+        if (actions) return actions(againButton, rest);
+        return againButton ? <div className="check-card-actions">{againButton}</div> : null;
+      })()}
+      {afterActions}
     </>
   );
 }

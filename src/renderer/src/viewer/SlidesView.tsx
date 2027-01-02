@@ -348,17 +348,29 @@ function Slides({
   /** The request whose quote isn't drawn yet, until the User goes elsewhere: a picture's words come later. */
   const awaitedRequest = useRef<number | null>(null);
 
-  /** The slide at the top of the viewer: what ⌘K's "Ask about this slide" asks about. */
+  /** The slide filling most of the view (or nearest above if none overlap). */
   const nearestSlide = useCallback(() => {
     const container = scroller.current;
     const numbers = slides.map((slide) => slide.number);
     if (!container) return numbers[0] ?? 1;
-    const top = container.getBoundingClientRect().top + 48;
-    let number = numbers[0] ?? 1;
+    const view = container.getBoundingClientRect();
+    let best = numbers[0] ?? 1;
+    let bestOverlap = 0;
+    let fallback = best;
+    const top = view.top + 48;
     for (const [slide, element] of slideElements.current) {
-      if (element.getBoundingClientRect().top <= top) number = Math.max(number, slide);
+      const rect = element.getBoundingClientRect();
+      if (rect.top <= top) fallback = Math.max(fallback, slide);
+      const overlap = Math.max(
+        0,
+        Math.min(rect.bottom, view.bottom) - Math.max(rect.top, view.top),
+      );
+      if (overlap > bestOverlap || (overlap === bestOverlap && overlap > 0 && slide < best)) {
+        bestOverlap = overlap;
+        best = slide;
+      }
     }
-    return number;
+    return bestOverlap > 0 ? best : fallback;
   }, [slides]);
 
   const mounted = useRef(true);
@@ -781,7 +793,13 @@ function Slides({
       {deckCheck.holder}
       <QuoteStepContext.Provider value={step}>
         <div className="outline-row flex min-h-0 flex-1">
-          {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
+          {outlineOpen && (
+            <OutlinePanel
+              entries={outline}
+              current={typingOn ?? selectedShape?.slide ?? current}
+              onGo={goTo}
+            />
+          )}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             {find.bar}
             <div
@@ -848,20 +866,24 @@ function Slides({
                       check={deckCheck.check}
                       checkEdge={4 - padding}
                       typing={typingOn !== null}
-                      onTyping={(typing) =>
+                      onTyping={(typing) => {
                         setTypingOn((on) =>
                           typing ? slide.number : on === slide.number ? null : on,
-                        )
-                      }
+                        );
+                        if (typing) setCurrent(slide.number);
+                      }}
                       proposedShapeIds={proposedBySlide.get(slide.number) ?? null}
                       selectedElsewhere={
                         selectedShape !== null && selectedShape.slide !== slide.number
                       }
                       clearSelectionTick={clearSelectionTick}
                       onSelectShape={(sel) => {
-                        if (sel) setSelectedShape(sel);
-                        else
+                        if (sel) {
+                          setSelectedShape(sel);
+                          setCurrent(sel.slide);
+                        } else {
                           setSelectedShape((prev) => (prev?.slide === slide.number ? null : prev));
+                        }
                       }}
                     />
                   );
@@ -879,7 +901,7 @@ function Slides({
                 >
                   <DeckAskBox
                     document={document}
-                    slide={current ?? slides[0]?.number ?? 1}
+                    slide={typingOn ?? selectedShape?.slide ?? current ?? slides[0]?.number ?? 1}
                     selection={selectedShape}
                     onClearSelection={() => {
                       setSelectedShape(null);

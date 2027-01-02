@@ -398,6 +398,17 @@ export function actionGroup(
   return shown.length > 0 ? [{ id: "actions", items: shown }] : [];
 }
 
+const cleanExcerpt = (s: string) =>
+  s
+    .replace(/^…+|…+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+const isTitleOnlyExcerpt = (excerpt: string, ...titles: (string | null | undefined)[]) => {
+  const a = cleanExcerpt(excerpt);
+  return a !== "" && titles.some((t) => Boolean(t) && cleanExcerpt(t ?? "") === a);
+};
+
 /**
  * "In your text": the Minds the core found the words in, with the Block that holds them. Words
  * said in a meeting are their own group (`meetingTextGroup`), as they are its Note's (#2579).
@@ -411,13 +422,15 @@ export function noteGroup(
   const items = found.flatMap((match): PaletteItem[] => {
     const mind = byId.get(match.mindId);
     if (!mind) return [];
+    const name = nameOfMind(mind, t);
+    if (isTitleOnlyExcerpt(match.excerpt, name)) return [];
     return [
       {
         kind: "note",
         key: `note:${match.mindId}`,
         mindId: match.mindId,
         blockId: match.blockId,
-        name: nameOfMind(mind, t),
+        name,
         meta: match.heading,
         excerpt: match.excerpt,
         highlights: match.highlights,
@@ -477,6 +490,8 @@ export function documentTextGroup(
   const items = found.flatMap((match): PaletteItem[] => {
     const document = byId.get(match.documentId);
     if (!document || !isListedDocument(document)) return [];
+    const title = displayName(document);
+    if (isTitleOnlyExcerpt(match.excerpt, title, document.title)) return [];
     return [
       {
         kind: "passage",
@@ -484,7 +499,7 @@ export function documentTextGroup(
         documentId: match.documentId,
         documentKind: document.kind,
         mindId: null,
-        name: nameWithPlace(displayName(document), folders.get(document.id) ?? null),
+        name: nameWithPlace(title, folders.get(document.id) ?? null),
         meta: passagePlace(document.kind, match, t),
         pageFrom: match.pageFrom,
         pageTo: match.pageTo,

@@ -2191,7 +2191,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
+    width: 28px;
     height: 28px;
     border-radius: 6px;
     color: var(--color-ink-secondary);
@@ -2213,6 +2213,7 @@
       padding: 0 8px;
     }
     .note-check-stop {
+      width: 24px;
       height: 24px;
     }
     :is(.note-check-button:not([data-state="check"], [data-state="look"]), .note-check-stop):is(
@@ -2563,7 +2564,6 @@
   /* Check again: quiet words at the foot's end, never a second dark button (#3840). */
   .check-card-again {
     height: 28px;
-    margin-inline-start: auto;
     padding: 0 8px;
     border-radius: 6px;
     font-size: var(--text-ui);
@@ -2585,8 +2585,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 4px 8px;
+    justify-content: flex-start;
+    gap: 8px;
     padding: 2px 8px;
   }
   .check-card-sep {
@@ -3321,7 +3321,7 @@
     color: var(--color-ink);
     transition: border-color 80ms ease-out;
     &:has(.note-ask-input-text:focus) {
-      border-color: var(--color-accent);
+      border-color: var(--color-rule-strong);
     }
     &[data-too-long],
     &[data-too-long]:has(.note-ask-input-text:focus) {
@@ -3705,7 +3705,7 @@
     transform: rotate(90deg);
   }
   .note-ask-agent-chevron--hidden {
-    visibility: hidden;
+    display: none;
   }
   .note-ask-model[data-mode] {
     flex: none;
@@ -9498,6 +9498,7 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
+    color-scheme: light;
   }
   /* The slide or cell a row of a file's check card goes to, over its sentence. */
   .file-check-place {
@@ -9533,6 +9534,20 @@
       display: grid;
       place-items: center;
       height: var(--text-ui--line-height);
+    }
+    & .check-row[data-state="contradicted"] .mind-health-icon {
+      padding: 0;
+      color: var(--color-danger);
+    }
+    &
+      .check-row:is([data-state="unsupported"], [data-state="recheck"], [data-state="look"])
+      .mind-health-icon {
+      padding: 0;
+      color: var(--color-warning);
+    }
+    & .check-row[data-state="supported"] .mind-health-icon {
+      padding: 0;
+      color: var(--color-success);
     }
   }
   .file-check-words {

@@ -351,6 +351,8 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
     probe.style.color = "var(--color-accent)";
     document.body.append(probe);
     const accent = getComputedStyle(probe).color;
+    probe.style.color = "var(--color-rule-strong)";
+    const ruleStrong = getComputedStyle(probe).color;
     probe.remove();
 
     const caret = active.isContentEditable || active.matches('[data-testid="palette-search"]');
@@ -376,7 +378,8 @@ export async function inspectFocus(page: Page): Promise<FocusSnapshot> {
         (getComputedStyle(active).backgroundColor === accent ||
           (active.matches(".pane-divider--gap") &&
             getComputedStyle(active).backgroundImage.includes(accent)))) ||
-      (askBox !== null && hasAccentBox(askBox)) ||
+      (askBox !== null &&
+        (hasAccentBox(askBox) || getComputedStyle(askBox).borderTopColor === ruleStrong)) ||
       (field && (getComputedStyle(active).borderTopColor === accent || hasAccentBox(fieldWrap)));
 
     const testId = active.closest("[data-testid]")?.getAttribute("data-testid") ?? "";

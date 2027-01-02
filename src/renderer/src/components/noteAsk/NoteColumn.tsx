@@ -679,6 +679,7 @@ const Turn = memo(function Turn({
           question={questions[0]}
           agent={agent}
           mindId={mindId}
+          purpose={liveAsk?.asked.purpose ?? null}
         />
       ) : (state === "landed" || state === "stopped") &&
         (workedSeconds !== null || groupedFinished.length > 0 || shouldShowReadingLine(reading)) ? (
@@ -1056,6 +1057,7 @@ function LiveSteps({
   question,
   agent,
   mindId,
+  purpose,
 }: {
   trail: NoteTrail;
   steps: readonly NoteStep[];
@@ -1065,6 +1067,7 @@ function LiveSteps({
   question: NoteQuestion | undefined;
   agent: string;
   mindId: string;
+  purpose: { kind: string } | null;
 }) {
   const t = useT();
   const announce = useAnnounce(question, agent, mindId);
@@ -1088,37 +1091,30 @@ function LiveSteps({
   const { doing } = trail;
 
   const liveStepLabel = (): ReactNode => {
+    const label = (text: string) => <span className="note-column-live-text">{text}</span>;
     if (liveRead !== null) {
-      return (
-        <span className="note-column-live-text">
-          {liveRead.count > 1
-            ? t("noteColumn.readingDocs", { count: liveRead.count })
-            : liveRead.summary !== ""
-              ? t("noteAsk.doing.read_passages", { summary: liveRead.summary, agent })
-              : t("noteAsk.doing.read_passages.any")}
-        </span>
+      return label(
+        liveRead.count > 1
+          ? t("noteColumn.readingDocs", { count: liveRead.count })
+          : liveRead.summary !== ""
+            ? t("noteAsk.doing.read_passages", { summary: liveRead.summary, agent })
+            : t("noteAsk.doing.read_passages.any"),
       );
     }
-    if (doing?.kind === "own" && doing.action.kind === "command") {
-      return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
-    }
-    if (doing?.kind === "own" && doing.action.kind !== "other") {
-      return <OwnStepText action={doing.action} going className="note-column-live-text" />;
+    const own =
+      doing?.kind === "own"
+        ? doing.action
+        : doing === null && last?.kind === "own" && last.going
+          ? last.action
+          : null;
+    if (own?.kind === "command") return label(t("noteAsk.doing.own.command"));
+    if (own && own.kind !== "other") {
+      return <OwnStepText action={own} going className="note-column-live-text" />;
     }
     if (doing !== null) {
-      return (
-        <span className="note-column-live-text">
-          {doingOf({ doing, quiet: false, agent, documentsFound: 0 }, t)}
-        </span>
-      );
+      return label(doingOf({ doing, quiet: false, agent, documentsFound: 0, purpose }, t));
     }
-    if (last?.kind === "own" && last.going && last.action.kind === "command") {
-      return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
-    }
-    if (last?.kind === "own" && last.going && last.action.kind !== "other") {
-      return <OwnStepText action={last.action} going className="note-column-live-text" />;
-    }
-    return <span className="note-column-live-text">{t("noteAsk.pill.working")}</span>;
+    return label(t("noteAsk.pill.working"));
   };
 
   const landed = !question && doing?.kind === "landed" ? doing.what : undefined;

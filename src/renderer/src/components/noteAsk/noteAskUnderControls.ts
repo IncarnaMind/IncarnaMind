@@ -31,10 +31,9 @@ export function measureAgent(agentEl: HTMLElement | null) {
     const nameEl = agentEl.querySelector<HTMLElement>(".note-ask-model-name");
     const nameFull = nameEl && !isHidden(nameEl) ? unclippedTextWidth(nameEl) : 0;
     const isButton = agentEl.tagName === "BUTTON";
-    const chevEl = agentEl.querySelector<SVGElement>(".note-ask-agent-chevron");
-    const chevW = chevronWidth(chevEl);
-    // Full always reserves the chevron slot (hidden on plain) so adding a second program keeps size.
-    const full = Math.ceil(pad + markW + 2 + nameFull + 2 + chevW);
+    const chevEl = isButton ? agentEl.querySelector<SVGElement>(".note-ask-agent-chevron") : null;
+    const chevW = isButton ? chevronWidth(chevEl) : 0;
+    const full = Math.ceil(pad + markW + 2 + nameFull + (isButton ? 2 + chevW : 0));
     const mark = Math.ceil(pad + markW + (isButton ? 2 + chevW : 0));
     return { value: { full, mark }, cacheable: nameFull > 0 };
   });

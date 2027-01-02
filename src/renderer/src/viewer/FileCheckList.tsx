@@ -107,6 +107,8 @@ export function FileCheckList({
         <div className="check-rows" data-testid="file-check-list">
           {shown.map((mark, at) => {
             const place = where(mark);
+            const words = mark.shown ?? mark.row ?? mark.text;
+            const showPlace = place !== null && place.trim() !== words.trim();
             const under = headingOf(mark);
             const heading = under !== headingOf(shown[at - 1]) ? under : null;
             return (
@@ -124,8 +126,8 @@ export function FileCheckList({
                     <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
                   </span>
                   <span className="check-row-text">
-                    {place && <span className="file-check-place">{place}</span>}
-                    <span className="file-check-words">{mark.shown ?? mark.row ?? mark.text}</span>
+                    {showPlace && <span className="file-check-place">{place}</span>}
+                    <span className="file-check-words">{words}</span>
                   </span>
                 </button>
               </Fragment>
@@ -207,6 +209,7 @@ function FileFormulas({
             <button
               type="button"
               data-testid="file-check-formula"
+              data-state={result.state}
               data-cell={result.address.slice(result.address.lastIndexOf("!") + 1)}
               disabled={onPress === null}
               className="check-row"

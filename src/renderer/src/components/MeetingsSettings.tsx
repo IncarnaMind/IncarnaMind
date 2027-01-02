@@ -5,7 +5,7 @@ import { useT } from "../i18n";
 import { useSettingsTarget } from "../settingsTarget";
 import { transcribesHere } from "../speechModelDownload";
 import { useAppStore } from "../store";
-import { useAudioKeptKey, useTranscriptionServicesRead } from "../transcriptionServices";
+import { useTranscriptionServicesRead } from "../transcriptionServices";
 import { MeetingTemplatesSettings } from "./MeetingTemplatesSettings";
 import { CalendarSettings } from "./meetings/CalendarSettings";
 import { HelpSettings } from "./meetings/HelpSettings";
@@ -61,9 +61,12 @@ export function MeetingsSettings() {
   );
   const whatId = useId();
   const scriptId = useId();
-  const keptKey = useAudioKeptKey();
   const services = useTranscriptionServicesRead();
   if (!device || !canRecord || !script) return null;
+  const cloud =
+    device.transcriptionRoute !== undefined &&
+    device.transcriptionRoute !== null &&
+    device.transcriptionRoute !== "local";
   const microphoneOnly = canRecord !== "both";
   const both = device.meetingSystemAudio && !microphoneOnly;
 
@@ -158,7 +161,15 @@ export function MeetingsSettings() {
           </SettingsRow>
           <SettingsSwitchRow
             label={t("meetings.settings.keepAudio")}
-            detail={t(keptKey)}
+            detail={t(
+              device.keepMeetingAudio
+                ? cloud
+                  ? "meetings.settings.keepAudioOnCloud"
+                  : "meetings.settings.keepAudioOn"
+                : cloud
+                  ? "meetings.settings.keepAudioOffCloud"
+                  : "meetings.settings.keepAudioOff",
+            )}
             checked={device.keepMeetingAudio}
             onChange={(keepMeetingAudio) =>
               void keepAudioSave.save({ device: { keepMeetingAudio } })

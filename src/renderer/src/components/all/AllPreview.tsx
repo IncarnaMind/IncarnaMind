@@ -185,7 +185,7 @@ export function AllPreview({
       ) : item.kind === "xlsx" || item.kind === "csv" ? (
         <MiniSheet text={text} />
       ) : (
-        <MiniPage text={text} name={item.name} />
+        <MiniPage text={text} name={item.name} paper={item.kind === "docx"} />
       )}
     </div>
   );

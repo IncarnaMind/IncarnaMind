@@ -74,10 +74,17 @@ async function pressTab(window: Page): Promise<Stop | null> {
           (element.matches(".pane-divider--gap") &&
             getComputedStyle(element).backgroundImage.includes(accent) &&
             getComputedStyle(element).backgroundSize.startsWith("2px")))) ||
-      // The Note foot's own-AI input: the box's edge turns blue, as a field's does.
+      // The Note foot's own-AI input: the box's edge darkens to rule-strong on focus.
       (element.matches(".note-ask-input-text") &&
         askBox !== null &&
-        getComputedStyle(askBox).borderTopColor === accent);
+        (() => {
+          const ruleProbe = document.createElement("span");
+          ruleProbe.style.color = "var(--color-rule-strong)";
+          document.body.append(ruleProbe);
+          const ruleStrong = getComputedStyle(ruleProbe).color;
+          ruleProbe.remove();
+          return getComputedStyle(askBox).borderTopColor === ruleStrong;
+        })());
     const label =
       element.getAttribute("aria-label") ||
       element.getAttribute("title") ||

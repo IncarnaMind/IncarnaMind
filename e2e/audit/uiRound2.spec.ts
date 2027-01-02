@@ -58,7 +58,7 @@ async function setTheme(window: Page, appearance: "light" | "dark"): Promise<voi
   await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
 }
 
-/** Captures full-window 1280 × 800 stills in English light, Chinese light, and English dark. */
+/** Captures full-window 1280 × 800 stills in English and Chinese, light and dark. */
 async function snap(
   app: ElectronApplication,
   window: Page,
@@ -70,13 +70,14 @@ async function snap(
     ["en", "light", "en-light"],
     ["zh-CN", "light", "zh-light"],
     ["en", "dark", "en-dark"],
+    ["zh-CN", "dark", "zh-dark"],
   ] as const) {
     await setLanguage(window, language);
     await setTheme(window, theme);
     await setWindowSize(app, window, WIDTH, HEIGHT);
     if (reopen) await reopen(language);
     await motionSettled(window);
-    await window.waitForTimeout(200);
+    await window.waitForTimeout(120);
     await window.screenshot({ path: testInfo.outputPath(`${name}--${tag}.png`) });
   }
   await setLanguage(window, "en");
@@ -344,8 +345,21 @@ test("rows 1–4: Word file, 200-row workbook, deck, and PDF at Citation", async
       Object.keys(files).map((name) => join(sources, name)),
     );
 
-    // 1a. Word file open before check.
-    await openDocumentFromAll(window, "Kestrel Bay Concession Report");
+    // 1a. Word file open before check — measure press-to-first-words and wait for drawn content.
+    await openAll(window);
+    const wordOpener = allItem(window, "Kestrel Bay Concession Report").getByTestId("all-open");
+    await expect(wordOpener).toBeVisible();
+    const pressAt = Date.now();
+    await pointAndClick(window, wordOpener);
+    await expect(window.getByTestId("viewer-docx")).toHaveAttribute("data-rendered", "yes", {
+      timeout: 30_000,
+    });
+    const firstWordsMs = Date.now() - pressAt;
+    console.log(`[uiRound2] word-press-to-first-words-ms=${firstWordsMs}`);
+    await test.info().attach("word-press-to-first-words-ms", {
+      body: `${firstWordsMs}\n`,
+      contentType: "text/plain",
+    });
     const checkBtn = window.getByTestId("file-check").getByTestId("note-check");
     await expect(checkBtn).toHaveAttribute("data-state", "check");
     await snap(app, window, "01a-word-before-check");
@@ -691,7 +705,8 @@ test("row 7: Meetings — list, recording, writing notes, and finished notes wit
       )
       .toBeGreaterThanOrEqual(4);
 
-    // 7b. While recording.
+    // 7b. While recording (after the capture line's 8 s window ends).
+    await expect(window.getByTestId("meeting-capture-line")).toBeHidden({ timeout: 25_000 });
     await snap(app, window, "07b-meeting-recording");
 
     // Stop recording and wait for transcript to save.
@@ -763,6 +778,7 @@ test("row 8: Note conversation — 6 steps folded/unfolded, long answer, table, 
   );
 
   const modeFile = join(bin, "mode");
+  const offlineFile = join(bin, "offline");
   const setMode = (mode: string) => writeFile(modeFile, mode);
   const setStep = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
@@ -798,7 +814,10 @@ test("row 8: Note conversation — 6 steps folded/unfolded, long answer, table, 
   const { app, window } = await launchApp(dataDir, {
     home,
     ownAi: programAt(bin, "claude"),
-    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile,
+      INCARNAMIND_TEST_OFFLINE_FILE: offlineFile,
+    },
   });
   const outcomesOf = (mindId: string) =>
     window.evaluate(async (id) => {
@@ -934,16 +953,18 @@ test("row 8: Note conversation — 6 steps folded/unfolded, long answer, table, 
     await expect(window.getByTestId("change-bar").first()).toBeVisible({ timeout: 15_000 });
     await snap(app, window, "08e-conv-waiting-apply");
 
-    // 8f: Failure (offline).
+    // 8f: Failure (offline) — trigger real offline reason via INCARNAMIND_TEST_OFFLINE_FILE.
     const noteOffline = await makeNote(
       "Channel Dredging Brief",
       "Summarise the contractor tender clauses for east channel maintenance.",
     );
+    await writeFile(offlineFile, "1");
     await setMode("offline");
     await ask("Check whether the contractor tender covers weekend dredging.");
     await waitTurnDone(noteOffline, 0);
     await openConversation();
     await snap(app, window, "08f-conv-failure-offline");
+    await rm(offlineFile, { force: true });
 
     // 8g: Queued message while a turn is running.
     await makeNote(
@@ -1113,6 +1134,14 @@ test("rows 9–12: Search, Recently deleted, menus & dialogs, and Settings pages
     await expect(window.getByTestId("all-folder-line").locator("input")).toBeVisible();
     await snap(app, window, "11d-dialog-new-folder");
     await window.keyboard.press("Escape");
+
+    // 11f. Empty Folder state ("This Folder is empty." + "Add files…").
+    await pointAndClick(
+      window,
+      window.getByTestId("sidebar-folder").filter({ hasText: "Board Materials" }).first(),
+    );
+    await expect(window.getByTestId("all-folder-add-files")).toBeVisible();
+    await snap(app, window, "11f-empty-folder");
 
     // 12a/12b/12c. Settings: General, Meetings, Privacy.
     await openSettings(window, "general");

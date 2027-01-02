@@ -263,7 +263,7 @@ test("A route chosen before the words were sent says so under Words to know and 
     await expect(routeLine).not.toContainText("your name");
     const waiting = settings.getByTestId("meeting-words-waiting");
     await expect(waiting).toContainText(
-      "Soniox gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Soniox gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     );
     await expect(settings.getByTestId("meeting-words")).toContainText(
       "Names and terms your transcripts should spell your way.",
@@ -302,7 +302,7 @@ test("A route chosen before the words were sent says so under Words to know and 
     await shot(window, "privacy-sends-more-zh-CN-1440");
     await setLanguage(window, "en");
     await expect(row.getByTestId("data-service-decision")).toContainText(
-      "Not sent until you allow it: Your name, your Words to know, each meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents",
+      "Not sent until you allow it: Your name, your Words to know, each meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents",
     );
     await row.scrollIntoViewIfNeeded();
     await shot(window, "privacy-sends-more-en-1440");
@@ -319,7 +319,7 @@ test("A route chosen before the words were sent says so under Words to know and 
     await expect(settings.getByTestId("meeting-words-waiting")).toHaveCount(0);
     await expect(settings.getByTestId("meeting-words-field")).toBeFocused();
     await expect(routeLine).toContainText(
-      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     );
     await expect(settings.getByTestId("meeting-words")).toContainText(
       "Names and terms your transcripts should spell your way.",

@@ -371,7 +371,10 @@ for (const [name, bytes] of [
         const buttons = checkCard.locator(".check-card-actions button");
         const { ask, copy } = ASKS[language];
         const asNote = language === "en" ? "Edit as a note" : "作为笔记编辑";
-        await expect(buttons).toHaveText(name === "Quays.pdf" ? [copy, ask] : [ask, copy, asNote]);
+        const again = language === "en" ? "Check again" : "重新核对";
+        await expect(buttons).toHaveText(
+          name === "Quays.pdf" ? [copy, ask, again] : [ask, copy, asNote, again],
+        );
         await screenshot(window, `${name.slice(6)}-${language}-check`);
         await catchCopies(window);
         await pointAndClick(window, checkCard.getByTestId("file-check-copy-corrections"));

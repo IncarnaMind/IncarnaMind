@@ -21,7 +21,7 @@ export const messages = {
   "viewer.deck.ask.copyFailed": "Couldn’t copy the request to the clipboard.",
   "viewer.deck.ask.placeholder": "Ask your AI to change slide\u00a0{slide}…",
   "viewer.deck.ask.sendLabel": "Ask your AI",
-  "viewer.deck.ask.shapePlaceholder": "Ask your AI to change “{shape}” on slide\u00a0{slide}…",
+  "viewer.deck.ask.shapePlaceholder": "Describe the change…",
   "viewer.deck.ask.shortenPrompt": "Shorten this text so it fits its box without overflowing.",
   "viewer.deck.ask.stopWaiting": "Stop waiting",
   "viewer.deck.ask.working": "Your AI ({agent}) is working…",
