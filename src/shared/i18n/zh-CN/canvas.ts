@@ -7,6 +7,7 @@ export const messages = {
   "canvas.cite.label": "引用 {n}：{document}，{location}",
   "canvas.cite.labelPlain": "引用 {n}：{document}",
   "canvas.cite.notFound": "未找到引用",
+  "canvas.export.checkFirst": "未核对 · 先核对",
   "canvas.export.clipped": "已截断至 16,384 px。",
   "canvas.export.enteredDataOmitted": "不含你在页面里填写的内容。",
   "canvas.export.picture": "图片",

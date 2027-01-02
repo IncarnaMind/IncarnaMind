@@ -3,19 +3,28 @@
  * through the core's `OutputFiles`, with a 30-second cap so a page that hangs fails cleanly and
  * leaves nothing half-written on disk.
  */
-import { app, type IpcMainInvokeEvent, type WebContents, webContents } from "electron";
+import {
+  app,
+  BaseWindow,
+  type IpcMainInvokeEvent,
+  type WebContents,
+  WebContentsView,
+  webContents,
+} from "electron";
 import type { Core, Logger, SavedCanvasExport } from "../core";
 import { TranslatableError } from "../core/errors";
 import { systemRegion } from "../core/language";
 import { FILES_CHANNELS } from "../shared/bridge";
 import { canvasHostOf } from "../shared/canvases";
 import { paperFor } from "../shared/printDocument";
+import { canvasWebPreferences } from "./canvasPolicy";
 import { handle } from "./ipc";
 
 const EXPORT_TIMEOUT_MS = 30_000;
 const PICTURE_SCALE = 2;
 const MAX_PICTURE_PX = 16_384;
 const MAX_PICTURE_CSS_PX = MAX_PICTURE_PX / PICTURE_SCALE;
+const PICTURE_SETTLE_MS = 120;
 
 function findGuest(sender: WebContents, host: string): WebContents | null {
   return (
@@ -31,14 +40,14 @@ function findGuest(sender: WebContents, host: string): WebContents | null {
   );
 }
 
-function waitForLoad(guest: WebContents, signal: AbortSignal): Promise<void> {
-  if (!guest.isLoadingMainFrame()) return Promise.resolve();
+function waitForLoad(contents: WebContents, signal: AbortSignal): Promise<void> {
+  if (!contents.isLoadingMainFrame()) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const clean = () => {
-      guest.removeListener("did-finish-load", done);
-      guest.removeListener("did-fail-load", failed);
-      guest.removeListener("render-process-gone", gone);
-      guest.removeListener("destroyed", gone);
+      contents.removeListener("did-finish-load", done);
+      contents.removeListener("did-fail-load", failed);
+      contents.removeListener("render-process-gone", gone);
+      contents.removeListener("destroyed", gone);
       signal.removeEventListener("abort", aborted);
     };
     const done = () => {
@@ -59,10 +68,10 @@ function waitForLoad(guest: WebContents, signal: AbortSignal): Promise<void> {
       clean();
       reject(new TranslatableError({ key: "error.canvas.exportTimeout" }));
     };
-    guest.once("did-finish-load", done);
-    guest.on("did-fail-load", failed);
-    guest.once("render-process-gone", gone);
-    guest.once("destroyed", gone);
+    contents.once("did-finish-load", done);
+    contents.on("did-fail-load", failed);
+    contents.once("render-process-gone", gone);
+    contents.once("destroyed", gone);
     signal.addEventListener("abort", aborted, { once: true });
   });
 }
@@ -121,45 +130,133 @@ interface LayoutMetrics {
   cssLayoutViewport?: { clientWidth: number; clientHeight: number };
 }
 
+async function readGuestViewport(guest: WebContents): Promise<{ width: number; height: number }> {
+  let attachedByUs = false;
+  try {
+    if (!guest.debugger.isAttached()) {
+      guest.debugger.attach("1.3");
+      attachedByUs = true;
+    }
+    const metrics = (await guest.debugger.sendCommand("Page.getLayoutMetrics")) as LayoutMetrics;
+    const viewport = metrics.cssLayoutViewport;
+    return {
+      width: Math.max(320, Math.ceil(viewport?.clientWidth ?? 1000)),
+      height: Math.max(240, Math.ceil(viewport?.clientHeight ?? 700)),
+    };
+  } finally {
+    if (attachedByUs && !guest.isDestroyed() && guest.debugger.isAttached()) {
+      try {
+        guest.debugger.detach();
+      } catch {
+        // Guest closed while detaching.
+      }
+    }
+  }
+}
+
+function guardHiddenCanvas(contents: WebContents): void {
+  contents.setAudioMuted(true);
+  contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-frame-navigate", (event) => {
+    if (!event.isSameDocument) event.preventDefault();
+  });
+  contents.on("will-navigate", (event) => event.preventDefault());
+  contents.on("will-redirect", (event) => event.preventDefault());
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+}
+
+/**
+ * Captures the whole Canvas page at 2x PNG using a hidden top-level `WebContentsView` under the
+ * exact `canvasWebPreferences()` and `CANVAS_PARTITION` guards: Chromium's embedded `<webview>`
+ * child-frame surface cannot expand for `captureBeyondViewport` (it tiles the viewport texture),
+ * whereas a top-level view renders the entire page cleanly at 2x without scrollbars.
+ */
 async function capturePicture(
   guest: WebContents,
 ): Promise<{ bytes: Uint8Array; clipped: boolean }> {
-  let attachedByUs = false;
+  const hidden: { window: BaseWindow | null; contents: WebContents | null } = {
+    window: null,
+    contents: null,
+  };
   try {
     return await withCaptureDeadline(guest, async (signal) => {
       await waitForLoad(guest, signal);
       if (signal.aborted || guest.isDestroyed()) {
         throw new TranslatableError({ key: "error.canvas.exportTimeout" });
       }
-      if (!guest.debugger.isAttached()) {
-        guest.debugger.attach("1.3");
-        attachedByUs = true;
+      const url = guest.getURL();
+      const viewport = await readGuestViewport(guest);
+      if (signal.aborted || guest.isDestroyed()) {
+        throw new TranslatableError({ key: "error.canvas.exportTimeout" });
       }
-      const metrics = (await guest.debugger.sendCommand("Page.getLayoutMetrics")) as LayoutMetrics;
+
+      const win = new BaseWindow({
+        show: false,
+        width: viewport.width,
+        height: viewport.height,
+        useContentSize: true,
+        enableLargerThanScreen: true,
+      });
+      hidden.window = win;
+      const view = new WebContentsView({
+        webPreferences: {
+          ...canvasWebPreferences(),
+          backgroundThrottling: false,
+        },
+      });
+      win.contentView.addChildView(view);
+      view.setBounds({ x: 0, y: 0, width: viewport.width, height: viewport.height });
+      const contents = view.webContents;
+      hidden.contents = contents;
+      guardHiddenCanvas(contents);
+
+      await contents.loadURL(url);
+      await new Promise((resolve) => setTimeout(resolve, PICTURE_SETTLE_MS));
+      if (signal.aborted || contents.isDestroyed()) {
+        throw new TranslatableError({ key: "error.canvas.exportTimeout" });
+      }
+
+      contents.debugger.attach("1.3");
+      await contents.debugger.sendCommand("Emulation.setScrollbarsHidden", { hidden: true });
+      const metrics = (await contents.debugger.sendCommand(
+        "Page.getLayoutMetrics",
+      )) as LayoutMetrics;
       const size = metrics.cssContentSize ?? metrics.contentSize;
-      const viewport = metrics.cssLayoutViewport;
-      const rawWidth = Math.max(1, Math.ceil(size?.width ?? viewport?.clientWidth ?? 800));
-      const rawHeight = Math.max(1, Math.ceil(size?.height ?? viewport?.clientHeight ?? 600));
+      const rawWidth = Math.max(viewport.width, Math.ceil(size?.width ?? viewport.width));
+      const rawHeight = Math.max(1, Math.ceil(size?.height ?? viewport.height));
       const width = Math.min(rawWidth, MAX_PICTURE_CSS_PX);
       const height = Math.min(rawHeight, MAX_PICTURE_CSS_PX);
       const clipped = rawHeight > MAX_PICTURE_CSS_PX || rawWidth > MAX_PICTURE_CSS_PX;
-      const shot = (await guest.debugger.sendCommand("Page.captureScreenshot", {
+
+      await contents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: viewport.height,
+        deviceScaleFactor: PICTURE_SCALE,
+        mobile: false,
+      });
+      const shot = (await contents.debugger.sendCommand("Page.captureScreenshot", {
         format: "png",
         fromSurface: true,
         captureBeyondViewport: true,
-        clip: { x: 0, y: 0, width, height, scale: PICTURE_SCALE },
+        clip: { x: 0, y: 0, width, height, scale: 1 },
       })) as { data: string };
       const buf = Buffer.from(shot.data, "base64");
       return { bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), clipped };
     });
   } finally {
-    if (attachedByUs && !guest.isDestroyed() && guest.debugger.isAttached()) {
-      try {
-        guest.debugger.detach();
-      } catch {
-        // Guest detached or closed while settling.
+    const { contents, window } = hidden;
+    if (contents && !contents.isDestroyed()) {
+      if (contents.debugger.isAttached()) {
+        try {
+          contents.debugger.detach();
+        } catch {
+          // Hidden view already detaching.
+        }
       }
+      contents.close();
     }
+    if (window && !window.isDestroyed()) window.destroy();
   }
 }
 

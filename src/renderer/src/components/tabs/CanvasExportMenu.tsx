@@ -70,7 +70,7 @@ export function CanvasExportMenu({
   const toCheck = file?.evaluation.health.toCheck.length ?? 0;
   const said =
     file === null
-      ? { label: t("export.checkFirst"), action: "check" as const }
+      ? { label: t("canvas.export.checkFirst"), action: "check" as const }
       : exportStateLine(checkState, toCheck, t, language);
   const startCheck = () => {
     void (async () => {

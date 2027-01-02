@@ -5,6 +5,7 @@ export const messages = {
   "canvas.cite.label": "Citation {n}: {document}, {location}",
   "canvas.cite.labelPlain": "Citation {n}: {document}",
   "canvas.cite.notFound": "citation not found",
+  "canvas.export.checkFirst": "Not checked · Check first",
   "canvas.export.clipped": "Cut at 16,384 px.",
   "canvas.export.enteredDataOmitted": "What you entered isn’t in it.",
   "canvas.export.picture": "Picture",

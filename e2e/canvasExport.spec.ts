@@ -1,7 +1,6 @@
 import { copyFile, mkdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { chromium, expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { allItemByKey, openAll } from "./all";
@@ -9,8 +8,10 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  openSavedPage,
   pointAndClick,
   removeDataFolder,
+  requestsMade,
   runCommand,
   useOutputLocation as setOutputLocation,
 } from "./app";
@@ -181,18 +182,9 @@ test("Canvas export: ledger web page, PDF, picture, older version, and English/C
       await copyFile(pngPath, join(SAMPLES_DIR, "Ledger Tool.png"));
     }
 
-    // Open the saved HTML and inspect the PNG in a plain Chromium browser.
-    const browser = await chromium.launch();
+    // Open the saved HTML and inspect the PNG in a plain Chromium window with network recorded.
+    const page = await openSavedPage(app, htmlPath);
     try {
-      const page = await browser.newPage();
-      const networkRequests: string[] = [];
-      page.on("request", (req) => {
-        const u = req.url();
-        if (!u.startsWith("file:") && !u.startsWith("data:") && !u.startsWith("blob:")) {
-          networkRequests.push(u);
-        }
-      });
-      await page.goto(pathToFileURL(htmlPath).href);
       // The two rows entered in IncarnaMind are NOT in the exported web page.
       await expect(page.locator("#list")).not.toContainText("Lunch Alpha");
       await expect(page.locator("#list")).not.toContainText("Metro Beta");
@@ -201,10 +193,13 @@ test("Canvas export: ledger web page, PDF, picture, older version, and English/C
       await page.fill("#note", "Coffee Standalone");
       await page.click('#addForm button[type="submit"]');
       await expect(page.locator("#list")).toContainText("Coffee Standalone");
-      // Zero network requests left the page.
-      expect(networkRequests).toEqual([]);
+      // Zero network requests left the page (only the local file: load itself).
+      const outbound = (await requestsMade(app)).filter(
+        (u) => !u.startsWith("file:") && !u.startsWith("data:") && !u.startsWith("blob:"),
+      );
+      expect(outbound).toEqual([]);
 
-      // Inspect the exported PNG pixels near the top and near the bottom to verify non-blank content.
+      // Inspect the exported PNG pixels near the top and bottom: non-blank and not a tiled repeat.
       const pngDataUrl = `data:image/png;base64,${pngBytes.toString("base64")}`;
       const pixelStats = await page.evaluate(async (src) => {
         const img = new Image();
@@ -227,15 +222,34 @@ test("Canvas export: ledger web page, PDF, picture, older version, and English/C
           }
           return colors.size;
         };
+        // Compare left half vs right half of the top band to detect accidental horizontal tiling.
+        const halfW = Math.floor(canvas.width / 2);
+        const topH = Math.min(200, canvas.height);
+        const leftData = ctx.getImageData(0, 0, halfW, topH).data;
+        const rightData = ctx.getImageData(halfW, 0, halfW, topH).data;
+        let sameCount = 0;
+        let sampleCount = 0;
+        for (let i = 0; i < leftData.length; i += 64) {
+          sampleCount += 1;
+          if (
+            leftData[i] === rightData[i] &&
+            leftData[i + 1] === rightData[i + 1] &&
+            leftData[i + 2] === rightData[i + 2]
+          ) {
+            sameCount += 1;
+          }
+        }
         return {
-          topColors: bandVariance(0, Math.min(200, canvas.height)),
+          topColors: bandVariance(0, topH),
           bottomColors: bandVariance(Math.max(0, canvas.height - 220), canvas.height),
+          halfMatchRatio: sampleCount > 0 ? sameCount / sampleCount : 1,
         };
       }, pngDataUrl);
       expect(pixelStats?.topColors).toBeGreaterThan(3);
       expect(pixelStats?.bottomColors).toBeGreaterThan(3);
+      expect(pixelStats?.halfMatchRatio).toBeLessThan(0.95);
     } finally {
-      await browser.close();
+      await page.close();
     }
 
     // 4. Chinese menu and Saved line.
