@@ -225,7 +225,9 @@ async function runFullMainPath(options: {
     );
 
     // Wait for setup to close and the landing screen to settle.
-    await expect(window.getByRole("button", { name: say(language, "home.title") })).toBeVisible({
+    await expect(
+      window.getByRole("button", { name: say(language, "home.title"), exact: true }),
+    ).toBeVisible({
       timeout: 25_000,
     });
     await window.waitForTimeout(400);
@@ -236,7 +238,10 @@ async function runFullMainPath(options: {
     }
 
     // Visit Home so we see the fresh Home screen too, and add all 4 files in one go from Home.
-    await pointAndClick(window, window.getByRole("button", { name: say(language, "home.title") }));
+    await pointAndClick(
+      window,
+      window.getByRole("button", { name: say(language, "home.title"), exact: true }),
+    );
     const addDocsOnHome = window.getByRole("button", {
       name: say(language, "sidebar.plus.addDocuments"),
     });
@@ -526,7 +531,7 @@ async function runFullMainPath(options: {
     await closeRunning();
     const reopened = await startFresh({ language, ownAi, firstRunSetup: true });
     await expect(
-      reopened.window.getByRole("button", { name: say(language, "home.title") }),
+      reopened.window.getByRole("button", { name: say(language, "home.title"), exact: true }),
     ).toBeVisible({ timeout: 25_000 });
     await reopened.window.waitForTimeout(600);
     await recorder.snap(
@@ -610,7 +615,9 @@ async function runNoAiAndDraftFirstPath(language: AuditLanguage): Promise<void> 
     );
 
     await pointAndClick(window, connectAfterSignIn);
-    await expect(window.getByRole("button", { name: say(language, "home.title") })).toBeVisible({
+    await expect(
+      window.getByRole("button", { name: say(language, "home.title"), exact: true }),
+    ).toBeVisible({
       timeout: 25_000,
     });
 
