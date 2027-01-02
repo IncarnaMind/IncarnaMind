@@ -1,9 +1,88 @@
 import type { ChainedCommands, Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import type { Transaction } from "@tiptap/pm/state";
+import type { Selection, Transaction } from "@tiptap/pm/state";
 import { liftTarget } from "@tiptap/pm/transform";
 import { PROPOSAL_ATTRIBUTE } from "../../../core/api";
 import { readProposalAttribute } from "../../../shared/proposals";
+import { CONTINUES_ATTRIBUTE } from "./numberingMarkers";
+
+/**
+ * Records a position inside the first item strictly after `selection` in every `orderedList`
+ * that has items both before and after the selected items, so splitting the list can mark the
+ * trailing half with `continues: true` (matching Word: 1 A, • B, 2 C, 3 D).
+ */
+export function splitOrderedAfterPositions(selection: Selection): number[] {
+  const afterPositions: number[] = [];
+  const seenLists = new Set<number>();
+  for (const { $from, $to } of selection.ranges) {
+    for (let d = $from.depth; d >= 1; d--) {
+      if ($from.node(d).type.name !== "orderedList") continue;
+      const listPos = $from.before(d);
+      if (seenLists.has(listPos)) continue;
+      seenLists.add(listPos);
+      const list = $from.node(d);
+      let firstSelected = -1;
+      let lastSelected = -1;
+      let offset = listPos + 1;
+      const itemOffsets: number[] = [];
+      for (let i = 0; i < list.childCount; i++) {
+        const item = list.child(i);
+        itemOffsets.push(offset);
+        const itemEnd = offset + item.nodeSize;
+        if (itemEnd > $from.pos && offset < $to.pos) {
+          if (firstSelected < 0) firstSelected = i;
+          lastSelected = i;
+        }
+        offset = itemEnd;
+      }
+      if (firstSelected > 0 && lastSelected >= 0 && lastSelected + 1 < list.childCount) {
+        const nextOffset = itemOffsets[lastSelected + 1];
+        if (nextOffset !== undefined) afterPositions.push(nextOffset + 2);
+      }
+    }
+  }
+  return afterPositions;
+}
+
+/**
+ * Marks each trailing `orderedList` split from an earlier sibling `orderedList` with
+ * `continues: true`, using positions recorded before the split by `splitOrderedAfterPositions`.
+ */
+export function continueSplitOrderedLists(
+  tr: Transaction,
+  afterPositions: readonly number[],
+  mapFrom = 0,
+): void {
+  if (afterPositions.length === 0) return;
+  const mapping = tr.mapping.slice(mapFrom);
+  const marked = new Set<number>();
+  for (const rawPos of afterPositions) {
+    const mapped = mapping.map(rawPos, 1);
+    if (mapped < 0 || mapped > tr.doc.content.size) continue;
+    const $pos = tr.doc.resolve(mapped);
+    for (let d = $pos.depth; d >= 1; d--) {
+      const node = $pos.node(d);
+      if (node.type.name !== "orderedList") continue;
+      const listPos = $pos.before(d);
+      if (marked.has(listPos)) break;
+      const parent = $pos.node(d - 1);
+      const idx = $pos.index(d - 1);
+      let hasEarlierOrdered = false;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (parent.child(i).type.name === "orderedList") {
+          hasEarlierOrdered = true;
+          break;
+        }
+      }
+      if (hasEarlierOrdered && node.attrs[CONTINUES_ATTRIBUTE] !== true) {
+        tr.setNodeAttribute(listPos, CONTINUES_ATTRIBUTE, true);
+        if (Number(node.attrs.start) !== 1) tr.setNodeAttribute(listPos, "start", 1);
+        marked.add(listPos);
+      }
+      break;
+    }
+  }
+}
 
 const TURN_WRAPPERS: ReadonlySet<string> = new Set([
   "bulletList",
@@ -51,12 +130,14 @@ function wholeNodeOwnedBy(
  * then turns them into plain paragraphs. Lifting deepest-last avoids Tiptap's `clearNodes()`
  * crash when a selected `listItem` holds a nested list.
  */
-function resetBlocksToParagraphs(tr: Transaction): boolean {
+function resetBlocksToParagraphs(tr: Transaction, keepOuterLists = false): boolean {
+  const liftedOnce = new Set<number>();
   for (let guard = 0; guard < 64; guard++) {
     let pick: { pos: number; depth: number } | null = null;
     for (const { $from, $to } of tr.selection.ranges) {
       tr.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
         if (!node.isTextblock) return true;
+        if (keepOuterLists && liftedOnce.has(pos)) return false;
         const $at = tr.doc.resolve(pos + 1);
         let inWrapper = false;
         for (let d = $at.depth - 1; d >= 1; d--) {
@@ -82,7 +163,17 @@ function resetBlocksToParagraphs(tr: Transaction): boolean {
     if (!range) break;
     const target = liftTarget(range);
     if (target === null) break;
+    const stepFrom = tr.steps.length;
     tr.lift(range, target);
+    if (keepOuterLists) {
+      const mapping = tr.mapping.slice(stepFrom);
+      const next = new Set<number>();
+      for (const prev of liftedOnce) next.add(mapping.map(prev, 1));
+      const $mapped = tr.doc.resolve(mapping.map(chosen.pos + 1, 1));
+      next.add($mapped.before());
+      liftedOnce.clear();
+      for (const p of next) liftedOnce.add(p);
+    }
   }
   const paragraph = tr.doc.type.schema.nodes.paragraph;
   if (paragraph) {
@@ -101,6 +192,7 @@ function resetBlocksToParagraphs(tr: Transaction): boolean {
 export function turnBlocks(
   editor: Editor,
   apply: (chain: ChainedCommands) => ChainedCommands = (chain) => chain,
+  options?: { keepOuterLists?: boolean },
 ): boolean {
   const saved: { inside: number; id: string; proposal: unknown }[] = [];
   const seen = new Set<number>();
@@ -137,12 +229,16 @@ export function turnBlocks(
       return false;
     });
   }
+  const splitAfter = splitOrderedAfterPositions(editor.state.selection);
   const chain = apply(
     editor
       .chain()
       .focus()
-      .command(({ tr }) => resetBlocksToParagraphs(tr)),
-  );
+      .command(({ tr }) => resetBlocksToParagraphs(tr, options?.keepOuterLists === true)),
+  ).command(({ tr }) => {
+    continueSplitOrderedLists(tr, splitAfter);
+    return true;
+  });
   if (saved.length === 0) return chain.run();
   return chain
     .command(({ tr }) => {

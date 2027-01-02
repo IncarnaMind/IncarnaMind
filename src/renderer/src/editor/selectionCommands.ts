@@ -43,13 +43,15 @@ const BLOCK_KINDS: readonly TurnInto[] = [
     id: "bullet-list",
     label: "editor.turnInto.bulletList",
     active: (editor) => editor.isActive("bulletList"),
-    run: (editor) => turnBlocks(editor, (chain) => chain.toggleBulletList()),
+    run: (editor) =>
+      turnBlocks(editor, (chain) => chain.wrapInList("bulletList"), { keepOuterLists: true }),
   },
   {
     id: "ordered-list",
     label: "editor.turnInto.orderedList",
     active: (editor) => editor.isActive("orderedList"),
-    run: (editor) => turnBlocks(editor, (chain) => chain.toggleOrderedList()),
+    run: (editor) =>
+      turnBlocks(editor, (chain) => chain.wrapInList("orderedList"), { keepOuterLists: true }),
   },
   {
     id: "quote",

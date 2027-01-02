@@ -18,7 +18,6 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
-  type ProposalAttribute,
 } from "../api";
 import { alignRunBoundaries } from "../proposals/inlineFormula";
 import {
@@ -34,6 +33,12 @@ import {
   wordsOf,
 } from "./keptFormatting";
 import { collectTextblocks } from "./replaceInlineEcho";
+import type { MovedSentencePlan } from "./swappedBlocks";
+import {
+  carryMovedHunk,
+  type MovedBlockPool,
+  resolveMovedBlockSources,
+} from "./swappedBlocksFormat";
 
 type Attributes = Record<string, unknown>;
 
@@ -45,6 +50,8 @@ export interface RewriteFormatOptions {
   orderedOldTokens?: readonly FormattingOldToken[];
   /** Shared set tracking consumed source tokens so no word lends ownership/formatting twice. */
   usedOldTokens?: Set<FormattingOldToken>;
+  /** Sentence-level source plan when sentences moved from other Blocks changed/removed in this call. */
+  movedSources?: MovedSentencePlan;
 }
 
 interface BlockWordPiece {
@@ -58,23 +65,35 @@ interface BlockWordPiece {
 
 /**
  * Carries kept marks and User ownership from `oldTokens` onto unchanged words across every
- * textblock of `nodes` (including table cells). Returns the comment mark keys restored.
+ * textblock of `nodes` (including table cells). When `movedPool` is provided, any textblock
+ * whose sentences match another changed/removed Block at `>= 0.6` and better than its own takes
+ * formatting and User ownership solely from that Block. Returns the comment mark keys restored.
  */
 export function carryKeptFormattingInBlocks(
   nodes: NodeJSON[],
   oldTokens: readonly FormattingOldToken[],
   splitWords: (text: string) => string[],
   used?: Set<FormattingOldToken>,
+  movedPool?: MovedBlockPool,
 ): Set<string> {
   const restoredComments = new Set<string>();
   const available = used ? oldTokens.filter((t) => !used.has(t)) : oldTokens;
-  if (available.length === 0) return restoredComments;
   const textblocks = collectTextblocks(nodes, true);
   if (textblocks.length === 0) return restoredComments;
+  const blockMoved = resolveMovedBlockSources(textblocks, movedPool);
+  if (available.length === 0 && blockMoved.size === 0) return restoredComments;
 
   const flat: BlockWordPiece[] = [];
   const perBlock: GroupSlot[][] = textblocks.map(() => []);
+  const perBlockAvailable: (readonly FormattingOldToken[])[] = [];
   for (let b = 0; b < textblocks.length; b++) {
+    const moved = blockMoved.get(b);
+    const sourceTokens = moved
+      ? used
+        ? moved.tokens.filter((t) => !used.has(t))
+        : moved.tokens
+      : available;
+    perBlockAvailable.push(sourceTokens);
     const slots = perBlock[b] ?? [];
     const rawPieces: { key: string; text?: string; marks?: Attributes; origNode?: NodeJSON }[] = [];
     for (const child of textblocks[b]?.content ?? []) {
@@ -91,7 +110,7 @@ export function carryKeptFormattingInBlocks(
         rawPieces.push({ key: `\u0000node:${child.type}`, origNode: child });
       }
     }
-    for (const piece of alignRunBoundaries(available, rawPieces, splitWords)) {
+    for (const piece of alignRunBoundaries(sourceTokens, rawPieces, splitWords)) {
       const slotIndex = slots.length;
       if (piece.origNode) {
         slots.push({ isWord: false, keptUser: false });
@@ -108,10 +127,31 @@ export function carryKeptFormattingInBlocks(
     }
   }
 
-  matchWordSlots(available, perBlock);
-  const resolvedByBlock = perBlock.map((slots) =>
-    resolveGroupMatches(slots, available, false, false, used),
-  );
+  const sharedIndices: number[] = [];
+  for (let b = 0; b < textblocks.length; b++) {
+    const moved = blockMoved.get(b);
+    if (moved) {
+      matchWordSlots(perBlockAvailable[b] ?? [], [perBlock[b] ?? []]);
+    } else {
+      sharedIndices.push(b);
+    }
+  }
+  if (sharedIndices.length > 0 && available.length > 0) {
+    matchWordSlots(
+      available,
+      sharedIndices.map((b) => perBlock[b] ?? []),
+    );
+  }
+  const resolvedByBlock = perBlock.map((slots, b) => {
+    const moved = blockMoved.get(b);
+    return resolveGroupMatches(
+      slots,
+      perBlockAvailable[b] ?? available,
+      moved?.keepEmphasis === true,
+      false,
+      used,
+    );
+  });
   const byBlock: NodeJSON[][] = textblocks.map(() => []);
   for (const piece of flat) {
     if (piece.block < 0) continue;
@@ -214,8 +254,17 @@ export function carryHunkFormatting<T extends FormattingNewToken>(
   keepEmphasis: boolean,
   extraOldTokens?: readonly FormattingOldToken[],
   used?: Set<FormattingOldToken>,
+  movedSources?: MovedSentencePlan,
 ): T[] {
   if (added.length === 0) return [...added];
+  const moved = carryMovedHunk(
+    movedSources,
+    added,
+    keepEmphasis,
+    (slice) => carryHunkFormatting(removed, slice, keepEmphasis, extraOldTokens, used),
+    used,
+  );
+  if (moved) return moved;
   const out =
     removed.length > 0
       ? (carryKeptFormattingInTokens(removed, [added], keepEmphasis, {
@@ -270,61 +319,4 @@ export function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
   };
 }
 
-/**
- * Picks the split offset inside `[hunk.newFrom, hunk.newTo]` around an omitted `keep` token at
- * `oldTokens[k]` by comparing word matches before vs after `k`, so kept text after an omitted
- * inline picture or page break stays paired with its own side instead of being dumped before `k`.
- */
-export function keptHunkSplitPoint(
-  oldTokens: readonly { key: string; text?: string }[],
-  newTokens: readonly { key: string; text?: string }[],
-  hunk: { oldFrom: number; oldTo: number; newFrom: number; newTo: number },
-  k: number,
-): number {
-  if (hunk.newFrom >= hunk.newTo || k + 1 >= hunk.oldTo) return hunk.newTo;
-  const leftKeys = new Set<string>();
-  for (let i = hunk.oldFrom; i < k; i++) {
-    const t = oldTokens[i];
-    if (t && isWordText(t.text)) leftKeys.add(t.key);
-  }
-  const rightKeys = new Set<string>();
-  for (let i = k + 1; i < hunk.oldTo; i++) {
-    const t = oldTokens[i];
-    if (t && isWordText(t.text)) rightKeys.add(t.key);
-  }
-  const n = hunk.newTo - hunk.newFrom;
-  const prefLeft = new Array<number>(n + 1).fill(0);
-  const suffRight = new Array<number>(n + 1).fill(0);
-  for (let i = 0; i < n; i++) {
-    const t = newTokens[hunk.newFrom + i];
-    prefLeft[i + 1] = (prefLeft[i] ?? 0) + (t && isWordText(t.text) && leftKeys.has(t.key) ? 1 : 0);
-  }
-  for (let i = n - 1; i >= 0; i--) {
-    const t = newTokens[hunk.newFrom + i];
-    suffRight[i] =
-      (suffRight[i + 1] ?? 0) + (t && isWordText(t.text) && rightKeys.has(t.key) ? 1 : 0);
-  }
-  let bestCut = n;
-  let bestScore = (prefLeft[n] ?? 0) + (suffRight[n] ?? 0);
-  for (let i = 0; i < n; i++) {
-    const score = (prefLeft[i] ?? 0) + (suffRight[i] ?? 0);
-    if (score > bestScore) {
-      bestScore = score;
-      bestCut = i;
-    }
-  }
-  return hunk.newFrom + bestCut;
-}
-
-/** Tags copied footnotes inside an inserted Block with its Proposal so Reject drops them without touching User-authored footnotes. */
-export function markCopiedFootnotes(node: NodeJSON, proposal: ProposalAttribute): NodeJSON {
-  const content = node.content?.map((child) => markCopiedFootnotes(child, proposal));
-  if (node.type === FOOTNOTE_NODE) {
-    return {
-      ...node,
-      attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal },
-      ...(content && { content }),
-    };
-  }
-  return content ? { ...node, content } : node;
-}
+export { keptHunkSplitPoint, markCopiedFootnotes } from "./swappedBlocksFormat";

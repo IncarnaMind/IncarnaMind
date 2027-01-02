@@ -1,59 +1,18 @@
-/** An agent's changes to a checklist's items, and to a list it makes a checklist (#3602). */
+/**
+ * Helper for resolving a paragraph's replacement position inside a rebuilt item or list
+ * (`listKindChanges`) when `namedNote` reads an active run's own pending changes.
+ */
 import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
-import { LIST_ITEMS, LISTS } from "../../shared/emptiedLists";
-import { BLOCK_ID_ATTRIBUTE, CALCULATED_FIGURE_NODE, CITATION_NODE, FOOTNOTE_NODE } from "../api";
-import { isTicked, readBlockMarker, taskOf } from "../proposals/blockKinds";
-
-/** One item an agent rewrote with a box: its paragraph, and the text sent for it. */
-export interface BoxedItem {
-  paragraph: Y.XmlElement;
-  /** Its place in the Note as named, and its name there. */
-  at: number;
-  name: string;
-  text: string;
-  /** Its words as the agent read them, and as it sent them: the same, they stay the User's. */
-  sameWords: boolean;
-}
-
-const listItemOf = (paragraph: Y.XmlElement): Y.XmlElement | null => {
-  const item = paragraph.parent;
-  return item instanceof Y.XmlElement && LIST_ITEMS.has(item.nodeName) && item.get(0) === paragraph
-    ? item
-    : null;
-};
-
-const wordsAfterMarker = (text: string) => text.slice(readBlockMarker(text)?.length ?? 0);
+import { readProposalAttribute, resolveProposals, targetText } from "../../shared/proposals";
+import { nodeOf } from "../answers/blocks";
+import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../api";
+import { blockProposal, setProposal } from "../proposals/write";
+import { matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 
 /**
- * The item a rewrite puts a box on, or whose tick it changes; null for one that is only words,
- * among them a checklist item sent with the tick it has or with none, which keeps it.
- */
-export function boxedItem(
-  paragraph: Y.XmlElement,
-  shown: { name: string; text: string },
-  { at, text }: { at: number; text: string },
-): BoxedItem | null {
-  const written = text.trimStart();
-  const kind = readBlockMarker(written)?.kind;
-  if ((kind !== "task" && kind !== "task:done") || !listItemOf(paragraph)) return null;
-  const task = taskOf(paragraph);
-  if (task && isTicked(task) === (kind === "task:done")) return null;
-  const sameWords = wordsAfterMarker(written).trim() === wordsAfterMarker(shown.text).trim();
-  // The Blocks are read by Markdown's own markers, where "•" makes no list.
-  const item = `${kind === "task" ? "- [ ] " : "- [x] "}${wordsAfterMarker(written)}`;
-  return { paragraph, at, name: shown.name, text: item, sameWords };
-}
-
-const depthOf = (element: Y.XmlElement) => {
-  let depth = 0;
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) depth += 1;
-  return depth;
-};
-
-/**
- * What reads in the place of a paragraph whose item or list was put anew (`rebuiltFrom`): the one at
- * its place in what `replacementOf` gives for them; null where items came or went.
+ * What reads in the place of a paragraph whose item or list was put anew (`planListKindChanges`):
+ * the one at its place in what `replacementOf` gives for them; null where items came or went.
  */
 export function rebuiltPlaceOf(
   paragraph: Y.XmlElement,
@@ -75,80 +34,59 @@ export function rebuiltPlaceOf(
   return null;
 }
 
-const CITING_NODES: ReadonlySet<string> = new Set([
-  CITATION_NODE,
-  FOOTNOTE_NODE,
-  CALCULATED_FIGURE_NODE,
-]);
-
-/** A copy for the same Note, whose Blocks are named anew. */
-function copied(node: NodeJSON): NodeJSON {
-  const { [BLOCK_ID_ATTRIBUTE]: id, ...attrs } = node.attrs ?? {};
-  return {
-    ...node,
-    ...(node.attrs && { attrs: CITING_NODES.has(node.type) ? { ...attrs, id } : attrs }),
-    ...(node.content && { content: node.content.map(copied) }),
-  };
-}
-
-/**
- * The checklist items that take an item's place: `made`, the text sent for it as Blocks, or for the
- * same words the item's own, holding what else the item (`was`) holds. What is written after an item
- * and is none goes in it.
- */
-function itemsFrom(
-  was: NodeJSON | undefined,
-  same: boolean,
-  made: readonly NodeJSON[],
-): NodeJSON[] {
-  const [first, ...more] = made.reduce<NodeJSON[]>((items, node) => {
-    if (node.type === "taskList") return [...items, ...(node.content ?? [])];
-    const last = items.at(-1);
-    return last
-      ? [...items.slice(0, -1), { ...last, content: [...(last.content ?? []), node] }]
-      : items;
-  }, []);
-  if (!first) return [];
-  const [words, ...held] = (was?.content ?? []).map(copied);
-  const own = same && words ? [words] : (first.content ?? []);
-  return [{ ...first, content: [...own, ...held] }, ...more];
-}
-
-/** What to put anew: a checklist item whose tick changes, or a list whose every item gets a box. */
-export interface Rebuilt {
-  target: Y.XmlElement;
-  /** What takes its place, from it as it reads by then and each item's text as Blocks. */
-  nodes(was: NodeJSON, made: (item: BoxedItem) => readonly NodeJSON[]): NodeJSON[];
-}
-
-/**
- * What the boxed items put anew, the innermost first, as an item is copied with what it holds. A
- * list is made a checklist whole: `partly` is told an item of one where others got no box.
- */
-export function rebuiltFrom(
-  boxed: readonly BoxedItem[],
-  partly: (name: string) => never,
-): Rebuilt[] {
-  const byTarget = new Map<Y.XmlElement, BoxedItem[]>();
-  for (const each of boxed) {
-    const item = listItemOf(each.paragraph);
-    const target = item?.nodeName === "taskItem" ? item : item?.parent;
-    if (!(target instanceof Y.XmlElement)) continue;
-    byTarget.set(target, [...(byTarget.get(target) ?? []), each]);
+export function pastAdded(siblings: readonly unknown[], at: number, own?: OwnProposals): number {
+  let next = at + 1;
+  while (true) {
+    const sibling = siblings[next];
+    if (!(sibling instanceof Y.XmlElement)) return next;
+    const proposal = readProposalAttribute(sibling.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (proposal?.kind !== "insert" || matchesOwnProposal(proposal, own)) return next;
+    next += 1;
   }
-  const targets = [...byTarget].sort(([a], [b]) => depthOf(b) - depthOf(a));
-  return targets.map(([target, unordered]) => {
-    const items = [...unordered].sort((a, b) => a.at - b.at);
-    const isList = LISTS.has(target.nodeName);
-    if (isList && items[0] && items.length !== target.length) partly(items[0].name);
-    return {
-      target,
-      nodes: (was, made) => {
-        const all = items.flatMap((item, index) =>
-          itemsFrom(isList ? was.content?.[index] : was, item.sameWords, made(item)),
-        );
-        return isList ? [{ type: "taskList", content: all }] : all;
-      },
-    };
-  });
+}
+
+export function wordsAfter(
+  blocks: Y.XmlFragment,
+  paragraph: Y.XmlElement,
+  own?: OwnProposals,
+): number {
+  let top: Y.XmlElement = paragraph;
+  while (top.parent instanceof Y.XmlElement) top = top.parent;
+  return pastAdded(blocks.toArray(), blocks.toArray().indexOf(top), own);
+}
+
+export function replaceEmptyLines(
+  blocks: Y.XmlFragment,
+  lines: readonly Y.XmlElement[],
+  added: Y.XmlElement[],
+): void {
+  blocks.insert(0, added);
+  const first = readProposalAttribute(added[0]?.getAttribute(PROPOSAL_ATTRIBUTE));
+  if (!first) return;
+  for (const line of lines) {
+    setProposal(
+      line,
+      blockProposal({ id: first.id, request: first.request }, "delete", targetText(line)),
+    );
+  }
+}
+
+export function acceptedNode(element: Y.XmlElement, request: string): NodeJSON {
+  const scratch = new Y.Doc().getXmlFragment(MIND_CONTENT_FIELD);
+  scratch.insert(0, [element.clone()]);
+  resolveProposals(scratch, (ref) => ref.request === request, "accept");
+  const [copy] = scratch.toArray();
+  return nodeOf(copy instanceof Y.XmlElement ? copy : element);
+}
+
+export function topIndex(
+  blocks: Y.XmlFragment,
+  paragraphs: readonly { blockId: string }[],
+  elements: ReadonlyMap<string, Y.XmlElement>,
+): number {
+  const first = paragraphs[0];
+  let top = first ? elements.get(first.blockId) : undefined;
+  if (!top) return blocks.length;
+  while (top.parent instanceof Y.XmlElement) top = top.parent;
+  return blocks.toArray().indexOf(top);
 }

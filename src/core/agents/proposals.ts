@@ -44,7 +44,6 @@ import { hasMarkIn, markValueOf } from "../../shared/markKeys";
 import {
   cellsInColumnsOf,
   gridOf,
-  isEmptyLine,
   keepingTablesDecidable,
   outOfDateProposals,
   pendingProposals,
@@ -123,7 +122,14 @@ import {
   textBlocksOf,
 } from "../proposals/write";
 import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
-import { type BoxedItem, boxedItem, rebuiltFrom, rebuiltPlaceOf } from "./checklistChanges";
+import {
+  acceptedNode,
+  pastAdded,
+  rebuiltPlaceOf,
+  replaceEmptyLines,
+  topIndex,
+  wordsAfter,
+} from "./checklistChanges";
 import { CITATION_TOKEN } from "./citations";
 import { closeOwn, type Opened, openOwn } from "./closeOwnTyped";
 import { visualUserNameReplacer, withNoteUserName } from "./conversationUserName";
@@ -146,6 +152,7 @@ import {
   leftOutRunEnd,
   saidOf,
 } from "./leftOutNote";
+import { type ListRewriteInput, planListKindChanges } from "./listKindChanges";
 import * as meetingUsers from "./meetingNotesGuard";
 import {
   attachRemovedPool,
@@ -167,10 +174,13 @@ import { type RemovedListItem, removedListItemOf, restoreMovedLists } from "./mo
 import { rowsShown } from "./movedNames";
 import {
   addingProposal,
+  emptyLines,
   heldWords,
+  isEmptyNoteForFirstWrite,
   NON_PROSE_BLOCKS,
   namedBlocks,
   namedBlocksOf,
+  namedElements,
   onlyOwn,
   pendingIn,
   replacementOf,
@@ -197,6 +207,15 @@ import {
   type OwnProposals,
   withoutBlockedOwn,
 } from "./reviseProposal";
+import {
+  detectSwappedListToPlain,
+  type MovedSentencePlan,
+  matchMovedSentences,
+  movedPoolFor,
+  type SourceBlock,
+  sourceBlockOf,
+} from "./swappedBlocks";
+import { type MovedBlockPool, movedKeepsForWrite } from "./swappedBlocksFormat";
 import * as tableAlign from "./tableAlign";
 import {
   cellPieces,
@@ -739,11 +758,11 @@ export function namedNote(
     if (inTable && replaced.has(inTable)) continue;
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof blockId !== "string" || blockId === "" || seen.has(blockId)) continue;
-    seen.add(blockId);
     if (replacing(element, blockId)) continue;
     const adding = addingProposal(element);
     const added = onceIn !== null && adding !== null && matchesOwnProposal(adding, own);
     if (adding !== null && !added) continue;
+    seen.add(blockId);
     const part = isLeftOut(element) && !added ? (chosenOf(element) ?? "none") : "whole";
     if (part !== "whole" && whole !== null) {
       nameLeftOut(element, blockId, null);
@@ -1773,13 +1792,14 @@ export function newBlocks(
   const placedTabs = placeTabs(nodes);
   const segs = keeps?.replace && keeps.selection.segments ? keeps.selection.segments : [];
   const restored =
-    segs.length > 0 || keeps?.extraFormatTokens?.length
+    segs.length > 0 || keeps?.extraFormatTokens?.length || keeps?.movedPool?.allSources.length
       ? restoreReplacedInline(
           placedTabs,
           segs,
           heldInline.heldKeys,
           keeps?.extraFormatTokens,
           keeps?.usedOldTokens,
+          keeps?.movedPool,
         )
       : { nodes: placedTabs, stayed: [] };
   return {
@@ -1794,15 +1814,6 @@ export function newBlocks(
       figures: handles.flatMap((each) => (each.figure ? [each.figure] : [])),
     },
   };
-}
-
-/** A Block as it reads once `request`'s changes in it are accepted. */
-function acceptedNode(element: Y.XmlElement, request: string): NodeJSON {
-  const scratch = new Y.Doc().getXmlFragment(MIND_CONTENT_FIELD);
-  scratch.insert(0, [element.clone()]);
-  resolveProposals(scratch, (ref) => ref.request === request, "accept");
-  const [copy] = scratch.toArray();
-  return nodeOf(copy instanceof Y.XmlElement ? copy : element);
 }
 
 /** A whole new Block, or list item, as a Proposal of `request` that adds it. */
@@ -1835,31 +1846,6 @@ function addAfter(
     return;
   }
   blocks.insert(wordsAfter(blocks, paragraph), proposedBlocks(nodes, options));
-}
-
-/**
- * Where `addAfter` puts what is no item of the paragraph's list: after its top-level Block. `own`:
- * the requests whose added Blocks are written in as the Note's own text by then.
- */
-function wordsAfter(blocks: Y.XmlFragment, paragraph: Y.XmlElement, own?: OwnProposals): number {
-  let top: Y.XmlElement = paragraph;
-  while (top.parent instanceof Y.XmlElement) top = top.parent;
-  return pastAdded(blocks.toArray(), blocks.toArray().indexOf(top), own);
-}
-
-/**
- * Where what is added after the Block at `at` goes: after the Blocks already waiting to be added
- * right after it, so a second addition after one paragraph comes after the first (#3747).
- */
-function pastAdded(siblings: readonly unknown[], at: number, own?: OwnProposals): number {
-  let next = at + 1;
-  while (true) {
-    const sibling = siblings[next];
-    if (!(sibling instanceof Y.XmlElement)) return next;
-    const proposal = readProposalAttribute(sibling.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (proposal?.kind !== "insert" || matchesOwnProposal(proposal, own)) return next;
-    next += 1;
-  }
 }
 
 /**
@@ -2009,72 +1995,7 @@ export function proposeNamed(
 const holdsOtherBlocks = (written: string, element?: Y.XmlElement): boolean =>
   holdsOtherBlocksFor(withoutName(written), element);
 
-/**
- * The Blocks of a Note that holds only empty lines, as a new Note does; null when it holds anything
- * else, or a change waits in it.
- */
-function emptyLines(blocks: Y.XmlFragment): Y.XmlElement[] | null {
-  const all = blocks.toArray();
-  const lines = all.filter(
-    (block): block is Y.XmlElement =>
-      block instanceof Y.XmlElement &&
-      isEmptyLine(block) &&
-      !block.getAttribute(PROPOSAL_ATTRIBUTE),
-  );
-  return lines.length > 0 && lines.length === all.length ? lines : null;
-}
-
-/**
- * Whether a Note holds no body content and no waiting changes — either blank lines only or a
- * single opening title heading plus blank lines — so a first add-only write needs no prior read
- * (#4033, #4161).
- */
-export const isEmptyNoteForFirstWrite = (blocks: Y.XmlFragment): boolean =>
-  pendingProposals(blocks).length === 0 &&
-  blocks
-    .toArray()
-    .every(
-      (child, index) =>
-        child instanceof Y.XmlElement &&
-        ((index === 0 && child.nodeName === "heading") || isEmptyLine(child)),
-    );
-
-/**
- * What is added to a Note of empty lines takes their place, as text written into an empty document
- * does, so it starts at the Note's first line (#3759): each line is taken out with the first Block
- * added, one change for the User to decide, so Undo or Reject leaves the Note as it was.
- */
-function replaceEmptyLines(
-  blocks: Y.XmlFragment,
-  lines: readonly Y.XmlElement[],
-  added: Y.XmlElement[],
-): void {
-  blocks.insert(0, added);
-  const first = readProposalAttribute(added[0]?.getAttribute(PROPOSAL_ATTRIBUTE));
-  if (!first) return;
-  for (const line of lines) {
-    setProposal(
-      line,
-      blockProposal({ id: first.id, request: first.request }, "delete", targetText(line)),
-    );
-  }
-}
-
-/**
- * Where "¶0+" adds: before the Note's first named paragraph, at its top, after a tab's start that
- * opens it; at the end of a Note with none and something else in it.
- */
-function topIndex(
-  blocks: Y.XmlFragment,
-  note: NamedNote,
-  elements: ReadonlyMap<string, Y.XmlElement>,
-): number {
-  const first = note.paragraphs[0];
-  let top = first ? elements.get(first.blockId) : undefined;
-  if (!top) return blocks.length;
-  while (top.parent instanceof Y.XmlElement) top = top.parent;
-  return blocks.toArray().indexOf(top);
-}
+export { isEmptyNoteForFirstWrite };
 
 /** A handle as the once-only check knows it, by kind and number however it is written ("01" is 1). */
 const handleKey = (kind: string, n: number) => `${kind}:${n}`;
@@ -2110,6 +2031,8 @@ interface Keeps {
   usedOldTokens?: Set<FormattingOldToken>;
   /** Keeps from paragraphs removed elsewhere in this call, for section moves. */
   removedPool?: readonly RemovedKeepsEntry[];
+  /** Changed/removed Blocks in this call for matching swapped or moved sentences. */
+  movedPool?: MovedBlockPool;
 }
 
 /** What `takeOver` found in the tables a call takes over. */
@@ -2346,7 +2269,10 @@ function writeChanges(
     return { paragraph, element };
   };
 
-  const boxed: BoxedItem[] = [];
+  const listRewriteInputs: ListRewriteInput[] = [];
+  const listRemoves: { paragraph: Y.XmlElement; at: number }[] = [];
+  const sourceBlocks: SourceBlock[] = [];
+  const sourceByAt = new Map<number, SourceBlock>();
   const rewrites: {
     at: number;
     element: Y.XmlElement;
@@ -2356,6 +2282,7 @@ function writeChanges(
     text: string;
     fresh: Map<number, Attributes>;
     kept: string[];
+    moved?: MovedSentencePlan;
   }[] = [];
   const adds = new Map<number | null, string[]>();
   const replaces: {
@@ -2445,24 +2372,33 @@ function writeChanges(
       to,
       null,
       true,
-      undefined,
+      textBlocksOf(element),
       wallCitationFor(options.wallWriting),
       inlineReaderFor(options.wallWriting, inAnyTable),
     );
     if (!read.ok) throw new HeldParagraph(paragraph, read.reason === "busy" ? "busy" : "waiting");
     const keeps: Keeps = { selection: read.selection, named: new Set() };
     keepsAt.set(change.at, keeps);
+    if (part === "whole") {
+      const source = sourceBlockOf(change.at, element, read.selection, keeps);
+      sourceBlocks.push(source);
+      sourceByAt.set(change.at, source);
+    }
     if (change.kind === "remove") {
       formats.noteRemoved(change.at, read.selection.segments);
       const listItem = removedListItemOf(element, read.selection.plain);
       if (listItem) removedLists.push(listItem);
+      listRemoves.push({ paragraph: element, at: change.at });
       noteRemovedKeeps(removedPool, change.at, keeps.selection, keeps.named, read.selection.plain);
     }
-    const box =
-      change.kind === "rewrite" && part === "whole" && boxedItem(element, paragraph, change);
-    if (box) {
-      boxed.push(box);
-      continue;
+    if (change.kind === "rewrite" && part === "whole") {
+      listRewriteInputs.push({
+        paragraph: element,
+        at: change.at,
+        name: paragraph.name,
+        shownText: paragraph.text,
+        text: change.text,
+      });
     }
     // A top-level paragraph written as a heading, a list, a quote, code or a rule takes its place
     // whole, as the Blocks it means (#3747), with what it keeps by handle: a rewrite of its words
@@ -2489,16 +2425,42 @@ function writeChanges(
       remove: change.kind === "remove",
     });
   }
+  const listPlan = planListKindChanges(listRewriteInputs, listRemoves);
+  const swappedLists = detectSwappedListToPlain(
+    pendingRewrites.filter((p) => !listPlan.claimedAt.has(p.at)),
+    sourceBlocks,
+    sourceByAt,
+  );
+  for (const rep of swappedLists.replacements) {
+    replaces.push({
+      at: rep.at,
+      element: rep.list,
+      name: rep.name,
+      text: rep.text,
+      keeps: keepsAt.get(rep.at),
+    });
+  }
   removedPool.sort((a, b) => a.at - b.at);
   for (const pending of pendingRewrites) {
+    if (listPlan.claimedAt.has(pending.at) || swappedLists.claimedAt.has(pending.at)) continue;
+    const rawText = pending.inAnyTable ? unescapeTableCell(pending.text) : pending.text;
+    const moved =
+      !pending.remove && pending.part === "whole" && sourceBlocks.length > 1
+        ? matchMovedSentences(
+            pending.at,
+            sourceByAt.get(pending.at)?.sentences ?? [],
+            rawText,
+            sourceBlocks,
+          )
+        : undefined;
     const written = pending.remove
       ? { text: "", fresh: new Map<number, Attributes>(), kept: [], selection: pending.selection }
       : rewriteText(
-          pending.inAnyTable ? unescapeTableCell(pending.text) : pending.text,
+          rawText,
           pending.selection,
           pending.name,
           options,
-          removedPool,
+          movedPoolFor(removedPool, moved?.matchedSources ?? []),
         );
     markOwnRewriteHandles(written.kept, pending.selection, pending.keeps.named);
     rewrites.push({
@@ -2507,6 +2469,7 @@ function writeChanges(
       part: pending.part,
       name: pending.name,
       ...written,
+      ...(moved?.hasAnyOther ? { moved } : {}),
     });
   }
 
@@ -2531,10 +2494,11 @@ function writeChanges(
   });
   formats.finishRemovals();
   const stayed: string[] = [];
-  for (const { at, selection, name, text, fresh, kept } of rewrites) {
+  for (const { at, selection, name, text, fresh, kept, moved: movedSources } of rewrites) {
     const written = proposeRewrite(selection, text, options.request, options.newId, fresh, {
       oneForOne: true,
       ...formats.forRewrite(at, text, selection.segments),
+      ...(movedSources ? { movedSources } : {}),
     });
     if (refusalOf(written)) return refused({ ...written, at: name });
     const moved = movedKeptWithheld(selection, kept);
@@ -2589,7 +2553,16 @@ function writeChanges(
       name,
       options,
       tableAbove(above instanceof Y.XmlElement ? above : null),
-      attachRemovedPool(formats.forReplace(keeps, at), removedPool),
+      movedKeepsForWrite({
+        targetAt: at,
+        text,
+        ownSource: sourceByAt.get(at),
+        sourceBlocks,
+        removedPool,
+        baseKeeps: formats.forReplace(keeps, at),
+        attach: attachRemovedPool,
+        extendPool: movedPoolFor,
+      }),
     );
     const [left] = made.refused;
     if (left) throw new ChangeRefused("agents.propose.visualKept", name, left);
@@ -2602,12 +2575,10 @@ function writeChanges(
     if (made.stayed.length > 0) stayed.push(...made.stayed);
     replaceWhole(element, builtNodes);
   }
-  for (const { target, nodes } of rebuiltFrom(boxed, (name) => {
-    throw new ChangeRefused("agents.propose.checklist", name);
-  })) {
+  for (const { target, nodes } of listPlan.targets) {
     const made = nodes(acceptedNode(target, options.request), (item) => {
       const k = keepsAt.get(item.at);
-      const each = newBlocks(item.text, item.name, options, null, k && { ...k, replace: true });
+      const each = newBlocks(item.markdown, item.name, options, null, k && { ...k, replace: true });
       if (item.sameWords) return each.nodes;
       citedAnew.push(...each.cited);
       tallyKept(placed, item.paragraph, options.request, each.kept);
@@ -2718,11 +2689,17 @@ function writeChanges(
         name,
         options,
         index === 0 ? tableAbove(anchor?.element ?? null) : null,
-        attachRemovedPool(
-          formats.forAddition(keeps, after, options.newId, emptyKeeps),
+        movedKeepsForWrite({
+          targetAt: null,
+          text,
+          ownSource: undefined,
+          sourceBlocks,
           removedPool,
+          baseKeeps: formats.forAddition(keeps, after, options.newId, emptyKeeps),
           emptyKeeps,
-        ),
+          attach: attachRemovedPool,
+          extendPool: movedPoolFor,
+        }),
       );
       citedAnew.push(...made.cited);
       tallyBack(placed, made.kept, options.request);
@@ -2743,7 +2720,7 @@ function writeChanges(
     if (nodes.length === 0) continue;
     if (element) addAfter(blocks, element, nodes, options);
     else if (empty) replaceEmptyLines(blocks, empty, proposedBlocks(nodes, options));
-    else blocks.insert(topIndex(blocks, note, elements), proposedBlocks(nodes, options));
+    else blocks.insert(topIndex(blocks, note.paragraphs, elements), proposedBlocks(nodes, options));
   }
   if (!holdsOnlyPlaced(blocks, options.request, placed)) return refused({ notPlaced: true });
   const waiting = waitingChanges(blocks, (each) => each.request === options.request);
@@ -2863,21 +2840,6 @@ function ownHandles(text: string, table: HeldIds, paragraph: HeldIds): string | 
       : handle(kind === "note" ? "note" : kind === "figure" ? "figure" : "kept", at + 1);
   });
   return foreign ? null : own;
-}
-
-/** The Note's named Blocks by id: its paragraphs and headings, pictures and charts, and the tables they are in. */
-function namedElements(blocks: Y.XmlFragment): Map<string, Y.XmlElement> {
-  const elements = new Map<string, Y.XmlElement>();
-  const add = (element: Y.XmlElement) => {
-    const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (typeof id === "string" && !elements.has(id)) elements.set(id, element);
-  };
-  for (const { element } of namedBlocks(blocks)) {
-    const table = enclosingTable(element);
-    if (table) add(table);
-    add(element);
-  }
-  return elements;
 }
 
 /** A table's rows and columns as a call's changes leave it (#3958), for `writeTableRows`. */
@@ -3068,7 +3030,9 @@ export function tableChangesIn(
     const before = table ? note.paragraphs[table.at] : previous;
     const anchor = before && elements.get(before.blockId);
     const itself = elements.get(note.paragraphs[at]?.blockId ?? "");
-    const lands = anchor ? wordsAfter(blocks, anchor, own) : topIndex(blocks, note, elements);
+    const lands = anchor
+      ? wordsAfter(blocks, anchor, own)
+      : topIndex(blocks, note.paragraphs, elements);
     return itself?.parent === blocks && blocks.toArray().indexOf(itself) === lands
       ? `${before?.name ?? "¶0"}+`
       : null;

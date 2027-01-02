@@ -5,7 +5,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
-  ChangeRefused,
   type NamedChange,
   namedNote,
   proposeNamed,
@@ -200,8 +199,8 @@ describe("a checklist, as an AI reads and changes it (#3602)", () => {
     ]);
   });
 
-  // protects=a list the AI rewrites with a box on every item becomes one checklist in order with its Citations, and one box in a list is refused in plain words; fails_when=the boxes land as words, the items come in reverse or apart, or a Citation is lost
-  it("makes a list a checklist whole, and refuses a part of one", () => {
+  // protects=a list the AI rewrites with a box on every item becomes one checklist in order with its Citations, and a single item boxed converts only that item while keeping siblings untouched; fails_when=the boxes land as words, the items come in reverse or apart, or a Citation is lost
+  it("makes a list a checklist whole, and converts a single item cleanly", () => {
     const cited: NodeJSON = {
       type: "listItem",
       content: [
@@ -232,11 +231,10 @@ describe("a checklist, as an AI reads and changes it (#3602)", () => {
       "[ ] Call the harbour",
     ]);
     const part = made();
-    expect(() => change(part, [rewrite(2, "- [ ] Send the rota")])).toThrow(ChangeRefused);
-    expect(lines(part.blocks)).toEqual([
+    expect(change(part, [rewrite(2, "- [ ] Send the rota")])).toEqual([
       "Actions",
       "- Book the room ‹C›",
-      "- Send the rota",
+      "[ ] Send the rota",
       "- Call the harbour",
     ]);
   });

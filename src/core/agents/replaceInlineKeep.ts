@@ -20,6 +20,7 @@ import {
   replaceEchoedInline,
 } from "./replaceInlineEcho";
 import { stayedLabelOf } from "./stayedInPlace";
+import type { SourceBlock, SourceSentence } from "./swappedBlocks";
 
 export interface ReplacedToken {
   key: string;
@@ -252,13 +253,26 @@ export function restoreReplacedInline(
   heldKeys: ReadonlySet<string>,
   orderedFormatTokens?: readonly ReplacedToken[],
   used?: Set<ReplacedToken>,
+  movedPool?: {
+    readonly targetAt: number | null;
+    readonly ownSentences: readonly SourceSentence[];
+    readonly allSources: readonly SourceBlock[];
+  },
 ): { nodes: NodeJSON[]; stayed: string[] } {
   const oldTokens = segments.flatMap((segment) => segment.tokens);
   const formatTokens = orderedFormatTokens ?? oldTokens;
-  if (formatTokens.length === 0) return { nodes: [...nodes], stayed: [] };
+  if (formatTokens.length === 0 && !movedPool?.allSources.length) {
+    return { nodes: [...nodes], stayed: [] };
+  }
   const cloned = cloneNodes(nodes);
   const stayed = oldTokens.length > 0 ? restoreInlineNodes(cloned, oldTokens, heldKeys) : [];
-  const restoredComments = carryKeptFormattingInBlocks(cloned, formatTokens, splitWords, used);
+  const restoredComments = carryKeptFormattingInBlocks(
+    cloned,
+    formatTokens,
+    splitWords,
+    used,
+    movedPool,
+  );
   restoreComments(cloned, formatTokens, restoredComments);
   return { nodes: cloned, stayed };
 }

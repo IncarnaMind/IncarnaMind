@@ -132,10 +132,12 @@ function markerDecorations(doc: ProseMirrorNode): Decoration[] {
           );
         }
       }
+      let childEnded: readonly number[] | null = null;
       item.forEach((child, childOffset) => {
         const childAt = itemAt + 1 + childOffset;
         if (child.type.name === "orderedList") {
-          draw(child, childAt, depth + 1, outer, current, null);
+          const nestedBefore = child.attrs[CONTINUES_ATTRIBUTE] === true ? childEnded : null;
+          childEnded = draw(child, childAt, depth + 1, outer, current, nestedBefore);
         } else if (child.type.name === "bulletList" || child.type.name === "taskList") {
           drawNested(child, childAt);
         }
@@ -146,10 +148,12 @@ function markerDecorations(doc: ProseMirrorNode): Decoration[] {
   const drawNested = (list: ProseMirrorNode, at: number) => {
     list.forEach((item, itemOffset) => {
       const itemAt = at + 1 + itemOffset;
+      let childEnded: readonly number[] | null = null;
       item.forEach((child, childOffset) => {
         const childAt = itemAt + 1 + childOffset;
         if (child.type.name === "orderedList") {
-          draw(
+          const nestedBefore = child.attrs[CONTINUES_ATTRIBUTE] === true ? childEnded : null;
+          childEnded = draw(
             child,
             childAt,
             0,
@@ -159,7 +163,7 @@ function markerDecorations(doc: ProseMirrorNode): Decoration[] {
               custom: customNumberingOf(child),
             },
             [],
-            null,
+            nestedBefore,
           );
         } else if (child.type.name === "bulletList" || child.type.name === "taskList") {
           drawNested(child, childAt);
@@ -180,7 +184,7 @@ function markerDecorations(doc: ProseMirrorNode): Decoration[] {
       custom: customNumberingOf(node),
     };
     const numbers = draw(node, pos, 0, outer, [], before);
-    if (!nested && parent) ended.set(parent, [...numbers]);
+    if (parent) ended.set(parent, [...numbers]);
     return false;
   });
   return decorations;

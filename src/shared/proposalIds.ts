@@ -72,36 +72,40 @@ export function deduplicateStandingIds(
   outcome: "accept" | "reject",
   readAttr: (value: unknown) => ProposalAttribute | null,
 ): void {
-  const byId = new Map<string, Y.XmlElement[]>();
-  const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
+  const byId = new Map<string, { el: Y.XmlElement; standing: boolean }[]>();
+  const visit = (parent: Y.XmlFragment | Y.XmlElement, inProposal: "insert" | "delete" | null) => {
     for (const child of parent.toArray()) {
       if (!(child instanceof Y.XmlElement)) continue;
-      if (readAttr(child.getAttribute(PROPOSAL_ATTRIBUTE)) !== null) continue;
+      const attr = readAttr(child.getAttribute(PROPOSAL_ATTRIBUTE));
+      const next = inProposal ?? attr?.kind ?? null;
+      if (next === "delete") continue;
       if (OWNED_NODES.has(child.nodeName)) {
         const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
         if (typeof id === "string" && id !== "") {
           const list = byId.get(id) ?? [];
-          list.push(child);
+          list.push({ el: child, standing: next === null });
           byId.set(id, list);
         }
       }
-      visit(child);
+      visit(child, next);
     }
   };
-  visit(blocks);
+  visit(blocks, null);
 
-  for (const elements of byId.values()) {
-    if (elements.length < 2) continue;
-    let keeper = elements[0] as Y.XmlElement;
+  for (const entries of byId.values()) {
+    if (entries.length < 2) continue;
+    const standing = entries.filter((e) => e.standing).map((e) => e.el);
+    if (standing.length === 0) continue;
+    let keeper = standing[0] as Y.XmlElement;
     if (outcome === "reject") {
       keeper =
-        elements.find((el) => snapshot.restored.has(el) || !snapshot.standingBefore.has(el)) ??
+        standing.find((el) => snapshot.restored.has(el) || !snapshot.standingBefore.has(el)) ??
         keeper;
     } else {
-      keeper = elements.find((el) => snapshot.standingBefore.has(el)) ?? keeper;
+      keeper = standing.find((el) => snapshot.standingBefore.has(el)) ?? keeper;
     }
-    for (const el of elements) {
-      if (el !== keeper) el.setAttribute(BLOCK_ID_ATTRIBUTE, crypto.randomUUID());
+    for (const entry of entries) {
+      if (entry.el !== keeper) entry.el.setAttribute(BLOCK_ID_ATTRIBUTE, crypto.randomUUID());
     }
   }
 }
