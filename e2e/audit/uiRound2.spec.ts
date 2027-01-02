@@ -402,16 +402,24 @@ test("rows 1–4: Word file, 200-row workbook, deck, and PDF at Citation", async
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes", {
       timeout: 30_000,
     });
+    const outlineBtn = viewer.getByTestId("outline-button");
+    if (await outlineBtn.isVisible().catch(() => false)) {
+      await pointAndClick(window, outlineBtn);
+      await expect(viewer.getByTestId("outline")).toBeVisible();
+    }
     await snap(app, window, "03a-deck-slide-and-list");
 
     // 3b. Deck with one line being edited on slide 2.
     const slide2 = viewer.getByTestId("viewer-slide-editor").nth(1);
     const editText = slide2.getByText("94.2% on-time arrival.");
-    const pt = await centreOf(editText);
-    await window.mouse.dblclick(pt.x, pt.y);
     const editable = slide2.locator('[contenteditable="true"]');
-    await expect(editable).toBeFocused();
-    await snap(app, window, "03b-deck-editing-line");
+    await snap(app, window, "03b-deck-editing-line", async () => {
+      if (!(await editable.isVisible().catch(() => false))) {
+        const pt = await centreOf(editText);
+        await window.mouse.dblclick(pt.x, pt.y);
+      }
+      await expect(editable).toBeFocused();
+    });
     await window.keyboard.press("Escape");
 
     // 3c. Deck after check.
@@ -463,6 +471,7 @@ test("rows 5–6: ways out of a Note and of a file, and Versions", async () => {
     });
 
     await editor.click();
+    await window.keyboard.press("Control+End");
     await window.keyboard.press("Enter");
     await window.keyboard.type(
       "Annual dredging cost stood at £320,000 in 2025, keeping capital reserves at £4.8 million.",
@@ -472,6 +481,7 @@ test("rows 5–6: ways out of a Note and of a file, and Versions", async () => {
     }, mindId);
 
     await editor.click();
+    await window.keyboard.press("Control+End");
     await window.keyboard.press("Enter");
     await window.keyboard.type(
       "Revised recommendation: defer berth dredging contingency until Q1 2027 tender review.",
@@ -519,6 +529,10 @@ test("rows 5–6: ways out of a Note and of a file, and Versions", async () => {
     await pointAndClick(window, window.getByTestId("export-menu").getByTestId("export-as-docx"));
     await expect(window.getByTestId("export-result")).toBeVisible({ timeout: 20_000 });
     await snap(app, window, "05d-after-file-saved");
+    const dismissExport = window.getByTestId("export-result").locator("button").last();
+    if (await dismissExport.isVisible().catch(() => false)) {
+      await pointAndClick(window, dismissExport);
+    }
 
     // 6a. Versions list open.
     await snap(app, window, "06a-versions-list", async (lang) => {
@@ -533,7 +547,7 @@ test("rows 5–6: ways out of a Note and of a file, and Versions", async () => {
       await expect(window.getByTestId("version-list-popover")).toBeVisible();
     });
 
-    // Open the earlier export checkpoint read-only.
+    // Open the earliest checkpoint read-only so Compare shows a real diff against current.
     const popover = window.getByTestId("version-list-popover");
     if (!(await popover.isVisible().catch(() => false))) {
       await runFromPalette(window, translate("en", "versions.command"));
@@ -542,7 +556,7 @@ test("rows 5–6: ways out of a Note and of a file, and Versions", async () => {
     if (await fold.isVisible().catch(() => false)) await pointAndClick(window, fold);
     await pointAndClick(
       window,
-      popover.getByTestId("version-row").nth(1).locator("button.version-row"),
+      popover.getByTestId("version-row").last().locator("button.version-row"),
     );
     await expect(window.getByTestId("version-top-bar")).toBeVisible();
 
@@ -626,20 +640,21 @@ test("row 7: Meetings — list, recording, writing notes, and finished notes wit
     await setWindowSize(app, window, WIDTH, HEIGHT);
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
-    await window.evaluate(async () => {
+    const meetingFolderId = await window.evaluate(async (allSharedId) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await core.createLibraryGroup({ name: "Kestrel Bay", description: "" });
       await core.setAgentsEnabled(true);
       const { pairing } = await core.connectAgent({
         name: "Claude Code",
         client: "claude-code",
-        folderIds: [folder.id, "not-in-a-folder"],
+        folderIds: [folder.id, allSharedId],
         propose: true,
       });
       await core.updateSettings({
         device: { meetingNotesAgentId: pairing.id, meetingPanel: false },
       });
-    });
+      return folder.id;
+    }, ALL_SHARED_ID);
 
     // Record first meeting so the list has a real meeting entry, and capture recording state.
     await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -656,12 +671,12 @@ test("row 7: Meetings — list, recording, writing notes, and finished notes wit
     const active = (await meetingsOf()).find((m: Meeting) => m.status === "recording");
     if (!active) throw new Error("No active meeting");
     await window.evaluate(
-      ({ mindId }) =>
-        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.renameMind(
-          mindId,
-          "Harbour Board — Second Ramp Call",
-        ),
-      { mindId: active.mindId },
+      async ({ mindId, folderId }) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await core.renameMind(mindId, "Harbour Board — Second Ramp Call");
+        await core.moveToFolder({ mindIds: [mindId], folderId });
+      },
+      { mindId: active.mindId, folderId: meetingFolderId },
     );
     const editor = window.getByTestId("mind-editor").first();
     await editor.locator("p").first().click();
@@ -883,7 +898,12 @@ test("row 8: Note conversation — 6 steps folded/unfolded, long answer, table, 
     await snap(app, window, "08a-conv-six-steps-folded");
 
     await pointAndClick(window, stepsToggle);
-    await expect(window.getByTestId("note-column-steps-list").last()).toBeVisible();
+    const stepsList = window.getByTestId("note-column-steps-list").last();
+    await expect(stepsList).toBeVisible();
+    const readGroupBtn = stepsList.locator("button").first();
+    if (await readGroupBtn.isVisible().catch(() => false)) {
+      await pointAndClick(window, readGroupBtn);
+    }
     await snap(app, window, "08b-conv-six-steps-unfolded");
 
     // Collapse steps so the long multi-paragraph answer is prominent.
@@ -901,10 +921,10 @@ test("row 8: Note conversation — 6 steps folded/unfolded, long answer, table, 
     await openConversation();
     await snap(app, window, "08d-conv-table-answer");
 
-    // 8e: A change waiting for Apply (propose_changes rewriting the single paragraph is held for Apply/Discard).
+    // 8e: A change waiting for Apply (rewriting >50% of the User's own text holds for Apply/Discard).
     const noteApply = await makeNote(
       "Tide Bulletin Draft",
-      "Tides rise once a day and staff post times each Friday afternoon.",
+      "Old quay notice: low water occurs at midnight on Thursdays and notices are pinned at the west gate.",
     );
     await setMode("revise");
     await setStep(5);
