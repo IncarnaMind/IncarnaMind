@@ -68,6 +68,7 @@ export const messages = {
   "noteColumn.made.canvas": "Canvas",
   "noteColumn.made.note": "Note",
   "noteColumn.made.open": "Open",
+  "noteColumn.made.show": "Show",
   "noteColumn.made.version": "{what} · Version {version}",
   "noteColumn.made.waiting.one": "1 change waits",
   "noteColumn.made.waiting.other": "{count} changes wait",

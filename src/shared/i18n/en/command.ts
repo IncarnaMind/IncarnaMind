@@ -1,9 +1,11 @@
 export const messages = {
   "command.annotations.collectFolder": "Collect this Folder’s highlights into a note",
   "command.annotations.export": "Export this Document’s highlights and comments",
+  "command.annotations.export.menu": "Export highlights and comments",
   "command.annotations.highlight": "Highlight the selected text",
   "command.annotations.highlightArea": "Highlight an area…",
   "command.annotations.list": "Show this Document’s highlights and comments",
+  "command.annotations.list.menu": "Highlights and comments",
   "command.appearance.dark": "Switch to Dark",
   "command.appearance.keywords": "theme appearance dark light mode night switch",
   "command.appearance.light": "Switch to Light",

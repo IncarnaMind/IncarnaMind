@@ -4,8 +4,9 @@
 // does: "ask" answers a question from the meeting's Transcript with Citations; "notes" writes the
 // meeting's notes under the User's own lines; anything else is a check, which finds no support for
 // the one sentence nobody said and supports the rest.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -127,7 +128,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   if (message.type !== "user") return;
   const prompt = String(message.message?.content ?? "");
-  const words = /\p{Script=Han}/u.test(prompt) || mode.endsWith("-zh") ? WORDS.zh : WORDS.en;
+  const words = mode.endsWith("-en")
+    ? WORDS.en
+    : /\p{Script=Han}/u.test(prompt) || mode.endsWith("-zh")
+      ? WORDS.zh
+      : WORDS.en;
   const agent = new Client({ name: "fake-claude-code", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
   const { tools } = await agent.listTools();
@@ -194,6 +199,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     sayText(
       words === WORDS.zh ? "正在读转写稿和你的笔记。" : "Reading the Transcript and your notes.",
     );
+    const holdFile = modeFile ? `${modeFile}.hold` : "";
+    while (holdFile && existsSync(holdFile)) await sleep(100);
     const passages = await transcript();
     const read = await use("read_mind", { mindId, named: true });
     const names = (read?.markdown ?? "")

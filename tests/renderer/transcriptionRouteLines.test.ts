@@ -20,10 +20,10 @@ import { transcribingCore } from "../helpers/transcription";
 const SENDS: Record<"en" | "zh-CN", { full: string; audio: string; paused: string; once: string }> =
   {
     en: {
-      full: "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      full: "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
       audio: "Audio goes to Soniox while you record.",
       paused: "Paused: “Keep everything on this computer” is on.",
-      once: "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      once: "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     },
     "zh-CN": {
       full: "录音期间，音频会发送给 Soniox，同时发送你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。",
@@ -432,7 +432,7 @@ describe.each(["en", "zh-CN"] as const)(
 
 const WORDS_HELP = {
   en: {
-    told: "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    told: "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     cloud: "A cloud service you transcribe with gets them with the audio.",
     waiting: "Soniox gets the audio but not these words",
   },

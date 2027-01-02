@@ -77,7 +77,7 @@ const LANGUAGES = {
   "zh-CN": {
     heading: "需要留意：未找到",
     mark: "句子核对：需要留意：未找到",
-    needLook: "2 句需要留意",
+    needLook: "2 处需要留意",
     askAgent: "交给 Claude Code 修改",
     cut: "删除这句",
     keep: "保留原句",

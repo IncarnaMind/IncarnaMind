@@ -112,7 +112,7 @@ export function useItemCardProblem({
         action: {
           label: t("checks.file.checkAsNote"),
           testId: "file-check-as-note",
-          onClick: asNote.run,
+          onClick: () => asNote.run(),
           disabled: asNote.working,
         },
         onClose: dismiss,

@@ -100,7 +100,7 @@ test("Don't cite this Document in All: the label shows in its row, Undo and ⌘Z
   await expect(label).toHaveCount(0);
 
   const item = await fromMenu(window, workings, "document.dontCite");
-  await expect(item).toHaveText("Don’t cite this Document");
+  await expect(item).toHaveText("Don’t cite");
   await expect(item).toHaveAttribute(
     "title",
     "Read for context only: never cited or used as evidence.",
@@ -123,7 +123,7 @@ test("Don't cite this Document in All: the label shows in its row, Undo and ⌘Z
   await pointAndClick(window, await fromMenu(window, workings, "document.dontCite"));
   await expect(label).toBeVisible();
   const again = await fromMenu(window, workings, "document.citeAgain");
-  await expect(again).toHaveText("Cite this Document again");
+  await expect(again).toHaveText("Cite again");
   await expect(window.getByTestId("document.dontCite")).toHaveCount(0);
   await pointAndClick(window, again);
   await expect(label).toHaveCount(0);

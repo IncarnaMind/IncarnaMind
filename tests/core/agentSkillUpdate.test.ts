@@ -430,4 +430,18 @@ describe("the Skill's file in the repository (#3644)", () => {
     const file = await readFile(join(REPO_ROOT, "skills", "incarnamind", "SKILL.md"), "utf8");
     expect(file).toBe(SKILL_MARKDOWN);
   });
+
+  // protects=the Skill's name and description, which an agent reads as YAML before it reads anything else; fails_when=a description holds a colon and a space, or a space and a hash, unquoted, and a strict reader refuses the whole Skill
+  it("has a heading a strict YAML reader takes", () => {
+    const [, heading = ""] = SKILL_MARKDOWN.split("---\n");
+    const values = heading
+      .trim()
+      .split("\n")
+      .map((line) => /^(\w+): (.+)$/.exec(line)?.[2]);
+    expect(values).toHaveLength(2);
+    for (const value of values) {
+      expect(value).toMatch(/^\w/);
+      expect(value).not.toMatch(/: | #|:$/);
+    }
+  });
 });

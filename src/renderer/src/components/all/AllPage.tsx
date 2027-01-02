@@ -308,18 +308,31 @@ export function AllPage() {
               <p className="text-ui text-ink">
                 {t(folderIsEmpty ? "all.folderEmpty" : "all.noMatches")}
               </p>
-              {narrowed && (
-                <button
-                  type="button"
-                  data-testid="all-clear-all"
-                  onClick={() => {
-                    view.clearFilters();
-                    useAllView.setState({ filter: "all", search: "" });
-                  }}
-                  className={buttonStyle("secondary", "sm")}
-                >
-                  {t("all.filterSort.clear")}
-                </button>
+              {folderIsEmpty ? (
+                folder ? (
+                  <button
+                    type="button"
+                    data-testid="all-folder-add-files"
+                    onClick={() => void useAppStore.getState().pickDocumentsIntoFolder(folder.id)}
+                    className={buttonStyle("secondary", "sm")}
+                  >
+                    {t("all.folderEmpty.addFiles")}
+                  </button>
+                ) : null
+              ) : (
+                narrowed && (
+                  <button
+                    type="button"
+                    data-testid="all-clear-all"
+                    onClick={() => {
+                      view.clearFilters();
+                      useAllView.setState({ filter: "all", search: "" });
+                    }}
+                    className={buttonStyle("secondary", "sm")}
+                  >
+                    {t("all.filterSort.clear")}
+                  </button>
+                )
               )}
             </div>
           ) : (

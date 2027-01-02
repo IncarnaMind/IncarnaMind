@@ -186,7 +186,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
       {agent && (
         <div
           data-testid="home-ask-box"
-          className="flex flex-col rounded-[22px] bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule-strong),0_1px_3px_var(--color-shadow-soft)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]"
+          className="flex flex-col rounded-[22px] bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule-strong),0_1px_3px_var(--color-shadow-soft)] focus-within:shadow-[inset_0_0_0_1px_var(--color-ink-placeholder),0_1px_3px_var(--color-shadow-soft)]"
         >
           <div className="flex items-end gap-2 py-2 pr-2 pl-[18px]">
             <TypingTextarea

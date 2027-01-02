@@ -438,7 +438,7 @@ test("In Chinese and a narrow window: Check against Documents marks a contradict
   expect((await line.locator(".claim-wash--contradicted").allInnerTexts()).join("")).toBe(
     CONTRADICTED,
   );
-  await expect((await checkCard(window)).getByTestId("health-look")).toContainText("1 句需要留意");
+  await expect((await checkCard(window)).getByTestId("health-look")).toContainText("1 处需要留意");
   await expect((await checkCard(window)).getByTestId("health-toCheck")).toContainText("1 句未核对");
   await screenshot(window, "check-results-zh-narrow");
   // In a narrow window the card covers the margin: Esc puts it away.

@@ -96,6 +96,8 @@ const CONSENT_FACTS = [
   "agents.connect.backup",
   "agents.connect.body",
   "agents.connectAll.body",
+  // Copied for the User to paste into Claude's own settings, never shown as a line (#4047).
+  "agents.pairing.keepHere.line",
   // That connecting a note-conversation AI lets it run in a note with its own settings and tools (#4850),
   // plus genuine program differences (background checks, Codex instructions, OpenCode servers, Qwen).
   "agents.connect.noteRun",

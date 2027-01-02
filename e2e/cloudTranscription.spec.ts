@@ -123,11 +123,11 @@ test("with a Soniox key and nothing chosen, the first recording says it transcri
   const ai = await openSettings(window, "ai");
   const consent = ai.getByTestId("meetings-route-consent");
   await expect(consent).toContainText(
-    "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Once you choose a cloud service, it gets the meeting’s audio while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   );
   await ai.getByTestId("meetings-route").selectOption("soniox");
   await expect(consent).toContainText(
-    "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   );
   await expect.poll(async () => (await core(window)).flows).toContainEqual(accepted);
   expect((await core(window)).settings.device.transcriptionRoute).toBe("soniox");
@@ -221,7 +221,7 @@ test("with the Qwen key from Models and nothing chosen, the first recording send
   await picker.selectOption("qwen");
   const sends = ai.getByTestId("meetings-route-consent");
   await expect(sends).toContainText(
-    "Audio goes to Alibaba Cloud while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+    "Audio goes to Alibaba Cloud while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
   );
   await expect(sends).toContainText("isn’t used for model training or optimization");
   await interceptOpenExternal(app);
@@ -369,7 +369,7 @@ test("Settings › Meetings' line describes the route chosen in Settings › AI:
     };
     line = await choose("soniox");
     await expect(line).toContainText(
-      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     );
     await shot(window, "route-line-cloud-en-1600");
     await setLanguage(window, "zh-CN");

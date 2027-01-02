@@ -32,7 +32,7 @@ const COPY = {
     keysStay: "Keys stay on this computer.",
     sonioxSummary: "Audio goes to Soniox while you record. Details",
     sonioxFull:
-      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalized words in its note, calendar event and folder’s documents.",
     sonioxPrice: "About $0.12 an hour",
     deepgramSummary: "Audio goes to Deepgram while you record. Details",
     deepgramUse: "IncarnaMind asks Deepgram to leave meeting audio out of its model improvement",

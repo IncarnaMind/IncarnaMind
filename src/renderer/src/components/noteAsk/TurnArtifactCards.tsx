@@ -415,7 +415,7 @@ function TurnNoteCard({
       ? t("noteColumn.made.version", { what, version })
       : what;
   const open =
-    !deleted && mindId
+    !deleted && mindId && (!isFront || liveWaiting > 0 || blockIds.length > 0)
       ? () => {
           if (inPanel) setColumnOpen(false);
           showNoteChange(mindId, { requests: card.requests, blockIds, defer: inPanel });
@@ -441,7 +441,7 @@ function TurnNoteCard({
             onClick={open}
             className="note-column-made-open"
           >
-            {t("noteColumn.made.open")}
+            {t(isFront ? "noteColumn.made.show" : "noteColumn.made.open")}
           </button>
         ) : null
       }

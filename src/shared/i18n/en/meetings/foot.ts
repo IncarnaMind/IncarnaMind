@@ -9,7 +9,7 @@ export const messages = {
   "meetings.foot.micSilent": "Your mic isn’t heard",
   "meetings.foot.micWaiting": "Waiting for your mic…",
   "meetings.foot.pause": "Pause recording",
-  "meetings.foot.resume": "Resume",
+  "meetings.foot.resume": "Resume recording",
   "meetings.foot.resumeTip": "Record more of this meeting",
   "meetings.foot.screen": "Shared screen…",
   "meetings.foot.show": "Show the Transcript ({keys})",
@@ -18,6 +18,7 @@ export const messages = {
   "meetings.foot.captureMic": "Microphone only",
   "meetings.foot.tipClose": "Close",
   "meetings.foot.writeNotes": "Write notes",
+  "meetings.foot.writingNotes": "Writing your notes",
   "meetings.foot.writeNotesRequest": "Write the notes from the call",
   "meetings.foot.writeNotesRequestWithTemplate":
     "Write the notes from the call using the “{template}” template",

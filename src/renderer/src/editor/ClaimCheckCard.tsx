@@ -207,6 +207,7 @@ import { sentenceMarks } from "./claimSentenceMarks";
 import {
   BesideButtons,
   FileCardContext,
+  FileEditAsNoteButton,
   fileCardActions,
   fileCardChange,
   NEXT_RESULT,
@@ -2934,6 +2935,7 @@ export function ClaimCard({
       </div>
       <div className="claim-card-end">
         {changeShown && <CheckChangeView view={changeShown} titled={!foldedLine} />}
+        {changeShown && <FileEditAsNoteButton fileCard={fileCard} checkId={check.id} />}
         {chosenFrom && (
           <p className="citation-card-note" data-testid="claim-change-choice">
             {t(chosenFrom)}

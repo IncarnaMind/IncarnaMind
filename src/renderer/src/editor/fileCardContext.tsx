@@ -23,6 +23,8 @@ export interface FileCard {
   beside(checkId: string): PlacesBeside | null;
   /** The file in the app it is changed in; null where it can't be opened. */
   openIn: { label: string; run(): void } | null;
+  /** Opens the file as a Note at this sentence so Accept change is the next press; null where not offered. */
+  editAsNote?: { run(checkId: string): void; working: boolean } | null;
   /** The sentence, for a source opened from its card; null when nothing of it can be put right. */
   lineOf(checkId: string): CheckedLine | null;
   /** Whether the sentence's cell has a list without what the change makes of `text`, its words (#5137). */
@@ -70,6 +72,31 @@ export function BesideButtons({ beside }: { beside: PlacesBeside }) {
         </span>
       )}
     </>
+  );
+}
+
+export function FileEditAsNoteButton({
+  fileCard,
+  checkId,
+}: {
+  fileCard: FileCard | null;
+  checkId: string;
+}) {
+  const t = useT();
+  const edit = fileCard?.editAsNote;
+  if (!edit) return null;
+  return (
+    <div className="citation-card-actions">
+      <button
+        type="button"
+        data-testid="claim-edit-as-note"
+        disabled={edit.working}
+        className="citation-card-action citation-card-action--primary"
+        onClick={() => edit.run(checkId)}
+      >
+        {t("checks.file.editAsNote")}
+      </button>
+    </div>
   );
 }
 

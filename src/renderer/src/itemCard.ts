@@ -12,6 +12,7 @@ import {
   pressCheck,
   useItemChecks,
 } from "./itemCheck";
+import { clearJustAdded } from "./justAdded";
 import { useLastChecked } from "./lastChecked";
 import { currentTabOf, sameTabItem } from "./layoutSlice";
 import { onOwnCheckSettled } from "./ownCheckSettled";
@@ -60,6 +61,7 @@ export async function pressCheckFrom(
   page?: CanvasPageText,
   { pairingId, ...options }: { again?: boolean; added?: boolean; pairingId?: string } = {},
 ): Promise<void> {
+  clearJustAdded();
   if (item.kind === "file") {
     const at = new Date().toISOString();
     useLastChecked.setState({ documentId: item.documentId, at, waiting: false });

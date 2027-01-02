@@ -1792,7 +1792,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(card0?.querySelector(".note-column-made-kind")?.textContent).toBe(
         "Changed 2 paragraphs",
       );
-      expect(card0Open?.textContent).toBe("Open");
+      expect(card0Open?.textContent).toBe("Show");
       expect(
         turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0 ?? null),
       ).toBe(true);
@@ -1842,7 +1842,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(
         zhTurns[0]?.querySelector('[data-testid="note-column-made"] .note-column-made-open')
           ?.textContent,
-      ).toBe("打开");
+      ).toBe("查看");
       expect(
         zhTurns[1]?.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
           ?.textContent,
@@ -2437,17 +2437,17 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const liveCard = container.querySelector('[data-testid="note-column-made"]');
     expect(liveCard?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
     expect(liveCard?.querySelector(".note-column-made-kind")).toBeNull();
-    expect(liveCard?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+    expect(liveCard?.querySelector(".note-column-made-open")?.textContent).toBe("Show");
 
-    // In Chinese: shows the Note's name and 打开 with no count label.
+    // In Chinese: shows the Note's name and 查看 with no count label.
     await act(async () => {
       setLanguage("zh-CN");
     });
     expect(liveCard?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
     expect(liveCard?.querySelector(".note-column-made-kind")).toBeNull();
-    expect(liveCard?.querySelector(".note-column-made-open")?.textContent).toBe("打开");
+    expect(liveCard?.querySelector(".note-column-made-open")?.textContent).toBe("查看");
 
-    // After reload (no in-memory trail): the persisted zero-net card still shows name and 打开 / Open.
+    // After reload (no in-memory trail): the persisted zero-net card still shows name and 查看 / Show.
     useNoteTrails.setState({ byTurn: {} });
     await renderTurns([restoredTurn]);
     const reloadedCard = container.querySelector('[data-testid="note-column-made"]');
@@ -2455,11 +2455,11 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       "Harbour notes",
     );
     expect(reloadedCard?.querySelector(".note-column-made-kind")).toBeNull();
-    expect(reloadedCard?.querySelector(".note-column-made-open")?.textContent).toBe("打开");
+    expect(reloadedCard?.querySelector(".note-column-made-open")?.textContent).toBe("查看");
     await act(async () => {
       setLanguage("en");
     });
-    expect(reloadedCard?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+    expect(reloadedCard?.querySelector(".note-column-made-open")?.textContent).toBe("Show");
 
     // When a finished event carries a zero-net card with nothing waiting, only the Note's name and Open render.
     await act(async () => {
@@ -2517,7 +2517,41 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const card = container.querySelector('[data-testid="note-column-made"]');
     expect(card?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
     expect(card?.querySelector(".note-column-made-kind")).toBeNull();
-    expect(card?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+    expect(card?.querySelector(".note-column-made-open")?.textContent).toBe("Show");
+
+    // A front-Note card with no waiting proposals and no block targets renders no button.
+    await act(async () => {
+      emitCoreEvent("agents.noteTurn", {
+        ...baseEvent,
+        turnId: "turn-front-no-target",
+        state: "landed" as const,
+        reply: "Checked the note.",
+        applied: [],
+        noteChanges: [
+          {
+            mindId: MIND_ID,
+            title: "Harbour notes",
+            changed: 1,
+            added: 0,
+            removed: 0,
+            tablesAdded: 0,
+            tablesRemoved: 0,
+            waiting: 0,
+            requests: [],
+            blockIds: [],
+          },
+        ],
+      });
+    });
+    const emptyFrontTurn = makeTurn("turn-front-no-target", {
+      outcome: "landed",
+      reply: "Checked the note.",
+      changedCount: 0,
+    });
+    await renderTurns([emptyFrontTurn]);
+    const frontCard = container.querySelector('[data-testid="note-column-made"]');
+    expect(frontCard?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
+    expect(frontCard?.querySelector(".note-column-made-open")).toBeNull();
   });
 
   // protects=on the conversation-files path, where no reply carries a Citation, a landed reply with words offers Check and Put it in the note in English and Chinese, one line with nothing to check shows the Note's nothing-to-check words, a reply that changed the Note offers neither, and with the switch off an uncited reply still offers neither (#4392); fails_when=a files-path reply needs a Citation for its controls, or the switch-off rule changes

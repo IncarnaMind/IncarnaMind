@@ -20,6 +20,7 @@ export const messages = {
   "meetings.foot.captureMic": "仅麦克风",
   "meetings.foot.tipClose": "关闭",
   "meetings.foot.writeNotes": "整理笔记",
+  "meetings.foot.writingNotes": "正在写会议笔记",
   "meetings.foot.writeNotesRequest": "根据通话整理笔记",
   "meetings.foot.writeNotesRequestWithTemplate": "按“{template}”模板根据通话整理笔记",
 } satisfies Record<keyof typeof english, string>;

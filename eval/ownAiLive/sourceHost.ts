@@ -26,6 +26,7 @@ import {
 } from "../../src/core/transcription/channel";
 import { createFakeSpeechEngine } from "../../src/core/transcription/fake";
 import { createAgentSkillFiles } from "../../src/main/agentSkillFiles";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createOwnAi } from "../../src/main/ownAi";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
@@ -245,6 +246,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       },
     },
     agentSkillFiles: createAgentSkillFiles(),
+    canvasFiles: createCanvasFiles(join(dataDir, "Canvases")),
     agents: {
       socketPath: agentSocketPath(dataDir),
       launcher: { command: process.execPath, args: [shimPath] },

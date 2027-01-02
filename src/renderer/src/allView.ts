@@ -81,7 +81,7 @@ export const useAllView = create<AllView>()((set, get) => ({
   clearFilters: () => set({ folderIds: NONE, kinds: NONE, batchIds: null }),
 }));
 
-/** All, showing one Folder (a Folder's Open, Home's Folder cards) or everything (null). */
+/** All, showing one Folder (a Folder's Open) or everything (null). */
 export function showAllOf(folderId: string | null): void {
   useAllView.setState({
     filter: "all",

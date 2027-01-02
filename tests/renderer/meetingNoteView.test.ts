@@ -1290,23 +1290,27 @@ describe("the meeting's control and sheet after #3762's review", () => {
   });
 
   test.each([
-    ["en", 2_000, "recording", "Tell everyone you’re recording."],
-    ["en", 60_000, "recording", "Microphone and computer sound"],
-    ["en", 60_000, "denied", null],
-    ["en", 60_000, "off", "Microphone only"],
-    ["zh-CN", 2_000, "recording", "告诉所有人你正在录制。"],
-    ["zh-CN", 60_000, "recording", "麦克风和电脑声音"],
-    ["zh-CN", 60_000, "off", "仅麦克风"],
+    ["en", 2_000, "recording", true, "Tell everyone you’re recording."],
+    ["en", 12_000, "recording", true, "Microphone and computer sound"],
+    ["en", 60_000, "recording", true, "hidden"],
+    ["en", 60_000, "denied", true, null],
+    ["en", 60_000, "off", true, "Microphone only"],
+    ["en", 60_000, "off", false, "hidden"],
+    ["zh-CN", 2_000, "recording", true, "告诉所有人你正在录制。"],
+    ["zh-CN", 12_000, "recording", true, "麦克风和电脑声音"],
+    ["zh-CN", 60_000, "recording", true, "hidden"],
+    ["zh-CN", 60_000, "off", true, "仅麦克风"],
   ] as const)(
-    "while it records, one quiet line says to tell everyone, then what it captures (%s, %d ms, computer sound %s)",
-    async (language, recordedMs, system, said) => {
+    "while it records, one quiet line says to tell everyone, then what it captures for 8s (%s, %d ms, computer sound %s, askedBoth=%s)",
+    async (language, recordedMs, system, systemAudio, said) => {
       actions.language = language;
       useMeetings.setState({
         meetings: [
           meetingOf({
-            id: `capture-${language}-${recordedMs}-${system}`,
+            id: `capture-${language}-${recordedMs}-${system}-${systemAudio}`,
             status: "recording",
             recordedMs,
+            systemAudio,
             recordingSince: null,
             sources: { microphone: "recording", system },
             transcript: { documentId: "transcript", lines: 1, state: "live", partials: [] },
@@ -1322,10 +1326,14 @@ describe("the meeting's control and sheet after #3762's review", () => {
         expect(find("meeting-line-system").textContent).toContain(
           translate(language, "meetings.line.systemDenied"),
         );
+        expect(lines).toHaveLength(1);
+      } else if (said === "hidden") {
+        expect(document.querySelector('[data-testid="meeting-capture-line"]')).toBeNull();
+        expect(lines).toHaveLength(0);
       } else {
         expect(find("meeting-capture-line").textContent).toBe(said);
+        expect(lines).toHaveLength(1);
       }
-      expect(lines).toHaveLength(1);
       expect(document.querySelector('[data-testid="meeting-foot-tip"]')).toBeNull();
     },
   );

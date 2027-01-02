@@ -57,6 +57,7 @@ import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { editorDoc } from "./editor/proposalReview";
 import { logCaught } from "./errorLog";
 import { languageNow, translateNow } from "./i18n";
+import { clearJustAdded } from "./justAdded";
 import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
 import { noModelSetUp } from "./noModelSetUp";
@@ -342,6 +343,7 @@ export interface Planned extends CheckToRun {
  * place if it can't or another window checks it.
  */
 async function start(mindId: string, planned: () => Promise<Planned>): Promise<CheckOutcome> {
+  clearJustAdded();
   const { openMind } = useAppStore.getState();
   await openMind(mindId);
   // The check already running there, such as one of what the assistant wrote (#2830), is the one

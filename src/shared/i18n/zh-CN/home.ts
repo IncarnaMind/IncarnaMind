@@ -1,7 +1,6 @@
 import type { messages as english } from "../en/home";
 
 export const messages = {
-  "home.active": "{time}有更新",
   "home.ask.cantRead": "你的 AI 无法读取新笔记",
   "home.ask.cantRead.one": "{agent} 无法读取新笔记",
   "home.ask.cantRead.document": "你的 AI 能读取这个文档，但无法读取新笔记",
@@ -11,8 +10,7 @@ export const messages = {
   "home.greeting.afternoon": "下午好",
   "home.greeting.evening": "晚上好",
   "home.greeting.morning": "早上好",
-  "home.minds": "{count} 篇笔记",
-  "home.minds.one": "1 篇笔记",
+  "home.justAdded.show": "查看",
   "home.paste": "也可以直接粘贴要核对的文字。",
   "home.newMind.more": "更多新建方式",
   "home.next.check": "核对“{mind}”",

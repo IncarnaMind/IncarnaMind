@@ -224,6 +224,10 @@ export const documentCommands: readonly Command[] = [
     id: "document.ask",
     label: (ctx, t) =>
       many(ctx) ? t("library.ask.documents", { count: countNow(many(ctx)) }) : t("documents.ask"),
+    menuLabel: (ctx, t) =>
+      many(ctx)
+        ? t("library.ask.documents", { count: countNow(many(ctx)) })
+        : t("documents.ask.menu"),
     group: "main",
     appliesTo: ["document"],
     when: (ctx) => documentsOf(ctx).length >= 1,
@@ -240,6 +244,10 @@ export const documentCommands: readonly Command[] = [
       many(ctx)
         ? t("documents.startMind.many", { count: countNow(many(ctx)) })
         : t("documents.startMind"),
+    menuLabel: (ctx, t) =>
+      many(ctx)
+        ? t("documents.startMind.many", { count: countNow(many(ctx)) })
+        : t("documents.startMind.menu"),
     group: "main",
     appliesTo: ["document"],
     when: (ctx) => documentsOf(ctx).length >= 1,

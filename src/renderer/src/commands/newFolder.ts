@@ -65,6 +65,13 @@ export const newFolderCommands: readonly Command[] = [
       const chosen = chosenBy(ctx);
       return t(labelFor(chosen), { count: countNow(countOf(chosen)) });
     },
+    menuLabel: (ctx, t) => {
+      const chosen = chosenBy(ctx);
+      if (countOf(chosen) === 1 && chosen.documentIds.length === 1) {
+        return t("folder.newWith.document.menu");
+      }
+      return t(labelFor(chosen), { count: countNow(countOf(chosen)) });
+    },
     shortcut: { keys: "Ctrl+Cmd+N", macOnly: true, list: true },
     group: "move",
     reversible: true,

@@ -205,7 +205,8 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
         aria-busy={saving || undefined}
         className="tab-export"
       >
-        <ExportLineIcon />
+        <ExportLineIcon className="tab-export-icon" />
+        <span className="tab-export-word">{t("export.action")}</span>
       </button>
       <div
         {...menu.menuProps}
@@ -254,7 +255,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
               testId="export-citation-style-menu"
               icon={<QuoteIcon className="shrink-0" />}
               label={t("export.citationStyle")}
-              {...(styleName && { hint: styleName })}
+              {...(styleName && { detail: styleName })}
               onClick={() => {
                 const button = menu.buttonProps.ref.current;
                 menu.close();

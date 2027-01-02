@@ -313,7 +313,7 @@ test("the right-click menu on a selected row and the bar act on the whole select
     // A row that isn't selected has its own menu, for itself alone.
     await pointAndClick(window, opener(rows.nth(4)), { button: "right" });
     const own = window.getByTestId("document-file-actions").filter({ visible: true });
-    await expect(own.getByTestId("document.ask")).toHaveText("Ask about this Document");
+    await expect(own.getByTestId("document.ask")).toHaveText("Ask about it");
     await expect(own.getByTestId("document.open")).toBeVisible();
   } finally {
     await app.close();

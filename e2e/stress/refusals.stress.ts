@@ -1347,7 +1347,7 @@ class RefusalWalk {
         // InlineName closes on Enter and keeps the refused draft so reopening rename (F2) restores it.
         const isInlineRename =
           step.enter &&
-          /(?:sidebar-conversation|sidebar-folder|home-folder-card|tab-rename|version-rename|rename)/.test(
+          /(?:sidebar-conversation|sidebar-folder|tab-rename|version-rename|rename)/.test(
             outcome.typedInField.fieldKey,
           );
         if (!still && isInlineRename) {

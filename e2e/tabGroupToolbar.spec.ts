@@ -69,7 +69,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await nameMind(window, "Tides");
       await setGroupBeside(window, true);
 
-      // The Note's strip: Check (note-controls), Version chip, icon-only Export, and ⋯ (#4189).
+      // The Note's strip: Check (note-controls), Version chip, worded Export, and ⋯.
       // The Library's: its own ⋯, no Export and no split.
       await expect(window.getByTestId("version-chip").first()).toBeVisible();
       let [left, right] = await strips(window);
@@ -80,35 +80,36 @@ for (const language of ["en", "zh-CN"] as const) {
         "export-mind",
         "page-menu",
       ]);
-      expect(left?.label).toBe(false);
+      expect(left?.label).toBe(true);
       expect(right?.controls).toEqual(["new-tab", "group-menu"]);
       await expect(window.getByTestId("export-mind").first()).toHaveAttribute(
         "title",
         language === "en" ? "Export" : "导出",
       );
+      await expect(window.getByTestId("export-mind").first()).toHaveText(
+        language === "en" ? "Export" : "导出",
+      );
 
-      // Export stays icon-only at every group width; narrow groups hide Export and Version chip under data-tight.
+      // Narrow groups hide Export and Version chip under data-tight.
       await resize(window, 0.25);
-      await expect
-        .poll(async () => {
-          [left, right] = await strips(window);
-          return left?.width ?? 999;
-        })
-        .toBeLessThan(420);
-      expect(left?.label).toBe(false);
       const narrow = window.getByTestId("tab-strip").first();
       await expect(narrow).toHaveAttribute("data-tight", "");
       await expect(narrow.getByTestId("export-mind")).toBeHidden();
       await expect(narrow.getByTestId("version-chip")).toBeHidden();
+      [left, right] = await strips(window);
+      expect(left?.width ?? 999).toBeLessThan(420);
+      expect(left?.label).toBe(false);
 
       await resize(window, 0.75);
+      await expect(narrow).not.toHaveAttribute("data-tight");
+      await expect(narrow).not.toHaveAttribute("data-export-icon");
       await expect
         .poll(async () => {
           [left, right] = await strips(window);
           return left?.width ?? 0;
         })
         .toBeGreaterThan(600);
-      expect(left?.label).toBe(false);
+      expect(left?.label).toBe(true);
       expect(left?.controls).toEqual([
         "new-tab",
         "note-controls",

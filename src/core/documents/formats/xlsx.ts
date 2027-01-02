@@ -603,6 +603,8 @@ function readCell(
     if (serial !== null) {
       number = serial;
       date = true;
+      const format = formats[Number(c.attrs.s ?? 0)];
+      if (format && isDateFormat(format)) value = formatNumber(serial, format, date1904);
     }
   } else value = unescaped(raw); // str (a formula's text), e (an error)
   value = value.trim();

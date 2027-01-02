@@ -27,6 +27,9 @@ export function FileAskAll({
   neutralCount = false,
   leads = true,
   last = null,
+  editAsNote = null,
+  again = null,
+  againFirst = false,
   onAsked,
 }: {
   file: FileCheckView;
@@ -36,6 +39,12 @@ export function FileAskAll({
   leads?: boolean;
   /** The card's other action, after these. */
   last?: ReactNode;
+  /** Edit as a note button, when offered for this file. */
+  editAsNote?: { working: boolean; run(): void } | null;
+  /** Check again / Check the rest button, rendered inside the same left-aligned actions row. */
+  again?: ReactNode;
+  /** Put `again` first when Check the rest leads. */
+  againFirst?: boolean;
   onAsked(): void;
 }) {
   const t = useT();
@@ -84,8 +93,9 @@ export function FileAskAll({
       <div hidden>
         <EditorContent editor={editor} />
       </div>
-      {(ask || copy || last) && (
+      {(ask || copy || last || editAsNote || again) && (
         <div className="check-card-actions">
+          {againFirst && again}
           {copyLeads && copy}
           {ask && doc && (
             <AskFileButton
@@ -102,6 +112,18 @@ export function FileAskAll({
           )}
           {!copyLeads && copy}
           {last}
+          {editAsNote && (
+            <button
+              type="button"
+              data-testid="file-check-edit-as-note"
+              disabled={editAsNote.working}
+              className={buttonStyle("secondary", "sm")}
+              onClick={() => editAsNote.run()}
+            >
+              {t("checks.file.editAsNote")}
+            </button>
+          )}
+          {!againFirst && again}
         </div>
       )}
       {copy && tells && (

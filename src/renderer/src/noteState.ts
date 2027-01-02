@@ -391,7 +391,7 @@ export function exportStateLine(
   return {
     label:
       toCheck > 0
-        ? `${t(toCheck === 1 ? "health.toCheck.one" : "health.toCheck", {
+        ? `${t(toCheck === 1 ? "checks.row.notChecked.one" : "checks.row.notChecked", {
             count: new Intl.NumberFormat(language).format(toCheck),
           })} · ${t("export.checkFirstAction")}`
         : t("export.checkFirst"),

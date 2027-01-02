@@ -338,30 +338,31 @@ function FoundList({
   };
 
   const blocked = loading || pairingsProblem !== null;
-  const main =
-    blocked || (found.length === 0 && !anyConnected && !pressed) ? (
-      <ConnectSpacer />
-    ) : pressed || chosen.length > 0 || (!anyConnected && !anyWaiting) ? (
-      <button
-        type="button"
-        data-testid="setup-connect"
-        disabled={pressed !== null || chosen.length === 0 || !canKeepKey}
-        onClick={() => void connect()}
-        className={buttonStyle("primary", "lg")}
-      >
-        {t("setupPage.ai.connect")}
-      </button>
-    ) : (
-      <button
-        type="button"
-        data-testid="setup-next"
-        disabled={!anyConnected}
-        onClick={place.next}
-        className={buttonStyle("primary", "lg")}
-      >
-        {t("setupPage.continue")}
-      </button>
-    );
+  const main = loading ? (
+    <ConnectSpacer />
+  ) : blocked || (found.length === 0 && !anyConnected && !pressed) ? null : pressed ||
+    chosen.length > 0 ||
+    (!anyConnected && !anyWaiting) ? (
+    <button
+      type="button"
+      data-testid="setup-connect"
+      disabled={pressed !== null || chosen.length === 0 || !canKeepKey}
+      onClick={() => void connect()}
+      className={buttonStyle("primary", "lg")}
+    >
+      {t("setupPage.ai.connect")}
+    </button>
+  ) : (
+    <button
+      type="button"
+      data-testid="setup-next"
+      disabled={!anyConnected}
+      onClick={place.next}
+      className={buttonStyle("primary", "lg")}
+    >
+      {t("setupPage.continue")}
+    </button>
+  );
 
   return (
     <SetupPanel

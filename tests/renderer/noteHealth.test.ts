@@ -26,7 +26,10 @@ import {
   noteHealth,
   sentencesToCheck,
 } from "../../src/renderer/src/editor/healthCounts";
-import { shouldCountHealthNow } from "../../src/renderer/src/editor/noteHealthTiming";
+import {
+  COUNT_HEALTH_NOW,
+  shouldCountHealthNow,
+} from "../../src/renderer/src/editor/noteHealthTiming";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { KeptMark } from "../../src/shared/claimChecks";
 import { emptyHealth } from "../../src/shared/emptyHealth";
@@ -820,7 +823,7 @@ describe("The check card's rows (#2831)", () => {
       "1 can’t be checked",
     ]);
     expect(rows.map(({ row, places }) => say("zh-CN", row, places.length))).toEqual([
-      "3 句需要留意",
+      "3 处需要留意",
       "2 句有依据",
       "1 句正在核对",
       "2 句未核对",
@@ -1437,5 +1440,9 @@ describe("The check card's rows (#2831)", () => {
     expect(shouldCountHealthNow(yjsTr, { running: false, changed: true })).toBe(true);
 
     expect(shouldCountHealthNow(appliedTr, { running: true, changed: true })).toBe(false);
+
+    const acceptedTr = nonEmptyUncheckable.tr.insertText("214,000").setMeta(COUNT_HEALTH_NOW, true);
+    expect(shouldCountHealthNow(acceptedTr, { running: false, changed: true })).toBe(true);
+    expect(shouldCountHealthNow(acceptedTr, { running: true, changed: true })).toBe(true);
   });
 });

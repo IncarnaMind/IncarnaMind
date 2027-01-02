@@ -28,6 +28,7 @@ vi.mock("../../src/renderer/src/core", () => ({ core: bridge }));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: {
     getState: () => ({ openMind: () => opening.note, settings: { language: "en" } }),
+    subscribe: () => () => undefined,
   },
 }));
 vi.mock("../../src/renderer/src/layoutSlice", () => ({

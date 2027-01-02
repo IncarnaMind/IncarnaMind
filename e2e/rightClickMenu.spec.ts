@@ -113,12 +113,9 @@ test("right-click menu stays open on release for 0, 80, 250 and 1000 ms holds on
   await dismissChatSetup(window);
   await seedNotes(window, ["Alpha Note", "Beta Note", "Gamma Note"]);
 
-  // 1. Home Note card (recent row / card)
+  // 1. Home Note row
   await window.getByTestId("sidebar-home").click();
-  const card = window
-    .locator('[data-testid="home-recent-row"], [data-testid="home-folder-card"]')
-    .filter({ hasText: "Alpha Note" })
-    .first();
+  const card = window.getByTestId("home-recent-row").filter({ hasText: "Alpha Note" }).first();
   await expect(card).toBeVisible();
   const cardPt = await centerOf(card);
   const cardMenu = card.getByTestId("mind-actions");

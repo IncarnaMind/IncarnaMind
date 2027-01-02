@@ -322,7 +322,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
 
     await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const cardZh = await checkCard(window);
-    await expect(cardZh).toContainText("1 句需要留意");
+    await expect(cardZh).toContainText("1 处需要留意");
     await expect(cardZh).toContainText("2 句可添加引用");
     await shot(window, "conversation-check-1440-zh");
 

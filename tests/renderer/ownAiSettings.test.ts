@@ -566,4 +566,34 @@ describe("Settings › AI leads with Your AI (#3645)", () => {
       "请安装刚打开的文件；旧安装现已停用。",
     );
   });
+
+  test.each(["en", "zh-CN"] as const)(
+    "Claude's desktop app, allowed to write, offers the line that keeps what it makes here (%s)",
+    async (language) => {
+      const copied: string[] = [];
+      const { navigator } = globalThis;
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        clipboard: { writeText: async (text: string) => void copied.push(text) },
+      });
+      const desktop: AgentPairing = { ...CLAUDE_CODE, name: "Claude", client: "claude-desktop" };
+      const shown = await yourAi(agents([desktop]), NO_MODEL, language);
+      const copy = shown.part("agent-pairing-keep-here-copy");
+      await act(async () => (copy as unknown as { click(): void }).click());
+      vi.stubGlobal("navigator", navigator);
+      expect(copied).toEqual([expect.stringContaining("IncarnaMind")]);
+      expect(shown.part("agent-pairing-keep-here")?.textContent).toContain(
+        "Settings › Your Claude",
+      );
+      expect(copy?.textContent).toBe(language === "en" ? "Copied" : "已复制");
+
+      for (const other of [{ ...desktop, propose: false }, CLAUDE_CODE]) {
+        await unmount?.();
+        unmount = null;
+        const { part } = await yourAi(agents([other]), NO_MODEL, language);
+        expect(part("agent-pairing-detail")).not.toBeNull();
+        expect(part("agent-pairing-keep-here")).toBeNull();
+      }
+    },
+  );
 });
