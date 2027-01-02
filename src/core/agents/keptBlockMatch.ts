@@ -310,12 +310,13 @@ export function createFormatTracker() {
       copies: () => string,
       empty: () => K,
     ): K | undefined {
-      const fromRemoved = after !== null && removedAt.has(after) && removedTokens.length > 0;
+      const fromRemoved = removedTokens.length > 0;
+      const ownRemoved = after !== null && removedAt.has(after);
       const base = keeps ?? (fromRemoved ? empty() : undefined);
       return (
         base && {
           ...base,
-          copies,
+          ...(ownRemoved ? {} : { copies }),
           usedOldTokens: used,
           ...(fromRemoved && { extraFormatTokens: removedTokens }),
         }
