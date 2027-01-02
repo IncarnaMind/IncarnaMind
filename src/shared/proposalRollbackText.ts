@@ -230,3 +230,97 @@ export function deepestFirst(items: Iterable<Y.XmlElement>): Y.XmlElement[] {
   };
   return [...items].sort((a, b) => depth(b) - depth(a));
 }
+
+export type PendingGeneratedRanges = Map<Y.XmlText, Map<number, { from: number; to: number }[]>>;
+
+/**
+ * Records surviving AI-written (`GENERATED_MARK`) clock ranges on pending `proposalInsert` items
+ * inside any `Y.XmlText` whose `GENERATED_MARK` opening marker this Undo step is about to delete,
+ * so a later AI suggestion that piggybacked on that marker stays rejectable after Undo.
+ */
+export function snapshotPendingGenerated(
+  step: Y.UndoManager["undoStack"][number] | undefined,
+  doc: Y.Doc,
+): PendingGeneratedRanges {
+  const result: PendingGeneratedRanges = new Map();
+  if (!step || step.insertions.clients.size === 0) return result;
+  const texts = new Set<Y.XmlText>();
+  doc.transact((tr) => {
+    Y.iterateDeletedStructs(tr, step.insertions, (struct) => {
+      if (
+        struct instanceof Y.Item &&
+        struct.parent instanceof Y.XmlText &&
+        struct.content instanceof Y.ContentFormat &&
+        struct.content.key === GENERATED_MARK &&
+        struct.content.value != null
+      ) {
+        texts.add(struct.parent);
+      }
+    });
+  });
+  for (const text of texts) {
+    if (text.doc !== doc || text._item?.deleted) continue;
+    const ranges = new Map<number, { from: number; to: number }[]>();
+    let generated = false;
+    const activeInsert = new Set<string>();
+    for (let item = text._start; item !== null; item = item.right) {
+      if (item.deleted) continue;
+      if (item.content instanceof Y.ContentFormat) {
+        if (item.content.key === GENERATED_MARK) generated = item.content.value != null;
+        else if (keyedMarkOf(item.content.key) === PROPOSAL_INSERT_MARK) {
+          if (item.content.value != null) activeInsert.add(item.content.key);
+          else activeInsert.delete(item.content.key);
+        }
+        continue;
+      }
+      if (!item.countable || !generated || activeInsert.size === 0) continue;
+      const list = ranges.get(item.id.client) ?? [];
+      const from = item.id.clock;
+      const to = from + item.length;
+      const last = list.at(-1);
+      if (last && last.to === from) last.to = to;
+      else list.push({ from, to });
+      ranges.set(item.id.client, list);
+    }
+    if (ranges.size > 0) result.set(text, ranges);
+  }
+  return result;
+}
+
+/** Re-applies `GENERATED_MARK` to pending `proposalInsert` items that lost it during Undo. */
+export function restorePendingGenerated(doc: Y.Doc, before: PendingGeneratedRanges): void {
+  const pending: { text: Y.XmlText; at: number; length: number }[] = [];
+  for (const [text, ranges] of before) {
+    if (text.doc !== doc || text._item?.deleted) continue;
+    let generated = false;
+    const activeInsert = new Set<string>();
+    let pos = 0;
+    for (let item = text._start; item !== null; item = item.right) {
+      if (item.deleted) continue;
+      if (item.content instanceof Y.ContentFormat) {
+        if (item.content.key === GENERATED_MARK) generated = item.content.value != null;
+        else if (keyedMarkOf(item.content.key) === PROPOSAL_INSERT_MARK) {
+          if (item.content.value != null) activeInsert.add(item.content.key);
+          else activeInsert.delete(item.content.key);
+        }
+        continue;
+      }
+      if (!item.countable) continue;
+      const len = item.length;
+      if (!generated && activeInsert.size > 0) {
+        const list = ranges.get(item.id.client);
+        const clock = item.id.clock;
+        if (list?.some((span) => clock >= span.from && clock + len <= span.to)) {
+          const prev = pending.at(-1);
+          if (prev && prev.text === text && prev.at + prev.length === pos) prev.length += len;
+          else pending.push({ text, at: pos, length: len });
+        }
+      }
+      pos += len;
+    }
+  }
+  if (pending.length === 0) return;
+  doc.transact(() => {
+    for (const edit of pending) edit.text.format(edit.at, edit.length, { [GENERATED_MARK]: {} });
+  }, "agent");
+}
