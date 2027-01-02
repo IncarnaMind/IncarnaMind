@@ -9,8 +9,9 @@
  * Every case verifies: visible text, hidden text kept intact, Accept, Refuse, and 1 Undo back to start.
  */
 import type { Editor } from "@tiptap/core";
+import { macBaseKeymap } from "@tiptap/pm/commands";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, it } from "vitest";
@@ -26,6 +27,10 @@ import { blockProposal, setProposal } from "../../src/core/proposals/write";
 import { findMatches } from "../../src/renderer/src/editor/findInMindMatch";
 import { replaceMatches } from "../../src/renderer/src/editor/findInMindReplace";
 import {
+  applyTargetRangeDelete,
+  visibleDeleteKeyDir,
+} from "../../src/renderer/src/editor/hiddenProposalBeforeInput";
+import {
   ProposalReview,
   proposalReviewKey,
   proposalsIn,
@@ -38,6 +43,7 @@ import {
   proposalRewritesKey,
 } from "../../src/renderer/src/editor/proposalRewrites";
 import { markKeyOf } from "../../src/shared/markKeys";
+import { NODE_CHARACTER, recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo, typeText } from "../helpers/editor";
 
 const REQ = "req-1";
@@ -545,6 +551,587 @@ describe("hidden Proposal zero-width editing table", () => {
     it(tc.name, () => runTableCase(tc));
   }
 
+  it("keeps a rewritten original when the macOS keymap joins at its visible start", () => {
+    const oldText = "Old original words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const { editor } = openFixture((blocks) => {
+      const changed = new Y.XmlElement("paragraph");
+      changed.setAttribute(BLOCK_ID_ATTRIBUTE, "changed");
+      const text = new Y.XmlText();
+      text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      text.insert(oldText.length, "New replacement words.", {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+        [GENERATED_MARK]: {},
+      });
+      changed.insert(0, [text]);
+      blocks.insert(0, [makeParagraph("before", [{ text: "Before." }]), changed]);
+    });
+    const block = findBlock(editor, 1);
+    setPos(editor, block.start + oldText.length);
+    const view = {
+      state: editor.state,
+      dispatch: (tr: Transaction) => editor.view.dispatch(tr),
+      endOfTextblock: () => true,
+    } as unknown as EditorView;
+    expect(macBaseKeymap["Alt-Backspace"]?.(view.state, view.dispatch, view)).toBe(true);
+    expect(allText(editor)).toContain(oldText);
+    expect(editor.state.doc.childCount).toBe(1);
+  });
+
+  it("leaves the current change's Reject shortcut to the change card", () => {
+    const oldText = "Old original words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const { editor } = openFixture((blocks) => {
+      const changed = new Y.XmlElement("paragraph");
+      changed.setAttribute(BLOCK_ID_ATTRIBUTE, "changed");
+      const text = new Y.XmlText();
+      text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      text.insert(oldText.length, "New replacement words.", {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+        [GENERATED_MARK]: {},
+      });
+      changed.insert(0, [text]);
+      blocks.insert(0, [makeParagraph("before", [{ text: "Before." }]), changed]);
+    });
+    const block = findBlock(editor, 1);
+    setPos(editor, block.start + oldText.length);
+    const plugin = editor.state.plugins.find((p) =>
+      (p as unknown as { key: string }).key.startsWith("hiddenProposalEdit$"),
+    );
+    if (!plugin?.props.handleKeyDown) throw new Error("The hidden Proposal handler is missing.");
+    const event = {
+      key: "Backspace",
+      keyCode: 8,
+      isComposing: false,
+      altKey: false,
+      shiftKey: false,
+      ctrlKey: process.platform !== "darwin",
+      metaKey: process.platform === "darwin",
+      preventDefault() {
+        throw new Error("The change shortcut was taken by the editor.");
+      },
+    };
+    expect(
+      plugin.props.handleKeyDown.call(plugin, editor.view, event as unknown as KeyboardEvent),
+    ).toBe(false);
+    expect(allText(editor)).toContain(oldText);
+  });
+
+  it("maps modified edge-deletion keys only at visible edges and leaves shortcuts alone", () => {
+    const oldText = "Old original words.";
+    const shown = "New replacement words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const keyEvent = (
+      key: string,
+      mods: {
+        altKey?: boolean;
+        ctrlKey?: boolean;
+        metaKey?: boolean;
+        shiftKey?: boolean;
+        code?: string;
+      } = {},
+    ) =>
+      ({
+        key,
+        code: mods.code ?? "",
+        altKey: mods.altKey ?? false,
+        ctrlKey: mods.ctrlKey ?? false,
+        metaKey: mods.metaKey ?? false,
+        shiftKey: mods.shiftKey ?? false,
+      }) as KeyboardEvent;
+
+    for (const oldSide of ["before", "after"] as const) {
+      const { editor } = openFixture((blocks) => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+        const text = new Y.XmlText();
+        const oldAt = oldSide === "before" ? 0 : shown.length;
+        const shownAt = oldSide === "before" ? oldText.length : 0;
+        text.insert(0, oldSide === "before" ? oldText + shown : shown + oldText);
+        text.format(oldAt, oldText.length, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.format(shownAt, shown.length, {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        paragraph.insert(0, [text]);
+        blocks.insert(0, [paragraph]);
+      });
+      const hidden = hiddenProposalRanges(editor.state);
+      const block = findBlock(editor, 0);
+      const shownStart = block.start + (oldSide === "before" ? oldText.length : 0);
+
+      setPos(editor, shownStart);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { altKey: true }), true),
+      ).toBe(-1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { altKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { metaKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { ctrlKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("Backspace", { metaKey: true, shiftKey: true }),
+          true,
+        ),
+      ).toBeNull();
+
+      setPos(editor, shownStart + shown.length);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { altKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { metaKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("Backspace", { ctrlKey: true, altKey: true }),
+          true,
+        ),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("∂", { altKey: true, code: "KeyD" }),
+          true,
+        ),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { ctrlKey: true }), false),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { metaKey: true }), false),
+      ).toBeNull();
+
+      setPos(editor, shownStart + "New ".length);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Backspace", { altKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { altKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { metaKey: true }), true),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("Delete", { ctrlKey: true }), false),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(
+          editor.state,
+          hidden,
+          keyEvent("∂", { altKey: true, code: "KeyD" }),
+          true,
+        ),
+      ).toBeNull();
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("d", { ctrlKey: true }), true),
+      ).toBe(1);
+      expect(
+        visibleDeleteKeyDir(editor.state, hidden, keyEvent("h", { ctrlKey: true }), false),
+      ).toBe(-1);
+    }
+  });
+
+  const checkMappedBoundary = (
+    dir: -1 | 1,
+    unit: "word" | "line",
+    edge: "start" | "end",
+    oldSide: "before" | "after",
+  ) => {
+    const oldText = "Old original words.";
+    const shown = "New replacement words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const { editor } = openFixture((blocks) => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+      const text = new Y.XmlText();
+      const oldAt = oldSide === "before" ? 0 : shown.length;
+      const shownAt = oldSide === "before" ? oldText.length : 0;
+      text.insert(0, oldSide === "before" ? oldText + shown : shown + oldText);
+      text.format(oldAt, oldText.length, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      text.format(shownAt, shown.length, {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+        [GENERATED_MARK]: {},
+      });
+      paragraph.insert(0, [text]);
+      blocks.insert(0, [
+        makeParagraph("before", [{ text: "Before." }]),
+        paragraph,
+        makeParagraph("after", [{ text: "After." }]),
+      ]);
+    });
+    const before = editor.getJSON();
+    const block = findBlock(editor, 1);
+    const shownStart = block.start + (oldSide === "before" ? oldText.length : 0);
+    setPos(editor, shownStart + (edge === "end" ? shown.length : 0));
+    const target =
+      edge === "start"
+        ? { from: block.start - 2, to: block.start }
+        : { from: block.end, to: block.end + 2 };
+    expect(
+      applyTargetRangeDelete(editor.view, hiddenProposalRanges(editor.state), target, dir, unit),
+    ).toBe(true);
+    expect(allText(editor)).toContain(oldText);
+    expect(proposalsIn(editor.state.doc).some((proposal) => proposal.id === ref.id)).toBe(true);
+    const after = editor.getJSON();
+    undoOnce(editor);
+    expect(editor.getJSON()).toEqual(before);
+    yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+    expect(editor.getJSON()).toEqual(after);
+    resolveInEditor(editor, "all", "reject");
+    expect(allText(editor)).toContain(oldText);
+    expect(allText(editor)).not.toContain(shown);
+    undoOnce(editor);
+    expect(editor.getJSON()).toEqual(after);
+    resolveInEditor(editor, "all", "accept");
+    expect(allText(editor)).not.toContain(oldText);
+    expect(allText(editor)).toContain(shown);
+  };
+
+  for (const oldSide of ["before", "after"] as const)
+    it.each([
+      [-1, "word", "start"],
+      [1, "word", "end"],
+      [1, "line", "end"],
+    ] as const)(
+      `handles a mapped %s %s deletion at the shown %s with the original ${oldSide}`,
+      (dir, unit, edge) => checkMappedBoundary(dir, unit, edge, oldSide),
+    );
+
+  it("handles a word deletion whose target range touches a hidden original edge", () => {
+    const oldText = "Old original words.";
+    const shown = "New replacement words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    for (const oldSide of ["before", "after"] as const) {
+      const { editor } = openFixture((blocks) => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+        const text = new Y.XmlText();
+        const oldAt = oldSide === "before" ? 0 : shown.length;
+        const shownAt = oldSide === "before" ? oldText.length : 0;
+        text.insert(0, oldSide === "before" ? oldText + shown : shown + oldText);
+        text.format(oldAt, oldText.length, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.format(shownAt, shown.length, {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        paragraph.insert(0, [text]);
+        blocks.insert(0, [paragraph]);
+      });
+      const before = editor.getJSON();
+      const block = findBlock(editor, 0);
+      const shownStart = block.start + (oldSide === "before" ? oldText.length : 0);
+      const from = oldSide === "before" ? shownStart : shownStart + "New replacement ".length;
+      const to = oldSide === "before" ? shownStart + "New".length : shownStart + shown.length;
+      setPos(editor, oldSide === "before" ? to : from);
+      expect(
+        applyTargetRangeDelete(
+          editor.view,
+          hiddenProposalRanges(editor.state),
+          { from, to },
+          oldSide === "before" ? -1 : 1,
+          "word",
+        ),
+      ).toBe(true);
+      expect(hiddenTextParts(editor)).toEqual([oldText]);
+      expect(visibleText(editor)).toBe(
+        oldSide === "before" ? " replacement words." : "New replacement ",
+      );
+      undoOnce(editor);
+      expect(editor.getJSON()).toEqual(before);
+    }
+  });
+
+  it.each([
+    ["Backspace", { altKey: true }],
+    ["Delete", { ctrlKey: true }],
+  ] as const)("lets modified %s inside shown words reach beforeinput", (key, mods) => {
+    const oldText = "Old original words.";
+    const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+    const { editor } = openFixture((blocks) => {
+      const changed = new Y.XmlElement("paragraph");
+      changed.setAttribute(BLOCK_ID_ATTRIBUTE, "changed");
+      const text = new Y.XmlText();
+      text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+      text.insert(oldText.length, "New replacement words.", {
+        [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+        [GENERATED_MARK]: {},
+      });
+      changed.insert(0, [text]);
+      blocks.insert(0, [changed]);
+    });
+    const block = findBlock(editor, 0);
+    setPos(editor, block.start + oldText.length + "New ".length);
+    const before = editor.getJSON();
+    const plugin = editor.state.plugins.find((p) =>
+      (p as unknown as { key: string }).key.startsWith("hiddenProposalEdit$"),
+    );
+    if (!plugin?.props.handleKeyDown) throw new Error("The hidden Proposal handler is missing.");
+    const event = {
+      key,
+      keyCode: key === "Backspace" ? 8 : 46,
+      isComposing: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      ...mods,
+      preventDefault() {
+        throw new Error("The word key was taken before beforeinput.");
+      },
+    };
+    expect(
+      plugin.props.handleKeyDown.call(plugin, editor.view, event as unknown as KeyboardEvent),
+    ).toBe(false);
+    expect(editor.getJSON()).toEqual(before);
+  });
+
+  it.each([
+    [
+      "Option+Backspace",
+      "Backspace",
+      { altKey: true },
+      "New replacement words.",
+      "New replacement ",
+    ],
+    ["Option+Delete", "Delete", { altKey: true }, "New ", "New  words."],
+    ["Ctrl+Delete", "Delete", { ctrlKey: true }, "New ", "New  words."],
+  ] as const)(
+    "%s changes only shown text in a rewritten paragraph",
+    (_name, key, mods, prefix, expected) => {
+      const oldText = "Old original words.";
+      const shown = "New replacement words.";
+      const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+      const { editor } = openFixture((blocks) => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+        const text = new Y.XmlText();
+        text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.insert(oldText.length, shown, {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        paragraph.insert(0, [text]);
+        blocks.insert(0, [paragraph]);
+      });
+      const before = editor.getJSON();
+      const block = findBlock(editor, 0);
+      setPos(editor, block.start + oldText.length + prefix.length);
+      const input =
+        key === "Backspace"
+          ? "deleteWordBackward"
+          : "metaKey" in mods
+            ? "deleteSoftLineForward"
+            : "deleteWordForward";
+      expect(fireBeforeInput(editor, input)).toBe(true);
+      expect(hiddenTextParts(editor)).toEqual([oldText]);
+      expect(visibleText(editor)).toBe(expected);
+      const after = editor.getJSON();
+      undoOnce(editor);
+      expect(editor.getJSON()).toEqual(before);
+      yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+      expect(editor.getJSON()).toEqual(after);
+    },
+  );
+
+  for (const context of ["paragraph", "heading", "list", "cell"] as const) {
+    it.each([
+      ["word backward", "Backspace", { altKey: true }, "New replacement ", "New words."],
+      ["word forward", "Delete", { altKey: true }, "New ", "New  words."],
+      ["line forward", "Delete", { metaKey: true }, "New ", "New "],
+    ] as const)(
+      `%s keeps the original in a rewritten ${context}`,
+      (_name, key, mods, prefix, expected) => {
+        const oldText = "Old original words.";
+        const shown = "New replacement words.";
+        const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+        const { editor } = openFixture((blocks) => {
+          const replacement = new Y.XmlElement(context === "heading" ? "heading" : "paragraph");
+          replacement.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+          if (context === "heading") replacement.setAttribute("level", "2");
+          const text = new Y.XmlText();
+          text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+          text.insert(oldText.length, shown, {
+            [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+            [GENERATED_MARK]: {},
+          });
+          replacement.insert(0, [text]);
+          const before = makeParagraph("before", [{ text: "Before." }]);
+          const after = makeParagraph("after", [{ text: "After." }]);
+          if (context === "list") {
+            const list = new Y.XmlElement("bulletList");
+            list.insert(
+              0,
+              [before, replacement, after].map((paragraph) => {
+                const item = new Y.XmlElement("listItem");
+                item.insert(0, [paragraph]);
+                return item;
+              }),
+            );
+            blocks.insert(0, [list]);
+          } else if (context === "cell") {
+            const cell = new Y.XmlElement("tableCell");
+            cell.insert(0, [before, replacement, after]);
+            const row = new Y.XmlElement("tableRow");
+            row.insert(0, [cell]);
+            const table = new Y.XmlElement("table");
+            table.insert(0, [row]);
+            blocks.insert(0, [table]);
+          } else blocks.insert(0, [before, replacement, after]);
+        });
+        const before = editor.getJSON();
+        const block = findBlock(editor, 1);
+        setPos(editor, block.start + oldText.length + prefix.length);
+        const input =
+          key === "Backspace"
+            ? "deleteWordBackward"
+            : "metaKey" in mods
+              ? "deleteSoftLineForward"
+              : "deleteWordForward";
+        expect(fireBeforeInput(editor, input)).toBe(true);
+        expect(hiddenTextParts(editor)).toEqual([oldText]);
+        expect(visibleText(editor)).toBe(`Before.\n${expected}\nAfter.`);
+        const after = editor.getJSON();
+        undoOnce(editor);
+        expect(editor.getJSON()).toEqual(before);
+        yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+        expect(editor.getJSON()).toEqual(after);
+      },
+    );
+  }
+
+  for (const side of ["before", "after"] as const)
+    for (const kind of ["insert", "delete"] as const)
+      for (const input of ["plain", "word"] as const)
+        for (const oldSide of ["before", "after"] as const)
+          it(`selects a ${kind} picture ${side} a rewritten paragraph with ${input} deletion and original ${oldSide}`, () => {
+            const oldText = "Old original words.";
+            const shown = "New replacement words.";
+            const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+            const { editor } = openFixture((blocks) => {
+              const picture = new Y.XmlElement("picture");
+              picture.setAttribute(BLOCK_ID_ATTRIBUTE, "near-picture");
+              picture.setAttribute("src", "data:image/png;base64,AA==");
+              picture.setAttribute("alt", "A picture");
+              setProposal(
+                picture,
+                blockProposal(
+                  { id: "picture-change", request: "picture-request" },
+                  kind,
+                  kind === "delete" ? NODE_CHARACTER : "",
+                ),
+              );
+              const paragraph = new Y.XmlElement("paragraph");
+              paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+              const text = new Y.XmlText();
+              const oldAt = oldSide === "before" ? 0 : shown.length;
+              const shownAt = oldSide === "before" ? oldText.length : 0;
+              text.insert(0, oldSide === "before" ? oldText + shown : shown + oldText);
+              text.format(oldAt, oldText.length, {
+                [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref,
+              });
+              text.format(shownAt, shown.length, {
+                [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+                [GENERATED_MARK]: {},
+              });
+              paragraph.insert(0, [text]);
+              blocks.insert(0, side === "before" ? [picture, paragraph] : [paragraph, picture]);
+            });
+            const before = editor.getJSON();
+            const block = findBlock(editor, 0);
+            const shownStart = block.start + (oldSide === "before" ? oldText.length : 0);
+            setPos(editor, shownStart + (side === "after" ? shown.length : 0));
+            const dir = side === "before" ? -1 : 1;
+            const target =
+              side === "before"
+                ? { from: block.start - 2, to: block.start }
+                : { from: block.end, to: block.end + 2 };
+            const key = side === "before" ? "Backspace" : "Delete";
+            if (input === "plain") expect(pressKey(editor, key)).toBe(true);
+            else
+              expect(
+                applyTargetRangeDelete(
+                  editor.view,
+                  hiddenProposalRanges(editor.state),
+                  target,
+                  dir,
+                  "word",
+                ),
+              ).toBe(true);
+            expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+            expect(editor.state.selection.$from.nodeAfter?.attrs.id).toBe("near-picture");
+            expect(editor.getJSON()).toEqual(before);
+            expect(pressKey(editor, key)).toBe(true);
+            expect(JSON.stringify(editor.getJSON())).not.toContain('"id":"near-picture"');
+            undoOnce(editor);
+            expect(editor.getJSON()).toEqual(before);
+          });
+
+  const wordMod = process.platform === "darwin" ? { altKey: true } : { ctrlKey: true };
+  for (const direction of ["out of"] as const)
+    it.each([
+      ["Backspace", "Backspace", {}],
+      ["Delete", "Delete", {}],
+      ["word Backspace", "Backspace", wordMod],
+      ["word Delete", "Delete", wordMod],
+    ] as const)(
+      `%s keeps the original when selecting ${direction} a rewritten paragraph`,
+      (_name, key, mods) => {
+        const oldText = "Old original words.";
+        const shown = "New replacement words.";
+        const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+        const { editor } = openFixture((blocks) => {
+          const replacement = new Y.XmlElement("paragraph");
+          replacement.setAttribute(BLOCK_ID_ATTRIBUTE, "recorded-paragraph");
+          const text = new Y.XmlText();
+          text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+          text.insert(oldText.length, shown, {
+            [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+            [GENERATED_MARK]: {},
+          });
+          replacement.insert(0, [text]);
+          blocks.insert(0, [
+            makeParagraph("before", [{ text: "Before." }]),
+            replacement,
+            makeParagraph("after", [{ text: "After." }]),
+          ]);
+        });
+        const before = editor.getJSON();
+        const middle = findBlock(editor, 1);
+        const last = findBlock(editor, 2);
+        const split = middle.start + oldText.length + "New ".length;
+        setPos(editor, split, last.end - 1);
+        expect(pressKey(editor, key, mods)).toBe(true);
+        const textAfter = allText(editor);
+        const after = editor.getJSON();
+        undoOnce(editor);
+        expect(editor.getJSON()).toEqual(before);
+        yUndoPluginKey.getState(editor.state)?.undoManager.redo();
+        expect(editor.getJSON()).toEqual(after);
+        expect(textAfter).toContain(oldText);
+        expect(textAfter).not.toContain(shown);
+        expect(textAfter).toContain("New ");
+        expect(textAfter).not.toContain("replacement words.");
+        expect(textAfter).not.toContain("After");
+      },
+    );
+
   describe(".change-hidden removed blocks in a rewritten section", () => {
     const buildSection = (blocks: Y.XmlFragment) => {
       blocks.insert(0, [
@@ -1015,23 +1602,23 @@ describe("hidden Proposal zero-width editing table", () => {
         expectUndo: false,
       },
       {
-        name: "Horizontal rule boundary: Backspace at visual start does nothing (Rule 4)",
+        name: "Horizontal rule boundary: Backspace removes the empty rule",
         build: hrBoundaryBuild,
         act: (ed) => {
           const p2 = findBlock(ed, 1);
           setPos(ed, p2.start + "Old below rule.".length);
           pressKey(ed, "Backspace");
+          expect(JSON.stringify(ed.getJSON())).not.toContain('"type":"horizontalRule"');
         },
         visible: "Above rule.\nNew below rule.",
         hidden: ["Old below rule."],
         accepted: "Above rule.\nNew below rule.",
         rejected: "Above rule.\nOld below rule.",
-        expectUndo: false,
       },
     ];
 
     for (const tc of containerCases) {
-      // protects=containers (first paragraph, heading, list items, table cell, horizontal rule) obey zero-width hidden rules and Rule 4 no-ops; fails_when=hidden text is deleted or container boundary corrupts the Proposal
+      // protects=container boundaries keep hidden originals and pending changes, including when an empty rule is removed
       it(tc.name, () => runTableCase(tc));
     }
 
@@ -1152,6 +1739,32 @@ describe("hidden Proposal zero-width editing table", () => {
         editor.state.tr.delete(p2.pos - 1, p2.start + "Old original words.".length),
       );
       expect(allText(editor)).toBe(before);
+    });
+
+    it("accepts a whole-Block removal from another editor", () => {
+      const oldText = "Old original words.";
+      const ref = { id: "recorded", request: REQ, target: recordedTarget(oldText) };
+      const { doc, editor } = openFixture((blocks) => {
+        const changed = new Y.XmlElement("paragraph");
+        changed.setAttribute(BLOCK_ID_ATTRIBUTE, "changed");
+        const text = new Y.XmlText();
+        text.insert(0, oldText, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+        text.insert(oldText.length, "New words.", {
+          [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
+          [GENERATED_MARK]: {},
+        });
+        changed.insert(0, [text]);
+        blocks.insert(0, [makeParagraph("before", [{ text: "Before." }]), changed]);
+      });
+      const changed = findBlock(editor, 1);
+      setPos(editor, changed.start + oldText.length);
+      const remote = new Y.Doc();
+      Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+      const before = Y.encodeStateVector(doc);
+      remote.getXmlFragment(MIND_CONTENT_FIELD).delete(1, 1);
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote, before), "other-editor");
+      expect(allText(editor)).toBe("Before.");
+      remote.destroy();
     });
 
     // protects=Enter over a single-paragraph selection overlapping hidden original collapses caret into the new paragraph so typing after Enter never removes hidden original; fails_when=selection stays non-empty after split
