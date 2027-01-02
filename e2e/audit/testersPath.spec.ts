@@ -150,7 +150,7 @@ async function switchToDarkThroughSettings(
     window.getByRole("button", { name: say(language, "sidebar.settings") }),
   );
   const appearanceBtn = window.getByRole("button", {
-    name: new RegExp(say(language, "settings.appearance.system")),
+    name: `${say(language, "settings.appearance")} ${say(language, "settings.appearance.system")}`,
   });
   await expect(appearanceBtn).toBeVisible({ timeout: 15_000 });
   await pointAndClick(window, appearanceBtn);
@@ -279,10 +279,16 @@ async function runFullMainPath(options: {
       );
       await pointAndClick(window, draftRow);
       const viewerCheckBtn = window
-        .getByRole("button", { name: new RegExp(`^${say(language, "mindCheck.check")}`) })
+        .getByRole("button", { name: say(language, "mindCheck.check"), exact: true })
         .first();
       await expect(viewerCheckBtn).toBeVisible({ timeout: 30_000 });
       await expect(viewerCheckBtn).toBeEnabled({ timeout: 30_000 });
+      // Wait for the Word preview text to finish rendering before snapping.
+      await expect(
+        window
+          .getByText(language === "en" ? "412,000 trips" : "412,000人次", { exact: false })
+          .first(),
+      ).toBeVisible({ timeout: 20_000 });
       await recorder.snap(
         window,
         "02d-draft-opened-from-all",
