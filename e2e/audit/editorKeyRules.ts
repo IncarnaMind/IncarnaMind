@@ -141,9 +141,21 @@ export function keyProblems(before: KeyReading, after: KeyReading, key: KeyActio
     if (before.selection.kind === "cell") {
       // Typing over a CellSelection clears the selected cells and inserts into the cell without
       // changing any visible text outside the selected cells.
-      const withoutAdded = after.visible.replace(added, "");
-      if (!after.visible.includes(added) || withoutAdded !== before.visibleOutsideSelection)
-        problems.push("typed text landed elsewhere or replaced words");
+      let matched = false;
+      for (
+        let at = after.visible.indexOf(added);
+        at >= 0;
+        at = after.visible.indexOf(added, at + 1)
+      ) {
+        if (
+          after.visible.slice(0, at) + after.visible.slice(at + added.length) ===
+          before.visibleOutsideSelection
+        ) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) problems.push("typed text landed elsewhere or replaced words");
     } else {
       const left = before.visibleBeforeCaret;
       const right = before.visible.slice(left.length + before.visibleSelected.length);

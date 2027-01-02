@@ -13,6 +13,7 @@ import {
 } from "../../src/core/api";
 import { blockProposal } from "../../src/core/proposals/write";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { ProposalRewrites } from "../../src/renderer/src/editor/proposalRewrites";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { recordedTarget } from "../../src/shared/proposals";
 import { boundEditorTo } from "../helpers/editor";
@@ -445,6 +446,63 @@ describe("safe browser delete (F1 and F2)", () => {
       } finally {
         editor.destroy();
       }
+    }
+  });
+
+  test("typing at the start of a hidden rewrite inserts User text without altering the hidden original", () => {
+    const ref = {
+      id: "rw-1",
+      request: "req-1",
+      target: recordedTarget("Original paragraph stays."),
+    };
+    const doc = new Y.Doc();
+    const editor = boundEditorTo(doc, [ProposalRewrites], true);
+    try {
+      updateYFragment(
+        doc,
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+        editor.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              attrs: { id: "rw" },
+              content: [
+                {
+                  type: "text",
+                  text: "Original paragraph stays.",
+                  marks: [{ type: PROPOSAL_DELETE_MARK, attrs: ref }],
+                },
+                {
+                  type: "text",
+                  text: "Replacement paragraph shows.",
+                  marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }, { type: GENERATED_MARK }],
+                },
+              ],
+            },
+          ],
+        }),
+        { mapping: new Map(), isOMark: new Map() },
+      );
+      let startOfNew = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text === "Replacement paragraph shows.") startOfNew = pos;
+      });
+      expect(startOfNew).toBeGreaterThan(1);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, startOfNew)),
+      );
+      const handled = editor.view.someProp("handleTextInput", (fn) =>
+        fn(editor.view, startOfNew, startOfNew, "X", () => editor.state.tr),
+      );
+      expect(handled).toBe(true);
+      const json = JSON.stringify(editor.getJSON());
+      expect(json).toContain('"text":"Original paragraph stays."');
+      expect(json).toContain('"text":"X"');
+      expect(json).toContain('"text":"Replacement paragraph shows."');
+    } finally {
+      editor.destroy();
+      doc.destroy();
     }
   });
 });

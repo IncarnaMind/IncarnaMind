@@ -219,6 +219,64 @@ test("F1, F2, and F3: browser delete guard, word-delete before atoms, and GapCur
       await waitForCore(window, id, afterCommit);
     }
 
+    // F4 (all OSes): at the start of a hidden rewritten paragraph/heading (right after hidden <del>),
+    // the DOM caret stays visible and typing lands cleanly as User text without changing hidden <del>.
+    await reset(window, id, original, initialDoc);
+    await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let at = -1;
+      note.state.doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "rewrite") {
+          node.descendants((child, offset) => {
+            if (child.isText && child.text?.startsWith("Replacement")) {
+              at = pos + 1 + offset;
+              return false;
+            }
+            return true;
+          });
+          return false;
+        }
+        return true;
+      });
+      if (at < 0) throw new Error("Missing rewrite replacement");
+      note.commands.setTextSelection(at);
+      note.commands.focus();
+    });
+    await focusSettled(window, editor);
+    await window.keyboard.press("Delete");
+    await expect
+      .poll(() =>
+        editor.evaluate((dom) => {
+          const anchor = document.getSelection()?.anchorNode ?? null;
+          if (!anchor || !dom.contains(anchor)) return false;
+          let el = anchor instanceof HTMLElement ? anchor : anchor.parentElement;
+          while (el && el !== dom) {
+            const style = getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden") return false;
+            el = el.parentElement;
+          }
+          return true;
+        }),
+      )
+      .toBe(true);
+    await window.keyboard.type("X");
+    const rewriteAfterType = await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let result: unknown = null;
+      note.state.doc.descendants((node) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "rewrite") {
+          result = node.toJSON();
+          return false;
+        }
+        return true;
+      });
+      return result;
+    });
+    const rewriteStr = JSON.stringify(rewriteAfterType);
+    expect(rewriteStr).toContain('"text":"Original paragraph stays."');
+    expect(rewriteStr).toContain('"text":"X"');
+    expect(rewriteStr).toContain('"text":"eplacement paragraph shows."');
+
     await cdp.detach();
   } finally {
     await app.close();

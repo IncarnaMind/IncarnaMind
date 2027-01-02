@@ -11,7 +11,9 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import { syncDomSelection } from "./domObserver";
 import {
   applyVisibleDelete,
   enterAtHidden,
@@ -138,12 +140,57 @@ export function cutVisibleSelectionPlugin(
 }
 
 /** Plugin enforcing zero-width hidden Proposal editing across `beforeinput`, `keydown`, and IME. */
+function isHiddenDomNode(node: Node, root: HTMLElement): boolean {
+  let el = node instanceof HTMLElement ? node : node.parentElement;
+  while (el && el !== root) {
+    const style = el.ownerDocument.defaultView?.getComputedStyle(el);
+    if (el.hidden || style?.display === "none" || style?.visibility === "hidden") return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+/**
+ * ProseMirror's `domFromPos(pos, -1)` places a collapsed caret right after a hidden `<del>`
+ * inside that `display: none` element. Move the page caret to the visible right side of the same
+ * document position so the caret stays visible and typing does not target the hidden original.
+ */
+function revealCaretPastHidden(view: EditorView, hidden: readonly HiddenProposalRange[]): void {
+  if (view.isDestroyed || view.composing || hidden.length === 0) return;
+  const { selection } = view.state;
+  if (!(selection instanceof TextSelection) || !selection.empty) return;
+  if (!hidden.some((h) => h.kind === "inline" && h.to === selection.from)) return;
+  const domSel = view.dom.ownerDocument.getSelection();
+  if (!domSel?.isCollapsed || !domSel.anchorNode || !view.dom.contains(domSel.anchorNode)) return;
+  if (!isHiddenDomNode(domSel.anchorNode, view.dom)) return;
+  const right = view.domAtPos(selection.from, 1);
+  if (isHiddenDomNode(right.node, view.dom)) return;
+  syncDomSelection(view, right.node, right.offset);
+}
+
 export function hiddenProposalEditPlugin(
   getHidden: (state: EditorState) => readonly HiddenProposalRange[],
   isRendered: () => boolean,
 ): Plugin {
+  let focusTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearFocusTimer = () => {
+    if (focusTimer !== null) {
+      clearTimeout(focusTimer);
+      focusTimer = null;
+    }
+  };
   return new Plugin({
     key: KEY,
+    view() {
+      return {
+        update(view) {
+          revealCaretPastHidden(view, getHidden(view.state));
+        },
+        destroy() {
+          clearFocusTimer();
+        },
+      };
+    },
     filterTransaction(tr, state) {
       if (
         !isLocalEdit(tr) ||
@@ -226,6 +273,16 @@ export function hiddenProposalEditPlugin(
         compositionstart(view) {
           const hidden = getHidden(view.state);
           if (hidden.length > 0) insertVisibleText(view, hidden, "");
+          return false;
+        },
+        focus(view) {
+          const reveal = () => revealCaretPastHidden(view, getHidden(view.state));
+          reveal();
+          clearFocusTimer();
+          focusTimer = setTimeout(() => {
+            focusTimer = null;
+            reveal();
+          }, 25);
           return false;
         },
       },

@@ -267,7 +267,9 @@ export function insertVisibleText(
   const { state } = view;
   const { doc } = state;
   if (from === to) {
-    const jump = hiddenStartJump(state, from, hidden);
+    const jump =
+      hiddenStartJump(state, from, hidden) ??
+      (text.length > 0 && hidden.some((h) => h.kind === "inline" && h.to === from) ? from : null);
     if (jump === null) return false;
     const tr = state.tr;
     if (text.length > 0) {
