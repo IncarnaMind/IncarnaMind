@@ -409,6 +409,9 @@ for (const language of ["en", "zh-CN"] as const)
                 }),
               )
               .toBe("picture-old");
+            await editor.evaluate((dom) =>
+              (dom as unknown as { editor: Editor }).editor.view.focus(),
+            );
             await window.keyboard.press("ArrowRight");
             const gap = await editor.evaluate((dom) => {
               const note = (dom as unknown as { editor: Editor }).editor;
