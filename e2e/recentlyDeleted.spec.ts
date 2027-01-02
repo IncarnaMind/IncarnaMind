@@ -103,6 +103,25 @@ const nothingDeleted = (window: Page) =>
 
 const TIDE_NOTES = "# Tide notes\n\nSpring tides happen at new moon and at full moon.\n";
 
+test("explains when deleted items leave in both languages", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await read(window, async (core) => {
+      await core.updateSettings({ user: { language: "en" } });
+      const mind = await core.createMind({ title: "Tide notes" });
+      await core.deleteMind(mind.id);
+    });
+    await openDeleted(window);
+    const heading = window.getByTestId("deleted-heading");
+    await expect(heading).toHaveAttribute("title", /30 days.*next start/i);
+    await read(window, (core) => core.updateSettings({ user: { language: "zh-CN" } }));
+    await expect(heading).toHaveAttribute("title", /30 天.*下次启动/);
+  } finally {
+    await app.close();
+  }
+});
+
 // Where the old layout (before ADR-0010) kept a Document's copy: the data folder's documents
 // folder, named by its content's hash.
 async function addOldLayoutCopy(window: Page): Promise<string> {

@@ -40,7 +40,7 @@ Both an in-app model and a check on your own AI receive:
 
 ## Your own AI in a note
 
-**It reads copies.** IncarnaMind lays out the Documents, Transcripts and notes you shared as plain-text files in the conversation's own folder, which the program reads as it reads any file. The folder is in your system's application-data folder, beside the data folder, and its name starts with IncarnaMind Own AI conversations. The copies go when you stop sharing what they hold, after an hour without a request, and oldest first above 2 GB.
+**It reads copies.** IncarnaMind lays out the Documents, Transcripts and notes you shared as plain-text files in the conversation's own folder, which the program reads as it reads any file. The folder is in your system's application-data folder, beside the data folder, and its name starts with IncarnaMind Own AI conversations. The copies go when you stop sharing what they hold, and oldest first above 2 GB. After an hour without a request, the app tries to remove them at its next cleanup if the conversation is not active. It runs cleanup at startup and every 15 minutes while it is open; it cannot clean them while it is closed.
 
 **It keeps its own abilities.** Commands, files, the web, its tool servers and its memory work as your settings for the program say, so it can reach files you didn't share here. What it asks first shows as a card, with your answer passed back. IncarnaMind can't see inside what its tools do, or undo it.
 
@@ -70,4 +70,4 @@ The app log, **logs/incarnamind.log** in the data folder, records ids, Tool name
 
 For a note request to Claude Code, Codex or OpenCode, and for any background Check, IncarnaMind also keeps a trace on this computer, under **request-traces/** in the data folder. It holds the request as sent, the program's steps with what its Tools read and gave back, its questions and your answers, so it can contain text and file paths from your notes and Documents. The program's error output is kept as text, and a step's own content whole, up to 1 MB each. Recognizable keys, tokens and passwords are removed, and the program's account and settings are left out.
 
-Traces are deleted after 14 days. They go sooner when you delete the conversation from History, delete its last note for good or disconnect the program. Turning a program's switch off keeps its conversations and their traces; deleting a conversation removes its trace. A copy you make of the data folder includes them.
+After a trace has not been updated for 14 days, the app tries to remove it at its next cleanup, which it runs at startup and daily while it is open. It cannot clean it while it is closed. Traces go sooner when you delete the conversation from History, delete its last note for good or disconnect the program. Turning a program's switch off keeps its conversations and their traces; deleting a conversation removes its trace. A copy you make of the data folder includes them.

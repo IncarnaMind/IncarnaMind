@@ -16,7 +16,8 @@ export const messages = {
   "deleted.deletePermanently.count": "Delete {count} Permanently…",
   "deleted.empty": "Nothing was deleted in the last 30 days.",
   "deleted.emptyAction": "Empty Recently deleted…",
-  "deleted.intro": "Kept here for 30 days, then deleted for good. Files on disk aren’t touched.",
+  "deleted.intro":
+    "Unless deleted sooner, kept 30 days; removal is tried at next start. Files on disk stay.",
   "deleted.kind.canvas": "Canvas",
   "deleted.kind.conversation": "Conversation",
   "deleted.kind.document": "Document",
