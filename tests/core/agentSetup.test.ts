@@ -1192,6 +1192,9 @@ describe("the Skill that installs with an agent's connection", () => {
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(2048);
     expect(SERVER_INSTRUCTIONS).toMatch(/meeting summary.*`create_mind`/);
     expect(SERVER_INSTRUCTIONS).toContain("name any unread");
+    expect(SERVER_INSTRUCTIONS).toMatch(
+      /not chat or your own file.*artifact from Documents: `publish_canvas`/,
+    );
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeGreaterThan(-1);
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeLessThan(
       SERVER_INSTRUCTIONS.indexOf("`read_request`"),
