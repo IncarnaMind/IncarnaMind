@@ -74,11 +74,19 @@ async function countWallReads<T>(fn: () => Promise<T>): Promise<number> {
   }
 }
 
-async function measureLibrarySize(docCount: number): Promise<{
+async function measureLibrarySize(
+  docCount: number,
+  options?: { statusPieces?: number },
+): Promise<{
   check: number;
   exportDocx: number;
   aiList: number;
 }> {
+  let statusDb: ReturnType<typeof openDatabase> | null = null;
+  let piecesRemaining = options?.statusPieces ?? 0;
+  let nextPieceStart = 0;
+  const pieceSize = piecesRemaining > 0 ? Math.ceil(docCount / piecesRemaining) : 0;
+  let checkReplyCalls = 0;
   const model = scriptedModel(
     (call: ModelCall) => {
       if (isCheckRun(call)) {
@@ -86,6 +94,20 @@ async function measureLibrarySize(docCount: number): Promise<{
           return {
             calls: [{ tool: "search_documents", input: { query: sentenceOf(call).slice(0, 24) } }],
           };
+        }
+        checkReplyCalls += 1;
+        if (statusDb && piecesRemaining > 0 && checkReplyCalls >= 1) {
+          const end = Math.min(docCount, nextPieceStart + pieceSize);
+          statusDb.transaction(() => {
+            for (let i = nextPieceStart; i < end; i++) {
+              statusDb?.run(
+                "UPDATE documents SET file_status = 'available', updated_at = ? WHERE id = ?",
+                [NOW, `doc-${String(i).padStart(4, "0")}`],
+              );
+            }
+          });
+          nextPieceStart = end;
+          piecesRemaining -= 1;
         }
         return { text: unsupportedReply(call) };
       }
@@ -265,16 +287,30 @@ async function measureLibrarySize(docCount: number): Promise<{
     const agent = await connectLegacyAgent(conn.launch);
     directAgent = agent;
 
+    // Wait for the background file look to finish marking the seeded Documents' missing paths
+    // before counting wall reads so startup status writes do not overlap the measured check.
+    await core.reconcileDocuments();
     await core.getLibrary();
-    const check = await countWallReads(() =>
-      core.checkMind({ requestId: randomUUID(), mindId: note.id, mode: "all", allDocuments: true }),
-    );
+    if (piecesRemaining > 0) statusDb = openDatabase(join(dataDir, DATABASE_FILE));
+    let checkResult: Awaited<ReturnType<typeof core.checkMind>> | null = null;
+    const check = await countWallReads(async () => {
+      checkResult = await core.checkMind({
+        requestId: randomUUID(),
+        mindId: note.id,
+        mode: "all",
+        allDocuments: true,
+      });
+    });
+    expect(checkResult).toMatchObject({ kind: "checked" });
+    statusDb?.close();
+    statusDb = null;
     const exportDocx = await countWallReads(() => core.exportMind(note.id, { format: "docx" }));
     const aiList = await countWallReads(() =>
       agent.callTool({ name: "list_minds", arguments: {} }),
     );
     return { check, exportDocx, aiList };
   } finally {
+    statusDb?.close();
     await directAgent?.close().catch(() => {});
     await core.close();
   }
@@ -296,5 +332,19 @@ describe("wall read count does not grow with Library size", () => {
     expect(large.check).toBeLessThanOrEqual(40);
     expect(large.exportDocx).toBeLessThanOrEqual(20);
     expect(large.aiList).toBeLessThanOrEqual(30);
+  });
+
+  // protects=when 400 Documents' file statuses change in pieces during a check, wall table reads scale with the number of pieces (one index rebuild per piece) rather than Documents x sentences; fails_when=wall reads grow with Document count or fail to track piece count
+  test("file status changes in pieces during a check scale with pieces, not Documents x sentences", {
+    timeout: 120_000,
+  }, async () => {
+    await buildAgentShim();
+    const twoPieces = await measureLibrarySize(400, { statusPieces: 2 });
+    const sixPieces = await measureLibrarySize(400, { statusPieces: 6 });
+
+    expect(twoPieces.check).toBeGreaterThan(5);
+    expect(sixPieces.check).toBeGreaterThan(twoPieces.check);
+    expect(twoPieces.check).toBeLessThanOrEqual(40);
+    expect(sixPieces.check).toBeLessThanOrEqual(90);
   });
 });

@@ -196,9 +196,13 @@ const HYPHENATED = new Set(["table", "表", "附表"]);
 /** The most clauses of one sentence that are told. */
 export const MOST = 5;
 
+const EN_NAMED_HINT = /(?:§|clause|section|article|chapter|annex|appendi|schedule|exhibit|table)/i;
+
 /** The clauses of its own text a sentence names, in its order, each once: "Clauses 4 to 6" is three. */
 export function clausesNamedIn(sentence: string): NamedNumber[] {
+  if (sentence.length < 2) return [];
   const text = plain(sentence);
+  if (!/[A-Za-z§第附表]/.test(text)) return [];
   const named = new Map<string, NamedNumber>();
   const add = (word: string, number: string, chinese: boolean) => {
     const key = `${word} ${number}`;
@@ -231,16 +235,22 @@ export function clausesNamedIn(sentence: string): NamedNumber[] {
       last = each.index + each[0].length;
     }
   };
-  for (const match of text.matchAll(ZH_COUNTED)) read(match, ZH_NUMBER, () => match[1] ?? null);
-  for (const match of text.matchAll(ZH_NAMED))
-    read(match, `${ZH_NUMBER}(?:-\\d{1,3})?|[A-Z]`, () => match[1] ?? null);
-  for (const match of text.matchAll(EN_NAMED)) {
-    // "the clause I signed"
-    if (/^[a-z]+\s+I$/u.test(match[0])) continue;
-    read(match, `(?<![\\p{L}\\d.])${EN_NUMBER}`, (between) => {
-      const word = new RegExp(EN_WORD, "u").exec(between)?.[0];
-      return word === undefined ? null : wordOf(word);
-    });
+  if (text.includes("第")) {
+    for (const match of text.matchAll(ZH_COUNTED)) read(match, ZH_NUMBER, () => match[1] ?? null);
+  }
+  if (/[附表]/.test(text)) {
+    for (const match of text.matchAll(ZH_NAMED))
+      read(match, `${ZH_NUMBER}(?:-\\d{1,3})?|[A-Z]`, () => match[1] ?? null);
+  }
+  if (EN_NAMED_HINT.test(text)) {
+    for (const match of text.matchAll(EN_NAMED)) {
+      // "the clause I signed"
+      if (/^[a-z]+\s+I$/u.test(match[0])) continue;
+      read(match, `(?<![\\p{L}\\d.])${EN_NUMBER}`, (between) => {
+        const word = new RegExp(EN_WORD, "u").exec(between)?.[0];
+        return word === undefined ? null : wordOf(word);
+      });
+    }
   }
   return [...named.values()];
 }

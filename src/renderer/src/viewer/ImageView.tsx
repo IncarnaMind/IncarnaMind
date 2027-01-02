@@ -371,7 +371,7 @@ export function ImageView({ document, target }: { document: Document; target: Vi
           <div
             ref={scroller}
             data-testid="image-scroller"
-            className="viewer-backdrop relative min-w-0 flex-1 overflow-auto [overflow-anchor:none]"
+            className="viewer-backdrop relative min-w-0 flex-1 overflow-auto [overflow-anchor:none] [scrollbar-gutter:stable]"
             {...pictureClick}
           >
             <div
