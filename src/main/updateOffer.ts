@@ -61,13 +61,12 @@ export function createUpdateOffers(core: BusySource, send: (offer: UpdateOffer |
     else checks.delete(requestId);
     tell();
   });
-  const ownCheckKey = (mindId: string, pairingId: string) => `${mindId}\0${pairingId}`;
-  core.on("agents.ownCheckStarted", ({ mindId, pairing }) => {
-    ownChecks.add(ownCheckKey(mindId, pairing.id));
+  core.on("agents.ownCheckStarted", ({ mindId }) => {
+    ownChecks.add(mindId);
     tell();
   });
-  core.on("agents.ownCheck", ({ mindId, pairingId }) => {
-    ownChecks.delete(ownCheckKey(mindId, pairingId));
+  core.on("agents.ownCheck", ({ mindId }) => {
+    ownChecks.delete(mindId);
     tell();
   });
 

@@ -142,6 +142,29 @@ test("while a built-in Check or an own-AI Check runs the card waits, and comes b
   expect(sent).toEqual([READY, null, READY]);
 });
 
+test("an own-AI Check replaced by another program on the same Note releases the card when the replacement ends", () => {
+  const { card, sent, events } = offers();
+  card.set(READY);
+  events.emit("agents.ownCheckStarted", {
+    mindId: "m1",
+    pairing: { id: "program-a" },
+    at: "2027-01-01T00:00:00.000Z",
+  });
+  events.emit("agents.ownCheckStarted", {
+    mindId: "m1",
+    pairing: { id: "program-b" },
+    at: "2027-01-01T00:00:01.000Z",
+  });
+  expect(card.shown()).toBeNull();
+  events.emit("agents.ownCheck", {
+    mindId: "m1",
+    pairingId: "program-b",
+    outcome: "landed",
+    problem: null,
+  });
+  expect(sent).toEqual([READY, null, READY]);
+});
+
 test("Restart pressed on a card whose version is no longer the one ready restarts nothing and shows the new one", () => {
   const events = new EventEmitter();
   const core: Pick<Core, "on"> = {
