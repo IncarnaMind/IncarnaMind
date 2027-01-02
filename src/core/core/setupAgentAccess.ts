@@ -238,6 +238,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     show: (place) => events.emit("agents.citationShown", place),
     opened: (opened) => events.emit("agents.opened", opened),
     canvases,
+    ...(adapters.canvasProbe && { canvasProbe: adapters.canvasProbe }),
     canvasChanged: (change) => events.emit("agents.canvasChanged", change),
     handedAt: (pairingId, path) => handedFiles.atPath(pairingId, path),
     handedNote: newestHandedNote,

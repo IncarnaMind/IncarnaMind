@@ -1058,6 +1058,8 @@ export function createAgentServer(
     found: z.number(),
     left,
     refused: z.array(z.object({ item: z.string(), reason: z.string() })),
+    errors: z.array(z.string()).optional(),
+    errorNote: z.string().optional(),
   });
   const canvasFiles = z.array(z.string()).optional().describe("Referenced file paths.");
   // It adds a Canvas, or a version of one: every version before it is kept.

@@ -268,6 +268,9 @@ export async function serveCanvases(core: Core, options: CanvasOptions): Promise
 
   app.on("web-contents-created", (_event, contents) => {
     if (contents.getType() === "webview") guard(contents);
+    else if (contents.session === canvasSession) {
+      contents.once("destroyed", () => requests.forget(contents.id));
+    }
   });
 
   const unknownDrops: Guest["drops"] = new Map();

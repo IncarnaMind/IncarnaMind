@@ -66,6 +66,7 @@ import type { UnkeptDeps } from "./unkeptDeps";
 
 export interface AgentAccessDeps
   extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
+    Pick<CanvasToolDeps, "canvases" | "canvasProbe" | "canvasChanged" | "doneSince">,
     CheckAsideDeps,
     OwnChangesAccess,
     NoteRequestGates,
@@ -398,11 +399,6 @@ export interface AgentAccessDeps
   /** A new random id, for a request of changes and the Proposals it writes. */
   newId(): string;
   reportError(error: unknown): void;
-  /** The Canvases outside agents publish (#3406). */
-  canvases: CanvasToolDeps["canvases"];
-  /** Tells the windows an agent published a Canvas, or a new version of one. */
-  canvasChanged: CanvasToolDeps["canvasChanged"];
-  doneSince: CanvasToolDeps["doneSince"];
   /** The files outside agents hand over (#3412). */
   handedAt: HandedFileToolDeps["handedAt"];
   /** The Note of a handed-over file's newest version that has one, by the file's id; null for none. */

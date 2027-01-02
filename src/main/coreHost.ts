@@ -135,7 +135,8 @@ function installMenuInLanguage(core: Core, params: CoreHostParams): void {
 /** Loads and starts the core and all post-paint host services after the first window paints (#2006). */
 export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
   const { logger, appEnd, instance, windowStore, quitWait } = params;
-  const core = await startMainCore(params);
+  const canvasSessionReady = Promise.withResolvers<void>();
+  const core = await startMainCore({ ...params, canvasSessionReady: canvasSessionReady.promise });
   if (!core) return false;
 
   params.onCoreCreated(core);
@@ -148,6 +149,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     ...testCanvasMemory(),
     drawing: params.canvasDrawing,
   });
+  canvasSessionReady.resolve();
   serveDictionary(params.isFromOurRenderer);
   serveCanvasAsks(core, { log: logger, trusted: params.isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);

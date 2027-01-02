@@ -8,6 +8,7 @@ import type { AppEnd } from "./appEnd";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
 import { createCallWatcher } from "./calls/watcher";
+import { createCanvasLoadProbe } from "./canvasProbe";
 import { createLibraryCopiesAdapter } from "./libraryCopyStore";
 import type { FileLogger } from "./log";
 import { createFileLoginItem, createSystemLoginItem } from "./loginItem";
@@ -27,6 +28,7 @@ export interface CoreStartParams {
   appWindows(): BrowserWindow[];
   windowIdOf(window: BrowserWindow): string;
   storage: Promise<unknown>;
+  canvasSessionReady: Promise<void>;
 }
 
 async function testChatModel(): Promise<ChatModelFactory | undefined> {
@@ -117,6 +119,11 @@ export async function startMainCore(params: CoreStartParams): Promise<Core | nul
     });
     const core = createCore({
       ...adapters,
+      canvasProbe: createCanvasLoadProbe({
+        log: logger,
+        ...testCanvasMemory(),
+        sessionReady: params.canvasSessionReady,
+      }),
       agents: { ...adapters.agents, openNoteEditor },
       notifications: createSystemNotifications(params.appWindows, params.windowIdOf, {
         noFocus: params.testNoFocus,

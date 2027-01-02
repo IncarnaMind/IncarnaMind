@@ -429,6 +429,11 @@ export function createCanvases(options: CanvasesOptions) {
       return { url: canvasFrameUrl(host), version: shown };
     },
 
+    /** Ends a single showing once it is no longer needed (for example after an unseen load probe). */
+    forget(host: string): void {
+      frames.delete(host);
+    },
+
     /** Ends every showing as the core closes: a page still asking is answered nothing (#1741). */
     close(): void {
       closed = true;
