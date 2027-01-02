@@ -18,6 +18,7 @@ import {
   textblockAt,
   visibleDeleteRange,
   visibleMap,
+  visibleMarksAcross,
 } from "./hiddenProposalRanges";
 import { PROPOSAL_CARRIED_META } from "./proposalTyping";
 import { selectBeside } from "./selectContentBlock";
@@ -134,6 +135,8 @@ export function applyVisibleDelete(
     if (!inline.some((h) => h.from < selection.to && h.to > selection.from)) return false;
     const tr = state.tr;
     if (!deleteVisibleBetween(tr, selection.from, selection.to, inline)) return true;
+    const marks = visibleMarksAcross(doc, selection.from, selection.to, inline);
+    if (marks) tr.ensureMarks(marks);
     tr.setMeta(HIDDEN_EDIT_META, true);
     if (uiEvent) tr.setMeta("uiEvent", uiEvent);
     view.dispatch(tr.scrollIntoView());
@@ -177,6 +180,8 @@ export function applyVisibleDelete(
     HIDDEN_EDIT_META,
     true,
   );
+  const marks = visibleMarksAcross(doc, docFrom, docTo, inline);
+  if (marks) tr.ensureMarks(marks);
   view.dispatch(tr.scrollIntoView());
   return true;
 }

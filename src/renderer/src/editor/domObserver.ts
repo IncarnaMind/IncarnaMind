@@ -20,12 +20,18 @@ export function flushDomObserver(view: EditorView): void {
   }
 }
 
+/** Returns the page's DOM selection, or null in partial DOM environments without `getSelection`. */
+export function domSelectionOf(view: EditorView): Selection | null {
+  const doc = view.dom.ownerDocument;
+  return typeof doc?.getSelection === "function" ? doc.getSelection() : null;
+}
+
 /**
  * Moves the page's collapsed caret while keeping ProseMirror's observer in sync so its focus check
  * does not restore an earlier hidden DOM position.
  */
 export function syncDomSelection(view: EditorView, node: Node, offset: number): void {
-  const selection = view.dom.ownerDocument.getSelection();
+  const selection = domSelectionOf(view);
   if (!selection) return;
   const observer = "domObserver" in view ? (view as { domObserver?: unknown }).domObserver : null;
   const method = (name: string): (() => void) | null => {

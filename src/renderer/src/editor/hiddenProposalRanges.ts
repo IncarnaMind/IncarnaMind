@@ -8,6 +8,7 @@ import {
   NOTE_TAB_NODE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
@@ -205,6 +206,30 @@ export function deleteVisibleBetween(
   if (spans.length === 0) return false;
   for (const [a, b] of spans.reverse()) tr.delete(a, b);
   return true;
+}
+
+export function visibleMarksAcross(
+  doc: ProseMirrorNode,
+  from: number,
+  to: number,
+  inline: readonly HiddenProposalRange[],
+) {
+  let start = from;
+  for (const h of inline) if (h.from <= start && h.to > start) start = h.to;
+  let end = to;
+  for (let i = inline.length - 1; i >= 0; i--) {
+    const h = inline[i];
+    if (h && h.from < end && h.to >= end) end = h.from;
+  }
+  if (end <= start) return null;
+  return (
+    doc
+      .resolve(start)
+      .marksAcross(doc.resolve(end))
+      ?.filter(
+        (m) => m.type.name !== PROPOSAL_DELETE_MARK && m.type.name !== PROPOSAL_INSERT_MARK,
+      ) ?? null
+  );
 }
 
 export function adjacentVisible(

@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import * as Y from "yjs";
 import {
   CLAIM_CHECK_MARK,
+  COMMENT_MARK,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_DELETE_MARK,
@@ -333,6 +334,90 @@ describe("safe browser delete (F1 and F2)", () => {
       );
       Object.defineProperty(editor.view, "composing", { value: true, configurable: true });
       expect(fireBeforeInput(editor, "deleteContentForward")).toBe(false);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  test("beforeinput delete inside marked text in one paragraph is left to the browser", () => {
+    const ref = { id: "chg-1", request: "req-1", target: recordedTarget("old") };
+    const editor = editorWith([
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          {
+            type: "text",
+            text: "bold ",
+            marks: [{ type: "bold" }, { type: GENERATED_MARK }],
+          },
+          {
+            type: "text",
+            text: "note ",
+            marks: [{ type: COMMENT_MARK, attrs: { id: "c1" } }],
+          },
+          {
+            type: "text",
+            text: "checked ",
+            marks: [{ type: CLAIM_CHECK_MARK, attrs: CLAIM_CHECK_ATTRS }],
+          },
+          {
+            type: "text",
+            text: "added",
+            marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }, { type: GENERATED_MARK }],
+          },
+        ],
+      },
+    ]);
+    try {
+      const start = posOfParagraph(editor, "p1", "start");
+      for (const offset of [3, 8, 14, 21]) {
+        editor.view.dispatch(
+          editor.state.tr.setSelection(TextSelection.create(editor.state.doc, start + offset)),
+        );
+        expect(
+          fireBeforeInput(editor, "deleteContentBackward", {
+            from: start + offset - 1,
+            to: start + offset,
+          }),
+          `offset=${offset}`,
+        ).toBe(false);
+      }
+      // Non-empty selection inside marked text in one paragraph is also left to the browser.
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, start, start + 4)),
+      );
+      expect(fireBeforeInput(editor, "deleteContentBackward")).toBe(false);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  test("word delete beside an inline atom preserves active marks for subsequent typing", () => {
+    const editor = editorWith([
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          { type: "text", text: "Bold ", marks: [{ type: "bold" }, { type: GENERATED_MARK }] },
+          { type: "documentChip", attrs: { documentId: "doc-1", name: "Tides" } },
+          { type: "text", text: " end." },
+        ],
+      },
+    ]);
+    try {
+      const start = posOfParagraph(editor, "p1", "start");
+      let atomEnd = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "documentChip") atomEnd = pos + node.nodeSize;
+      });
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, start)),
+      );
+      expect(fireBeforeInput(editor, "deleteWordForward", { from: start, to: atomEnd })).toBe(true);
+      const stored = editor.state.storedMarks ?? [];
+      expect(stored.some((m) => m.type.name === "bold")).toBe(true);
+      expect(stored.some((m) => m.type.name === GENERATED_MARK)).toBe(false);
     } finally {
       editor.destroy();
     }

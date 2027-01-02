@@ -8,6 +8,7 @@ import {
   inlineIn,
   textblockAt,
   visibleMap,
+  visibleMarksAcross,
 } from "./hiddenProposalRanges";
 
 export function readTargetRange(
@@ -123,6 +124,8 @@ export function applyTargetRangeDelete(
       HIDDEN_EDIT_META,
       true,
     );
+    const marks = visibleMarksAcross(doc, target.from, target.to, inline);
+    if (marks) tr.ensureMarks(marks);
     view.dispatch(tr.scrollIntoView());
     return true;
   }

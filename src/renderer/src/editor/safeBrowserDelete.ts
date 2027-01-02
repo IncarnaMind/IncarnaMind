@@ -11,15 +11,6 @@ import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/stat
 import { CellSelection, deleteCellSelection, deleteTable, selectedRect } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import {
-  CLAIM_CHECK_MARK,
-  COMMENT_MARK,
-  GENERATED_MARK,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  WORD_RUN_MARK,
-  WORD_TAB_MARK,
-} from "../../../core/api";
 import { applyTargetRangeDelete, readTargetRange } from "./hiddenProposalBeforeInput";
 import {
   type DeleteUnit,
@@ -31,16 +22,6 @@ import {
 import { losslessDeleteCollapsed, losslessDeleteSelected } from "./losslessJoin";
 import { hiddenProposalRanges } from "./proposalRewrites";
 import { selectBeside } from "./selectContentBlock";
-
-const UNRECOVERABLE_MARKS: ReadonlySet<string> = new Set([
-  CLAIM_CHECK_MARK,
-  COMMENT_MARK,
-  GENERATED_MARK,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  WORD_RUN_MARK,
-  WORD_TAB_MARK,
-]);
 
 function deleteSpec(inputType: string): readonly [-1 | 1, DeleteUnit] | null {
   if (!inputType.startsWith("delete")) return null;
@@ -58,9 +39,7 @@ function fallbackIntraRange(
 ): { from: number; to: number } | null {
   const { $from } = state.selection;
   const adjacent = dir === -1 ? $from.nodeBefore : $from.nodeAfter;
-  const touchesAdjacent =
-    adjacent !== null &&
-    ((adjacent.isInline && !adjacent.isText) || hasUnrecoverableMark(adjacent));
+  const touchesAdjacent = Boolean(adjacent?.isInline && !adjacent.isText);
   const cur = textblockAt(state.doc, state.selection.from);
   if (!cur || (!touchesAdjacent && hidden.length === 0)) return null;
   const { text, starts, ends, indexAt } = visibleMap(cur, inlineIn(hidden, cur.start, cur.end));
@@ -70,22 +49,17 @@ function fallbackIntraRange(
   return delEnd > delStart && from !== undefined && to !== undefined ? { from, to } : null;
 }
 
-function hasUnrecoverableMark(node: ProseMirrorNode): boolean {
-  return node.marks.some((mark) => UNRECOVERABLE_MARKS.has(mark.type.name));
-}
-
 interface Span {
   from: number;
   to: number;
 }
 
-function rangeScan(
+function atomScan(
   doc: ProseMirrorNode,
   from: number,
   to: number,
-): { hasAtom: boolean; hasMark: boolean; firstAtom: Span | null; lastAtom: Span | null } {
+): { hasAtom: boolean; firstAtom: Span | null; lastAtom: Span | null } {
   let hasAtom = false;
-  let hasMark = false;
   let firstAtom: Span | null = null;
   let lastAtom: Span | null = null;
   doc.nodesBetween(from, to, (node, pos) => {
@@ -96,10 +70,9 @@ function rangeScan(
       lastAtom = span;
       return false;
     }
-    if (node.isText && hasUnrecoverableMark(node)) hasMark = true;
     return true;
   });
-  return { hasAtom, hasMark, firstAtom, lastAtom };
+  return { hasAtom, firstAtom, lastAtom };
 }
 
 function runBoundaryDelete(view: EditorView, dir: -1 | 1, rendered: boolean): void {
@@ -140,7 +113,7 @@ function trimWordAtAtom(
   to: number,
   dir: -1 | 1,
 ): { from: number; to: number } {
-  const { firstAtom, lastAtom } = rangeScan(doc, from, to);
+  const { firstAtom, lastAtom } = atomScan(doc, from, to);
   if (dir === 1 && firstAtom) {
     return firstAtom.from > from
       ? { from, to: firstAtom.from }
@@ -177,8 +150,8 @@ function handleSafeDeleteBeforeInput(
   if (!selection.empty) {
     const crossesBlocks = !selection.$from.sameParent(selection.$to);
     const touchesHidden = hidden.some((h) => h.from < selection.to && h.to > selection.from);
-    const { hasAtom, hasMark } = rangeScan(doc, selection.from, selection.to);
-    if (!crossesBlocks && !touchesHidden && !hasAtom && !hasMark) return false;
+    const { hasAtom } = atomScan(doc, selection.from, selection.to);
+    if (!crossesBlocks && !touchesHidden && !hasAtom) return false;
     event.preventDefault();
     if (touchesHidden && applyTargetRangeDelete(view, hidden, target, dir, unit, rendered)) {
       return true;
@@ -222,21 +195,26 @@ function handleSafeDeleteBeforeInput(
   }
 
   const touchesHidden = hidden.some((h) => h.from < to && h.to > from);
-  const { hasAtom, hasMark } = rangeScan(doc, from, to);
-  if (!targetCrossesBlocks && !touchesHidden && !hasAtom && !hasMark) return false;
+  const { hasAtom } = atomScan(doc, from, to);
+  if (!targetCrossesBlocks && !touchesHidden && !hasAtom) return false;
 
   event.preventDefault();
   if (unit === "word" && hasAtom) ({ from, to } = trimWordAtAtom(doc, from, to, dir));
   if (touchesHidden && applyTargetRangeDelete(view, hidden, { from, to }, dir, unit, rendered))
     return true;
-  if (to > from) view.dispatch(state.tr.delete(from, to).scrollIntoView());
+  if (to > from) {
+    const tr = state.tr.delete(from, to);
+    const marks = doc.resolve(from).marksAcross(doc.resolve(to));
+    if (marks) tr.ensureMarks(marks);
+    view.dispatch(tr.scrollIntoView());
+  }
   return true;
 }
 
 /**
  * Guards every browser `beforeinput` deletion so Chromium never merges Blocks or rewrites inline
- * atoms, Citations, or non-HTML-parsed marks directly in the DOM. Plain in-word deletes stay the
- * browser's, and composing stays untouched.
+ * atoms or hidden words directly in the DOM. Deletions inside a single textblock without inline
+ * atoms or hidden words stay the browser's, and composing stays untouched.
  */
 export const SafeBrowserDelete = Extension.create({
   name: "safeBrowserDelete",

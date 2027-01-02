@@ -277,6 +277,110 @@ test("F1, F2, and F3: browser delete guard, word-delete before atoms, and GapCur
     expect(rewriteStr).toContain('"text":"X"');
     expect(rewriteStr).toContain('"text":"eplacement paragraph shows."');
 
+    // Marked-text Backspace inside one paragraph stays the browser's (ProseMirror's own path):
+    // 1) An AI-written bold word deleted letter by letter with Backspace and retyped stays bold.
+    // 2) A commented word deleted in the middle and retyped keeps the comment; deleting the whole
+    //    commented word from its end drops the non-inclusive comment mark on retyping (as on main).
+    await reset(window, id, original, initialDoc);
+    await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      const { schema } = note;
+      const paragraph = schema.nodes.paragraph;
+      const bold = schema.marks.bold;
+      const generated = schema.marks.generated;
+      const comment = schema.marks.comment;
+      if (!paragraph || !bold || !generated || !comment) throw new Error("Missing schema types");
+      let startPos = -1;
+      note.state.doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "start") {
+          startPos = pos;
+          return false;
+        }
+        return true;
+      });
+      if (startPos < 0) throw new Error("Missing start paragraph");
+      const aiBoldPara = paragraph.create(
+        { id: "ai-bold-test" },
+        schema.text("tide", [bold.create(), generated.create()]),
+      );
+      const commentPara = paragraph.create({ id: "comment-test" }, [
+        schema.text("See "),
+        schema.text("note", [comment.create({ id: "c-mid" })]),
+        schema.text(" and "),
+        schema.text("memo", [bold.create(), comment.create({ id: "c-end" })]),
+      ]);
+      const tr = note.state.tr.insert(startPos, [aiBoldPara, commentPara]);
+      note.view.dispatch(tr);
+    });
+    await setCaretAtParagraph(window, "ai-bold-test", "end");
+    for (let i = 0; i < 4; i++) await window.keyboard.press("Backspace");
+    await window.keyboard.type("wave");
+    const aiBoldNode = await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let found: unknown = null;
+      note.state.doc.descendants((node) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "ai-bold-test") {
+          found = node.toJSON();
+          return false;
+        }
+        return true;
+      });
+      return found;
+    });
+    expect(JSON.stringify(aiBoldNode)).toContain('"text":"wave"');
+    expect(JSON.stringify(aiBoldNode)).toContain('"type":"bold"');
+    expect(JSON.stringify(aiBoldNode)).not.toContain('"type":"generated"');
+
+    // Middle of commented word ("no|te" -> Backspace -> type "a" -> "nate" stays commented).
+    await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let at = -1;
+      note.state.doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "comment-test") {
+          at = pos + 1 + "See no".length;
+          return false;
+        }
+        return true;
+      });
+      note.commands.setTextSelection(at);
+      note.commands.focus();
+    });
+    await focusSettled(window, editor);
+    await window.keyboard.press("Backspace");
+    await window.keyboard.type("a");
+
+    // End of bold commented word ("memo|"): delete all 4 letters and retype "plan" -> stays bold,
+    // drops the non-inclusive comment mark (matching main).
+    await setCaretAtParagraph(window, "comment-test", "end");
+    for (let i = 0; i < 4; i++) await window.keyboard.press("Backspace");
+    await window.keyboard.type("plan");
+    const commentNode = await editor.evaluate((dom) => {
+      const note = (dom as unknown as { editor: Editor }).editor;
+      let found: unknown = null;
+      note.state.doc.descendants((node) => {
+        if (node.type.name === "paragraph" && node.attrs.id === "comment-test") {
+          found = node.toJSON();
+          return false;
+        }
+        return true;
+      });
+      return found;
+    });
+    const commentRuns =
+      (
+        commentNode as {
+          content?: Array<{
+            text?: string;
+            marks?: Array<{ type: string; attrs?: { id?: string } }>;
+          }>;
+        }
+      )?.content ?? [];
+    const midRun = commentRuns.find((r) => r.text === "nate");
+    expect(midRun?.marks?.some((m) => m.type === "comment" && m.attrs?.id === "c-mid")).toBe(true);
+    const endRun = commentRuns.find((r) => r.text === "plan");
+    expect(endRun?.marks?.some((m) => m.type === "bold")).toBe(true);
+    expect(endRun?.marks?.some((m) => m.type === "comment")).toBe(false);
+
     await cdp.detach();
   } finally {
     await app.close();

@@ -13,7 +13,7 @@ import {
 } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { syncDomSelection } from "./domObserver";
+import { domSelectionOf, syncDomSelection } from "./domObserver";
 import {
   applyVisibleDelete,
   enterAtHidden,
@@ -139,7 +139,6 @@ export function cutVisibleSelectionPlugin(
   });
 }
 
-/** Plugin enforcing zero-width hidden Proposal editing across `beforeinput`, `keydown`, and IME. */
 function isHiddenDomNode(node: Node, root: HTMLElement): boolean {
   let el = node instanceof HTMLElement ? node : node.parentElement;
   while (el && el !== root) {
@@ -160,7 +159,7 @@ function revealCaretPastHidden(view: EditorView, hidden: readonly HiddenProposal
   const { selection } = view.state;
   if (!(selection instanceof TextSelection) || !selection.empty) return;
   if (!hidden.some((h) => h.kind === "inline" && h.to === selection.from)) return;
-  const domSel = view.dom.ownerDocument.getSelection();
+  const domSel = domSelectionOf(view);
   if (!domSel?.isCollapsed || !domSel.anchorNode || !view.dom.contains(domSel.anchorNode)) return;
   if (!isHiddenDomNode(domSel.anchorNode, view.dom)) return;
   const right = view.domAtPos(selection.from, 1);
@@ -168,6 +167,7 @@ function revealCaretPastHidden(view: EditorView, hidden: readonly HiddenProposal
   syncDomSelection(view, right.node, right.offset);
 }
 
+/** Plugin enforcing zero-width hidden Proposal editing across `beforeinput`, `keydown`, and IME. */
 export function hiddenProposalEditPlugin(
   getHidden: (state: EditorState) => readonly HiddenProposalRange[],
   isRendered: () => boolean,
