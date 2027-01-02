@@ -27,7 +27,12 @@ function offers() {
   };
   const sent: (UpdateOffer | null)[] = [];
   const card = createUpdateOffers(core, (offer) => sent.push(offer));
-  const meetings = (...statuses: (string | { status: string; fill?: { state: string } })[]) =>
+  const meetings = (
+    ...statuses: (
+      | string
+      | { status: string; fill?: { state: string }; transcript?: { state: string } }
+    )[]
+  ) =>
     events.emit(
       "meetings.changed",
       statuses.map((item, index) =>
@@ -100,6 +105,21 @@ test("while a Meeting's notes are being written the card waits, and comes back w
   expect(sent).toEqual([READY, null]);
   meetings({ status: "stopped", fill: { state: "filled" } });
   expect(sent).toEqual([READY, null, READY]);
+});
+
+test("a failed transcription lets the card return, and retrying it hides the card again until done", () => {
+  const { card, sent, meetings } = offers();
+  card.set(READY);
+  meetings({ status: "stopped", fill: { state: "waiting" }, transcript: { state: "finishing" } });
+  expect(sent).toEqual([READY, null]);
+  meetings({ status: "stopped", fill: { state: "waiting" }, transcript: { state: "failed" } });
+  expect(sent).toEqual([READY, null, READY]);
+  meetings({ status: "stopped", fill: { state: "waiting" }, transcript: { state: "finishing" } });
+  expect(sent).toEqual([READY, null, READY, null]);
+  meetings({ status: "stopped", fill: { state: "filling" }, transcript: { state: "saved" } });
+  expect(sent).toEqual([READY, null, READY, null]);
+  meetings({ status: "stopped", fill: { state: "filled" }, transcript: { state: "saved" } });
+  expect(sent).toEqual([READY, null, READY, null, READY]);
 });
 
 test("while a built-in Check or an own-AI Check runs the card waits, and comes back when every one ends", () => {

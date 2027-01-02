@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, posix } from "node:path";
 
 const PERMISSION_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
 
@@ -71,7 +71,7 @@ export async function canInstallUpdates(): Promise<boolean> {
   }
   if (process.platform !== "darwin") return true;
   // …/IncarnaMind.app/Contents/MacOS/IncarnaMind → …/IncarnaMind.app
-  const bundle = resolve(process.execPath, "../../..");
+  const bundle = posix.resolve(process.execPath, "../../..");
   if (bundle.includes("/AppTranslocation/")) return false;
   if (await isReadOnlyVolumeMac(bundle)) return false;
   return new Promise((done) => {

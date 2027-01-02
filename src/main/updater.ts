@@ -228,12 +228,16 @@ export function startAutoUpdates(
           }),
         ]);
       } catch (error) {
-        if (
+        const canRestore =
           previous &&
-          previousPath &&
-          autoUpdater.installerPath === previousPath &&
-          existsSync(previousPath)
-        ) {
+          (process.platform === "darwin"
+            ? !fetched
+            : Boolean(
+                previousPath &&
+                  autoUpdater.installerPath === previousPath &&
+                  existsSync(previousPath),
+              ));
+        if (canRestore) {
           downloaded = previous;
           downloadedUpdate = true;
           offer({ kind: "ready", version: previous.version });

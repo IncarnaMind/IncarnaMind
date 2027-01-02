@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
   folder: "",
   data: "",
   requests: [] as RequestOptions[],
+  onBeforeSendHeaders: vi.fn(),
 }));
 
 vi.mock("electron-updater", async () => {
@@ -20,7 +21,11 @@ vi.mock("electron-updater", async () => {
   const { UpdaterAppFixture } = await import("../helpers/updaterSdk");
   const app = new UpdaterAppFixture(fixture.folder);
   fixture.data = app.userDataPath;
-  return { autoUpdater: new NsisUpdater(null, app) };
+  const updater = new NsisUpdater(null, app);
+  Object.defineProperty(updater, "netSession", {
+    value: { webRequest: { onBeforeSendHeaders: fixture.onBeforeSendHeaders } },
+  });
+  return { autoUpdater: updater };
 });
 
 const FEED = `<?xml version="1.0" encoding="utf-8"?>
@@ -58,6 +63,7 @@ function fakeTransport() {
 beforeEach(() => {
   vi.resetModules();
   fixture.requests = [];
+  fixture.onBeforeSendHeaders.mockReset();
   fixture.folder = mkdtempSync(join(tmpdir(), "incarnamind-update-check-"));
   mkdirSync(join(fixture.folder, "data"));
   writeFileSync(
@@ -104,17 +110,8 @@ test("the update check disables differential downloads so no installed version g
 });
 
 test("loading autoUpdater attaches Accept-Language stripping to its netSession when present", async () => {
-  vi.resetModules();
-  const onBeforeSendHeaders = vi.fn();
-  const { NsisUpdater } = await import("electron-updater/out/NsisUpdater");
-  const { UpdaterAppFixture } = await import("../helpers/updaterSdk");
-  const instance = new NsisUpdater(null, new UpdaterAppFixture(fixture.folder));
-  Object.defineProperty(instance, "netSession", {
-    value: { webRequest: { onBeforeSendHeaders } },
-  });
-  vi.doMock("electron-updater", () => ({ autoUpdater: instance }));
   await import("../../src/main/autoUpdater");
-  expect(onBeforeSendHeaders).toHaveBeenCalledOnce();
+  expect(fixture.onBeforeSendHeaders).toHaveBeenCalledOnce();
 });
 
 test("update session strips Accept-Language headers before requests leave", async () => {

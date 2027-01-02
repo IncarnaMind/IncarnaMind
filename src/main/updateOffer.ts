@@ -39,8 +39,10 @@ export function createUpdateOffers(core: BusySource, send: (offer: UpdateOffer |
     meetingBusy = meetings.some(
       (meeting) =>
         meeting.status === "recording" ||
-        meeting.fill?.state === "waiting" ||
-        meeting.fill?.state === "filling",
+        meeting.fill?.state === "filling" ||
+        (meeting.fill?.state === "waiting" &&
+          meeting.transcript?.state !== "failed" &&
+          meeting.transcript?.state !== "empty"),
     );
     tell();
   });

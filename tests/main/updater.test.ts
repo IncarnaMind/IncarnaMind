@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -25,8 +25,20 @@ const fixture = vi.hoisted(() => ({
   dfOut: "",
   mountOut: "",
   dfError: null as Error | null,
+  accessError: null as NodeJS.ErrnoException | null,
   sdkInstallerPath: () => null as string | null,
 }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    accessSync: (...args: Parameters<typeof actual.accessSync>) => {
+      if (fixture.accessError) throw fixture.accessError;
+      return actual.accessSync(...args);
+    },
+  };
+});
 
 vi.mock("electron", async () => {
   const { EventEmitter } = await import("node:events");
@@ -103,6 +115,7 @@ beforeEach(async () => {
   fixture.dfOut = "";
   fixture.mountOut = "";
   fixture.dfError = null;
+  fixture.accessError = null;
   fixture.sdkInstallerPath = () => sdk.downloadedEvent.downloadedFile;
   fixture.checkForUpdates.mockImplementation(async () => {
     fixture.autoInstallAtCheck = sdk.autoInstallOnAppQuit;
@@ -726,20 +739,12 @@ test("when a newer download fails while an older one waits, nothing installs on 
 });
 
 test("a Linux AppImage in a read-only folder offers Download instead of Restart", async () => {
-  const roDir = join(fixture.updateData, "ro-app");
-  mkdirSync(roDir, { recursive: true });
-  const appImage = join(roDir, "IncarnaMind.AppImage");
-  writeFileSync(appImage, "fixture");
-  chmodSync(roDir, 0o555);
-  try {
-    vi.stubGlobal("process", { ...process, platform: "linux" });
-    vi.stubEnv("APPIMAGE", appImage);
-    const run = await downloaded(1);
-    expect(run.offer).toHaveBeenCalledExactlyOnceWith({ kind: "download", version: "0.1.0-test" });
-    expect(fixture.downloadUpdate).not.toHaveBeenCalled();
-  } finally {
-    chmodSync(roDir, 0o755);
-  }
+  fixture.accessError = Object.assign(new Error("permission denied"), { code: "EACCES" });
+  vi.stubGlobal("process", { ...process, platform: "linux" });
+  vi.stubEnv("APPIMAGE", "/opt/IncarnaMind/IncarnaMind.AppImage");
+  const run = await downloaded(1);
+  expect(run.offer).toHaveBeenCalledExactlyOnceWith({ kind: "download", version: "0.1.0-test" });
+  expect(fixture.downloadUpdate).not.toHaveBeenCalled();
 });
 
 test("a macOS app under /AppTranslocation/ or on a read-only volume offers Download instead of Restart", async () => {
@@ -814,4 +819,56 @@ test("when a newer download fails while the older file is still intact on disk, 
     [{ kind: "ready", version: "0.1.0-test" }],
   ]);
   expect(run.updater.updateInstallsAtQuit()).toBe(true);
+});
+
+test("on macOS with undefined installerPath, a newer download failing before handoff keeps the earlier ready update, but a native prep failure drops it", async () => {
+  const time = fakeClock();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.stubGlobal("process", {
+    ...process,
+    platform: "darwin",
+    execPath: "/Applications/IncarnaMind.app/Contents/MacOS/IncarnaMind",
+  });
+  const { autoUpdater: sdk } = await import("../../src/main/autoUpdater");
+  Object.defineProperty(sdk, "installerPath", { get: () => undefined, configurable: true });
+  const run = await start({ response: 1, clock: time.clock });
+  await run.asked;
+  await checkpoint();
+
+  // Failure during zip download (before update-downloaded) leaves Squirrel.Mac holding 0.1.0-test.
+  fixture.checkVersion = "0.2.0-test";
+  fixture.downloadUpdate.mockRejectedValueOnce(new Error("download failed before Squirrel"));
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+  expect(run.offer.mock.calls).toEqual([
+    [{ kind: "ready", version: "0.1.0-test" }],
+    [null],
+    [{ kind: "ready", version: "0.1.0-test" }],
+  ]);
+  expect(run.updater.updateInstallsAtQuit()).toBe(true);
+
+  // Failure during native Squirrel.Mac preparation (after update-downloaded) does not restore 0.1.0-test.
+  fixture.prepareNative = false;
+  const { autoUpdater: native } = await import("electron");
+  fixture.downloadUpdate.mockImplementationOnce(async () => {
+    sdk.emit("update-downloaded", {
+      version: "0.2.0-test",
+      downloadedFile: "",
+      files: [],
+      path: "",
+      sha512: "",
+      releaseDate: "2027-01-01T00:00:00.000Z",
+    });
+    queueMicrotask(() => native.emit("error", new Error("Squirrel.Mac signature error")));
+    return [];
+  });
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+  expect(run.offer.mock.calls).toEqual([
+    [{ kind: "ready", version: "0.1.0-test" }],
+    [null],
+    [{ kind: "ready", version: "0.1.0-test" }],
+    [null],
+  ]);
+  expect(run.updater.updateInstallsAtQuit()).toBe(false);
 });

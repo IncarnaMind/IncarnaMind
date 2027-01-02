@@ -657,7 +657,7 @@ releaseDate: "2027-01-01T00:00:00.000Z"
     expect(result.stripped).toBe(true);
     expect(result.updaterIdCreated).toBe(false);
     expect(requests.length).toBeGreaterThanOrEqual(4);
-    expect(requests.some((r) => r.url.endsWith(".exe"))).toBe(true);
+    expect(requests.some((r) => /IncarnaMind-9\.9\.0\.(exe|zip|AppImage)$/.test(r.url))).toBe(true);
     for (const req of requests) {
       expect(req.url).not.toContain(result.appVersion);
       expect(req.url).not.toContain(".blockmap");
