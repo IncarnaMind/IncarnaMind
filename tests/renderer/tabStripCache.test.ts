@@ -11,22 +11,25 @@ function makeStripDom({
   ghostWords = "Checking 500/500…",
   checkMode = "running" as "rest" | "running" | "held",
 } = {}) {
-  const doc = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
-  const band = doc.createElement("div") as unknown as HTMLElement;
+  const doc = new DOMParser().parseFromString(
+    "<html><body></body></html>",
+    "text/html",
+  ) as unknown as Document;
+  const band = doc.createElement("div");
   Object.defineProperty(band, "clientWidth", { value: bandWidth, configurable: true });
-  const list = doc.createElement("div") as unknown as HTMLElement;
-  const tab = doc.createElement("div") as unknown as HTMLElement;
+  const list = doc.createElement("div");
+  const tab = doc.createElement("div");
   tab.dataset.tabSlot = "mind:1";
   list.append(tab);
-  const controls = doc.createElement("div") as unknown as HTMLElement;
+  const controls = doc.createElement("div");
   Object.defineProperty(controls, "offsetWidth", { value: controlsWidth, configurable: true });
-  const check = doc.createElement("span") as unknown as HTMLElement;
+  const check = doc.createElement("span");
   check.className = "note-check";
   if (checkMode === "running") check.setAttribute("data-running", "");
   if (checkMode === "held") check.setAttribute("data-held", "");
-  const ghost = doc.createElement("span") as unknown as HTMLElement;
+  const ghost = doc.createElement("span");
   ghost.className = "note-check-ghost";
-  const words = doc.createElement("span") as unknown as HTMLElement;
+  const words = doc.createElement("span");
   words.className = "note-check-words";
   words.setAttribute("data-words", ghostWords);
   ghost.append(words);

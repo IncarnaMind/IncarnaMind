@@ -33,17 +33,19 @@ const isUserTyping = (now: number): boolean =>
 export const isUserTypingNow = (): boolean => isUserTyping(Date.now());
 
 const yieldMacrotask = (): Promise<void> =>
-  typeof MessageChannel === "function"
-    ? new Promise<void>((resolve) => {
-        const { port1, port2 } = new MessageChannel();
-        port1.onmessage = () => {
-          port1.close();
-          port2.close();
-          resolve();
-        };
-        port2.postMessage(undefined);
-      })
-    : new Promise<void>((resolve) => setTimeout(resolve, 0));
+  typeof setImmediate === "function"
+    ? new Promise<void>((resolve) => setImmediate(resolve))
+    : typeof MessageChannel === "function"
+      ? new Promise<void>((resolve) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = () => {
+            port1.close();
+            port2.close();
+            resolve();
+          };
+          port2.postMessage(undefined);
+        })
+      : new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const pauseForTurn = async (now: number): Promise<void> => {
   if (isUserTyping(now)) {

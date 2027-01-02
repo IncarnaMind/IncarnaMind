@@ -22,6 +22,19 @@ export function noteFootTop(page: Element): number {
 export const noteScrollerOf = (element: Element): HTMLElement | null =>
   element.closest(".mind-tab-page")?.querySelector<HTMLElement>(".mind-scroller") ?? null;
 
+/** Reads `element`'s offsetHeight once and watches it via ResizeObserver instead of reading on every render. */
+export function observeFootHeight(
+  element: HTMLElement,
+  onHeight: (height: number) => void,
+): () => void {
+  const read = () => onHeight(element.offsetHeight);
+  read();
+  if (typeof ResizeObserver === "undefined") return () => {};
+  const observer = new ResizeObserver(read);
+  observer.observe(element);
+  return () => observer.disconnect();
+}
+
 /**
  * Calls `changed` whenever the box `drawnNoteAskBox` finds on `page` changes size, when one comes
  * onto the page, leaves it or is replaced, as the conversation moves to the window's column and

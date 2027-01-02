@@ -306,7 +306,7 @@ import { areMonthsOfOne } from "./ownPeriodPassages";
 import { workedFrom } from "./ownWorking";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
-import { createCheckTurns } from "./passagesWithPauses";
+import { createCheckTurns, inCheckTurn } from "./passagesWithPauses";
 import {
   createPassageWindowFormatter,
   excerpt,
@@ -934,33 +934,35 @@ export function createAgentAccess(
       const reads = deliveredReads(done.reads, done.result, bounded);
       restOfSource.read(reads);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
-      record(
-        done.failed ? "failed" : "done",
-        {
-          count: done.count,
-          documentIds: uniqueDocIds,
-          effects: done.effects ?? effects,
-          ...(done.summary !== undefined && { summary: clip(done.summary, SUMMARY_CHARS) }),
-        },
-        done.requestId,
-        done.saved,
-        done.checkReport,
-        done.usageMeta,
-        done.handed,
-        done.nothingLeft,
-        reads,
-        done.declared,
-        done.touchedDocuments,
-        done.changeRequest,
-        done.heldRequests,
-        done.changeCounts,
-        done.changeFilled,
-        done.blockIds,
-        done.readCursor,
-        done.canvasId,
-        done.canvasVersion,
-        done.fileId,
-        done.fileVersion,
+      await inCheckTurn(() =>
+        record(
+          done.failed ? "failed" : "done",
+          {
+            count: done.count,
+            documentIds: uniqueDocIds,
+            effects: done.effects ?? effects,
+            ...(done.summary !== undefined && { summary: clip(done.summary, SUMMARY_CHARS) }),
+          },
+          done.requestId,
+          done.saved,
+          done.checkReport,
+          done.usageMeta,
+          done.handed,
+          done.nothingLeft,
+          reads,
+          done.declared,
+          done.touchedDocuments,
+          done.changeRequest,
+          done.heldRequests,
+          done.changeCounts,
+          done.changeFilled,
+          done.blockIds,
+          done.readCursor,
+          done.canvasId,
+          done.canvasVersion,
+          done.fileId,
+          done.fileVersion,
+        ),
       );
       if (done.nothingAsked && grant?.kind === "check" && grant.nothingAsked) {
         grant.requestTrace?.()?.endTool?.(tool, { structuredContent: bounded });
