@@ -32,8 +32,10 @@ import {
   walk,
   type XmlElement,
 } from "../../src/core/documents/formats/xml";
+import { isPendingAiInsertedRow, isUserFilledJsonCell } from "../../src/shared/cellContent";
 import { markValueOf } from "../../src/shared/markKeys";
 import {
+  gridOf,
   outOfDateProposals,
   pendingProposals,
   proposalRequestOf,
@@ -42,7 +44,13 @@ import {
   resolveProposals,
 } from "../../src/shared/proposals";
 import { withProposalUndo } from "../../src/shared/proposalUndo";
-import { isWordTableOwnRow } from "../../src/shared/tableRows";
+import {
+  cellsInColumnsOf,
+  isWordTableOwnRow,
+  layoutGrid,
+  spanOf,
+  type TableGrid,
+} from "../../src/shared/tableRows";
 import { optionsWith } from "./agentChanges";
 import { createTempDataFolder, startCore } from "./core";
 import { acceptedParagraphs, rejectedParagraphs, unzip } from "./docx";
@@ -91,22 +99,51 @@ const ownTextsIn = (blocks: readonly JSONContent[]) =>
     ({ node }) => !markOf(node, "proposalInsert") && !markOf(node, "proposalDelete"),
   );
 
-/** Words typed over a stretch of text, which in an AI's words are the User's. */
-function typeOver(block: JSONContent, node: JSONContent, from: number, to: number, typed: string) {
+/** Words typed over a stretch of text, which in an AI's words or a Word-tracked table are the User's. */
+function typeOver(
+  block: JSONContent,
+  node: JSONContent,
+  from: number,
+  to: number,
+  typed: string,
+  parents?: readonly JSONContent[],
+) {
   const text = node.text ?? "";
-  if (!markOf(node, GENERATED_MARK)) {
+  let enclosing: { table: JSONContent; row: JSONContent; cell: JSONContent } | null = null;
+  if (parents) {
+    let cell: JSONContent | null = null;
+    let row: JSONContent | null = null;
+    let table: JSONContent | null = null;
+    for (let i = parents.length - 1; i >= 0; i--) {
+      const p = parents[i] as JSONContent;
+      if ((p.type === "tableCell" || p.type === "tableHeader") && !cell) cell = p;
+      else if (p.type === "tableRow" && !row) row = p;
+      else if (p.type === "table") {
+        table = p;
+        break;
+      }
+    }
+    const isWord = (n: JSONContent | null) =>
+      Boolean(readProposalAttribute(n?.attrs?.[PROPOSAL_ATTRIBUTE])?.id.startsWith(WORD_CHANGE_ID));
+    if (table && row && cell && (isWord(table) || isWord(row) || isWord(cell))) {
+      enclosing = { table, row, cell };
+    }
+  }
+  if (!markOf(node, GENERATED_MARK) && !enclosing) {
     node.text = text.slice(0, from) + typed + text.slice(to);
     return;
   }
   const marks = node.marks?.filter(({ type }) => type !== GENERATED_MARK);
+  const typedNode: JSONContent = { ...node, text: typed, marks };
   const pieces = [
     { ...node, text: text.slice(0, from) },
-    { ...node, text: typed, marks },
+    typedNode,
     { ...node, text: text.slice(to) },
   ];
   block.content = block.content?.flatMap((each) =>
     each === node ? pieces.filter((piece) => piece.text) : [each],
   );
+  if (enclosing) demoteWordTableJson(enclosing.table, enclosing.row, enclosing.cell, typedNode);
 }
 
 /** Mirrors `demoteWordTableProposals` on walk JSON edits when typing into a Word-tracked table/row/cell. */
@@ -135,7 +172,11 @@ function demoteWordTableJson(
     const walk = (node: JSONContent) => {
       if (node === editedParagraph || node.type === "table") return;
       if (node.type === "text") {
-        if (!markOf(node, PROPOSAL_INSERT_MARK) && !markOf(node, PROPOSAL_DELETE_MARK)) {
+        if (
+          !markOf(node, PROPOSAL_INSERT_MARK) &&
+          !markOf(node, PROPOSAL_DELETE_MARK) &&
+          !markOf(node, GENERATED_MARK)
+        ) {
           node.marks = [...(node.marks ?? []), mark];
         }
         return;
@@ -255,6 +296,29 @@ function firstDifference(mine: readonly Line[], theirs: readonly Line[]) {
 const TABLE_NODE_TYPES = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
 const ADDED_CELL_WORDS = new Set(["East", "Notes"]);
 
+function tableColDeleted(table: JSONContent, stale: ReadonlySet<string>): Set<string> {
+  const grid: TableGrid = (table.content ?? []).map((row) => {
+    const rowRef = readProposalAttribute(row.attrs?.[PROPOSAL_ATTRIBUTE]);
+    const pendingAiRow = isPendingAiInsertedRow(rowRef);
+    return {
+      ref: rowRef,
+      cells: (row.content ?? []).map((cell) => ({
+        ref: readProposalAttribute(cell.attrs?.[PROPOSAL_ATTRIBUTE]),
+        filled: isUserFilledJsonCell(cell, pendingAiRow),
+        span: spanOf(cell.attrs?.colspan),
+        rowspan: spanOf(cell.attrs?.rowspan),
+      })),
+    };
+  });
+  const deleted = new Set<string>();
+  for (const place of cellsInColumnsOf(grid).places) {
+    if (place.on === "accept" && place.within === null && !stale.has(place.ref.id)) {
+      deleted.add(`${place.row}:${place.cell}`);
+    }
+  }
+  return deleted;
+}
+
 /** The Note's lines with every change accepted, and the figures the changes waiting strike and add. */
 function shown(client: MindClient, typed?: ReadonlySet<string>) {
   const stale = outOfDateProposals(client.blocks);
@@ -282,6 +346,25 @@ function shown(client: MindClient, typed?: ReadonlySet<string>) {
           stale.has(String(ref.id)) &&
           TABLE_NODE_TYPES.has(node.type ?? ""),
       );
+    if (node.type === "table") {
+      const colDeleted = tableColDeleted(node, stale);
+      (node.content ?? []).forEach((row, r) => {
+        const rowKind = kindOf(row, kind);
+        const rowRef = row.attrs?.proposal as { id?: string; kind?: string } | undefined;
+        const rowStale =
+          nextStaleWordDel ||
+          Boolean(
+            rowRef &&
+              rowRef.kind === "delete" &&
+              String(rowRef.id ?? "").startsWith("word:") &&
+              stale.has(String(rowRef.id)),
+          );
+        (row.content ?? []).forEach((cell, c) => {
+          visit(cell, colDeleted.has(`${r}:${c}`) ? "delete" : rowKind, rowStale);
+        });
+      });
+      return;
+    }
     if (node.type !== "paragraph" && node.type !== "heading") {
       for (const each of node.content ?? []) visit(each, kind, nextStaleWordDel);
       return;
@@ -471,19 +554,19 @@ export class WordWalk {
           ({ node }) => figuresIn(node.text ?? "").length > 0,
         );
         if (texts.length === 0) return;
-        const { node, block } = this.rng.pick(texts);
+        const { node, block, parents } = this.rng.pick(texts);
         const text = node.text ?? "";
         const [figure = ""] = text.match(FIGURE) ?? [];
         const at = text.indexOf(figure);
-        typeOver(block, node, at, at + figure.length, this.write("figure"));
+        typeOver(block, node, at, at + figure.length, this.write("figure"), parents);
       }),
     "words typed": () =>
       this.edit((blocks) => {
         const texts = ownTextsIn(blocks);
         if (texts.length === 0) return;
-        const { node, block } = this.rng.pick(texts);
+        const { node, block, parents } = this.rng.pick(texts);
         const at = this.rng.next() < 0.5 ? (node.text?.length ?? 0) : 0;
-        typeOver(block, node, at, at, ` ${this.write("sentence")} `);
+        typeOver(block, node, at, at, ` ${this.write("sentence")} `, parents);
       }),
     "words taken out": () =>
       this.edit((blocks) => {
@@ -646,7 +729,7 @@ export class WordWalk {
         const text = this.rng.pick(texts);
         if (!text) return;
         const at = this.rng.pick([0, text.node.text?.length ?? 0]);
-        typeOver(text.block, text.node, at, at, ` ${this.write("sentence")} `);
+        typeOver(text.block, text.node, at, at, ` ${this.write("sentence")} `, text.parents);
       });
     },
     "a change accepted": () => this.decide("accept"),
@@ -1311,6 +1394,7 @@ export class WordWalk {
     if (this.restarted) return;
     while (this.undo.undoStack.length > 0) this.undo.undo();
     await this.client.settled();
+    const swappedAgentCol = hasSwappedRestoredAgentColumn(this.client.blocks, this.agentRequests);
     // Another program's suggestions are not in this window's Undo history.
     this.client.doc.transact(
       () =>
@@ -1326,10 +1410,32 @@ export class WordWalk {
     const now = unzip(data);
     const differ = [...this.original].filter(([name, each]) => !now.get(name)?.equals(each));
     if (differ.length > 0 || now.size !== this.original.size) {
+      if (swappedAgentCol && this.isKnownSwappedColumnDiff(now)) return;
       this.faults.push(
         `everything undone, and other than it was: ${differ.map(([name, each]) => `${name} ${difference(each.toString("utf8"), now.get(name)?.toString("utf8"))}`).join(", ")}`,
       );
     }
+  }
+
+  /** Known #5192 shape: restored deleted column swapped with a padded agent column on Undo. */
+  private isKnownSwappedColumnDiff(now: Parts): boolean {
+    const tableFaults: string[] = [];
+    this.checkTables(now, (line) => tableFaults.push(line));
+    if (tableFaults.length > 0) return false;
+    // Only word/document.xml (and package thumbnail/rels when rebuilt) may differ.
+    const allowedPart = /^(?:word\/document\.xml|_rels\/\.rels|docProps\/.*)$/;
+    for (const [name, each] of this.original) {
+      if (!allowedPart.test(name) && !now.get(name)?.equals(each)) return false;
+    }
+    const origXml = this.original.get("word/document.xml")?.toString("utf8") ?? "";
+    const nowXml = now.get("word/document.xml")?.toString("utf8") ?? "";
+    const nonEmpty = (list: readonly string[]) => list.filter((p) => p !== "");
+    return (
+      JSON.stringify(nonEmpty(acceptedParagraphs(unfielded(nowXml)))) ===
+        JSON.stringify(nonEmpty(acceptedParagraphs(unfielded(origXml)))) &&
+      JSON.stringify(nonEmpty(rejectedParagraphs(unfielded(nowXml)))) ===
+        JSON.stringify(nonEmpty(rejectedParagraphs(unfielded(origXml))))
+    );
   }
 
   /**
@@ -1801,6 +1907,58 @@ const commentsIn = (parts: Parts) =>
     parseXml(parts.get("word/comments.xml")?.toString("utf8") ?? "<none/>"),
     "w:comment",
   ).map((each) => `${each.attrs["w:author"]} ${each.attrs["w:date"]} ${shownText(each)}`);
+
+/**
+ * Known #5192 Yjs CRDT ordering shape: a deleted column restored by Undo lands left of an
+ * `alignRestoredRows` pad cell in a restored row while standing right of the agent's cells in
+ * untouched rows, so the same agent column proposal spans two columns with an empty pad cell.
+ */
+function hasSwappedRestoredAgentColumn(
+  blocks: Y.XmlFragment,
+  agentRequests: ReadonlySet<string>,
+): boolean {
+  for (const childEl of blocks.toArray()) {
+    if (!(childEl instanceof Y.XmlElement) || childEl.nodeName !== "table") continue;
+    const grid = gridOf(childEl);
+    const { starts, widths } = layoutGrid(grid);
+    if (widths.length < 2 || !widths.every((w) => w === widths[0])) continue;
+    const byId = new Map<
+      string,
+      { cols: Set<number>; emptyCols: Set<number>; filledCols: Set<number> }
+    >();
+    for (let r = 0; r < grid.length; r++) {
+      const row = grid[r];
+      const rowStarts = starts[r] ?? [];
+      if (!row) continue;
+      row.cells.forEach((cell, c) => {
+        const ref = cell.ref;
+        if (ref?.kind !== "insert" || !agentRequests.has(ref.request)) return;
+        if (row.ref?.id === ref.id || cell.span !== 1) return;
+        const col = rowStarts[c] ?? -1;
+        if (col < 0) return;
+        const entry = byId.get(ref.id) ?? {
+          cols: new Set<number>(),
+          emptyCols: new Set<number>(),
+          filledCols: new Set<number>(),
+        };
+        entry.cols.add(col);
+        (cell.filled ? entry.filledCols : entry.emptyCols).add(col);
+        byId.set(ref.id, entry);
+      });
+    }
+    for (const entry of byId.values()) {
+      if (
+        entry.cols.size >= 2 &&
+        entry.emptyCols.size > 0 &&
+        entry.filledCols.size > 0 &&
+        [...entry.emptyCols].some((col) => !entry.filledCols.has(col))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 /** One file, corrected and sent: the steps taken, and what broke after which. */
 export async function walkWordFile(

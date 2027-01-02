@@ -172,7 +172,7 @@ const HiddenProposalEdit = Extension.create({
   priority: 1050,
 
   addProseMirrorPlugins() {
-    return [hiddenProposalEditPlugin(hiddenProposalRanges)];
+    return [hiddenProposalEditPlugin(hiddenProposalRanges, () => this.editor.isInitialized)];
   },
 });
 

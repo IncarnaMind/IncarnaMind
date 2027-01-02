@@ -124,7 +124,7 @@ import {
 import { refreshTotals } from "./tableTotals";
 import { takeOutComments } from "./takeOutComments";
 import { prepareWordToc } from "./toc";
-import { changesResolvedOrMade } from "./wholeChanges";
+import { changesResolvedOrMade, userContentNodeOf } from "./wholeChanges";
 
 export interface WordPatchInput {
   /** The package kept when the Mind was imported. */
@@ -420,6 +420,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     current,
     currentKey,
     edited,
+    userContentNode: userContentNodeOf(yOf),
     tokensOf: (node): Token[] => {
       const known = written.get(node)?.tokens ?? tokens.get(node);
       if (known) return known;

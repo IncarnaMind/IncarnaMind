@@ -57,7 +57,12 @@ export function isHiddenBlock(view: EditorView, at: number): boolean {
   return false;
 }
 
-function selectBeside(view: EditorView, side: "before" | "after", rendered: boolean): boolean {
+export function selectBeside(
+  view: EditorView,
+  side: "before" | "after",
+  rendered: boolean,
+  atVisibleEdge = false,
+): boolean {
   const { state } = view;
   const { selection } = state;
   if (selection instanceof NodeSelection) {
@@ -74,9 +79,10 @@ function selectBeside(view: EditorView, side: "before" | "after", rendered: bool
   const { $cursor } = selection;
   if (!$cursor?.parent.isTextblock || $cursor.depth === 0) return false;
   if (
-    side === "before"
+    !atVisibleEdge &&
+    (side === "before"
       ? $cursor.parentOffset !== 0
-      : $cursor.parentOffset !== $cursor.parent.content.size
+      : $cursor.parentOffset !== $cursor.parent.content.size)
   )
     return false;
   const cut = state.doc.resolve(side === "before" ? $cursor.before() : $cursor.after());

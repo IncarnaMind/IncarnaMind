@@ -3,6 +3,7 @@
  * (using `getTargetRanges()`), `keydown`, `handleTextInput`, clipboard copy/cut/paste, IME
  * `compositionstart`, direction-aware selection clamping, and `filterTransaction`.
  */
+import { isMacOS } from "@tiptap/core";
 import {
   type EditorState,
   Plugin,
@@ -14,13 +15,13 @@ import {
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
-  applyTargetRangeDelete,
   applyVisibleDelete,
   enterAtHidden,
   HIDDEN_EDIT_META,
   insertVisibleText,
   pasteIntoVisibleSelection,
 } from "./hiddenProposalActions";
+import { applyTargetRangeDelete, visibleDeleteKeyDir } from "./hiddenProposalBeforeInput";
 import { moveVisibleSelection } from "./hiddenProposalDrag";
 import {
   type DeleteUnit,
@@ -211,6 +212,7 @@ export function cutVisibleSelectionPlugin(
 /** Plugin enforcing zero-width hidden Proposal editing across `beforeinput`, `keydown`, and IME. */
 export function hiddenProposalEditPlugin(
   getHidden: (state: EditorState) => readonly HiddenProposalRange[],
+  isRendered: () => boolean,
 ): Plugin {
   return new Plugin({
     key: KEY,
@@ -249,24 +251,9 @@ export function hiddenProposalEditPlugin(
         if (event.isComposing || event.keyCode === 229) return false;
         const hidden = getHidden(view.state);
         if (hidden.length === 0) return false;
-        if (
-          event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          !event.shiftKey &&
-          event.key.toLowerCase() === "h"
-        ) {
-          if (!applyVisibleDelete(view, hidden, -1, "char")) return false;
-          event.preventDefault();
-          return true;
-        }
-        if (event.key === "Backspace" || event.key === "Delete") {
-          const dir: -1 | 1 = event.key === "Backspace" ? -1 : 1;
-          const modified = event.altKey || event.ctrlKey || event.metaKey;
-          // Collapsed word/line deletes fall through to beforeinput for getTargetRanges();
-          // nonempty overlapping selections run here before Tiptap's Mod-Backspace keymap.
-          if (modified && view.state.selection.empty) return false;
-          if (!applyVisibleDelete(view, hidden, dir, "char")) return false;
+        const dir = visibleDeleteKeyDir(view.state, hidden, event, isMacOS());
+        if (dir !== null) {
+          if (!applyVisibleDelete(view, hidden, dir, "char", undefined, isRendered())) return false;
           event.preventDefault();
           return true;
         }
@@ -291,7 +278,8 @@ export function hiddenProposalEditPlugin(
           const spec = INPUT_DELETES[event.inputType];
           if (spec) {
             const target = readTargetRange(view, event);
-            if (!applyTargetRangeDelete(view, hidden, target, spec[0], spec[1])) return false;
+            if (!applyTargetRangeDelete(view, hidden, target, spec[0], spec[1], isRendered()))
+              return false;
             event.preventDefault();
             return true;
           }

@@ -34,6 +34,7 @@ import {
   WORD_CHANGE_ID,
 } from "../core/api";
 import { originOf, restoreOrigins } from "./blockOrigins";
+import { isPendingAiInsertedRow, isUserFilledYCell } from "./cellContent";
 import { dropEmptied, LISTS } from "./emptiedLists";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
@@ -383,15 +384,19 @@ const elementsOf = (parent: Y.XmlElement) =>
 export function gridOf(table: Y.XmlElement): TableGrid {
   const refOf = (element: Y.XmlElement) =>
     readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
-  return elementsOf(table).map((row) => ({
-    ref: refOf(row),
-    cells: elementsOf(row).map((cell) => ({
-      ref: refOf(cell),
-      filled: holdsContent(cell),
-      span: spanOf(cell.getAttribute("colspan")),
-      rowspan: spanOf(cell.getAttribute("rowspan")),
-    })),
-  }));
+  return elementsOf(table).map((row) => {
+    const rowRef = refOf(row);
+    const pendingAiRow = isPendingAiInsertedRow(rowRef);
+    return {
+      ref: rowRef,
+      cells: elementsOf(row).map((cell) => ({
+        ref: refOf(cell),
+        filled: isUserFilledYCell(cell, pendingAiRow),
+        span: spanOf(cell.getAttribute("colspan")),
+        rowspan: spanOf(cell.getAttribute("rowspan")),
+      })),
+    };
+  });
 }
 
 /**
