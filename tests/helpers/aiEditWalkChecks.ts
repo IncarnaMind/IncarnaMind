@@ -1,5 +1,6 @@
 import type { Editor, JSONContent } from "@tiptap/core";
 import type * as Y from "yjs";
+import { matchShare, sentenceBefore, wordSetOf } from "../../src/core/agents/movedKeeps";
 import {
   BLOCK_ID_ATTRIBUTE,
   CITATION_NODE,
@@ -39,6 +40,7 @@ export type CheckId =
   | "C4_version_mismatch"
   | "C5_special_lost"
   | "C5_special_duplicated"
+  | "C5_wrong_source_attached"
   | "C6_uneven_table"
   | "C6_empty_block"
   | "C6_stray_syntax";
@@ -305,6 +307,46 @@ interface SpecialCounts {
   readonly pageBreak: number;
   readonly duplicateIds: readonly string[];
   readonly citationIds: ReadonlySet<string>;
+}
+
+interface CitationContext {
+  readonly blockId: string;
+  readonly sent: string;
+  readonly sentWords: ReadonlySet<string>;
+  readonly paraWords: ReadonlySet<string>;
+}
+
+function collectCitationContexts(doc: JSONContent): Map<string, CitationContext> {
+  const out = new Map<string, CitationContext>();
+  const walkBlock = (node: JSONContent, blockId: string) => {
+    if (isDeletedNode(node)) return;
+    if (node.type === "paragraph" || node.type === "heading") {
+      const ownId = typeof node.attrs?.id === "string" ? node.attrs.id : blockId;
+      let fullText = "";
+      const hits: { id: string; before: string }[] = [];
+      for (const child of node.content ?? []) {
+        if (isDeletedNode(child)) continue;
+        if (child.type === "text") {
+          const isDel = (child.marks ?? []).some((m) => m.type === PROPOSAL_DELETE_MARK);
+          if (!isDel) fullText += child.text ?? "";
+        } else if (child.type === CITATION_NODE) {
+          const id = child.attrs?.id;
+          if (typeof id === "string" && id !== "") hits.push({ id, before: fullText });
+        }
+      }
+      if (hits.length > 0) {
+        const paraWords = wordSetOf(fullText);
+        for (const hit of hits) {
+          const sent = sentenceBefore(hit.before);
+          out.set(hit.id, { blockId: ownId, sent, sentWords: wordSetOf(sent), paraWords });
+        }
+      }
+      return;
+    }
+    for (const child of node.content ?? []) walkBlock(child, blockId);
+  };
+  walkBlock(doc, "");
+  return out;
 }
 
 function countSpecialNodes(doc: JSONContent): SpecialCounts {
@@ -884,6 +926,29 @@ export function checkAfterPropose(ctx: ProposeCheckContext): WalkFault[] {
         push(
           "C5_special_lost",
           `Existing Citation id ${id} lost when adding fresh Citation on ${edit.kind}`,
+        );
+      }
+    }
+  }
+  if (!edit.heavyRewrite) {
+    const beforeBlockIds = new Set(beforeIdx.nodeById.keys());
+    const removedBlockIds = new Set(
+      edit.intentionalRemovals
+        .map((name) => ctx.nameToBlockId.get(name))
+        .filter((id): id is string => Boolean(id)),
+    );
+    const beforeCitCtx = collectCitationContexts(beforeSnap.doc);
+    const afterCitCtx = collectCitationContexts(afterSnap.doc);
+    for (const [id, prev] of beforeCitCtx) {
+      const next = afterCitCtx.get(id);
+      if (!next || next.blockId === prev.blockId || prev.sentWords.size === 0) continue;
+      if (!beforeBlockIds.has(next.blockId) && !removedBlockIds.has(prev.blockId)) continue;
+      const sentShare = matchShare(prev.sentWords, next.sentWords);
+      const paraShare = matchShare(prev.paraWords, next.paraWords);
+      if (sentShare < 0.5 && paraShare < 0.5) {
+        push(
+          "C5_wrong_source_attached",
+          `Citation ${id} moved from "${prev.sent.slice(0, 60)}" to unrelated "${next.sent.slice(0, 60)}" (sentShare=${sentShare.toFixed(2)}, paraShare=${paraShare.toFixed(2)})`,
         );
       }
     }

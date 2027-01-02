@@ -946,4 +946,151 @@ describe("formattingStayed notice fires only when emphasized words actually rema
       await env.close();
     }
   });
+
+  test("paragraph keeps its own Citation when a longer neighbour is removed, and moves the removed Citation only when its sentence moves", () => {
+    const harbours = {
+      ...tides,
+      documentId: "doc-harbours-1",
+      documentName: "Harbours.pdf",
+      quote: "Harbour revenue rose steadily.",
+    };
+    const runCase = (
+      p0Text: string,
+      p1Text: string,
+      rewritten: string,
+      kind: "citation" | "footnote" = "citation",
+    ) => {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      let id = 0;
+      const nextId = () => `ms-${++id}`;
+      const nodeFor = (tag: "a" | "b") =>
+        kind === "citation"
+          ? {
+              type: CITATION_NODE,
+              attrs:
+                tag === "a" ? { ...tides, id: "cit-tides" } : { ...harbours, id: "cit-harbours" },
+            }
+          : {
+              type: FOOTNOTE_NODE,
+              attrs: { id: tag === "a" ? "fn-tides" : "fn-harbours" },
+              content: [{ type: "text", text: tag === "a" ? "Note A" : "Note B" }],
+            };
+      blocks.insert(0, [
+        createElement({
+          type: "paragraph",
+          attrs: { id: nextId() },
+          content: [{ type: "text", text: p0Text }, nodeFor("a"), { type: "text", text: "." }],
+        }),
+        createElement({
+          type: "paragraph",
+          attrs: { id: nextId() },
+          content: [{ type: "text", text: p1Text }, nodeFor("b"), { type: "text", text: "." }],
+        }),
+      ]);
+      const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+      doc.transact(() =>
+        proposeNamed(
+          blocks,
+          note,
+          [
+            { kind: "remove", at: 0 },
+            { kind: "rewrite", at: 1, text: rewritten },
+          ],
+          optionsWith(nextId),
+        ),
+      );
+      doc.transact(() => decideProposals(blocks, () => true, "accept"));
+      const keptIds: string[] = [];
+      for (const block of blocks.toArray()) {
+        if (!(block instanceof Y.XmlElement)) continue;
+        for (const child of block.toArray()) {
+          if (
+            child instanceof Y.XmlElement &&
+            (child.nodeName === CITATION_NODE || child.nodeName === FOOTNOTE_NODE)
+          ) {
+            keptIds.push(String(child.getAttribute("id") ?? ""));
+          }
+        }
+      }
+      return keptIds;
+    };
+
+    // Row 1: stop-words in a long removed paragraph must not steal ¶2's own Citation
+    expect(
+      runCase(
+        "The report of the board is on the table and it is in the file ",
+        "Revenue was 50M ",
+        "The revenue of the year is on track and it was 50M in total [kept:1].",
+      ),
+    ).toEqual(["cit-harbours"]);
+
+    // Row 2: partial phrase overlap with a long removed paragraph still keeps ¶2's own Citation
+    expect(
+      runCase(
+        "The plan for the first half of the year is to hire ten people and to open an office in Leeds ",
+        "Sales grew 12% ",
+        "Sales grew 12% in the first half of the year, and the plan is to hold that pace [kept:1].",
+      ),
+    ).toEqual(["cit-harbours"]);
+
+    // Row 3: real move of ¶1's sentence carries ¶1's Citation
+    expect(
+      runCase(
+        "The plan for the first half of the year is to hire ten people and to open an office in Leeds ",
+        "Sales grew 12% ",
+        "Sales grew 12%. The plan for the first half of the year is to hire ten people and to open an office in Leeds [kept:1].",
+      ),
+    ).toEqual(["cit-tides"]);
+
+    // Row 4: slightly reworded move of ¶1's sentence still carries ¶1's Citation
+    expect(
+      runCase(
+        "The plan for the first half of the year is to hire ten people and to open an office in Leeds ",
+        "Sales grew 12% ",
+        "Sales grew 12%. The plan for the first half of the year is to hire twelve staff and open an office in Leeds [kept:1].",
+      ),
+    ).toEqual(["cit-tides"]);
+
+    // Chinese twins: own Citation wins on expansion; removed Citation wins when its sentence moves
+    expect(
+      runCase(
+        "今年上半年公司计划在利兹开设新的办公室并招聘十人",
+        "销售增长 12%",
+        "今年上半年公司销售增长 12%[kept:1]。",
+      ),
+    ).toEqual(["cit-harbours"]);
+    expect(
+      runCase(
+        "公司董事会关于年度预算和渠道布局的专项报告已归档",
+        "营收为 5,000 万元",
+        "今年公司年度营收为 5,000 万元并保持稳健[kept:1]。",
+      ),
+    ).toEqual(["cit-harbours"]);
+    expect(
+      runCase(
+        "今年上半年公司计划在利兹开设新的办公室并招聘十人",
+        "销售增长 12%",
+        "销售增长 12%。今年上半年公司计划在利兹开设新办公室并招聘十二人[kept:1]。",
+      ),
+    ).toEqual(["cit-tides"]);
+
+    // Footnotes follow the exact same share rule
+    expect(
+      runCase(
+        "The report of the board is on the table and it is in the file ",
+        "Revenue was 50M ",
+        "The revenue of the year is on track and it was 50M in total [note:1].",
+        "footnote",
+      ),
+    ).toEqual(["fn-harbours"]);
+    expect(
+      runCase(
+        "The plan for the first half of the year is to hire ten people and to open an office in Leeds ",
+        "Sales grew 12% ",
+        "Sales grew 12%. The plan for the first half of the year is to hire ten people and to open an office in Leeds [note:1].",
+        "footnote",
+      ),
+    ).toEqual(["fn-tides"]);
+  });
 });

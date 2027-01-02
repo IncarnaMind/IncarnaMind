@@ -5,23 +5,27 @@
  */
 import type * as Y from "yjs";
 import type { Selection } from "../proposals/write";
-import type { KeptSelection } from "./movedKeepsTally";
+import { candidateSentence, type KeptSelection, matchShare, wordSetOf } from "./movedKeepsTally";
 
 export {
+  handleContext,
   type KeptSelection,
   keptCitationAt,
+  matchShare,
   type PendingRewrite,
+  sentenceBefore,
   tallyBack,
   tallyKept,
+  wordSetOf,
 } from "./movedKeepsTally";
 
 export type KeptHandleKind = "note" | "kept" | "figure";
 
 export interface RemovedKeepsEntry {
   readonly at: number;
-  readonly selection: Pick<Selection, "citations" | "footnotes" | "figures">;
+  readonly selection: KeptSelection;
   readonly named: Set<string>;
-  readonly words: ReadonlySet<string>;
+  readonly plain: string;
 }
 
 export interface ClaimedKeep {
@@ -30,22 +34,8 @@ export interface ClaimedKeep {
   readonly figure?: Y.XmlElement;
 }
 
+const POOL_WIN_SHARE = 0.6;
 const handleKey = (kind: KeptHandleKind, n: number) => `${kind}:${n}`;
-
-export const wordSetOf = (text: string): Set<string> =>
-  new Set(
-    text
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((w) => w.length >= 2),
-  );
-
-function overlapScore(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
-  if (a.size === 0 || b.size === 0) return 0;
-  let score = 0;
-  for (const w of a) if (b.has(w)) score += 1;
-  return score;
-}
 
 const hasInSelection = (sel: KeptSelection, kind: KeptHandleKind, n: number): boolean =>
   (kind === "note"
@@ -53,9 +43,6 @@ const hasInSelection = (sel: KeptSelection, kind: KeptHandleKind, n: number): bo
     : kind === "figure"
       ? sel.figures[n - 1]
       : sel.citations[n - 1]) !== undefined;
-
-export const handleContext = (part: string, at: number): string =>
-  part.slice(Math.max(0, at - 80), at).trim() || part.slice(at, at + 80);
 
 export const isLeadingZeroHandle = (rawNumber: string | undefined): boolean =>
   rawNumber !== undefined && rawNumber.length > 1 && rawNumber.startsWith("0");
@@ -68,22 +55,27 @@ const hasHandleInPool = (
 
 function poolBeatsOwn(
   pool: readonly RemovedKeepsEntry[] | undefined,
-  ownPlain: string | undefined,
+  ownSelection: KeptSelection,
   kind: KeptHandleKind,
   n: number,
   context: string,
 ): boolean {
-  if (!pool?.length || !ownPlain || context === "") return false;
+  if (!pool?.length || context === "") return false;
   const key = handleKey(kind, n);
   const ctxWords = wordSetOf(context);
   if (ctxWords.size === 0) return false;
+  const ownShare = matchShare(wordSetOf(candidateSentence(ownSelection, kind, n)), ctxWords);
   let bestPool = 0;
   for (const e of pool) {
     if (!e.named.has(key) && hasInSelection(e.selection, kind, n)) {
-      bestPool = Math.max(bestPool, overlapScore(e.words, ctxWords));
+      const share = matchShare(
+        wordSetOf(candidateSentence(e.selection, kind, n, e.plain)),
+        ctxWords,
+      );
+      if (share > bestPool) bestPool = share;
     }
   }
-  return bestPool > overlapScore(wordSetOf(ownPlain), ctxWords);
+  return bestPool >= POOL_WIN_SHARE && bestPool > ownShare;
 }
 
 /** Resolves a `[kept:n]`, `[note:n]`, or `[figure:n]` handle in a paragraph rewrite. */
@@ -102,7 +94,7 @@ export function resolveRewriteHandle(params: {
   const { kind, rawNumber, context, selection, removedPool, once, claimPool } = params;
   const n = Number(rawNumber);
   const existsOwn = hasInSelection(selection, kind, n);
-  if (existsOwn && poolBeatsOwn(removedPool, selection.plain, kind, n, context)) {
+  if (existsOwn && poolBeatsOwn(removedPool, selection, kind, n, context)) {
     const claimed = claimPool(kind, n, context);
     const moved = claimed ? once(claimed) : null;
     if (moved) return { status: "resolved", marker: moved };
@@ -141,10 +133,16 @@ export function claimFromRemovedPool(
   let chosen = candidates[0] as RemovedKeepsEntry;
   if (candidates.length > 1 && context !== "") {
     const ctxWords = wordSetOf(context);
-    let best = overlapScore(ctxWords, chosen.words);
+    let best = matchShare(
+      wordSetOf(candidateSentence(chosen.selection, kind, n, chosen.plain)),
+      ctxWords,
+    );
     for (let i = 1; i < candidates.length; i++) {
       const cand = candidates[i] as RemovedKeepsEntry;
-      const score = overlapScore(ctxWords, cand.words);
+      const score = matchShare(
+        wordSetOf(candidateSentence(cand.selection, kind, n, cand.plain)),
+        ctxWords,
+      );
       if (score > best) {
         best = score;
         chosen = cand;
@@ -299,7 +297,7 @@ export function claimNewBlockHandle(
   if (
     hasOwn &&
     !keeps.named.has(key) &&
-    poolBeatsOwn(keeps.removedPool, keeps.selection.plain, kind, n, context)
+    poolBeatsOwn(keeps.removedPool, keeps.selection, kind, n, context)
   ) {
     const moved = claimFromRemovedPool(keeps.removedPool, kind, n, context);
     if (moved) return { status: "claimed", keep: { ...moved, moved: true } };
@@ -324,7 +322,7 @@ export function noteRemovedKeeps(
   named: Set<string>,
   plain: string,
 ): void {
-  pool.push({ at, selection, named, words: wordSetOf(plain) });
+  pool.push({ at, selection, named, plain });
 }
 
 /** Attaches `removedPool` onto an addition/replace `keeps` object when any paragraph was removed. */
