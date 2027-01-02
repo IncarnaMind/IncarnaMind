@@ -13,10 +13,11 @@ cannot rot as screens evolve.
 ## Recording a real take
 
 Build the test app first (`npx electron-vite build --mode test`). Make sure local speech and
-search models are cached under `INCARNAMIND_MODEL_CACHE` (defaults to
-`~/.cache/incarnamind-eval/models`), and either set `ANTHROPIC_API_KEY` or sign in to Claude Code
-(`CLAUDE_CONFIG_DIR`, defaults to `~/.claude`). Optional: `DEMO_WRITER` (default
-`claude-haiku-5-5`) and `DEMO_CLAUDE_BIN` (default `claude`).
+search models are cached in `models/` under `INCARNAMIND_MODEL_CACHE` (defaults to
+`~/.cache/incarnamind-eval`), and either set `ANTHROPIC_API_KEY` or sign in to Claude Code
+(`CLAUDE_CONFIG_DIR`, defaults to `~/.claude`). Live meeting takes also require macOS `say` and
+`ffmpeg` on `PATH` for synthetic call audio. Optional: `DEMO_WRITER` (default `claude-haiku-5-5`)
+and `DEMO_CLAUDE_BIN` (default `claude`).
 
 English take:
 

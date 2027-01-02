@@ -268,7 +268,7 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
         fakeChat: false,
         real: hasLocalModels ? ["embedder"] : [],
         sandboxed: true,
-        ownAi: process.env.DEMO_CLAUDE_BIN || undefined,
+        ownAi: process.env.DEMO_CLAUDE_BIN || "claude",
         extraEnv: liveOwnAiEnv(),
       });
 

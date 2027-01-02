@@ -342,6 +342,9 @@ async function writeRawFramesToMp4(ffmpeg, mp4Path, frameGenerator) {
       stderr += chunk;
     });
     child.on("error", rejectDone);
+    child.stdin.on("error", (error) => {
+      if (error?.code !== "EPIPE") rejectDone(error);
+    });
     child.on("close", (code) => {
       if (code === 0) resolveDone();
       else rejectDone(new Error(`ffmpeg mp4 encode failed (code ${code}): ${stderr}`));

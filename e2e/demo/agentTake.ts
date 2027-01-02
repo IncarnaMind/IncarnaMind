@@ -278,13 +278,22 @@ export function claudeCode({
         result.stderr += chunk;
       });
       const timer = setTimeout(() => child.kill(), 600_000);
-      child.on("close", () => {
+      let settled = false;
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        if (err) {
+          result.refused.push(err.message);
+          result.stderr += `${err.message}\n`;
+        }
         result.seconds ||= (Date.now() - began) / 1000;
         void (out ? keepStream(out, label, kept, times) : Promise.resolve()).then(() =>
           done(result),
         );
-      });
+      };
+      child.on("error", (err) => finish(err));
+      child.on("close", () => finish());
     });
   };
 }

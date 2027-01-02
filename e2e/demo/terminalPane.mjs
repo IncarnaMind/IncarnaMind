@@ -93,7 +93,7 @@ function wrapText(ctx, text, maxWidth) {
     }
     let current = "";
     const tokens = paragraph.match(
-      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|\S+|\s+/gu,
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{P}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{P}]+|\s+/gu,
     ) ?? [paragraph];
     for (const token of tokens) {
       const candidate = current + token;

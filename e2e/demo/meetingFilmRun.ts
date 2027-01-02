@@ -166,7 +166,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
         fakeChat: false,
         real: ["embedder", "transcriber"],
         sandboxed: true,
-        ownAi: process.env.DEMO_CLAUDE_BIN || undefined,
+        ownAi: process.env.DEMO_CLAUDE_BIN || "claude",
         extraEnv: liveOwnAiEnv(),
       });
 
