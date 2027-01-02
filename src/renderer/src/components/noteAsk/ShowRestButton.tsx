@@ -221,11 +221,12 @@ export function useShowRest({
       row.style.removeProperty("--own-ask-allow-slot");
     }
     if (!showRest || row.hasAttribute("data-stacked")) return;
-    row.style.removeProperty("--own-ask-allow-slot");
     const showWidth = buttonEl.current?.getBoundingClientRect().width ?? 0;
     const allowWidth = allowButtonRef.current()?.getBoundingClientRect().width ?? 0;
     const width = Math.max(showWidth, allowWidth);
-    if (width > 0) row.style.setProperty("--own-ask-allow-slot", `${Math.ceil(width)}px`);
+    const value = `${Math.ceil(width)}px`;
+    if (width > 0 && row.style.getPropertyValue("--own-ask-allow-slot") !== value)
+      row.style.setProperty("--own-ask-allow-slot", value);
   });
 
   useLayoutEffect(() => {
