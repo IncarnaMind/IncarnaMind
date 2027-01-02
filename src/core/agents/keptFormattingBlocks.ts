@@ -176,15 +176,17 @@ export function commonMarksOf(tokens: readonly FormattingOldToken[]): Attributes
 export function clearEmphasisOnly<
   T extends { key: string; look?: { bold?: true; italic?: true; strike?: true }; node?: unknown },
 >(
-  oldTokens: readonly { key: string; attributes?: Attributes }[],
+  oldTokens: readonly { key: string; attributes?: Attributes; keep?: true; inlineShown?: string }[],
   aligned: readonly T[],
   allow: boolean,
 ): T[] | null {
-  if (!allow || aligned.length !== oldTokens.length) return null;
-  if (!aligned.every((t, i) => t.key === oldTokens[i]?.key)) return null;
-  if (!oldTokens.some((t) => hasEmphasis(t.attributes))) return null;
+  if (!allow) return null;
+  const visibleOld = oldTokens.filter((t) => !(t.keep && t.inlineShown === undefined));
+  if (aligned.length !== visibleOld.length) return null;
+  if (!aligned.every((t, i) => t.key === visibleOld[i]?.key)) return null;
+  if (!visibleOld.some((t) => hasEmphasis(t.attributes))) return null;
   return aligned.map((t, i) =>
-    t.node || (oldTokens[i]?.attributes && INLINE_CODE_MARK in oldTokens[i].attributes)
+    t.node || (visibleOld[i]?.attributes && INLINE_CODE_MARK in visibleOld[i].attributes)
       ? t
       : { ...t, look: {} },
   );
@@ -246,6 +248,52 @@ export function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
     ...(owned && { attrs: { ...node.attrs, [BLOCK_ID_ATTRIBUTE]: newId() } }),
     ...(node.content && { content: node.content.map((each) => withIdsOf(each, newId)) }),
   };
+}
+
+/**
+ * Picks the split offset inside `[hunk.newFrom, hunk.newTo]` around an omitted `keep` token at
+ * `oldTokens[k]` by comparing word matches before vs after `k`, so kept text after an omitted
+ * inline picture or page break stays paired with its own side instead of being dumped before `k`.
+ */
+export function keptHunkSplitPoint(
+  oldTokens: readonly { key: string; text?: string }[],
+  newTokens: readonly { key: string; text?: string }[],
+  hunk: { oldFrom: number; oldTo: number; newFrom: number; newTo: number },
+  k: number,
+): number {
+  if (hunk.newFrom >= hunk.newTo || k + 1 >= hunk.oldTo) return hunk.newTo;
+  const leftKeys = new Set<string>();
+  for (let i = hunk.oldFrom; i < k; i++) {
+    const t = oldTokens[i];
+    if (t && isWordText(t.text)) leftKeys.add(t.key);
+  }
+  const rightKeys = new Set<string>();
+  for (let i = k + 1; i < hunk.oldTo; i++) {
+    const t = oldTokens[i];
+    if (t && isWordText(t.text)) rightKeys.add(t.key);
+  }
+  const n = hunk.newTo - hunk.newFrom;
+  const prefLeft = new Array<number>(n + 1).fill(0);
+  const suffRight = new Array<number>(n + 1).fill(0);
+  for (let i = 0; i < n; i++) {
+    const t = newTokens[hunk.newFrom + i];
+    prefLeft[i + 1] = (prefLeft[i] ?? 0) + (t && isWordText(t.text) && leftKeys.has(t.key) ? 1 : 0);
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const t = newTokens[hunk.newFrom + i];
+    suffRight[i] =
+      (suffRight[i + 1] ?? 0) + (t && isWordText(t.text) && rightKeys.has(t.key) ? 1 : 0);
+  }
+  let bestCut = n;
+  let bestScore = (prefLeft[n] ?? 0) + (suffRight[n] ?? 0);
+  for (let i = 0; i < n; i++) {
+    const score = (prefLeft[i] ?? 0) + (suffRight[i] ?? 0);
+    if (score > bestScore) {
+      bestScore = score;
+      bestCut = i;
+    }
+  }
+  return hunk.newFrom + bestCut;
 }
 
 /** Tags copied footnotes inside an inserted Block with its Proposal so Reject drops them without touching User-authored footnotes. */

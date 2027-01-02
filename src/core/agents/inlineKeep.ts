@@ -12,7 +12,7 @@ import { agentImageMarkdown } from "../exports/markdown";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { readImage } from "../mindText";
 import { diffWithHeldPairs, type HeldPair, resolveInlineMatches } from "./heldInlineDiff";
-import { clearEmphasisOnly } from "./keptFormattingBlocks";
+import { clearEmphasisOnly, keptHunkSplitPoint } from "./keptFormattingBlocks";
 import { holdPictures } from "./pictures";
 
 export { diffWithHeldPairs, type HeldPair };
@@ -300,12 +300,11 @@ export function splitHunksAroundKept(
     for (let k = hunk.oldFrom; k < hunk.oldTo; k++) {
       const token = oldTokens[k];
       if (!token?.keep) continue;
-      if (k > hunk.oldFrom) {
-        split({ oldFrom: hunk.oldFrom, oldTo: k, newFrom: hunk.newFrom, newTo: hunk.newTo });
-        split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: hunk.newTo, newTo: hunk.newTo });
-      } else {
-        split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: hunk.newFrom, newTo: hunk.newTo });
-      }
+      const cut =
+        k > hunk.oldFrom ? keptHunkSplitPoint(oldTokens, newTokens, hunk, k) : hunk.newFrom;
+      if (k > hunk.oldFrom)
+        split({ oldFrom: hunk.oldFrom, oldTo: k, newFrom: hunk.newFrom, newTo: cut });
+      split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: cut, newTo: hunk.newTo });
       return;
     }
     if (hunk.oldFrom < hunk.oldTo || hunk.newFrom < hunk.newTo) out.push(hunk);

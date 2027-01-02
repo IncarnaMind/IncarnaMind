@@ -172,6 +172,7 @@ function nonWordCarriedMarks(
   text: string,
   prev: GroupSlot | undefined,
   next: GroupSlot | undefined,
+  attachedToNext = false,
 ): Attributes {
   const space = SPACE_RE.test(text);
   const out: Attributes = {};
@@ -181,7 +182,8 @@ function nonWordCarriedMarks(
       prev?.wordMarks !== undefined && key in prev.wordMarks && sameVal(prev.wordMarks[key], value);
     const inNext =
       next?.wordMarks !== undefined && key in next.wordMarks && sameVal(next.wordMarks[key], value);
-    if (space ? inPrev && inNext : inPrev || (!prev && inNext)) out[key] = value;
+    if (space ? inPrev && inNext : attachedToNext ? inNext : inPrev || (!prev && inNext))
+      out[key] = value;
   }
   return out;
 }
@@ -226,16 +228,14 @@ export function resolveGroupMatches(
       next?.matchedIndex !== undefined && next.matchedIndex > 0
         ? available[next.matchedIndex - 1]
         : undefined;
-    const oldToken =
-      adjAfter && !adjAfter.node && adjAfter.key === slot.key
-        ? adjAfter
-        : adjBefore && !adjBefore.node && adjBefore.key === slot.key
-          ? adjBefore
-          : undefined;
+    const attachedAfter = Boolean(adjAfter && !adjAfter.node && adjAfter.key === slot.key);
+    const attachedBefore =
+      !attachedAfter && Boolean(adjBefore && !adjBefore.node && adjBefore.key === slot.key);
+    const oldToken = attachedAfter ? adjAfter : attachedBefore ? adjBefore : undefined;
     const base = oldToken
       ? keptBaseMarks(oldToken.attributes, keepEmphasis, slot.text, keepChecks)
       : { ...(prev?.wordMarks ?? {}), ...(next?.wordMarks ?? {}) };
-    const marks = nonWordCarriedMarks(base, slot.text, prev, next);
+    const marks = nonWordCarriedMarks(base, slot.text, prev, next, attachedBefore);
     const userOwned =
       !rewritten &&
       !(oldToken && GENERATED_MARK in base) &&

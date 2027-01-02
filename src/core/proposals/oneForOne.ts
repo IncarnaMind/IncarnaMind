@@ -52,7 +52,11 @@ export function runOneForOne<
   T extends FormattingNewToken,
   P extends OneForOneParagraph<T>,
 >(params: {
-  segment: { element: Y.XmlElement; kind: BlockKind; tokens: readonly FormattingOldToken[] };
+  segment: {
+    element: Y.XmlElement;
+    kind: BlockKind;
+    tokens: readonly (FormattingOldToken & { keep?: true; inlineShown?: string })[];
+  };
   paragraphs: readonly P[];
   orderedOldTokens?: readonly FormattingOldToken[];
   used?: Set<FormattingOldToken>;
@@ -69,15 +73,39 @@ export function runOneForOne<
     return true;
   }
   if (paragraphs.length <= 1) return false;
-  const match = bestMatchingBlockIndex(
-    segment.tokens,
-    segment.kind,
-    paragraphs.map((p) => ({
-      kind: p.table || p.kind === "table" ? "table" : kindBeside(segment.kind, p.kind, true),
-      tokens: p.tokens,
-      isTable: Boolean(p.table),
-    })),
-  );
+  const candidates = paragraphs.map((p) => ({
+    kind: p.table || p.kind === "table" ? "table" : kindBeside(segment.kind, p.kind, true),
+    tokens: p.tokens,
+    isTable: Boolean(p.table),
+  }));
+  let match = bestMatchingBlockIndex(segment.tokens, segment.kind, candidates);
+  // If `segment` holds an inline picture/atom echoed in one candidate paragraph (and not in the
+  // word-overlap winner), pair `segment` with the candidate that echoes it so the inline node
+  // stays live instead of turning into plain text beside a spurious `stayed` warning.
+  const keptShown = segment.tokens
+    .map((t) => (t.keep && t.inlineShown ? t.inlineShown.replaceAll("[\u2060", "[") : ""))
+    .filter((s) => s !== "");
+  if (keptShown.length > 0) {
+    const echoedCount = (p: P) => {
+      const raw = p.tokens.map((t) => t.text ?? "").join("");
+      return keptShown.filter((needle) => raw.includes(needle)).length;
+    };
+    const currentEchoed = match ? echoedCount(paragraphs[match.index] as P) : 0;
+    let bestEchoIdx = -1;
+    let bestEcho = currentEchoed;
+    for (let i = 0; i < paragraphs.length; i++) {
+      const cand = candidates[i];
+      const para = paragraphs[i];
+      if (!cand || !para || cand.isTable) continue;
+      if (cand.kind !== null && cand.kind !== segment.kind) continue;
+      const count = echoedCount(para);
+      if (count > bestEcho) {
+        bestEcho = count;
+        bestEchoIdx = i;
+      }
+    }
+    if (bestEchoIdx >= 0) match = { index: bestEchoIdx, exact: false };
+  }
   const sideKind = (p: P): P =>
     p.table || p.kind === "table"
       ? p

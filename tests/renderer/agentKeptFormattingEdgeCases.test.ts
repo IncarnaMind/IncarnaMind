@@ -12,8 +12,13 @@
 import type { Editor } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { everySentence } from "../../src/core/answers/checks/sentences";
-import { GENERATED_MARK, KEPT_USER_MARK, MIND_CONTENT_FIELD } from "../../src/core/api";
+import { everySentence, hasAiText } from "../../src/core/answers/checks/sentences";
+import {
+  GENERATED_MARK,
+  KEPT_USER_MARK,
+  MIND_CONTENT_FIELD,
+  PAGE_BREAK_NODE,
+} from "../../src/core/api";
 import { shownCopySlice } from "../../src/renderer/src/editor/proposalCopy";
 import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -311,11 +316,19 @@ describe("Point 2: KEPT_USER_MARK schema, typing, copy, export, snapshot, Check,
       const blocks = env.client.doc.getXmlFragment(MIND_CONTENT_FIELD);
       const mdExport = await env.core.exportMind(env.mind.id, { format: "markdown" });
       expect(Buffer.from(mdExport.data).toString("utf8")).not.toContain(KEPT_USER_MARK);
-      const docxExport = await env.core.exportMind(env.mind.id, { format: "docx" });
+      const docxExport = await env.core.exportMind(env.mind.id, {
+        format: "docx",
+        trackChanges: true,
+        markAiText: true,
+      });
       expect(Buffer.from(docxExport.data).toString("latin1")).not.toContain(KEPT_USER_MARK);
+      // Kept User words in a waiting replacement do not count as AI text in Check or Word export.
+      expect(docxExport.markAiText).toBeNull();
       const snap = await env.read();
       expect(JSON.stringify(snap)).not.toContain(KEPT_USER_MARK);
-      expect(JSON.stringify(everySentence(blocks))).not.toContain(KEPT_USER_MARK);
+      const sentences = everySentence(blocks);
+      expect(JSON.stringify(sentences)).not.toContain(KEPT_USER_MARK);
+      expect(sentences.some((s) => hasAiText(blocks, s))).toBe(false);
 
       // Type " ok" inside the first waiting bullet item ("...today." -> "...today. ok").
       let insertPos = -1;
@@ -614,4 +627,81 @@ describe("Point 3 & Point 4: single-use, raised digits, inline-code comment, unc
       }
     }
   }, 45_000);
+
+  it("splitting a paragraph with an inline picture keeps the picture live and preserves comments in the second half (Seed 829)", async () => {
+    const TINY_PNG =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    const env = await setupNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-pic-split" },
+        content: [
+          { type: "text", text: "First short clause. " },
+          { type: "image", attrs: { src: TINY_PNG, alt: "InlineFigure1" } },
+          { type: "text", text: " Second clause before split. " },
+          {
+            type: "text",
+            text: "The review by Marcus Chen keeps baseline targets steady. 请在2026-03-14前联系",
+          },
+          { type: "text", text: "陈雪", marks: [M.comment("cm4")] },
+          { type: "text", text: "并保留关键条款以及后续安排。" },
+        ],
+      },
+    ]);
+    try {
+      const read = await env.read();
+      const res = await env.propose(String(read.structuredContent?.version), [
+        {
+          paragraph: "¶1",
+          text: "First short clause. ![InlineFigure1](picture-in-note) Second clause before split.\n\nThe review by Marcus Chen keeps baseline targets steady. 请在2026-03-14前联系陈雪并保留关键条款以及后续安排。",
+        },
+      ]);
+      expect(res.structuredContent?.status).toBe("applied");
+      expect(res.structuredContent?.stayed).toBeUndefined();
+      await env.client.settled();
+      let imageCount = 0;
+      env.editor.state.doc.child(0).descendants((n) => {
+        if (n.type.name === "image") imageCount += 1;
+      });
+      expect(imageCount).toBe(1);
+      expect(env.editor.state.doc.child(0).textContent).not.toContain("picture-in-note");
+      expect(marksOfWord(env.editor, "陈雪")[0]).toContain("comment");
+      expect(marksOfWord(env.editor, "陈雪")[0]).not.toContain(GENERATED_MARK);
+    } finally {
+      await env.close();
+    }
+  }, 30_000);
+
+  it("sending a paragraph holding a page break back unchanged returns unchanged and keeps the page break", async () => {
+    const env = await setupNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p-pb" },
+        content: [
+          { type: "text", text: "Keep vendor notes with Dana Lin for " },
+          { type: "text", text: "audit", marks: [{ type: "bold" }] },
+          { type: "text", text: " check on 2026-03-14." },
+          { type: PAGE_BREAK_NODE },
+        ],
+      },
+    ]);
+    try {
+      const read = await env.read();
+      const res = await env.propose(String(read.structuredContent?.version), [
+        {
+          paragraph: "¶1",
+          text: "Keep vendor notes with Dana Lin for **audit** check on 2026-03-14.",
+        },
+      ]);
+      expect(res.structuredContent?.status).toBe("unchanged");
+      await env.client.settled();
+      let pbCount = 0;
+      env.editor.state.doc.descendants((n) => {
+        if (n.type.name === PAGE_BREAK_NODE) pbCount += 1;
+      });
+      expect(pbCount).toBe(1);
+    } finally {
+      await env.close();
+    }
+  }, 30_000);
 });

@@ -34,7 +34,7 @@ import { boundEditorTo, headlessEditor } from "../helpers/editor";
 
 const schema = getSchema(noteExtensions());
 const CHANGES = ["proposalDelete", "proposalInsert"];
-const CODE_ALLOWED = [...CHANGES, "generated", "claimCheck"];
+const CODE_ALLOWED = [...CHANGES, "generated", "keptUser", "claimCheck"];
 const others = Object.keys(schema.marks).filter((name) => !CHANGES.includes(name));
 const othersForCheck = Object.keys(schema.marks).filter((name) => name !== "claimCheck");
 const codeExcluded = Object.keys(schema.marks).filter((name) => !CODE_ALLOWED.includes(name));
