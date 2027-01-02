@@ -4,6 +4,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   frontMind,
+  isTraced,
   launchApp,
   newMind,
   removeDataFolder,
@@ -45,6 +46,7 @@ test("opening and closing a Note 200 times", async () => {
   const data = await createDataFolder();
   const { app, window } = await launchApp(data, { switches: ["--js-flags=--expose-gc"] });
   try {
+    if (isTraced(window)) await window.context().tracing.stop();
     await dismissChatSetup(window);
     await newMind(window);
     await window.keyboard.type("The harbour opens at six every morning.");
