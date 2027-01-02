@@ -418,6 +418,7 @@ function oldCheckRecordDocuments(
       : all;
   return kept.map((row) => ({
     id: row.id,
+    kind: row.kind as Document["kind"],
     contentHash: row.content_hash,
     name: row.name,
     title: row.title,
@@ -432,6 +433,7 @@ function oldCheckRecordDocuments(
 function projectCheckRecordDocument(doc: Document): CheckRecordDocument {
   return {
     id: doc.id,
+    kind: doc.kind,
     contentHash: doc.contentHash,
     name: doc.name,
     title: doc.title,

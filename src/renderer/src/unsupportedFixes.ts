@@ -269,9 +269,10 @@ export function askedSentenceOf(editor: Editor, claim: ShownClaim): AskedSentenc
  * Every sentence of the Note that needs a look, in order, each once, for one request to fix them
  * all (#3419, #822).
  */
-export function askedSentences(editor: Editor): AskedSentence[] {
+export function askedSentences(editor: Editor, skipIds?: ReadonlySet<string>): AskedSentence[] {
   const seen = new Set<string>();
   return shownClaims(editor.state).flatMap((claim) => {
+    if (skipIds?.has(claim.check.id)) return [];
     const asked = askedSentenceOf(editor, claim);
     if (!asked || seen.has(asked.sentence)) return [];
     seen.add(asked.sentence);

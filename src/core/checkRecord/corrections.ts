@@ -223,6 +223,7 @@ export async function fileCorrections(
       ),
     ].sort((a, b) => a.at - b.at);
   });
+  const notFoundCount = record.sentences.filter(({ row }) => row === "notFound").length;
   const text = [
     t("corrections.title", { name: record.mind }),
     ...entries.map(({ place, lines }, index) => {
@@ -230,6 +231,13 @@ export async function fileCorrections(
       return [`${index + 1}. ${first}`, ...rest].join("\n");
     }),
     ...uncheckedLine(record, t),
+    ...(notFoundCount > 0
+      ? [
+          t(notFoundCount === 1 ? "corrections.cellsNotFound.one" : "corrections.cellsNotFound", {
+            count: new Intl.NumberFormat(language).format(notFoundCount),
+          }),
+        ]
+      : []),
   ].join("\n\n");
   return { text, ...((told || names.length > 0) && { tells: { names } }) };
 }

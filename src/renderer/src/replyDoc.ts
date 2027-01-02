@@ -28,6 +28,7 @@ import { versionsNow } from "../../shared/readAlike";
 import { replyBlocks } from "../../shared/replyBlocks";
 import { unreadInFile } from "../../shared/unreadPlaces";
 import type { Verification } from "../../shared/verification";
+import { isTabularFile } from "../../shared/workbookNotFound";
 import { wholeCheckStands } from "./editor/checkCardStage";
 import { claimsOf, type ShownClaim } from "./editor/claimChecks";
 import { type NoteHealth, noteHealth } from "./editor/healthCounts";
@@ -212,6 +213,7 @@ export function evaluateCheck(
     kept,
     ...(omitted && { omitted }),
     ...(verification && { verification }),
+    ...(isTabularFile(verification, documents) && { tabular: true }),
     ...(headings && { headings: true }),
   });
   const read = withoutTitles(headings ? nothingToCite(counted) : counted, verification);

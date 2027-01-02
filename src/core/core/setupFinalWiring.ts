@@ -103,9 +103,7 @@ export function setupFinalWiring(ctx: Stage35) {
     reads: (pairingId, ids, mindId) => agents.reads(pairingId, ids, mindId),
     nameOf: (kind, id) => scopeItemName(kind, id),
     whereIn(mindId) {
-      const wheres = new Map(
-        handedMarks(mindId, null).needLook.map((claim) => [claim.checkId, claim.where]),
-      );
+      const wheres = handedMarks(mindId, null).places;
       return (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null));
     },
     handedFile(mindId) {
