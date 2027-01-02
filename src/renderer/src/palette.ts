@@ -49,6 +49,7 @@ import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript"
 import type { ObjectRef, Translate } from "./objects";
 import { openNoteConversation } from "./openNoteConversation";
 import type { MoreItem } from "./paletteShortened";
+import { isNamedTitleOnly } from "./paletteTitleOnly";
 import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
 import { moveFromPalette } from "./sidebarMoves";
@@ -398,17 +399,6 @@ export function actionGroup(
   return shown.length > 0 ? [{ id: "actions", items: shown }] : [];
 }
 
-const cleanExcerpt = (s: string) =>
-  s
-    .replace(/^…+|…+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-const isTitleOnlyExcerpt = (excerpt: string, ...titles: (string | null | undefined)[]) => {
-  const a = cleanExcerpt(excerpt);
-  return a !== "" && titles.some((t) => Boolean(t) && cleanExcerpt(t ?? "") === a);
-};
-
 /**
  * "In your text": the Minds the core found the words in, with the Block that holds them. Words
  * said in a meeting are their own group (`meetingTextGroup`), as they are its Note's (#2579).
@@ -417,13 +407,14 @@ export function noteGroup(
   found: readonly MindTextMatch[],
   minds: readonly Mind[],
   t: Translate,
+  namedIds?: ReadonlySet<string>,
 ): PaletteGroup[] {
   const byId = new Map(minds.map((mind) => [mind.id, mind]));
   const items = found.flatMap((match): PaletteItem[] => {
     const mind = byId.get(match.mindId);
     if (!mind) return [];
     const name = nameOfMind(mind, t);
-    if (isTitleOnlyExcerpt(match.excerpt, name)) return [];
+    if (isNamedTitleOnly(namedIds, mind.id, match.excerpt, name)) return [];
     return [
       {
         kind: "note",
@@ -485,13 +476,14 @@ export function documentTextGroup(
   documents: readonly NamedDocument[],
   t: Translate,
   folders: ReadonlyMap<string, string> = NO_FOLDERS,
+  namedIds?: ReadonlySet<string>,
 ): PaletteGroup[] {
   const byId = new Map(documents.map((document) => [document.id, document]));
   const items = found.flatMap((match): PaletteItem[] => {
     const document = byId.get(match.documentId);
     if (!document || !isListedDocument(document)) return [];
     const title = displayName(document);
-    if (isTitleOnlyExcerpt(match.excerpt, title, title.replace(/\.[a-z0-9]{1,5}$/i, ""))) return [];
+    if (isNamedTitleOnly(namedIds, document.id, match.excerpt, title, true)) return [];
     return [
       {
         kind: "passage",

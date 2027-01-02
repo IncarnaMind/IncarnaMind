@@ -585,8 +585,26 @@ describe("what is typed", () => {
       ],
       minds,
       (key) => translate("en", key),
+      new Set(["m-title-only", "m-body"]),
     );
     expect(notes.map((g) => g.items.map((i) => i.key))).toEqual([["note:m-body"]]);
+
+    // When the item is not already listed by name (e.g. multi-word or closest search), keep it.
+    const keptWithoutName = palette.noteGroup(
+      [
+        {
+          mindId: "m-title-only",
+          blockId: "b-1",
+          heading: "",
+          excerpt: "Harbour Concession — Credit Memo",
+          highlights: [{ start: 0, end: 7 }],
+        },
+      ],
+      minds,
+      (key) => translate("en", key),
+      new Set(),
+    );
+    expect(keptWithoutName.map((g) => g.items.map((i) => i.key))).toEqual([["note:m-title-only"]]);
 
     const docs: Palette.NamedDocument[] = [
       {
@@ -643,6 +661,8 @@ describe("what is typed", () => {
       ],
       docs,
       (key, params) => translate("en", key, params),
+      undefined,
+      new Set(["d-title-only", "d-body", "d-one-line"]),
     );
     expect(docGroups.map((g) => g.items.map((i) => i.key))).toEqual([
       ["passage:p-body", "passage:p-one-line"],
